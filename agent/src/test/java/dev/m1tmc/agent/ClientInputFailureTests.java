@@ -36,6 +36,7 @@ public final class ClientInputFailureTests {
             Field access = ClientInputCapture.class.getDeclaredField("access");
             access.setAccessible(true);
             require(access.get(null) == null, "Partial hook installation must never advertise initialized camera capture.");
+            AgentProtocolTests.main(new String[0]);
         } finally {
             ClientInputCapture.disconnect();
             try (Stream<Path> files = Files.walk(ClientInputTestAgent.cache)) {

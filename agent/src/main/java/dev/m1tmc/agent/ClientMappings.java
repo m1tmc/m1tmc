@@ -31,6 +31,23 @@ final class ClientMappings {
     private final Map<String, String> members = new HashMap<>();
     private final Map<String, String> declarations = new HashMap<>();
     private final Map<String, String> descriptors = new HashMap<>();
+    private boolean legacy;
+
+    boolean legacy() { return legacy; }
+
+    static ClientMappings legacy(com.google.gson.JsonObject selection) {
+        ClientMappings mappings = new ClientMappings();
+        mappings.legacy = true;
+        for (Map.Entry<String, com.google.gson.JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
+            mappings.classes.put(entry.getKey(), entry.getValue().getAsString());
+        }
+        for (Map.Entry<String, com.google.gson.JsonElement> entry : selection.getAsJsonObject("members").entrySet()) {
+            com.google.gson.JsonArray value = entry.getValue().getAsJsonArray();
+            mappings.members.put(entry.getKey(), value.get(0).getAsString());
+            mappings.descriptors.put(entry.getKey(), value.get(1).getAsString());
+        }
+        return mappings;
+    }
 
     static ClientMappings named(ClassLoader loader) throws IOException {
         ClientMappings mappings = new ClientMappings();

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "crypto/Crypto.hpp"
+#include "events/ClientTarget.hpp"
 
 #include <array>
 #include <cstddef>
@@ -27,6 +28,7 @@ struct AgentKey {
 
 inline constexpr std::size_t AGENT_INPUT_RELEASE_BYTES = 32;
 inline constexpr std::size_t AGENT_INPUT_BYTE_COUNT = 4 + AgentKeyFingerprint{}.size() + Sha256Digest{}.size() + 6 * sizeof(std::uint64_t) + 6 * sizeof(double) + AGENT_INPUT_RELEASE_BYTES;
+inline constexpr std::size_t AGENT_TARGET_INPUT_BYTE_COUNT = AGENT_INPUT_BYTE_COUNT + 64;
 struct AgentInput {
     AgentKeyFingerprint fingerprint{};
     Sha256Digest token{};
@@ -39,10 +41,13 @@ struct AgentInput {
     std::uint64_t control_revision = 0;
     std::uint64_t active_request = 0;
     std::uint64_t dropped_observations = 0;
+    std::optional<ClientTarget> target;
 };
 struct AgentInputControl {
     std::uint64_t revision = 0;
     std::uint64_t request = 0;
+    std::uint64_t world_sequence = 0;
+    std::uint64_t entity_lifetime = 0;
 };
 inline constexpr auto AGENT_INPUT_LEASE = std::chrono::milliseconds(150);
 std::optional<AgentInput> decode_agent_input(std::span<const std::byte> message);

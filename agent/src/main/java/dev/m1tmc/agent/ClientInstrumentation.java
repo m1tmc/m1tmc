@@ -71,6 +71,9 @@ final class ClientInstrumentation {
                         }
                         continue;
                     }
+                    if (resolved.mappings().legacy() && loader.getResource("net/fabricmc/loader/api/FabricLoader.class") != null) {
+                        throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
+                    }
                     FabricRuntime fabric = FabricRuntime.detect(loader, resolved.release());
                     if (fabric != null) {
                         resolved = new ClientMappingProvisioner.Resolved(resolved.release(), resolved.mappings().remap(fabric));
@@ -96,7 +99,7 @@ final class ClientInstrumentation {
     static void install(Instrumentation instrumentation, ClientMappingProvisioner.Resolved resolved, ClassLoader clientLoader) {
         ClientMappings mappings = resolved.mappings();
         ClientHooks hooks = new ClientHooks(mappings);
-        String mouse = ClientHooks.MOUSE;
+        String mouse = hooks.legacy ? "net.minecraft.client.Minecraft" : ClientHooks.MOUSE;
         String listener = hooks.listener;
         ClientInputCapture.configure(mappings, resolved.release());
         new AgentBuilder.Default()
@@ -107,7 +110,11 @@ final class ClientInstrumentation {
                 public void onTransformation(TypeDescription type, ClassLoader loader,
                         net.bytebuddy.utility.JavaModule module, boolean loaded, net.bytebuddy.dynamic.DynamicType dynamicType) {
                     if (loader == clientLoader) {
-                        ClientInputCapture.hookInstalled(type.getName().equals(mappings.type(mouse)));
+                        if (hooks.legacy && type.getName().equals(mappings.type("legacy.Renderer"))) {
+                            ClientInputCapture.targetHookInstalled();
+                        } else {
+                            ClientInputCapture.hookInstalled(type.getName().equals(mappings.type(mouse)));
+                        }
                     }
                 }
 
@@ -119,6 +126,11 @@ final class ClientInstrumentation {
             })
             .type(named(mappings.type(mouse)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
+                if (hooks.legacy) {
+                    return builder.visit(new LegacyMouseVisitor(mappings.member(mouse, hooks.press), mappings.descriptor(mouse, hooks.press)))
+                        .visit(Advice.to(LegacyInputAdvice.class).on(named(mappings.member(mouse, hooks.press))
+                            .and(hasDescriptor(mappings.descriptor(mouse, hooks.press)))));
+                }
                 ElementMatcher.Junction<MethodDescription> presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
                 ElementMatcher.Junction<MethodDescription> frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
                 if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
@@ -127,10 +139,22 @@ final class ClientInstrumentation {
                 return builder.visit(Advice.to(hooks.buttonInfo ? MouseInputAdvice.ButtonInfo.class : MouseInputAdvice.class).on(presses))
                     .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames));
             })
+            .type((hooks.legacy ? named(mappings.type("legacy.Renderer")) : net.bytebuddy.matcher.ElementMatchers.none()), is(clientLoader))
+            .transform((builder, type, loader, module, domain) -> {
+                if (!hooks.legacy) {
+                    return builder;
+                }
+                ElementMatcher.Junction<MethodDescription> target = named(mappings.member("legacy.Renderer", hooks.frame))
+                    .and(hasDescriptor(mappings.descriptor("legacy.Renderer", hooks.frame)));
+                if (type.getDeclaredMethods().filter(target).size() != 1) {
+                    throw new IllegalStateException("Mapped legacy targeting method is incompatible");
+                }
+                return builder.visit(Advice.to(LegacyInputAdvice.Target.class).on(target));
+            })
             .type(named(mappings.type(listener)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                ElementMatcher.Junction<MethodDescription> methods = named(mappings.member(ClientHooks.PACKET_LISTENER, hooks.disconnect))
-                    .and(hasDescriptor(mappings.descriptor(ClientHooks.PACKET_LISTENER, hooks.disconnect)));
+                ElementMatcher.Junction<MethodDescription> methods = named(mappings.member(hooks.legacy ? "legacy.PacketListener" : ClientHooks.PACKET_LISTENER, hooks.disconnect))
+                    .and(hasDescriptor(mappings.descriptor(hooks.legacy ? "legacy.PacketListener" : ClientHooks.PACKET_LISTENER, hooks.disconnect)));
                 if (type.getDeclaredMethods().filter(methods).size() != 1) {
                     throw new IllegalStateException("Mapped client disconnect method is incompatible with this client");
                 }

@@ -35,6 +35,8 @@ public final class ClientInputCapture {
     private static volatile boolean accessFailed;
     private static volatile boolean mouseHook;
     private static volatile boolean disconnectHook;
+    private static volatile boolean targetHook;
+    private static volatile Grant grant;
     private static volatile ClassLoader clientLoader;
     private static final AtomicReference<Armed> armed = new AtomicReference<>();
     private static volatile Access access;
@@ -54,15 +56,17 @@ public final class ClientInputCapture {
         }
     }
 
-    private static final class Context {
+    static final class Context {
         final Object mouse;
         final Object connection;
         final Object level;
+        final Object player;
 
-        Context(Object mouse, Object connection, Object level) {
+        Context(Object mouse, Object connection, Object level, Object player) {
             this.mouse = mouse;
             this.connection = connection;
             this.level = level;
+            this.player = player;
         }
     }
 
@@ -92,13 +96,124 @@ public final class ClientInputCapture {
         final long timestamp;
         final double[] origin;
         final double[] direction;
+        final LegacyView view;
+        final Grant grant;
 
-        Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction) {
+        Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction, LegacyView view, Grant grant) {
             this.armed = armed;
             this.sequence = sequence;
             this.timestamp = timestamp;
             this.origin = origin;
             this.direction = direction;
+            this.view = view;
+            this.grant = grant;
+        }
+    }
+
+    interface Access {
+        Context context(Object input) throws Exception;
+        boolean gameplay(Object input, long window) throws Exception;
+        double[][] camera(Object input) throws Exception;
+        default int button(Object value) throws Exception { return -1; }
+    }
+
+    static final class LegacyView {
+        final Context context;
+        final double[][] ray;
+        final int dimension;
+        final int playerId;
+        final int kind;
+        final int[] target;
+        final double[] point;
+        final long entityToken;
+        final LegacyAccess.EntityBinding entityBinding;
+        final long captured;
+
+        LegacyView(Context context, double[][] ray, int dimension, int playerId, int kind, int[] target,
+                double[] point, LegacyAccess.EntityBinding entityBinding) {
+            this.context = context;
+            this.ray = ray;
+            this.dimension = dimension;
+            this.playerId = playerId;
+            this.kind = kind;
+            this.target = target;
+            this.point = point;
+            this.entityBinding = entityBinding;
+            this.entityToken = entityBinding == null ? 0 : entityBinding.token;
+            this.captured = System.nanoTime();
+        }
+    }
+
+    private static final class Grant {
+        final Credentials credentials;
+        final LegacyView view;
+        final long world;
+        final long entity;
+        final long entityToken;
+        final int entityId;
+        final boolean worldRevoked;
+
+        Grant(Credentials credentials, LegacyView view, long world, long entity, Grant previous) {
+            this.credentials = credentials;
+            this.view = view;
+            boolean sameOwner = previous != null && previous.credentials == credentials && sameContext(previous.view.context, view.context);
+            worldRevoked = sameOwner && (previous.worldRevoked || (previous.world != 0 && previous.world != world));
+            this.world = worldRevoked ? 0 : world;
+            if (view.kind == 2) {
+                entityToken = view.entityToken;
+                entityId = view.target[0];
+                view.entityBinding.acknowledge(entity);
+                this.entity = view.entityBinding.confirmedLifetime();
+            } else {
+                entityToken = sameOwner ? previous.entityToken : 0;
+                entityId = sameOwner ? previous.entityId : 0;
+                this.entity = sameOwner ? previous.entity : 0;
+            }
+        }
+    }
+
+    static boolean sameContext(Context first, Context second) {
+        return first != null && second != null && first.connection == second.connection &&
+            first.level == second.level && first.player == second.player;
+    }
+
+    static void targetHookInstalled() { targetHook = true; }
+
+    private static boolean hooksReady() {
+        return mouseHook && disconnectHook && (mappings == null || !mappings.legacy() || targetHook);
+    }
+
+    public static void legacyFrame(Object renderer, float partialTick) {
+        try {
+            if (access == null) {
+                clientLoader = renderer.getClass().getClassLoader();
+            } else if (access instanceof LegacyAccess) {
+                Object client = ((LegacyAccess)access).update(renderer, partialTick);
+                frame(client);
+            }
+        } catch (Throwable failure) {
+            if (access instanceof LegacyAccess) {
+                ((LegacyAccess)access).clear();
+            }
+            expireCapture(true);
+            context = null;
+        }
+    }
+
+    public static boolean legacyMouse(Object client) {
+        if (!(access instanceof LegacyAccess)) {
+            return false;
+        }
+        try {
+            LegacyAccess current = (LegacyAccess)access;
+            int button = current.eventButton();
+            boolean pressed = current.eventPressed();
+            boolean fresh = current.transition(button, pressed);
+            return capture(client, 0, button, pressed ? 1 : 0, fresh);
+        } catch (Throwable failure) {
+            hookFailed();
+            System.err.println("[m1tmc-agent] Legacy mouse capture stopped: " + failure);
+            return false;
         }
     }
 
@@ -130,6 +245,7 @@ public final class ClientInputCapture {
         Credentials login = new Credentials(fingerprint.clone(), MessageDigest.getInstance("SHA-256").digest(secret), socket);
         context = null;
         clicks.clear();
+        grant = null;
         loginConnection = null;
         credentials = login;
         armed.set(new Armed(login, null, 0, 0, 0, new AtomicLong(), false));
@@ -137,6 +253,10 @@ public final class ClientInputCapture {
 
     public static void disconnect() {
         credentials = null;
+        grant = null;
+        if (access instanceof LegacyAccess) {
+            ((LegacyAccess)access).clear();
+        }
         loginConnection = null;
         armed.set(null);
         context = null;
@@ -144,7 +264,7 @@ public final class ClientInputCapture {
     }
 
     public static void frame(Object mouse) {
-        if (accessFailed || !mouseHook || !disconnectHook) {
+        if (accessFailed || !hooksReady()) {
             return;
         }
         try {
@@ -165,7 +285,7 @@ public final class ClientInputCapture {
                 loginConnection = next.connection;
             }
             Context previous = context;
-            if (next == null || previous == null || next.connection != previous.connection || next.level != previous.level) {
+            if (next == null || previous == null || !sameContext(next, previous)) {
                 expireCapture(true);
             }
             context = next;
@@ -184,11 +304,19 @@ public final class ClientInputCapture {
     }
 
     private static void expireCapture(boolean revoke) {
-        armed.updateAndGet(state -> state == null ? null : new Armed(state.credentials, state.context, state.revision,
+        armed.updateAndGet(state -> state == null ? null : new Armed(state.credentials, revoke ? null : state.context, state.revision,
             state.request, 0, state.dropped, state.revoked || revoke));
+        if (revoke) {
+            grant = null;
+            clicks.clear();
+        }
     }
 
     public static boolean mouse(Object mouse, long window, int button, int action) {
+        return capture(mouse, window, button, action, true);
+    }
+
+    private static boolean capture(Object mouse, long window, int button, int action, boolean fresh) {
         if (action != 1 || (button != 0 && button != 1)) {
             return false;
         }
@@ -199,7 +327,7 @@ public final class ClientInputCapture {
         }
         try {
             Context actual = current.context(mouse);
-            if (actual == null || actual.connection != selection.context.connection || actual.level != selection.context.level ||
+            if (!sameContext(actual, selection.context) ||
                     !current.gameplay(mouse, window)) {
                 return false;
             }
@@ -212,7 +340,16 @@ public final class ClientInputCapture {
         }
         try {
             double[][] camera = current.camera(mouse);
-            Click click = new Click(selection, ++sequence, System.currentTimeMillis(), camera[0], camera[1]);
+            if (!fresh) {
+                return true;
+            }
+            LegacyView view = current instanceof LegacyAccess ? ((LegacyAccess)current).view() : null;
+            Grant confirmed = grant;
+            if (view != null && (confirmed == null || confirmed.credentials != credentials ||
+                    !sameContext(confirmed.view.context, view.context) || confirmed.world == 0)) {
+                return false;
+            }
+            Click click = new Click(selection, ++sequence, System.currentTimeMillis(), camera[0], camera[1], view, confirmed);
             if (!clicks.offer(click)) {
                 selection.dropped.incrementAndGet();
             }
@@ -224,18 +361,18 @@ public final class ClientInputCapture {
 
     public static boolean button(Object mouse, long window, Object button, int action) {
         Access current = access;
-        if (current == null || current.buttonCode == null) {
+        if (current == null) {
             return false;
         }
         try {
-            return mouse(mouse, window, (int)current.buttonCode.invoke(button), action);
+            return mouse(mouse, window, current.button(button), action);
         } catch (Throwable failure) {
             return false;
         }
     }
 
     private static boolean applyControl(Credentials login, Context game, long revision, long request, long started) {
-        if (accessFailed || !mouseHook || !disconnectHook || login == null || login != credentials || revision < 0 || request < 0) {
+        if (accessFailed || !hooksReady() || login == null || login != credentials || revision < 0 || request < 0) {
             return false;
         }
         while (true) {
@@ -245,7 +382,12 @@ public final class ClientInputCapture {
                 return false;
             }
             Context current = context;
-            if (request != 0 && (game == null || current == null || current.connection != game.connection || current.level != game.level)) {
+            if (request != 0 && (!sameContext(current, game))) {
+                return false;
+            }
+            Grant confirmed = grant;
+            if (request != 0 && mappings.legacy() && (confirmed == null || confirmed.world == 0 ||
+                    confirmed.credentials != login || !sameContext(confirmed.view.context, current))) {
                 return false;
             }
             AtomicLong dropped = request != 0 && revision != previous.revision ? new AtomicLong() : previous.dropped;
@@ -264,24 +406,33 @@ public final class ClientInputCapture {
                 Click click = clicks.poll(20, TimeUnit.MILLISECONDS);
                 if (access == null && clientLoader != null && !accessFailed) {
                     try {
-                        access = new Access(clientLoader);
+                        access = mappings.legacy() ? new LegacyAccess(clientLoader, mappings) : new ModernAccess(clientLoader);
                         System.err.println("[m1tmc-agent] Mapped Minecraft mouse capture ready for " + release + ".");
                     } catch (Throwable failure) {
                         accessFailed = true;
                         System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
                     }
                 }
-                if (accessFailed || !mouseHook || !disconnectHook || login == null || game == null) {
+                if (accessFailed || !hooksReady() || login == null || game == null) {
                     expireCapture(false);
                     continue;
                 }
                 Armed state = armed.get();
-                if (click != null && (state == null || click.armed.credentials != login || click.armed.revision != state.revision ||
-                        click.armed.request != state.request || click.armed.context.connection != game.connection || click.armed.context.level != game.level)) {
+                if (login != credentials || !sameContext(game, context) ||
+                        (click != null && (state == null || state.revoked || click.armed.credentials != login || click.armed.revision != state.revision ||
+                        click.armed.request != state.request || !sameContext(click.armed.context, game)))) {
                     continue;
                 }
                 long started = System.nanoTime();
-                long[] control = exchange(login, click);
+                LegacyView view = click != null ? click.view : access instanceof LegacyAccess ? ((LegacyAccess)access).view() : null;
+                if (mappings.legacy() && view == null) {
+                    expireCapture(false);
+                    continue;
+                }
+                long[] control = exchange(login, click, view);
+                if (view != null && login == credentials && sameContext(view.context, context)) {
+                    grant = new Grant(login, view, control[2], control[3], grant);
+                }
                 applyControl(login, game, control[0], control[1], started);
             } catch (Throwable failure) {
                 expireCapture(false);
@@ -289,9 +440,9 @@ public final class ClientInputCapture {
         }
     }
 
-    private static long[] exchange(Credentials login, Click click) throws IOException {
-        ByteBuffer message = ByteBuffer.allocate(INPUT_BYTES);
-        message.put(new byte[] {'M', '1', 'I', '2'}).put(login.fingerprint).put(login.token);
+    private static long[] exchange(Credentials login, Click click, LegacyView view) throws IOException {
+        ByteBuffer message = ByteBuffer.allocate(INPUT_BYTES + (view == null ? 0 : 64));
+        message.put(new byte[] {'M', '1', 'I', view == null ? (byte)'2' : (byte)'3'}).put(login.fingerprint).put(login.token);
         message.putLong(click == null ? 0 : click.armed.request);
         message.putLong(click == null ? 0 : click.sequence);
         message.putLong(click == null ? 0 : click.timestamp);
@@ -308,8 +459,22 @@ public final class ClientInputCapture {
         message.putLong(current ? state.revision : 0);
         message.putLong(current && active(state) ? state.request : 0);
         message.putLong(current ? state.dropped.get() : 0);
+        if (view != null) {
+            Grant confirmed = click == null ? grant : click.grant;
+            long world = confirmed != null && confirmed.credentials == login && sameContext(confirmed.view.context, view.context) ? confirmed.world : 0;
+            long entity = confirmed != null && confirmed.entityToken == view.entityToken &&
+                view.kind == 2 && confirmed.entityId == view.target[0] ? confirmed.entity : 0;
+            message.putLong(world).putInt(view.dimension).putInt(view.playerId).putInt(view.kind);
+            for (int coordinate : view.target) {
+                message.putInt(coordinate);
+            }
+            for (double coordinate : view.point) {
+                message.putDouble(coordinate);
+            }
+            message.putLong(entity);
+        }
         message.flip();
-        ByteBuffer response = ByteBuffer.allocate(Long.BYTES * 2);
+        ByteBuffer response = ByteBuffer.allocate(Long.BYTES * (view == null ? 2 : 4));
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
         try (SocketChannel channel = LocalSocket.open(); Selector selector = channel.provider().openSelector()) {
             channel.configureBlocking(false);
@@ -338,10 +503,10 @@ public final class ClientInputCapture {
             }
         }
         response.flip();
-        return new long[] {response.getLong(), response.getLong()};
+        return new long[] {response.getLong(), response.getLong(), view == null ? 0 : response.getLong(), view == null ? 0 : response.getLong()};
     }
 
-    private static final class Access {
+    private static final class ModernAccess implements Access {
         final Field minecraft;
         final Field screen;
         final Field overlay;
@@ -366,7 +531,7 @@ public final class ClientInputCapture {
         final Method overlayMethod;
         final Method buttonCode;
 
-        Access(ClassLoader loader) throws Exception {
+        ModernAccess(ClassLoader loader) throws Exception {
             try (InputStream resource = loader.getResourceAsStream("version.json")) {
                 if (resource == null) {
                     throw new IOException("Missing client version identity");
@@ -418,14 +583,18 @@ public final class ClientInputCapture {
                 ? mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()") : null;
         }
 
-        Context context(Object mouse) throws Exception {
+        public int button(Object value) throws Exception {
+            return buttonCode == null ? -1 : (int)buttonCode.invoke(value);
+        }
+
+        public Context context(Object mouse) throws Exception {
             Object client = minecraft.get(mouse);
             Object world = level.get(client);
             Object listener = connection.invoke(client);
-            return world == null || player.get(client) == null || listener == null ? null : new Context(mouse, listener, world);
+            return world == null || player.get(client) == null || listener == null ? null : new Context(mouse, listener, world, player.get(client));
         }
 
-        boolean gameplay(Object mouse, long window) throws Exception {
+        public boolean gameplay(Object mouse, long window) throws Exception {
             Object client = minecraft.get(mouse);
             Object currentScreen = screen == null ? screenMethod.invoke(gui.get(client)) : screen.get(client);
             Object currentOverlay = overlay == null ? overlayMethod.invoke(gui.get(client)) : overlay.get(client);
@@ -433,7 +602,7 @@ public final class ClientInputCapture {
                 (boolean)focused.invoke(client) && window == (long)windowHandle.invoke(getWindow.invoke(client));
         }
 
-        double[][] camera(Object mouse) throws Exception {
+        public double[][] camera(Object mouse) throws Exception {
             Object client = minecraft.get(mouse);
             Object main = camera.invoke(renderer.get(client));
             if (cameraLevel.get(main) != level.get(client)) {

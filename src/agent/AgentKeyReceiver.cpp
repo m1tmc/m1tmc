@@ -57,8 +57,8 @@ struct AgentConnection {
 
     stream_protocol::socket socket;
     steady_timer deadline;
-    array<byte, AGENT_INPUT_BYTE_COUNT> message{};
-    array<byte, 16> acknowledgement{};
+    array<byte, AGENT_TARGET_INPUT_BYTE_COUNT> message{};
+    array<byte, 32> acknowledgement{};
     size_t message_size = AGENT_REGISTRATION_BYTE_COUNT;
     bool finished = false;
 };
@@ -168,8 +168,8 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
             finish_connection(connection);
             return;
         }
-        if (connection->message_size == AGENT_INPUT_BYTE_COUNT) {
-            const auto input = decode_agent_input(connection->message);
+        if (connection->message_size >= AGENT_INPUT_BYTE_COUNT) {
+            const auto input = decode_agent_input(std::span(connection->message).first(connection->message_size));
             if (!input || !input_handler) {
                 finish_connection(connection);
                 return;
@@ -178,8 +178,10 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
             for (size_t index = 0; index < 8; ++index) {
                 connection->acknowledgement[index] = static_cast<byte>(control.revision >> ((7 - index) * 8));
                 connection->acknowledgement[8 + index] = static_cast<byte>(control.request >> ((7 - index) * 8));
+                connection->acknowledgement[16 + index] = static_cast<byte>(control.world_sequence >> ((7 - index) * 8));
+                connection->acknowledgement[24 + index] = static_cast<byte>(control.entity_lifetime >> ((7 - index) * 8));
             }
-            async_write(connection->socket, buffer(connection->acknowledgement),
+            async_write(connection->socket, buffer(connection->acknowledgement.data(), input->target ? 32 : 16),
                 [self = shared_from_this(), connection](const error_code&, size_t) { self->finish_connection(connection); });
             return;
         }
@@ -218,11 +220,13 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 }
                 const auto& header = connection->message;
                 if (header[0] != byte{'M'} || header[1] != byte{'1'} ||
-                    !((header[2] == byte{'K'} && header[3] == byte{'2'}) || (header[2] == byte{'I'} && header[3] == byte{'2'}))) {
+                    !((header[2] == byte{'K'} && header[3] == byte{'2'}) ||
+                      (header[2] == byte{'I'} && (header[3] == byte{'2'} || header[3] == byte{'3'})))) {
                     self->finish_connection(connection);
                     return;
                 }
-                connection->message_size = header[2] == byte{'I'} ? AGENT_INPUT_BYTE_COUNT : AGENT_REGISTRATION_BYTE_COUNT;
+                connection->message_size = header[2] != byte{'I'} ? AGENT_REGISTRATION_BYTE_COUNT
+                    : header[3] == byte{'3'} ? AGENT_TARGET_INPUT_BYTE_COUNT : AGENT_INPUT_BYTE_COUNT;
                 async_read(connection->socket, buffer(connection->message.data() + 4, connection->message_size - 4),
                     [self, connection](const error_code& error, size_t bytes_read) { self->receive_message(connection, error, bytes_read); });
             });

@@ -776,6 +776,20 @@ void test_input_protocol_on_existing_endpoint() {
             "Agent controls must retain both the monotonic revision and exact big-endian request identity.");
     }
     require(sequences == std::vector<std::uint64_t>{0, 1, 2}, "The bounded existing local endpoint must accept polling and repeated distinct clicks.");
+    receiver.set_input_handler([](const m1tmc::AgentInput& input) {
+        require(input.target.has_value(), "The existing endpoint must deliver the client-target extension.");
+        return m1tmc::AgentInputControl{9, 7, 37, 91};
+    });
+    std::array<byte, m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT> extended{byte{'M'}, byte{'1'}, byte{'I'}, byte{'3'}};
+    extended[140] = byte{'1'};
+    stream_protocol::socket client(context);
+    client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+    write(client, buffer(extended));
+    pump(context);
+    std::array<byte, 32> response{};
+    read(client, buffer(response));
+    require(response[7] == byte{9} && response[15] == byte{7} && response[23] == byte{37} && response[31] == byte{91},
+        "Extended acknowledgements must bind world sequence and entity lifetime on the same bounded socket.");
 }
 
 }

@@ -4,6 +4,7 @@
 
 #include "research/ObservedViewpoint.hpp"
 #include "research/WorldTracker.hpp"
+#include "events/ClientTarget.hpp"
 
 namespace m1tmc {
 
@@ -17,6 +18,7 @@ struct WorldTargetInput {
     EntityTargetSnapshot observed;
     std::optional<ClientCamera> client_camera = {};
     bool entities_only = false;
+    std::optional<ClientTarget> client_target = {};
 };
 
 struct WorldRayHit {
@@ -44,6 +46,7 @@ struct WorldTargetResult {
     std::string message;
     bool selectable = false;
     bool client_camera = false;
+    bool client_confirmed = false;
     bool cancelled = false;
     std::size_t cells = 0;
     std::size_t entities_tested = 0;

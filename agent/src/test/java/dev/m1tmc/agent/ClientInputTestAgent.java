@@ -14,6 +14,12 @@ public final class ClientInputTestAgent {
     static ClientMappingProvisioner resolver;
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
+        if (arguments != null && arguments.startsWith("lwjgl")) {
+            ClientInstrumentation.install(instrumentation,
+                new ClientMappingProvisioner.Resolved("legacy-fixture", LegacyInputTests.mappings(arguments)),
+                ClassLoader.getSystemClassLoader());
+            return;
+        }
         ClientInputTests.modernInput = "modern".equals(arguments);
         cache = Files.createTempDirectory("m1tmc-input-agent-");
         ClientProvisioningTests.Fixture fixture = new ClientProvisioningTests.Fixture("incompatible".equals(arguments), arguments == null ? "baseline" : arguments);

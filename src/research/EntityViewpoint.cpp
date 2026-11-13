@@ -49,6 +49,7 @@ TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, 
     TargetEntity result{entity.id, entity.generation, entity.world, entity.type_name.value_or(""),
         entity.position_issue.empty() ? entity.position : std::nullopt, entity.pose};
     result.scale = observed_entity_scale(entity);
+    result.reliable_lifetime = entity.state == EntityState::Spawned && !entity.observation_gaps.contains("lifetime");
     if (dimensions) {
         if (const auto geometry = observed_entity_geometry(entity, release)) {
             result.dimensions = std::array<double, 2>{geometry->width, geometry->height};

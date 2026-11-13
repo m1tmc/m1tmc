@@ -174,6 +174,71 @@ WorldTargetResult target_observed_world(
         result.eye_height = 0;
         result.eye_evidence = "Actual Minecraft rendered camera at the consumed mouse press";
     }
+    if (input.client_target) {
+        const auto& target = *input.client_target;
+        result.eye_evidence = "Vanilla Minecraft targeting ray captured on the client render thread";
+        if (!input.client_camera || !definition->chunks->numeric_dimension ||
+            target.world_sequence != input.source->dimension_sequence ||
+            input.source->world_name != "Dimension " + std::to_string(target.dimension) ||
+            !input.observed.player || !input.observed.player->reliable_lifetime || input.observed.player->id != target.player_id) {
+            result.message = "Client target belongs to an unconfirmed world or player lifetime";
+            return finish();
+        }
+        const bool block = target.kind == ClientTargetKind::Block;
+        const bool entity = target.kind == ClientTargetKind::Entity;
+        if (block || (entity && input.entities_only)) {
+            if (block && input.entities_only) {
+                result.message = "The client crosshair targets a block, not an entity";
+                return finish();
+            }
+            WorldRayHit hit;
+            hit.point = target.point;
+            double squared_distance = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const double difference = hit.point[axis] - result.origin[axis];
+                squared_distance += difference * difference;
+            }
+            hit.distance = std::sqrt(squared_distance);
+            if (!std::isfinite(hit.distance) || hit.distance > maximum_distance) {
+                result.message = "Client target lies outside the supported targeting distance";
+                return finish();
+            }
+            if (block) {
+                if (std::abs(static_cast<std::int64_t>(target.block[0])) > 30000000 ||
+                    std::abs(static_cast<std::int64_t>(target.block[2])) > 30000000 ||
+                    target.block[1] < input.source->dimension.min_y ||
+                    static_cast<std::int64_t>(target.block[1]) >= input.source->dimension.min_y + input.source->dimension.height) {
+                    result.message = "Client block coordinates lie outside the observed dimension";
+                    return finish();
+                }
+                hit.block = target.block;
+                hit.state = input.source->block(target.block[0], target.block[1], target.block[2]);
+                if (const auto* chunk = input.source->chunk(chunk_coordinate(target.block[0]), chunk_coordinate(target.block[2]));
+                    chunk && chunk->status == WorldChunkStatus::Decoded && hit.state) {
+                    hit.chunk_lifetime = chunk->loaded_sequence;
+                }
+                hit.geometry = "Client-confirmed block coordinates and hit vector; detailed geometry is optional";
+            } else {
+                const auto found = std::find_if(input.observed.entities.begin(), input.observed.entities.end(),
+                    [&](const auto& candidate) {
+                        return candidate.id == target.entity_id && candidate.world == input.observed.world &&
+                            candidate.reliable_lifetime && target.entity_lifetime != 0 && candidate.lifetime == target.entity_lifetime;
+                    });
+                if (found == input.observed.entities.end() || !found->position) {
+                    result.message = "Client entity ID has no matching acknowledged observed lifetime";
+                    return finish();
+                }
+                hit.entity = *found;
+                hit.geometry = "Client-confirmed entity ID and hit vector; bound to its observed lifetime";
+            }
+            result.intersections.push_back(std::move(hit));
+            result.client_confirmed = true;
+            result.selectable = true;
+            result.message = block ? "Block selected from the vanilla client crosshair"
+                                   : "Entity selected from the vanilla client crosshair and observed lifetime";
+            return finish();
+        }
+    }
     std::unordered_map<std::uint64_t, const WorldChunk*> chunks;
     chunks.reserve(input.source->chunks.size());
     for (const auto& chunk : input.source->chunks) {
@@ -392,7 +457,8 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
             [&](const auto& entity) { return entity.id == target.id && entity.lifetime == target.lifetime && entity.world == target.world; });
         if (found == current.observed.entities.end() || !found->position || !target.position || found->position->sequence != target.position->sequence ||
             found->pose != target.pose || found->dimensions != target.dimensions || found->geometry != target.geometry ||
-            found->scale != target.scale || found->geometry_supported != target.geometry_supported) {
+            found->scale != target.scale || found->geometry_supported != target.geometry_supported ||
+            found->reliable_lifetime != target.reliable_lifetime) {
             return "Entity target moved, despawned or changed lifetime during targeting; try again";
         }
     }

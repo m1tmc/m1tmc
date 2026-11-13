@@ -191,6 +191,10 @@ void check_controls(bool region, bool entity = false) {
     auto control = exchange(service, socket, input);
     require(control.request == 1 && service.world_pick_snapshot().capture_pending && !service.world_pick_snapshot().client_input,
         "Issuing an arm command must not claim that client capture is already active.");
+    input.release = "1.21.7";
+    require(exchange(service, socket, input).request == control.request,
+        "A verified client release sharing the observed protocol must not be confused with the server's geometry release.");
+    input.release = "1.21.8";
     input.control_revision = control.revision;
     input.active_request = control.request;
     input.dropped_observations = region || entity ? 0 : 4;

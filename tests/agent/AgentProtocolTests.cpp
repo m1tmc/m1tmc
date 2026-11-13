@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -94,10 +96,50 @@ void test_pid_boundaries() {
     require(!decode_agent_key(message), "Unsigned overflow must not become a valid JVM PID.");
 }
 
+void test_client_confirmed_targets() {
+    std::array<byte, m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'I'}, byte{'3'}};
+    const std::string release = "1.7.10";
+    std::copy(release.begin(), release.end(), reinterpret_cast<char*>(message.data() + 140));
+    const auto fixed = [&](size_t offset, std::uint64_t value, size_t bytes) {
+        for (size_t index = 0; index < bytes; ++index) {
+            message[offset + index] = static_cast<byte>(value >> ((bytes - index - 1) * 8));
+        }
+    };
+    fixed(196, 37, 8);
+    fixed(204, static_cast<std::uint32_t>(-1), 4);
+    fixed(208, 42, 4);
+    fixed(212, 1, 4);
+    fixed(216, static_cast<std::uint32_t>(-302), 4);
+    fixed(220, 70, 4);
+    fixed(224, 80, 4);
+    fixed(228, std::bit_cast<std::uint64_t>(-301.75), 8);
+    const auto block = m1tmc::decode_agent_input(message);
+    require(block && block->target && block->target->world_sequence == 37 && block->target->dimension == -1 &&
+            block->target->player_id == 42 && block->target->block == std::array<std::int32_t, 3>{-302, 70, 80} &&
+            block->target->point[0] == -301.75,
+        "The authenticated input extension must preserve historical coordinates and exact world ownership.");
+    fixed(212, 2, 4);
+    fixed(216, 43, 4);
+    fixed(220, 0, 4);
+    fixed(224, 0, 4);
+    fixed(252, 91, 8);
+    const auto entity = m1tmc::decode_agent_input(message);
+    require(entity && entity->target->entity_id == 43 && entity->target->entity_lifetime == 91,
+        "Client entity IDs must retain their separately acknowledged native lifetime.");
+    auto truncated = std::span<const byte>(message).first(message.size() - 1);
+    require(!m1tmc::decode_agent_input(truncated), "Truncated extended input must fail without publishing a partial target.");
+    fixed(228, std::bit_cast<std::uint64_t>(std::numeric_limits<double>::quiet_NaN()), 8);
+    require(!m1tmc::decode_agent_input(message), "Non-finite client hit vectors must be rejected.");
+    fixed(228, 0, 8);
+    fixed(212, 3, 4);
+    require(!m1tmc::decode_agent_input(message), "Unknown target variants must remain unsupported.");
+}
+
 }
 
 int main() {
     test_registration_vector();
     test_invalid_registration_lengths_and_magic();
     test_pid_boundaries();
+    test_client_confirmed_targets();
 }

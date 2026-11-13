@@ -31,6 +31,10 @@ public final class ClientMappingTests {
                     throw new AssertionError("The real Minecraft client must supply its own release identity");
                 }
                 mappings = resolved.mappings();
+                if (mappings.legacy()) {
+                    LegacyMappingTests.verify(mappings, clientJar, resolved.release());
+                    return;
+                }
                 System.out.println("Automatically resolved exact-release client names for " + resolved.release());
             }
         } else if (arguments.length == 5 && arguments[0].equals("--fabric")) {

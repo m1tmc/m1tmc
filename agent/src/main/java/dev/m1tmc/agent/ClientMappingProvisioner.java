@@ -81,7 +81,7 @@ final class ClientMappingProvisioner {
     Resolved resolve(ClassLoader loader) throws Exception {
         String release = detectRelease(loader);
         if (release == null) {
-            return null;
+            return resolveLegacy(loader);
         }
         privateDirectory(cache);
         Path entryPath = cache.resolve(release + ".json");
@@ -129,6 +129,58 @@ final class ClientMappingProvisioner {
         }
         atomicWrite(entryPath, entry.toString().getBytes(StandardCharsets.UTF_8));
         return new Resolved(release, resolved);
+    }
+
+    private Resolved resolveLegacy(ClassLoader loader) throws Exception {
+        URL main = loader.getResource("net/minecraft/client/main/Main.class");
+        if (main == null || !main.getProtocol().equals("jar")) {
+            return null;
+        }
+        URL jar = ((JarURLConnection)main.openConnection()).getJarFileURL();
+        if (!jar.getProtocol().equals("file")) {
+            throw new UnsupportedOperationException("Legacy selection requires the exact official local client JAR");
+        }
+        Path path = Paths.get(jar.toURI());
+        if (Files.size(path) > 256 * 1024 * 1024) {
+            throw new IOException("Client JAR exceeds the identity size limit");
+        }
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(path)) {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                sha1.update(buffer, 0, count);
+                sha256.update(buffer, 0, count);
+            }
+        }
+        String identity = AgentRuntime.hex(sha1.digest());
+        String strongIdentity = AgentRuntime.hex(sha256.digest());
+        try (InputStream input = ClientMappingProvisioner.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
+            if (input == null) {
+                throw new IOException("Packaged historical mapping pins are unavailable");
+            }
+            JsonObject releases = json(AgentRuntime.read(input, JSON_LIMIT)).getAsJsonObject("releases");
+            for (java.util.Map.Entry<String, com.google.gson.JsonElement> entry : releases.entrySet()) {
+                JsonObject definition = entry.getValue().getAsJsonObject();
+                if (identity.equals(definition.get("client_sha1").getAsString()) &&
+                        strongIdentity.equals(definition.get("client_sha256").getAsString())) {
+                    if (!definition.has("selection")) {
+                        throw new UnsupportedOperationException("No verified selection adapter for Minecraft " + entry.getKey());
+                    }
+                    JsonObject selection = definition.getAsJsonObject("selection");
+                    for (java.util.Map.Entry<String, com.google.gson.JsonElement> type : selection.getAsJsonObject("classes").entrySet()) {
+                        URL resource = loader.getResource(type.getValue().getAsString().replace('.', '/') + ".class");
+                        if (resource == null || !resource.getProtocol().equals("jar") ||
+                                !((JarURLConnection)resource.openConnection()).getJarFileURL().equals(jar)) {
+                            throw new UnsupportedOperationException("Legacy client classes do not belong to the verified official JAR");
+                        }
+                    }
+                    return new Resolved(entry.getKey(), ClientMappings.legacy(selection));
+                }
+            }
+        }
+        throw new UnsupportedOperationException("Unrecognized or modified legacy client JAR; selection unavailable");
     }
 
     private static void verifyNamedClient(ClassLoader loader, JsonObject artifact) throws Exception {

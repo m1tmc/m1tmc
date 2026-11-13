@@ -10,8 +10,18 @@ final class ClientHooks {
     final String listener;
     final String disconnect;
     final boolean buttonInfo;
+    final boolean legacy;
 
     ClientHooks(ClientMappings mappings) {
+        legacy = mappings.legacy();
+        if (legacy) {
+            press = mappings.firstMember("net.minecraft.client.Minecraft", "poll()", "tick()");
+            frame = "target(float)";
+            listener = "legacy.Listener";
+            disconnect = "disconnect(legacy.Text)";
+            buttonInfo = false;
+            return;
+        }
         press = mappings.firstMember(MOUSE, "onPress(long,int,int,int)", "onButton(long,net.minecraft.client.input.MouseButtonInfo,int)");
         buttonInfo = press.startsWith("onButton(");
         frame = buttonInfo

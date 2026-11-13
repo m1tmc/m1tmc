@@ -134,6 +134,7 @@ struct TargetEntity {
     std::string geometry = {};
     std::optional<double> scale = {};
     bool geometry_supported = false;
+    bool reliable_lifetime = false;
 };
 
 struct EntityTargetSnapshot {

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package dev.m1tmc.agent;
+
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+
+public final class LegacyProvisioningTests {
+    public static void main(String[] arguments) throws Exception {
+        Path root = Files.createTempDirectory("m1tmc-unknown-legacy-");
+        Path jar = root.resolve("unknown-client.jar");
+        byte[] main = new net.bytebuddy.ByteBuddy().subclass(Object.class)
+            .name("net.minecraft.client.main.Main").make().getBytes();
+        try {
+            try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar))) {
+                output.putNextEntry(new JarEntry("net/minecraft/client/main/Main.class"));
+                output.write(main);
+                output.closeEntry();
+            }
+            try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, ClassLoader.getSystemClassLoader().getParent())) {
+                ClientMappingProvisioner provisioner = new ClientMappingProvisioner(root.resolve("cache"), (uri, limit) -> {
+                    throw new java.io.IOException("Unknown legacy clients must not acquire adjacent-release mappings");
+                });
+                try {
+                    provisioner.resolve(loader);
+                    throw new AssertionError("An unknown or modified legacy client must not obtain selection mappings");
+                } catch (UnsupportedOperationException expected) {
+                    if (!expected.getMessage().contains("legacy client")) {
+                        throw expected;
+                    }
+                }
+            }
+            System.out.println("Unknown legacy artifact rejected without guessed identity, adjacent mappings or network setup.");
+        } finally {
+            Files.deleteIfExists(jar);
+            Files.delete(root);
+        }
+    }
+}

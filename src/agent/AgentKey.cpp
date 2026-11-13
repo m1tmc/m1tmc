@@ -31,8 +31,9 @@ constexpr size_t SHARED_SECRET_OFFSET = FINGERPRINT_OFFSET + AgentKeyFingerprint
 }
 
 optional<AgentInput> decode_agent_input(span<const byte> message) {
-    if (message.size() != AGENT_INPUT_BYTE_COUNT || message[0] != byte{'M'} || message[1] != byte{'1'} ||
-        message[2] != byte{'I'} || message[3] != byte{'2'}) {
+    const bool extended = message.size() == AGENT_TARGET_INPUT_BYTE_COUNT;
+    if ((!extended && message.size() != AGENT_INPUT_BYTE_COUNT) || message[0] != byte{'M'} || message[1] != byte{'1'} ||
+        message[2] != byte{'I'} || message[3] != (extended ? byte{'3'} : byte{'2'})) {
         return nullopt;
     }
     AgentInput input;
@@ -58,7 +59,7 @@ optional<AgentInput> decode_agent_input(span<const byte> message) {
         }
     }
     bool terminated = false;
-    for (; offset < message.size() - 3 * sizeof(uint64_t); ++offset) {
+    for (; offset < AGENT_INPUT_BYTE_COUNT - 3 * sizeof(uint64_t); ++offset) {
         const auto value = to_integer<unsigned char>(message[offset]);
         if (value == 0) {
             terminated = true;
@@ -74,6 +75,44 @@ optional<AgentInput> decode_agent_input(span<const byte> message) {
     input.control_revision = integer();
     input.active_request = integer();
     input.dropped_observations = integer();
+    if (extended) {
+        const auto signed_integer = [&]() {
+            std::uint32_t value = 0;
+            for (size_t index = 0; index < 4; ++index) {
+                value = (value << 8) | to_integer<std::uint32_t>(message[offset++]);
+            }
+            return std::bit_cast<std::int32_t>(value);
+        };
+        ClientTarget target;
+        target.world_sequence = integer();
+        target.dimension = signed_integer();
+        target.player_id = signed_integer();
+        const auto kind = signed_integer();
+        if (kind < 0 || kind > 2 || target.dimension < -1 || target.dimension > 1) {
+            return nullopt;
+        }
+        target.kind = static_cast<ClientTargetKind>(kind);
+        for (auto& coordinate : target.block) {
+            coordinate = signed_integer();
+        }
+        for (auto& coordinate : target.point) {
+            coordinate = std::bit_cast<double>(integer());
+            if (!std::isfinite(coordinate) || std::abs(coordinate) > 30000000) {
+                return nullopt;
+            }
+        }
+        target.entity_lifetime = integer();
+        if (target.kind == ClientTargetKind::Entity) {
+            if (target.block[1] != 0 || target.block[2] != 0) {
+                return nullopt;
+            }
+            target.entity_id = target.block[0];
+            target.block = {};
+        } else if (target.entity_lifetime != 0) {
+            return nullopt;
+        }
+        input.target = target;
+    }
     return input;
 }
 

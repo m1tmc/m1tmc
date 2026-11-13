@@ -196,16 +196,100 @@ def generate(assets, mappings, releases=None):
     return result
 
 
+def add_selection(assets, mappings, definitions, releases):
+    for release in releases:
+        entry = definitions["releases"][release]
+        for kind, source in zip(("yarn", "intermediary"), entry["sources"]):
+            data = (mappings / release / (kind + ".jar")).read_bytes()
+            if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
+                raise ValueError("Pinned mapping checksum mismatch: " + release + " " + kind)
+        client = (assets / release / "client.jar").read_bytes()
+        if hashlib.sha1(client).hexdigest() != entry["client_sha1"] or hashlib.sha256(client).hexdigest() != entry["client_sha256"]:
+            raise ValueError("Exact client checksum mismatch: " + release)
+        classes = read_tiny(mappings / release / "intermediary.jar")
+        aliases = {"net.minecraft.client.Minecraft": 1600, "legacy.Renderer": 524,
+                   "legacy.Entity": 864, "legacy.LivingEntity": 1699, "legacy.World": 1150,
+                   "legacy.Hit": 234, "legacy.Vector": 236, "legacy.Listener": 1845,
+                   "legacy.PacketListener": 701, "legacy.Text": 1982}
+        if entry["protocol"] >= 47:
+            aliases["legacy.Position"] = 1167
+        selection = {"classes": {}, "members": {}}
+
+        def owner(identifier):
+            return classes["net/minecraft/class_" + str(identifier)]
+
+        for alias, identifier in aliases.items():
+            selection["classes"][alias] = owner(identifier)["name"]
+
+        def member(alias, name, identifier, mapped, kind):
+            prefix = "method_" if kind == "m" else "field_"
+            matches = [value for value in owner(identifier)["members"] if value[0] == kind and value[3] == prefix + str(mapped)]
+            if len(matches) != 1:
+                raise ValueError((release, alias, name, matches))
+            value = matches[0]
+            selection["members"][alias + ":" + name] = [value[2], value[1]]
+
+        for alias, name, identifier, mapped in [
+                ("net.minecraft.client.Minecraft", "tick()", 1600, 2954),
+                ("net.minecraft.client.Minecraft", "getConnection()", 1600, 2960),
+                ("legacy.Renderer", "target(float)", 524, 1323),
+                ("legacy.Entity", "id()", 864, 8365),
+                ("legacy.World", "entity(int)", 1150, 2133),
+                ("legacy.PacketListener", "disconnect(legacy.Text)", 701, 7456)]:
+            member(alias, name, identifier, mapped, "m")
+        mouse = [value for value in owner(1600)["members"] if value[0] == "m" and value[3] == "method_12141"]
+        if mouse:
+            member("net.minecraft.client.Minecraft", "poll()", 1600, 12141, "m")
+        for alias, name, identifier, mapped in [
+                ("net.minecraft.client.Minecraft", "world", 1600, 3803),
+                ("net.minecraft.client.Minecraft", "player", 1600, 10310 if entry["protocol"] >= 47 else 3805),
+                ("net.minecraft.client.Minecraft", "screen", 1600, 3816),
+                ("net.minecraft.client.Minecraft", "focused", 1600, 3765),
+                ("legacy.Renderer", "client", 524, 1860),
+                ("legacy.Entity", "world", 864, 3248),
+                ("legacy.Entity", "dimension", 864, 5323),
+                ("legacy.Hit", "kind", 234, 595), ("legacy.Hit", "point", 234, 600),
+                ("legacy.Hit", "entity", 234, 601),
+                ("legacy.Vector", "x", 236, 605), ("legacy.Vector", "y", 236, 606),
+                ("legacy.Vector", "z", 236, 607)]:
+            member(alias, name, identifier, mapped, "f")
+        if entry["protocol"] < 47:
+            member("net.minecraft.client.Minecraft", "camera", 1600, 6279, "f")
+            member("net.minecraft.client.Minecraft", "hit", 1600, 3822, "f")
+            member("legacy.LivingEntity", "origin(float)", 1699, 8372, "m")
+            member("legacy.LivingEntity", "direction(float)", 1699, 6146, "m")
+            for axis, mapped in zip("xyz", (596, 597, 598)):
+                member("legacy.Hit", axis, 234, mapped, "f")
+        else:
+            member("net.minecraft.client.Minecraft", "camera()", 1600, 9388, "m")
+            member("net.minecraft.client.Minecraft", "hit", 1600, 3822, "f")
+            member("legacy.Entity", "origin(float)", 864, 10958, "m")
+            member("legacy.Entity", "direction(float)", 864, 6146, "m")
+            member("legacy.Hit", "position()", 234, 9344, "m")
+            for axis, mapped in zip("xyz", (10572, 10573, 10574)):
+                member("legacy.Position", axis + "()", 1167, mapped, "m")
+        entry["selection"] = selection
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate the small reflection adapter from pinned legacy mappings and official assets.")
     parser.add_argument("assets", type=Path)
     parser.add_argument("mappings", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--release", action="append", choices=["1.7.2", "1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2", "1.13.2"])
+    parser.add_argument("--selection-only", action="store_true")
     arguments = parser.parse_args()
-    generated = generate(arguments.assets, arguments.mappings, arguments.release)
-    if arguments.release and arguments.output.exists():
+    if arguments.selection_only:
         retained = json.loads(arguments.output.read_text())
-        retained["releases"].update(generated["releases"])
-        generated = retained
+        add_selection(arguments.assets, arguments.mappings, retained, arguments.release or [])
+        arguments.output.write_text(json.dumps(retained, indent=2) + "\n")
+        raise SystemExit(0)
+    generated = generate(arguments.assets, arguments.mappings, arguments.release)
+    if arguments.output.exists():
+        retained = json.loads(arguments.output.read_text())
+        selected = [release for release in generated["releases"] if "selection" in retained["releases"].get(release, {})]
+        add_selection(arguments.assets, arguments.mappings, generated, selected)
+        if arguments.release:
+            retained["releases"].update(generated["releases"])
+            generated = retained
     arguments.output.write_text(json.dumps(generated, indent=2) + "\n")

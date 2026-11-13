@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package dev.m1tmc.agent;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.nio.ByteBuffer;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.Display;
+
+public final class LegacyInputTests {
+    static boolean separatePoll;
+    static boolean saturationCase;
+    private static Thread clientThread;
+
+    public enum Kind { MISS, BLOCK, ENTITY }
+
+    public static final class Vector {
+        public double x;
+        public double y;
+        public double z;
+        Vector(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
+    }
+
+    public static final class Position {
+        public int x() { return -302; }
+        public int y() { return 70; }
+        public int z() { return -80; }
+    }
+
+    public static final class World {
+        public final Map<Integer, Entity> entities = new HashMap<>();
+        public Entity entity(int id) { onClientThread(); return entities.get(id); }
+    }
+
+    public static final class Entity {
+        public World world;
+        public int dimension;
+        public int id;
+        Entity(World world, int id) { this.world = world; this.id = id; }
+        public int id() { return id; }
+        public Vector origin(float partialTick) { onClientThread(); return new Vector(10 + partialTick, 70.25, -80.5); }
+        public Vector direction(float partialTick) { onClientThread(); return new Vector(-1, 0, 0); }
+    }
+
+    public static final class Hit {
+        public Kind kind = Kind.BLOCK;
+        public int x = -302;
+        public int y = 70;
+        public int z = -80;
+        public Entity entity;
+        public Vector point = new Vector(-301.9, 70.25, -80.5);
+        public Position position() { return new Position(); }
+    }
+
+    public static final class Client {
+        public World world = new World();
+        public Entity player = new Entity(world, 42);
+        public Entity camera = player;
+        public Object screen;
+        public Object listener = new Object();
+        public boolean focused = true;
+        public Hit hit = new Hit();
+        public int gameplay;
+        public Object connection() { return listener; }
+        public Entity camera() { return camera; }
+        public void tick() { while (Mouse.next()) { ++gameplay; } }
+        public void poll() { while (Mouse.next()) { ++gameplay; } }
+        public void broken() { ++gameplay; }
+    }
+
+    public static final class Renderer {
+        public Client client;
+        Renderer(Client client) { this.client = client; }
+        public void target(float partialTick) {}
+    }
+
+    public static final class Listener {
+        public void disconnect(Object reason) {}
+    }
+
+    static ClientMappings mappings(String family) {
+        separatePoll = family.equals("lwjgl112");
+        saturationCase = family.equals("lwjgl18");
+        JsonObject classes = new JsonObject();
+        classes.addProperty("net.minecraft.client.Minecraft", Client.class.getName());
+        classes.addProperty("legacy.Renderer", Renderer.class.getName());
+        classes.addProperty("legacy.Entity", Entity.class.getName());
+        classes.addProperty("legacy.LivingEntity", Entity.class.getName());
+        classes.addProperty("legacy.World", World.class.getName());
+        classes.addProperty("legacy.Hit", Hit.class.getName());
+        classes.addProperty("legacy.Vector", Vector.class.getName());
+        classes.addProperty("legacy.Position", Position.class.getName());
+        classes.addProperty("legacy.Listener", Listener.class.getName());
+        classes.addProperty("legacy.PacketListener", Listener.class.getName());
+        JsonObject members = new JsonObject();
+        String client = "net.minecraft.client.Minecraft:";
+        binding(members, client + "tick()", family.equals("lwjglFailure") ? "broken" : "tick", "()V");
+        if (separatePoll) {
+            binding(members, client + "poll()", "poll", "()V");
+        }
+        binding(members, client + "getConnection()", "connection", "()Ljava/lang/Object;");
+        binding(members, "legacy.Renderer:target(float)", "target", "(F)V");
+        binding(members, "legacy.Renderer:client", "client", "L" + Client.class.getName().replace('.', '/') + ";");
+        for (String field : new String[] {"world", "player", "screen", "focused", "hit"}) {
+            binding(members, client + field, field, "Ljava/lang/Object;");
+        }
+        if (family.equals("lwjgl17")) {
+            binding(members, client + "camera", "camera", "Ljava/lang/Object;");
+            for (String axis : new String[] {"x", "y", "z"}) {
+                binding(members, "legacy.Hit:" + axis, axis, "I");
+            }
+        } else {
+            binding(members, client + "camera()", "camera", "()Ljava/lang/Object;");
+            binding(members, "legacy.Hit:position()", "position", "()Ljava/lang/Object;");
+            for (String axis : new String[] {"x", "y", "z"}) {
+                binding(members, "legacy.Position:" + axis + "()", axis, "()I");
+            }
+        }
+        for (String owner : new String[] {"legacy.Entity", "legacy.LivingEntity"}) {
+            for (String method : new String[] {"origin", "direction"}) {
+                binding(members, owner + ":" + method + "(float)", method, "(F)Ljava/lang/Object;");
+            }
+        }
+        binding(members, "legacy.Entity:id()", "id", "()I");
+        binding(members, "legacy.World:entity(int)", "entity", "(I)Ljava/lang/Object;");
+        binding(members, "legacy.Entity:world", "world", "Ljava/lang/Object;");
+        binding(members, "legacy.Entity:dimension", "dimension", "I");
+        for (String field : new String[] {"kind", "point", "entity"}) {
+            binding(members, "legacy.Hit:" + field, field, "Ljava/lang/Object;");
+        }
+        for (String axis : new String[] {"x", "y", "z"}) {
+            binding(members, "legacy.Vector:" + axis, axis, "D");
+        }
+        binding(members, "legacy.PacketListener:disconnect(legacy.Text)", "disconnect", "(Ljava/lang/Object;)V");
+        JsonObject selection = new JsonObject();
+        selection.add("classes", classes);
+        selection.add("members", members);
+        return ClientMappings.legacy(selection);
+    }
+
+    private static void binding(JsonObject members, String key, String name, String descriptor) {
+        JsonArray value = new JsonArray();
+        value.add(name);
+        value.add(descriptor);
+        members.add(key, value);
+    }
+
+    private static void onClientThread() {
+        require(Thread.currentThread() == clientThread, "Mutable Minecraft state must only be read on its client thread");
+    }
+
+    private static void require(boolean value, String message) {
+        if (!value) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private static void poll(Client client) { if (separatePoll) { client.poll(); } else { client.tick(); } }
+
+    private static void press(Client client, int button) {
+        Mouse.push(button, true);
+        Mouse.push(button, false);
+        poll(client);
+    }
+
+    private static void await(Renderer renderer, BooleanSupplier ready, String message) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        while (!ready.getAsBoolean() && System.nanoTime() < deadline) {
+            renderer.target(0.5f);
+            poll(renderer.client);
+            Thread.sleep(5);
+        }
+        require(ready.getAsBoolean(), message);
+    }
+
+    private static void nativeReceiver(Client client, Renderer renderer, String executable) throws Exception {
+        Path root = Files.createTempDirectory("m1tmc-legacy-native-");
+        Path socket = root.resolve("ipc/agent.sock");
+        if (!System.getProperty("os.name", "").startsWith("Windows")) {
+            Files.createDirectory(socket.getParent());
+        }
+        String previous = System.getProperty("m1tmc.agent.socket");
+        Process process = new ProcessBuilder(executable, socket.toString(), "--selection").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        AtomicBoolean ready = new AtomicBoolean();
+        AtomicBoolean registered = new AtomicBoolean();
+        AtomicBoolean armed = new AtomicBoolean();
+        AtomicLong clicks = new AtomicLong();
+        Thread reader = new Thread(() -> {
+            try (java.io.BufferedReader input = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = input.readLine()) != null) {
+                    if (line.equals("READY")) { ready.set(true); }
+                    else if (line.equals("ARMED")) { armed.set(true); }
+                    else if (line.equals("CLICK")) { clicks.incrementAndGet(); }
+                    else if (line.matches("[a-f0-9]{64}")) { registered.set(true); }
+                }
+            } catch (Exception failure) {
+                throw new RuntimeException(failure);
+            }
+        }, "legacy-native-output");
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            await(renderer, ready::get, "The real native agent endpoint must become available");
+            System.setProperty("m1tmc.agent.socket", socket.toString());
+            byte[] secret = new byte[16];
+            Arrays.fill(secret, (byte)0x72);
+            java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+            generator.initialize(1024);
+            java.security.KeyPair keys = generator.generateKeyPair();
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, keys.getPublic());
+            AgentLogin.observe(keys.getPublic(), secret, cipher.doFinal(secret));
+            await(renderer, () -> registered.get() && armed.get(), "The actual Java worker must authenticate and acknowledge native capture ownership");
+            for (int click = 0; click < 4; ++click) { press(client, 0); }
+            await(renderer, () -> clicks.get() == 4, "Actual instrumented Java clicks must reach the existing native receiver repeatedly");
+            ClientInputCapture.disconnect();
+            process.getOutputStream().write("STOP\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            process.getOutputStream().flush();
+            require(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "The native selection fixture must shut down cleanly");
+            System.out.println("Java 8 instrumented LWJGL2 clicks authenticated and decoded by the actual native endpoint.");
+        } finally {
+            ClientInputCapture.disconnect();
+            if (previous == null) { System.clearProperty("m1tmc.agent.socket"); }
+            else { System.setProperty("m1tmc.agent.socket", previous); }
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+            reader.join(1000);
+            try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) {
+                    Files.delete(path);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        clientThread = Thread.currentThread();
+        Client client = new Client();
+        Renderer renderer = new Renderer(client);
+        if (arguments.length == 2 && arguments[0].equals("native")) {
+            nativeReceiver(client, renderer, arguments[1]);
+            return;
+        }
+        if (arguments.length != 0 && arguments[0].equals("failure")) {
+            java.lang.reflect.Field failed = ClientInputCapture.class.getDeclaredField("accessFailed");
+            failed.setAccessible(true);
+            require(failed.getBoolean(null), "An unverified polling body must fail instrumentation");
+            press(client, 0);
+            require(client.gameplay == 2, "Failed hooks must preserve all original polling");
+            return;
+        }
+        Path root = Files.createTempDirectory("m1tmc-legacy-input-");
+        Path socket = root.resolve("agent.sock");
+        byte[] fingerprint = new byte[32];
+        byte[] secret = new byte[16];
+        Arrays.fill(fingerprint, (byte)0x31);
+        Arrays.fill(secret, (byte)0x72);
+        byte[] token = MessageDigest.getInstance("SHA-256").digest(secret);
+        AtomicBoolean running = new AtomicBoolean(true);
+        AtomicLong revision = new AtomicLong();
+        AtomicLong request = new AtomicLong();
+        AtomicLong acknowledgedRevision = new AtomicLong();
+        AtomicLong acknowledgedRequest = new AtomicLong();
+        AtomicLong world = new AtomicLong(77);
+        AtomicLong entityLifetime = new AtomicLong(88);
+        AtomicLong acknowledgedEntity = new AtomicLong();
+        AtomicLong acknowledgedEntityId = new AtomicLong();
+        AtomicLong acknowledgedWorld = new AtomicLong();
+        AtomicLong dropped = new AtomicLong();
+        AtomicBoolean pause = new AtomicBoolean();
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
+        CopyOnWriteArrayList<ByteBuffer> events = new CopyOnWriteArrayList<>();
+        try (ServerSocketChannel server = TestSockets.open()) {
+            server.bind(TestSockets.address(socket));
+            Thread worker = new Thread(() -> {
+                while (running.get()) {
+                    try (SocketChannel channel = server.accept()) {
+                        ByteBuffer message = ByteBuffer.allocate(260);
+                        while (message.hasRemaining() && channel.read(message) >= 0) {}
+                        require(!message.hasRemaining() && message.get(3) == '3', "Legacy input must use the bounded extension on the existing channel");
+                        require(Arrays.equals(Arrays.copyOfRange(message.array(), 4, 36), fingerprint) &&
+                            Arrays.equals(Arrays.copyOfRange(message.array(), 36, 68), token), "Selection must preserve session authentication");
+                        acknowledgedRevision.set(message.getLong(172));
+                        acknowledgedRequest.set(message.getLong(180));
+                        acknowledgedWorld.set(message.getLong(196));
+                        acknowledgedEntity.set(message.getLong(252));
+                        acknowledgedEntityId.set(message.getInt(216));
+                        dropped.accumulateAndGet(message.getLong(188), Math::max);
+                        if (pause.get()) {
+                            blocked.countDown();
+                            require(unblock.await(80, TimeUnit.MILLISECONDS), "Saturation must complete inside the existing capture lease");
+                        }
+                        if (message.getLong(76) != 0) {
+                            events.add(message);
+                        }
+                        ByteBuffer reply = ByteBuffer.allocate(32).putLong(revision.get()).putLong(request.get())
+                            .putLong(world.get()).putLong(message.getInt(212) == 2 ? entityLifetime.get() : 0);
+                        reply.flip();
+                        while (reply.hasRemaining()) { channel.write(reply); }
+                    } catch (Exception failure) {
+                        if (running.get()) { throw new RuntimeException(failure); }
+                    }
+                }
+            }, "legacy-input-server");
+            worker.setDaemon(true);
+            worker.start();
+            press(client, 0);
+            require(client.gameplay == 2, "Disarmed polling must pass press and release unchanged");
+            ClientInputCapture.login(fingerprint, secret, socket);
+            revision.set(1);
+            request.set(7);
+            await(renderer, () -> acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7, "Legacy input must acknowledge persistent capture");
+            Mouse.push(0, true);
+            Mouse.push(0, true);
+            Mouse.push(0, false);
+            Mouse.push(-1, false);
+            poll(client);
+            await(renderer, () -> events.size() == 1, "Held-button repeats and movement must not create duplicate selections");
+            ByteBuffer selected = events.get(0);
+            require(selected.getLong(196) == 77 && selected.getInt(208) == 42 && selected.getInt(212) == 1 &&
+                selected.getInt(216) == -302 && selected.getInt(220) == 70 && selected.getInt(224) == -80,
+                "Both historical coordinate formats must preserve negative coordinates and world/player ownership");
+            require(selected.getDouble(92) == 10.5 && selected.getDouble(116) == -1, "The ray must use vanilla interpolated targeting methods");
+            for (int count = 0; count < 4; ++count) { press(client, 0); }
+            await(renderer, () -> events.size() == 5, "Two further Region pairs must remain in the same armed request");
+            Entity target = new Entity(client.world, 43);
+            client.world.entities.put(43, target);
+            client.hit.kind = Kind.ENTITY;
+            client.hit.entity = target;
+            renderer.target(0.5f);
+            await(renderer, () -> acknowledgedEntity.get() == 88, "Hover evidence must bind the native entity lifetime before selection");
+            press(client, 1);
+            await(renderer, () -> events.size() == 6, "Entity selection must remain persistent");
+            require(events.get(5).getInt(216) == 43 && events.get(5).getLong(252) == 88,
+                "Client entity IDs must carry the acknowledged native lifetime");
+            Entity other = new Entity(client.world, 44);
+            client.world.entities.put(44, other);
+            client.hit.entity = other;
+            await(renderer, () -> acknowledgedEntityId.get() == 44 && acknowledgedEntity.get() == 88,
+                "Switching crosshair targets must bind the other entity independently");
+            entityLifetime.set(89);
+            await(renderer, () -> acknowledgedEntity.get() == 0, "A changed native lifetime must revoke the old client object binding");
+            client.hit.entity = target;
+            await(renderer, () -> acknowledgedEntityId.get() == 43 && acknowledgedEntity.get() == 0,
+                "Returning to a previous client object must retain its original lifetime binding and reject ID reuse");
+            press(client, 0);
+            await(renderer, () -> events.size() == 7, "An invalid entity click must still have an ordered observation");
+            require(events.get(6).getLong(252) == 0, "The old client entity object must never adopt a reused native ID's new lifetime");
+            target = new Entity(client.world, 43);
+            client.world.entities.put(43, target);
+            client.hit.entity = target;
+            await(renderer, () -> acknowledgedEntity.get() == 89, "A replacement client object may bind its new observed lifetime");
+            press(client, 0);
+            await(renderer, () -> events.size() == 8, "A replacement entity object must remain selectable in the persistent mode");
+            require(events.get(7).getLong(252) == 89, "Replacement entity identity must carry its new acknowledged lifetime");
+            int before = events.size();
+            client.screen = new Object(); press(client, 0); client.screen = null;
+            client.focused = false; press(client, 0); client.focused = true;
+            Mouse.grabbed = false; press(client, 0); Mouse.grabbed = true;
+            Display.active = false; press(client, 0); Display.active = true;
+            Thread.sleep(30);
+            require(events.size() == before, "GUI, focus and mouse capture restrictions must preserve ordinary input without selections");
+            revision.incrementAndGet(); request.set(8);
+            await(renderer, () -> acknowledgedRequest.get() == 8, "Mode replacement must acknowledge the new request");
+            press(client, 0);
+            await(renderer, () -> events.size() == 9, "Replacement mode must capture repeated input");
+            require(events.get(8).getLong(68) == 8, "A mode change must not retain the old request identity");
+            if (saturationCase) {
+                pause.set(true);
+                require(blocked.await(1, TimeUnit.SECONDS), "The worker must pause while the bounded queue is saturated");
+                renderer.target(0.5f);
+                int gameplay = client.gameplay;
+                for (int count = 0; count < 256; ++count) { press(client, 0); }
+                require(client.gameplay == gameplay + 256, "Armed presses must remain consumed; releases must retain normal handling during saturation");
+                pause.set(false);
+                unblock.countDown();
+                await(renderer, () -> dropped.get() > 0, "Lost observations must be reported through the existing bounded queue diagnostics");
+            }
+            revision.incrementAndGet(); request.set(0);
+            await(renderer, () -> acknowledgedRequest.get() == 0 && acknowledgedRevision.get() == revision.get(), "Disarm must be acknowledged atomically");
+            int stopped = events.size();
+            press(client, 0);
+            require(events.size() == stopped, "Disarmed clicks must not be transmitted");
+            world.set(78);
+            revision.incrementAndGet(); request.set(9);
+            await(renderer, () -> acknowledgedWorld.get() == 0, "An old client world object must not adopt a new native world generation");
+            press(client, 0);
+            require(events.size() == stopped, "A new native world must not arm stale client state");
+            client.world = new World(); client.player = new Entity(client.world, 42); client.camera = client.player;
+            client.hit.kind = Kind.BLOCK; client.hit.entity = null;
+            renderer.target(0.5f);
+            await(renderer, () -> acknowledgedRequest.get() == 9, "World replacement must require a new explicit arm revision");
+            press(client, 0);
+            await(renderer, () -> events.size() == stopped + 1, "A fresh world must permit a newly owned request");
+            require(events.get(stopped).getLong(196) == 78, "Old world acknowledgements must not cross a world replacement");
+            client.player = new Entity(client.world, 42); client.camera = client.player;
+            renderer.target(0.5f);
+            press(client, 0);
+            require(events.size() == stopped + 1, "Respawn must invalidate the previous player object's selection ownership");
+            world.set(79); revision.incrementAndGet(); request.set(10);
+            await(renderer, () -> acknowledgedRequest.get() == 10, "Explicit rearming after respawn must bind the new player and world generation");
+            client.player = null;
+            poll(client);
+            press(client, 0);
+            require(events.size() == stopped + 1, "Missing players must invalidate capture");
+            new Listener().disconnect(new Object());
+            press(client, 0);
+            require(events.size() == stopped + 1, "Disconnected clients must preserve normal input");
+            running.set(false);
+            ClientInputCapture.disconnect();
+            server.close();
+            worker.join(1000);
+        } finally {
+            running.set(false);
+            ClientInputCapture.disconnect();
+            Files.deleteIfExists(socket);
+            Files.delete(root);
+        }
+        System.out.println("Instrumented LWJGL2 events, coordinate families, entity identity, persistent pairs, disarm and world/session isolation passed (simulated client).");
+    }
+}

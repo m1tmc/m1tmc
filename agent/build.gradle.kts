@@ -37,6 +37,9 @@ val compatibilityTest = sourceSets.create("compatibilityTest") {
         "dev/m1tmc/agent/ClientClassLoaderTests.java", "dev/m1tmc/agent/ClientProvisioningTests.java",
         "dev/m1tmc/agent/ClientMappingTests.java", "dev/m1tmc/agent/TestSockets.java",
         "dev/m1tmc/agent/TransportFailureTests.java",
+        "dev/m1tmc/agent/LegacyMappingTests.java", "dev/m1tmc/agent/LegacyInputTests.java",
+        "dev/m1tmc/agent/LegacyProvisioningTests.java",
+        "org/lwjgl/input/Mouse.java", "org/lwjgl/opengl/Display.java",
         "dev/m1tmc/agent/fixture/IsolatedEncryption.java")
     resources.srcDir("src/test/resources")
     compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
@@ -91,6 +94,9 @@ tasks.jar {
 
     from("third_party/junixsocket") {
         into("META-INF/m1tmc/junixsocket")
+    }
+    from("../data-generation/LegacyGeometryMappings.json") {
+        into("META-INF/m1tmc")
     }
 
     from(configurations.runtimeClasspath.get().map { dependency ->
@@ -252,3 +258,23 @@ val compatibilityChecks = listOf(
 }
 
 tasks.register("compatibilityTests") { dependsOn(compatibilityChecks) }
+
+val legacyInputChecks = listOf("lwjgl17", "lwjgl18", "lwjgl112", "lwjglFailure").map { family ->
+    tasks.register<Exec>("${family}Tests") {
+        dependsOn(compatibilityTestAgent, tasks.jar)
+        doFirst {
+            commandLine(providers.gradleProperty("compatibilityJava").get(),
+                "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family",
+                "-cp", files(compatibilityTest.output, tasks.jar.get().archiveFile).asPath,
+                "dev.m1tmc.agent.LegacyInputTests", if (family == "lwjglFailure") "failure" else "input")
+        }
+    }
+}
+tasks.register("legacyInputTests") { dependsOn(legacyInputChecks) }
+
+val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.LegacyProvisioningTests")
+}
+tasks.test { dependsOn(legacyProvisioningTests) }

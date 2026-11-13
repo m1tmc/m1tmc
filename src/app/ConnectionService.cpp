@@ -496,25 +496,44 @@ AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input)
         return {input_control.revision, 0};
     }
     const auto source = world_snapshot(pick_session);
-    if (!source || source->release != input.release) {
+    const auto* protocol = source ? get_protocol_definition(source->protocol) : nullptr;
+    if (!source || source->session != *owner || !protocol ||
+        std::find(protocol->minecraft_releases.begin(), protocol->minecraft_releases.end(), input.release) == protocol->minecraft_releases.end()) {
         return {input_control.revision, 0};
     }
+    const auto observed = input.target ? targeting_snapshot(pick_session) : EntityTargetSnapshot{};
+    const auto reply = [&](AgentInputControl control) {
+        if (input.target && protocol->chunks && protocol->chunks->numeric_dimension && observed.player &&
+            observed.player->reliable_lifetime && observed.session == source->session && observed.world_sequence == source->dimension_sequence &&
+            observed.player->id == input.target->player_id && source->world_name == "Dimension " + to_string(input.target->dimension)) {
+            control.world_sequence = source->dimension_sequence;
+            if (input.target->kind == ClientTargetKind::Entity) {
+                const auto entity = std::find_if(observed.entities.begin(), observed.entities.end(),
+                    [&](const auto& candidate) { return candidate.id == input.target->entity_id && candidate.world == observed.world; });
+                if (entity != observed.entities.end() && entity->reliable_lifetime &&
+                    (input.target->entity_lifetime == 0 || input.target->entity_lifetime == entity->lifetime)) {
+                    control.entity_lifetime = entity->lifetime;
+                }
+            }
+        }
+        return control;
+    };
     const bool acknowledged = input.control_revision == input_control.revision && input.active_request == binding.request;
     if ((binding.region || binding.entity) && pending.client_input && !acknowledged) {
-        return input_control;
+        return reply(input_control);
     }
     input_lease_until = std::chrono::steady_clock::now() + AGENT_INPUT_LEASE;
     observations->activity().set_client_input(binding.request, acknowledged, !acknowledged,
         acknowledged ? input.dropped_observations : pending.dropped_input);
     if ((binding.region || binding.entity) && acknowledged && input.dropped_observations > pending.dropped_input) {
         cancel_world_pick(binding.request, "Minecraft selection stopped: click observations were lost; enable the mode again");
-        return input_control;
+        return reply(input_control);
     }
     if (input.sequence > pending.input_sequence && acknowledged) {
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         if (input.request == binding.request && input.timestamp_ms <= static_cast<std::uint64_t>(time) &&
             static_cast<std::uint64_t>(time) - input.timestamp_ms <= 250) {
-            WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}, binding.entity};
+            WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}, binding.entity, input.target};
             auto result = target_observed_world(target);
             if (binding.entity && result.selectable) {
                 auto current = target;
@@ -538,7 +557,7 @@ AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input)
             cancel_world_pick(binding.request, "Minecraft selection stopped: stale click observation; enable the mode again");
         }
     }
-    return input_control;
+    return reply(input_control);
 }
 
 void ConnectionService::start_events() {

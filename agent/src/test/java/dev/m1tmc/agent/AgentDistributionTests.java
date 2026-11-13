@@ -13,6 +13,9 @@ public final class AgentDistributionTests {
             if (!bootstrap.equals(attributes.getValue("Premain-Class")) || !bootstrap.equals(attributes.getValue("Agent-Class"))) {
                 throw new AssertionError("Both agent entry points must use the safe bootstrap");
             }
+            if (jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json") == null) {
+                throw new AssertionError("The single agent JAR must include its exact legacy client identities and mapping provenance");
+            }
             for (String name : new String[] {"LICENSE", "NOTICE", "UPSTREAM"}) {
                 if (jar.getJarEntry("META-INF/m1tmc/junixsocket/" + name) == null) {
                     throw new AssertionError("Missing bundled transport notice: " + name);
