@@ -349,6 +349,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.9/0.15.11",
+        "metadata_sha256": "a3a8c9b5fa0865145d40cecab7e1082905b9cdf64fece48ea8853a112fe03648",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.9/intermediary-1.8.9.jar",
+          "source_sha1": "6622ac0b22cb62b24b6484e0fcec5436bf189161",
+          "source_sha256": "eb49f8288a1b5bcdd0f205db8577fc6a15b9287faaa919e1c9ce343cd15cd72c",
+          "source_revision": "1.8.9",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.9/0.15.11/profile/json",
+        "profile_sha256": "d56f26c02000e4852fc07ca44596f541954f17c622d1998d167cae3869327b9e"
       }
     },
     "1.9.4": {
@@ -665,6 +690,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9.4/0.15.11",
+        "metadata_sha256": "cfd42a5a53d59c2f03c0229db49bf2acd09708161d61e8ba47dc1ee50f7a878a",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.9.4/intermediary-1.9.4.jar",
+          "source_sha1": "7dd8d695d114d67379bc713a10490bd89fcd7410",
+          "source_sha256": "3bf0c649328ab245804ce21a5b1db66e4ea0e9c53b323587e0b2158b3be84686",
+          "source_revision": "1.9.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9.4/0.15.11/profile/json",
+        "profile_sha256": "636e34dc9070a545a3d0478cced7abbc5281a0d678a29d0044b94c19f19b3ddd"
       }
     },
     "1.10.2": {
@@ -982,6 +1032,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.10.2/0.15.11",
+        "metadata_sha256": "a613f2f874aa68d717b24459f7eb5a8e06e4d271125018ca8dbfb97d381cbf48",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.10.2/intermediary-1.10.2.jar",
+          "source_sha1": "2c26f3f050281e91701007d0a546b5b2681a8f4b",
+          "source_sha256": "104a131c71185f420b198e2088aa7ba913fb8e565316aae9bdc1e49b57f8794b",
+          "source_revision": "1.10.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.10.2/0.15.11/profile/json",
+        "profile_sha256": "007154a0183ea9495af4740aa54eee6e08b92994929483fe9796f5f681759485"
       }
     },
     "1.11.2": {
@@ -1261,6 +1336,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.11.2/0.15.11",
+        "metadata_sha256": "8031c0d570e6f48f7b56dd5364f004c4c28ac7b000e69737f4fd9625fdf2cc20",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.11.2/intermediary-1.11.2.jar",
+          "source_sha1": "e092a6ff20b4444e0044b242df92945fba38fe63",
+          "source_sha256": "5ad859e145d0a1736573464f94b5cd79a0f8847d31b460fa064d1bdfd67b2d31",
+          "source_revision": "1.11.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.11.2/0.15.11/profile/json",
+        "profile_sha256": "780b977104bcdb95cdf2ee149113b15c9ed5dec81cf05b73a8ea410a631a5e6c"
       }
     },
     "1.12.2": {
@@ -1540,6 +1640,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.12.2/0.15.11",
+        "metadata_sha256": "eed18b5de8d9bb1cc6050c70b2f133ff9d28bd83176902651813094fced22490",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.12.2/intermediary-1.12.2.jar",
+          "source_sha1": "373243ac526581daf41efa646466e7b24bc8d260",
+          "source_sha256": "f980d52f1ba8be6803c76a5582a86b46052432ba213d485e22e3dd6eed8506df",
+          "source_revision": "1.12.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.12.2/0.15.11/profile/json",
+        "profile_sha256": "3770fdd5bf4b08d660c3b6a48bc2ce763741d1ce9c8d31c16f91a934c7ece5ec"
       }
     },
     "1.7.2": {
@@ -1863,6 +1988,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.2/0.15.11",
+        "metadata_sha256": "56692f38bb002dd9eac8938b1c90c180b4b563afb73a327e9d72b1365eb3384f",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.2/intermediary-1.7.2.jar",
+          "source_sha1": "869ad5340f0d65b286905835cc3741a8ed8755ca",
+          "source_sha256": "a3fbe64f3a914f4fc4b61f96910068f8e0c815fa299902803c12b717c023a3c3",
+          "source_revision": "1.7.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.2/0.15.11/profile/json",
+        "profile_sha256": "c9c54b73d7745e3cb571e040cf27b10162603d19ea112feb26be380398ee9dc6"
       }
     },
     "1.7.10": {
@@ -2186,6 +2336,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.10/0.15.11",
+        "metadata_sha256": "8876144ed7a2495f356d9b0157ee93f6d56e63b7d28768935f4bd1645ced7290",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.10/intermediary-1.7.10.jar",
+          "source_sha1": "101f7a07dd6adfd26b1e180a13235104b6d954ae",
+          "source_sha256": "ba6908f7b7bb627dfe26d6f6263befbb46b9d0fea18fbd3678e8bce21f099171",
+          "source_revision": "1.7.10",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.10/0.15.11/profile/json",
+        "profile_sha256": "9966d215f000b163eec5def300d59fda697aef13e02f8a890c8e25688006b0f2"
       }
     },
     "1.13.2": {
@@ -2448,6 +2623,31 @@
             "Lbod;"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.13.2/0.15.11",
+        "metadata_sha256": "32ee0fb48bb235157038bded8961947a2f3b9cc85991e0b6a479c77a2be0c6e8",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.13.2/intermediary-1.13.2.jar",
+          "source_sha1": "5797a408a5dd23a7b65e37b721ac465ed0743942",
+          "source_sha256": "dc0bbb600093c29c6b602bac4c3339694ada86557c777977039ca2bedbe079ad",
+          "source_revision": "1.13.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.13.2/0.15.11/profile/json",
+        "profile_sha256": "48f88adc1f9f72dd7b1981614c76912dd7fecef93aea60ae7cfb8bb977728017"
       }
     },
     "1.7.6": {
@@ -2594,6 +2794,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.6/0.15.11",
+        "metadata_sha256": "0c156e365d9fbc558fc2bd159d5ea8e618dac247be3a0b1049d95275baa83a8c",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.6/intermediary-1.7.6.jar",
+          "source_sha1": "bc4f898d1b8768139678c542c2dfd7b7be72dc31",
+          "source_sha256": "644d230c55e3d01e86168951e02378738dd23688999726f59782107c0df83879",
+          "source_revision": "1.7.6",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.6/0.15.11/profile/json",
+        "profile_sha256": "bfb8df047171678cb64625de0b44807dc77d3883414b21808f4ed4b940284550"
       }
     },
     "1.7.7": {
@@ -2740,6 +2965,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.7/0.15.11",
+        "metadata_sha256": "fbe394fd46b8e8c667471a2e9facbcb1c55f3443d8e618a9d35fb19d3314887b",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.7/intermediary-1.7.7.jar",
+          "source_sha1": "826f5e8baaf941b9f9081537fdd09b49b94e3f45",
+          "source_sha256": "3fc101b881bdaee4bc41922b0b4057ccae54f5b739c3fd91afda11cd76e8c1de",
+          "source_revision": "1.7.7",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.7/0.15.11/profile/json",
+        "profile_sha256": "08cd1c1e54bcbaec8b2ea9200f8a79962afbc7e792e420d98aa8266c68681800"
       }
     },
     "1.7.8": {
@@ -2886,6 +3136,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.8/0.15.11",
+        "metadata_sha256": "5505ed9f4fc4a9866cc6a89b44f79ac3188b213f7efd6d625e02146a01ef9db3",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.8/intermediary-1.7.8.jar",
+          "source_sha1": "189f3bd25cda533a6fc55d5583e3ba7939bb6620",
+          "source_sha256": "e88e082a410c5e1cac9aac901b00535daef349fbb94051560bc67ea0a16456bf",
+          "source_revision": "1.7.8",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.8/0.15.11/profile/json",
+        "profile_sha256": "3504d00168dda18e0260f3fd692efeffd1a7883322f18a0b160999b93590167e"
       }
     },
     "1.7.9": {
@@ -3024,6 +3299,44 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.9/0.15.11",
+        "metadata_sha256": "4c40b78d448ad12facf273f76b3fc5a4f831668c92cb203e18fe54c2dd75b578",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.9/intermediary-1.7.9.jar",
+          "source_sha1": "1430dfd22426a6d0f1be5d4bb4dbe4e901bc2fe0",
+          "source_sha256": "5ae1f60277a855db5cf901db7128c60c67abcff47c5aa652997d24954dd6db73",
+          "source_revision": "1.7.9",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.9/0.15.11/profile/json",
+        "profile_sha256": "3fde9947bf7fe4e892bbee3fd6a873400a1000ef3c8bca59787261f496c88546",
+        "reason": "Published 1.7.9 intermediary mappings conflict on a(ZI)V: confirmResult versus method_21923; Knot fails with Unfixable conflicts before agent discovery (Loader 0.15.11 and 0.19.5)",
+        "metadata_status": 200,
+        "alternate_loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.19.5/fabric-loader-0.19.5.jar",
+          "source_sha1": "ff9e65cffca4a67f31523e1807fe0855940fcbfa",
+          "source_sha256": "93044e4dd46de5d8136701292f05e868da096d2c9fddb4793e4fdbcc63efc695",
+          "source_revision": "0.19.5",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.19.5/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "alternate_metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.9/0.19.5",
+        "alternate_metadata_sha256": "59d07822f66c4c7e442580602344eb1e1c90ac16c7800b3753137a8c742bdd7f"
       }
     },
     "1.8": {
@@ -3175,6 +3488,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8/0.15.11",
+        "metadata_sha256": "e08f46201274fcb31b926630ba88f9d2de7195b0d82e7d81d811ac3ec746e66c",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8/intermediary-1.8.jar",
+          "source_sha1": "268d0d16bfc92f515c8c4fdd2d8aafdd521acada",
+          "source_sha256": "c5d4d7f57fede92d8344aa62949e7d9e873e7435767684cd7033c90d8bcfccff",
+          "source_revision": "1.8",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8/0.15.11/profile/json",
+        "profile_sha256": "33c1c84acbae23926a6319dcbded521f8aea4742a6770c1981db67e0a9ee7532"
       }
     },
     "1.8.1": {
@@ -3326,6 +3664,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.1/0.15.11",
+        "metadata_sha256": "64617c9e2e6438733fbb2ddb38b13620a41aeac242483e51800be577a8fd9197",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.1/intermediary-1.8.1.jar",
+          "source_sha1": "39d4a76eb0e8a0bec167f0237e257a8e9dc0161a",
+          "source_sha256": "b18843082dd094afa86698d4c5499084706a783694bacb7cabb1dad492bfe58e",
+          "source_revision": "1.8.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.1/0.15.11/profile/json",
+        "profile_sha256": "cafb0a6ef2205450726723acbc1ef615b74e43f5bae167cc5661e5496c689ac4"
       }
     },
     "1.8.2": {
@@ -3477,6 +3840,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.2/0.15.11",
+        "metadata_sha256": "bc72ddd2765ba69b12a5f12eed1daa079cac1f1fd86933e40d64e3f8665a3ff7",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.2/intermediary-1.8.2.jar",
+          "source_sha1": "28f686dd0698f99029d712a622cc165e919e6082",
+          "source_sha256": "4a5f8730131ebbe587449f201f45d486043b7fe6c8f02f399187f9eccf7e256f",
+          "source_revision": "1.8.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.2/0.15.11/profile/json",
+        "profile_sha256": "166a911afbf1ed5e642f445c749972ecac225c3764896da1d198c3661cb87d11"
       }
     },
     "1.8.3": {
@@ -3628,6 +4016,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.3/0.15.11",
+        "metadata_sha256": "4f13ccd107e2141af89d3a5589ce1f32198eb77448528ddda98000cb9678afeb",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.3/intermediary-1.8.3.jar",
+          "source_sha1": "28f686dd0698f99029d712a622cc165e919e6082",
+          "source_sha256": "4a5f8730131ebbe587449f201f45d486043b7fe6c8f02f399187f9eccf7e256f",
+          "source_revision": "1.8.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.3/0.15.11/profile/json",
+        "profile_sha256": "118b2455b3dae0846834d0c64fad65a36ac39207d16f14ebe85f9bfa262fb918"
       }
     },
     "1.8.4": {
@@ -3779,6 +4192,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.4/0.15.11",
+        "metadata_sha256": "33382ce7f0850c3c527feb0f62bd985a30c513b43c0727591f3f866f0973c4d0",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.4/intermediary-1.8.4.jar",
+          "source_sha1": "104d7b71435cfad7e160efe7e98e41c68a59b639",
+          "source_sha256": "49665354bc0f278659a8615ce1e7433e5cc7af9fec078b225370b57ef0a52bf7",
+          "source_revision": "1.8.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.4/0.15.11/profile/json",
+        "profile_sha256": "3ee04b2af626d66b524b5aa3ac6cf7e944cffc301710bb02e8fe3ec6053a087e"
       }
     },
     "1.8.5": {
@@ -3930,6 +4368,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.5/0.15.11",
+        "metadata_sha256": "669e945d9e70707e20dace0fbdc2cd57ed8f7063b8504201858353fdb9a9a2b3",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.5/intermediary-1.8.5.jar",
+          "source_sha1": "a7c04155a5df37684a487e1f225ef41371a268b8",
+          "source_sha256": "acdf9fe7bb4a4b7e8a26fb06f04f626cbeeb3f0464e7f951ad00b537ff9ee7c7",
+          "source_revision": "1.8.5",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.5/0.15.11/profile/json",
+        "profile_sha256": "8f02b22c2230fb39e6d1ef66a70e9d79d583299f85440dd9fc9582b29bafe932"
       }
     },
     "1.8.6": {
@@ -4081,6 +4544,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.6/0.15.11",
+        "metadata_sha256": "334ae2cb92d188ead823ba393b571fa71151d2413c0c40d61b561e7ff030b844",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.6/intermediary-1.8.6.jar",
+          "source_sha1": "ac83f24b967999e2f6287c3f5173a42540805e23",
+          "source_sha256": "400061a022e9f09e4730518c36db2a75b8d5e25781deb11f58817a5a6eb6d11f",
+          "source_revision": "1.8.6",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.6/0.15.11/profile/json",
+        "profile_sha256": "81b3015b964b8f59ff91385aee553e5729dd111e723ff0272a9292cd8fd060bf"
       }
     },
     "1.8.7": {
@@ -4232,6 +4720,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.7/0.15.11",
+        "metadata_sha256": "e9333824ac7032323a95314709fd92787ea007a9d905b7dc18e5b41fa84cb712",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.7/intermediary-1.8.7.jar",
+          "source_sha1": "a26203966ea90ec9ecfad83d38f099ae73d4efa8",
+          "source_sha256": "dbe0b7bdbedc7b59914b089afd8117218ad4e23f6373acf9d1a1b27869494cb0",
+          "source_revision": "1.8.7",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.7/0.15.11/profile/json",
+        "profile_sha256": "e459a54bba70030b83f8d07cff8c6ede941e43f3e157573da79bee46d1b75880"
       }
     },
     "1.8.8": {
@@ -4383,6 +4896,31 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.8/0.15.11",
+        "metadata_sha256": "d36d7be5a7d21ead7deffc1274d265cc1104096ce55274b63944085b7dc5277f",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.8.8/intermediary-1.8.8.jar",
+          "source_sha1": "6c484e80ca21643ed7e6b56dfaa89ba845e20aae",
+          "source_sha256": "7ca5e303877caff0eecf8303ea0aad8b3728883ad8b2ca3985df6e56e91c1e76",
+          "source_revision": "1.8.8",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.8/0.15.11/profile/json",
+        "profile_sha256": "627c5eef90c7d8679fba576a4de6895f224f2755ab29df7017e13b93a02a9047"
       }
     },
     "1.9": {
@@ -4541,6 +5079,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "dcea47e94fc98e508dd0406c38deee05af7c9693845766b525317f4c53931377",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.9.2": {
@@ -4699,6 +5245,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9.2/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "fe29df5430547914b24508f931a610f1eaaf29280c7e19ab5129c82d30f068ed",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.9.3": {
@@ -4857,6 +5411,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9.3/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "f492d743bc043dbe49132e0c55da5ac1b22f54b6402d7145b6b3f639dc3531aa",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.10": {
@@ -5015,6 +5577,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.10/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "b6860d377c9a897ce2df35bb800f5333d454cb4faec9c860cdf97636a7ef3f4f",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.10.1": {
@@ -5173,6 +5743,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.10.1/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "f72a7879021f5ecc0566e7f3a99a65d22877ada69b0acbe23a65ba4dd14bd077",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.11": {
@@ -5331,6 +5909,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.11/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "b422ca84775209d5e74fcb129eab6e6f13de3522982dd20468c68a8bbdabcc06",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.11.1": {
@@ -5489,6 +6075,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.11.1/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "891c8e27fbd6d58afe95ad5ad2a8a12c56e568593c02206597f034a21fb97665",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.12": {
@@ -5647,6 +6241,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.12/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "3835b5d70d85386e8ba1c0aec20251769b9b5e7a0df83704c5227b1522e30b83",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.12.1": {
@@ -5805,6 +6407,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.12.1/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "5db317077ae60856bd3ecf39c17d86f937513df2e20db82f055dcd67cc13fa8c",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.7.3": {
@@ -5951,6 +6561,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.3/0.15.11",
+        "metadata_sha256": "38dfaf1bb44ffd7a050c2a09d19ee9ebd59877119ba1d8f72bcc71c091a445ec",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.3/intermediary-1.7.3.jar",
+          "source_sha1": "b310ba4b094bb447a3bd5fb7080488622b00db61",
+          "source_sha256": "4da43103e805d9a82d11af2d7269fde1071983131b9c593f4126759a70fc2d13",
+          "source_revision": "1.7.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.3/0.15.11/profile/json",
+        "profile_sha256": "c1ea5ae47e92d7ff6c81998cfbfdb111562d318ceaf4ed8a7d4f27e0ac85b66b"
       }
     },
     "1.7.4": {
@@ -6097,6 +6732,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.4/0.15.11",
+        "metadata_sha256": "02b7d69be0f817ebf763dfb751ae7414eeae6fe0493fdb53d34f7465254e9cb0",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.4/intermediary-1.7.4.jar",
+          "source_sha1": "86fb73487d0b9d3f774784084fce93e4c6b06188",
+          "source_sha256": "1f722892fdc1c3696fa60a76045113d4de6e2eaf53c2290a6020f7aca69525fb",
+          "source_revision": "1.7.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.4/0.15.11/profile/json",
+        "profile_sha256": "42b306daf295a129720d5c86c91972f4e0a48e6804fda907511889fc3b4a07c3"
       }
     },
     "1.7.5": {
@@ -6243,6 +6903,31 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection": {
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.5/0.15.11",
+        "metadata_sha256": "8848ed2bf3cd2658bc3e697c179499a886a53f6eb62b1aa2707a6d876d4c90f8",
+        "runtime_namespace": "intermediary",
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        },
+        "intermediary": {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.5/intermediary-1.7.5.jar",
+          "source_sha1": "98a4844623bcd697211410441f52fbaaa622c3c0",
+          "source_sha256": "f92669ce566c4d543b366b129c393ee23d50a6f2644583d9bdd08401ca9decf7",
+          "source_revision": "1.7.5",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries/blob/master/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.5/0.15.11/profile/json",
+        "profile_sha256": "737052c09681597eaf5491a345d2314974fc7bf16a15fcc4535a744284c43728"
       }
     },
     "1.9.1": {
@@ -6401,6 +7086,14 @@
             "()I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.9.1/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "2f0f7eb8348c9a0adfcd2de81c7b19050c81800306ee6729b043aae1d5155c1b",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.14": {
@@ -7875,6 +8568,14 @@
             "I"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.13/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "271272f5369c66367faefaca0fe593b3d8ba6f42f21d5b213bda73fb46451501",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.13.1": {
@@ -8069,6 +8770,14 @@
             "Lboc;"
           ]
         }
+      },
+      "legacy_fabric_selection_unavailable": {
+        "reason": "No compatible Loader/intermediary configuration is published by Legacy Fabric metadata",
+        "metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.13.1/0.15.11",
+        "metadata_status": 400,
+        "metadata_sha256": "5f6028af71adbb1e725e2a23388ba1e6f0be0bf5af4429d2ac6df5d57a52fbd3",
+        "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
+        "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
       }
     },
     "1.20.5": {

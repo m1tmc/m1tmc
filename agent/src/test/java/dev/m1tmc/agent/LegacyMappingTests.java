@@ -16,6 +16,7 @@ import java.util.Set;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.dynamic.scaffold.InstrumentedType;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.MethodVisitor;
@@ -48,18 +49,18 @@ public final class LegacyMappingTests {
             String client = mappings.type("net.minecraft.client.Minecraft");
             verifyPolling(locator, mappings, hooks);
             verifyTargets(locator, mappings);
-            new ByteBuddy().redefine(pool.describe(client).resolve(), locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(pool.describe(client).resolve(), locator)
                 .visit(new LegacyMouseVisitor(mappings.member("net.minecraft.client.Minecraft", hooks.press),
                     mappings.descriptor("net.minecraft.client.Minecraft", hooks.press)))
                 .visit(Advice.to(LegacyInputAdvice.class).on(named(mappings.member("net.minecraft.client.Minecraft", hooks.press))
                     .and(hasDescriptor(mappings.descriptor("net.minecraft.client.Minecraft", hooks.press)))))
                 .make();
             String renderer = mappings.type("legacy.Renderer");
-            new ByteBuddy().redefine(pool.describe(renderer).resolve(), locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(pool.describe(renderer).resolve(), locator)
                 .visit(Advice.to(LegacyInputAdvice.Target.class).on(named(mappings.member("legacy.Renderer", "target(float)"))
                     .and(hasDescriptor("(F)V")))).make();
             String listener = mappings.type("legacy.Listener");
-            new ByteBuddy().redefine(pool.describe(listener).resolve(), locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(pool.describe(listener).resolve(), locator)
                 .visit(Advice.to(MouseInputAdvice.Disconnect.class).on(named(mappings.member("legacy.PacketListener", hooks.disconnect))
                     .and(hasDescriptor(mappings.descriptor("legacy.PacketListener", hooks.disconnect))))).make();
             final int[] calls = new int[3];
@@ -119,14 +120,14 @@ public final class LegacyMappingTests {
                         if (polling && opcode == Opcodes.INVOKESTATIC && owner.equals("org/lwjgl/input/Mouse")) {
                             mouseCalls.add(name + descriptor);
                         }
-                        if (tick && owner.equals(mappings.type(client)) && name.equals(mappings.member(client, hooks.press)) && descriptor.equals("()V")) {
+                        if (tick && owner.equals(mappings.type(client).replace('.', '/')) && name.equals(mappings.member(client, hooks.press)) && descriptor.equals("()V")) {
                             ++tickCalls[0];
                         }
                     }
 
                     @Override
                     public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
-                        if (polling && opcode == Opcodes.GETFIELD && owner.equals(mappings.type(client))) {
+                        if (polling && opcode == Opcodes.GETFIELD && owner.equals(mappings.type(client).replace('.', '/'))) {
                             contextFields.add(name);
                         }
                     }
@@ -154,7 +155,7 @@ public final class LegacyMappingTests {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitFieldInsn(int opcode, String type, String name, String descriptor) {
-                        if (opcode == Opcodes.GETFIELD && type.equals(mappings.type(owner)) && descriptor.equals("I")) {
+                        if (opcode == Opcodes.GETFIELD && type.equals(mappings.type(owner).replace('.', '/')) && descriptor.equals("I")) {
                             field[0] = name;
                             ++reads[0];
                         }
@@ -213,7 +214,7 @@ public final class LegacyMappingTests {
 
                     @Override
                     public void visitFieldInsn(int opcode, String type, String name, String descriptor) {
-                        if (opcode == Opcodes.PUTFIELD && type.equals(mappings.type(owner)) && descriptor.equals("I")) {
+                        if (opcode == Opcodes.PUTFIELD && type.equals(mappings.type(owner).replace('.', '/')) && descriptor.equals("I")) {
                             for (int axis = 0; axis < fields.length; ++axis) {
                                 if (name.equals(fields[axis]) && integerArgument == axis + 1) {
                                     ++assignments[axis];

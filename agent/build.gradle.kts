@@ -297,7 +297,7 @@ val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
     dependsOn(compatibilityTest.classesTaskName)
     archiveFileName.set("artifact-test-agent.jar")
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
-    from(compatibilityTest.output.classesDirs)
+    from(compatibilityTest.output.classesDirs) { exclude("org/lwjgl/**") }
     manifest {
         attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
     }
@@ -309,7 +309,7 @@ tasks.register<Exec>("fabricLoaderTests") {
         val runtime = providers.gradleProperty("compatibilityJava").orNull
             ?: javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }.get().executablePath.asFile.absolutePath
         val libraries = providers.gradleProperty("fabricLibraries").get().split(File.pathSeparator)
-        val classpath = files(compatibilityTest.output.classesDirs, tasks.jar.get().archiveFile, libraries).asPath
+        val classpath = files(clientArtifactTestAgent.get().archiveFile, tasks.jar.get().archiveFile, libraries).asPath
         val command = mutableListOf(runtime, "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact",
             "-cp", classpath, "dev.m1tmc.agent.FabricLoaderTests",
             providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())

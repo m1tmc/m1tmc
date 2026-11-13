@@ -71,9 +71,6 @@ final class ClientInstrumentation {
                         }
                         continue;
                     }
-                    if (resolved.mappings().legacy() && loader.getResource("net/fabricmc/loader/api/FabricLoader.class") != null) {
-                        throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
-                    }
                     install(instrumentation, resolved, loader);
                     instrumentation.removeTransformer(discovery);
                     return;

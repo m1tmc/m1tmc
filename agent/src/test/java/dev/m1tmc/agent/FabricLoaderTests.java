@@ -23,6 +23,11 @@ public final class FabricLoaderTests {
         try (URLClassLoader official = new URLClassLoader(new URL[] {Paths.get(arguments[0]).toUri().toURL()},
                 ClassLoader.getSystemClassLoader().getParent())) {
             expectedRelease = ClientMappingProvisioner.detectRelease(official);
+            if (expectedRelease == null) {
+                expectedRelease = new ClientMappingProvisioner(Paths.get(arguments[1]), (uri, limit) -> {
+                    throw new java.io.IOException("Historical identity must use the pinned local artifact");
+                }).resolve(official).release();
+            }
             ClientMappingProvisioner.verifyExpectedClient(official, expectedRelease);
         }
         Path directory = Files.createTempDirectory("m1tmc-fabric-loader-");
@@ -40,13 +45,37 @@ public final class FabricLoaderTests {
             throw new AssertionError("The controlled loader check must not construct a Minecraft client");
         }
         JsonObject definition = FabricCatalogTests.releases().getAsJsonObject(expectedRelease);
-        String expectedNamespace = definition.getAsJsonObject("fabric_selection").get("runtime_namespace").getAsString();
+        boolean legacyFabric = definition.has("legacy_fabric_selection");
+        JsonObject configuration = definition.getAsJsonObject(legacyFabric ? "legacy_fabric_selection" : "fabric_selection");
+        String expectedNamespace = configuration.get("runtime_namespace").getAsString();
         String release = ClientMappingProvisioner.detectRelease(loader);
+        if (release == null) {
+            release = FabricRuntime.release(loader);
+        }
         FabricRuntime runtime = FabricRuntime.detect(loader, release);
         if (runtime == null || !runtime.namespace.equals(expectedNamespace) || !release.equals(expectedRelease)) {
             throw new AssertionError("The real production Loader must identify the exact " + expectedNamespace + " runtime for " + expectedRelease);
         }
-        verifyConfiguration(loader, release);
+        if (legacyFabric) {
+            runtime.verifyConfiguration(loader, configuration);
+            for (String kind : new String[] {"loader", "intermediary"}) {
+                JsonObject modified = configuration.deepCopy();
+                modified.getAsJsonObject(kind).addProperty("source_sha256", "0000000000000000000000000000000000000000000000000000000000000000");
+                try {
+                    runtime.verifyConfiguration(loader, modified);
+                    throw new AssertionError("A mismatched Legacy Fabric " + kind + " must be rejected");
+                } catch (UnsupportedOperationException expected) {
+                    if (!expected.getMessage().contains("verified exact-release configuration")) {
+                        throw expected;
+                    }
+                }
+            }
+            if (!FabricRuntime.originalClient(loader).toRealPath().equals(Paths.get(arguments[0]).toRealPath())) {
+                throw new AssertionError("Loader must retain the exact original client before remapping");
+            }
+        } else {
+            verifyConfiguration(loader, release);
+        }
         ClientMappingProvisioner provisioner = new ClientMappingProvisioner(Paths.get(arguments[1]), (uri, limit) -> {
             throw new java.io.IOException("The controlled Loader test requires previously verified cached artifacts: " + uri);
         });
@@ -62,9 +91,18 @@ public final class FabricLoaderTests {
             throw new AssertionError("Discovery through Main must verify and install the actual Knot/Mixin client target mappings");
         }
         ClientMappingTests.verifyInstrumentation(loader, mappings, false, false);
-        Class<?> mouse = Class.forName(mappings.type(ClientHooks.MOUSE), false, loader);
+        Class<?> mouse = Class.forName(mappings.type(mappings.legacy() ? "net.minecraft.client.Minecraft" : ClientHooks.MOUSE), false, loader);
         Path remapped = Paths.get(mouse.getProtectionDomain().getCodeSource().getLocation().toURI());
-        Set<String> encryptionOwners = ClientInputBytecodeTests.verify(mappings, remapped.toString());
+        Set<String> encryptionOwners;
+        if (mappings.legacy()) {
+            LegacyMappingTests.verify(mappings, remapped.toString(), release);
+            encryptionOwners = ClientInputBytecodeTests.verifyEncryption(remapped.toString());
+        } else if (mappings.preCamera()) {
+            EarlyGlfwMappingTests.verify(remapped.toString(), release, mappings);
+            encryptionOwners = ClientInputBytecodeTests.verifyEncryption(remapped.toString());
+        } else {
+            encryptionOwners = ClientInputBytecodeTests.verify(mappings, remapped.toString());
+        }
         if (arguments.length == 3) {
             if (!arguments[2].equals("--protocol")) {
                 throw new IllegalArgumentException("Unknown Fabric check: " + arguments[2]);

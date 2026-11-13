@@ -134,6 +134,34 @@ final class ClientInputBytecodeTests {
         return false;
     }
 
+    static Set<String> verifyEncryption(String clientJar) throws Exception {
+        try (JarFile jar = new JarFile(clientJar)) {
+            return verifyEncryption(jar, index(jar));
+        }
+    }
+
+    private static Set<String> verifyEncryption(JarFile jar, Map<String, Method> methods) throws Exception {
+        Set<String> crypto = new HashSet<>();
+        for (Method method : methods.values()) {
+            if (method.encryptor) {
+                crypto.add(method.owner);
+            }
+        }
+        if (crypto.isEmpty()) {
+            throw new AssertionError("Exact client lacks the established encryption-key observation signature");
+        }
+        try (ClassFileLocator locator = new ClassFileLocator.Compound(new ClassFileLocator.ForJarFile(jar),
+                ClassFileLocator.ForClassLoader.ofSystemLoader())) {
+            TypePool pool = TypePool.Default.of(locator);
+            for (String owner : crypto) {
+                new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN)
+                    .redefine(pool.describe(owner.replace('/', '.')).resolve(), locator)
+                    .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())).make();
+            }
+        }
+        return crypto;
+    }
+
     static Set<String> verify(ClientMappings mappings, String clientJar) throws Exception {
         ClientHooks hooks = new ClientHooks(mappings);
         String client = "net.minecraft.client.Minecraft";
@@ -204,23 +232,7 @@ final class ClientInputBytecodeTests {
             if (!movement || !dispatched) {
                 throw new AssertionError("Mouse movement hook lacks client dispatch, focus or capture evidence");
             }
-            for (Method method : methods.values()) {
-                if (method.encryptor) {
-                    crypto.add(method.owner);
-                }
-            }
-            if (crypto.isEmpty()) {
-                throw new AssertionError("Exact client lacks the established encryption-key observation signature");
-            }
-            try (ClassFileLocator locator = new ClassFileLocator.Compound(new ClassFileLocator.ForJarFile(jar),
-                    ClassFileLocator.ForClassLoader.ofSystemLoader())) {
-                TypePool pool = TypePool.Default.of(locator);
-                for (String owner : crypto) {
-                    new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN)
-                        .redefine(pool.describe(owner.replace('/', '.')).resolve(), locator)
-                        .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())).make();
-                }
-            }
+            crypto.addAll(verifyEncryption(jar, methods));
         }
         System.out.println("Exact native callback dispatch, action/window/GUI checks, focused client movement and encryption transformations passed (static only).");
         return crypto;

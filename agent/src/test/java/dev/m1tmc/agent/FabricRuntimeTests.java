@@ -86,9 +86,10 @@ public final class FabricRuntimeTests {
             new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.api.FabricLoader")
                 .defineField("INSTANCE", Object.class, Visibility.PUBLIC, Ownership.STATIC)
                 .defineField("resolver", Object.class, Visibility.PUBLIC)
+                .defineField("release", String.class, Visibility.PUBLIC)
                 .defineMethod("getInstance", Object.class, Visibility.PUBLIC, Ownership.STATIC)
                     .intercept(FieldAccessor.ofField("INSTANCE"))
-                .defineMethod("getRawGameVersion", String.class, Visibility.PUBLIC).intercept(FixedValue.value("1.21.8"))
+                .defineMethod("getRawGameVersion", String.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("release"))
                 .defineMethod("getEnvironmentType", String.class, Visibility.PUBLIC).intercept(FixedValue.value("CLIENT"))
                 .defineMethod("isModLoaded", boolean.class, Visibility.PUBLIC).withParameters(String.class).intercept(FixedValue.value(true))
                 .defineMethod("getMappingResolver", Object.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("resolver"))
@@ -131,6 +132,7 @@ public final class FabricRuntimeTests {
                 Class<?> fabric = loader.loadClass("net.fabricmc.loader.api.FabricLoader");
                 Object instance = fabric.getConstructor().newInstance();
                 fabric.getField("INSTANCE").set(null, instance);
+                fabric.getField("release").set(instance, "1.21.8");
                 fabric.getField("resolver").set(instance, loader.loadClass("net.fabricmc.loader.api.MappingResolver").getConstructor().newInstance());
                 Class<?> configurationType = loader.loadClass("net.fabricmc.loader.impl.launch.MappingConfiguration");
                 Object configuration = configurationType.getConstructor().newInstance();
@@ -162,12 +164,20 @@ public final class FabricRuntimeTests {
                 require(ClientMappingProvisioner.detectRelease(loader).equals("1.21.8"),
                     "Fabric must resolve historical build hashes through its exact game identity, without hashing the remapped JAR as vanilla");
                 Files.delete(root.resolve("version.json"));
+                ClientMappingProvisioner.Resolved withoutVersion = new ClientMappingProvisioner(root.resolve("no-version-cache"), fixture::fetch).resolve(loader);
+                require(withoutVersion.release().equals("1.21.8") && !withoutVersion.mappings().clientTargets(),
+                    "Missing version.json must use Fabric's raw identity while retaining runtime accessor verification");
+                fabric.getField("release").set(instance, "1.9");
                 try {
-                    new ClientMappingProvisioner(root.resolve("legacy-cache"), fixture::fetch).resolve(loader);
-                    throw new AssertionError("Legacy Fabric must remain gated before official-JAR identity checks");
+                    new ClientMappingProvisioner(root.resolve("unpublished-cache"), (uri, limit) -> {
+                        throw new AssertionError("An unpublished Legacy Fabric configuration must fail before network acquisition");
+                    }).resolve(loader);
+                    throw new AssertionError("An exact release without a published Legacy Fabric configuration must remain unsupported");
                 } catch (UnsupportedOperationException expected) {
-                    require(expected.getMessage().contains("vanilla clients only"), "Legacy Fabric rejection must identify the unsupported adapter");
+                    require(expected.getMessage().contains("No compatible Loader/intermediary configuration"),
+                        "Unsupported Legacy Fabric releases must report the published configuration gap");
                 }
+                fabric.getField("release").set(instance, "1.21.8");
                 try {
                     FabricRuntime.detect(loader, "1.21.7");
                     throw new AssertionError("A mismatched Fabric game identity must be rejected");

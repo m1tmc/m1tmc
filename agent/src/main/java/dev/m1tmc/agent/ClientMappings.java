@@ -283,9 +283,18 @@ final class ClientMappings {
             mapped.members.put(entry.getKey(), runtime.member(type(owner), entry.getValue(), descriptor, name.contains("(")));
             mapped.descriptors.put(entry.getKey(), runtime.descriptor(descriptor));
         }
-        if (clientTargets) {
+        if (legacy || clientTargets) {
             try {
-                new ClientTargetAccess(loader, mapped);
+                if (legacy || preCamera) {
+                    for (String owner : classes.keySet()) {
+                        mapped.owner(loader, owner);
+                    }
+                }
+                if (legacy) {
+                    new LegacyAccess(loader, mapped);
+                } else {
+                    new ClientTargetAccess(loader, mapped);
+                }
                 mapped.clientTargets = true;
             } catch (Exception | LinkageError failure) {
                 System.err.println("[m1tmc-agent] Fabric client-confirmed targets unavailable: " + failure);

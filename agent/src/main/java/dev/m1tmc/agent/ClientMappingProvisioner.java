@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.JarURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -66,7 +67,15 @@ final class ClientMappingProvisioner {
     static String detectRelease(ClassLoader loader) throws IOException {
         try (InputStream input = loader.getResourceAsStream("version.json")) {
             if (input == null) {
-                return null;
+                try {
+                    String release = FabricRuntime.release(loader);
+                    if (release != null && !validRelease(release)) {
+                        throw new IOException("Invalid Fabric Minecraft release identity");
+                    }
+                    return release;
+                } catch (ReflectiveOperationException failure) {
+                    throw new IOException("Fabric Minecraft release identity is unavailable", failure);
+                }
             }
             String release = json(AgentRuntime.read(input, 65536)).get("id").getAsString();
             if (!validRelease(release)) {
@@ -100,10 +109,28 @@ final class ClientMappingProvisioner {
     Resolved resolve(ClassLoader loader) throws Exception {
         String release = detectRelease(loader);
         if (release == null) {
-            if (loader.getResource("net/fabricmc/loader/api/FabricLoader.class") != null) {
-                throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
-            }
             return resolveLegacy(loader);
+        }
+        JsonObject pinned = bundledDefinition(release);
+        FabricRuntime fabric = FabricRuntime.detect(loader, release);
+        if (fabric != null && pinned != null && pinned.get("protocol").getAsInt() <= 404) {
+            JsonObject configuration = pinned.getAsJsonObject("legacy_fabric_selection");
+            if (configuration == null) {
+                JsonObject unavailable = pinned.getAsJsonObject("legacy_fabric_selection_unavailable");
+                String reason = unavailable == null ? "No verified Legacy Fabric configuration" : unavailable.get("reason").getAsString();
+                throw new UnsupportedOperationException(reason + " (Minecraft " + release + ")");
+            }
+            fabric.verifyConfiguration(loader, configuration);
+            try (URLClassLoader original = new URLClassLoader(new URL[] {FabricRuntime.originalClient(loader).toUri().toURL()},
+                    ClassLoader.getSystemClassLoader().getParent())) {
+                verifyExpectedClient(original, release);
+            }
+            ClientMappings historical = ClientMappings.legacy(pinned.getAsJsonObject("selection")).remap(fabric, loader);
+            if (!historical.clientTargets()) {
+                throw new UnsupportedOperationException("Legacy Fabric client target accessors could not be verified");
+            }
+            System.err.println("[m1tmc-agent] Verified Legacy Fabric mappings for " + release + " (" + fabric.namespace + ").");
+            return new Resolved(release, historical);
         }
         privateDirectory(cache);
         Path entryPath = cache.resolve(release + ".json");
@@ -141,8 +168,6 @@ final class ClientMappingProvisioner {
             throw new UnsupportedOperationException("This release does not publish client artifacts");
         }
         ClientMappings resolved;
-        JsonObject pinned = bundledDefinition(release);
-        FabricRuntime fabric = FabricRuntime.detect(loader, release);
         boolean vanilla = fabric == null;
         if (vanilla && pinned == null && loader.getResource("net/minecraft/client/main/Main.class") != null) {
             throw new UnsupportedOperationException("No verified selection adapter for Minecraft " + release);
@@ -167,9 +192,6 @@ final class ClientMappingProvisioner {
             resolved.enableClientTargets();
         }
         if (fabric != null) {
-            if (resolved.legacy()) {
-                throw new UnsupportedOperationException("Legacy selection is verified for vanilla clients only");
-            }
             resolved = resolved.remap(fabric, loader);
             System.err.println("[m1tmc-agent] Resolved Fabric mouse mappings for " + release + " (" + fabric.namespace +
                 "; client targets " + (resolved.clientTargets() ? "verified" : "unavailable") + ").");

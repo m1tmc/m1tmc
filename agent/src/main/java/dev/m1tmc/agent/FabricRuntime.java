@@ -2,11 +2,21 @@
 
 package dev.m1tmc.agent;
 
+import com.google.gson.JsonObject;
+import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.CodeSource;
+import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 final class FabricRuntime {
@@ -105,6 +115,66 @@ final class FabricRuntime {
                 throw new UnsupportedOperationException("Fabric game provider is not Minecraft");
             }
             return (String)providerApi.getMethod("getRawGameVersion").invoke(provider);
+        }
+    }
+
+    void verifyConfiguration(ClassLoader loader, JsonObject pin) throws Exception {
+        if (!namespace.equals(pin.get("runtime_namespace").getAsString())) {
+            throw new UnsupportedOperationException("Legacy Fabric runtime namespace differs from its verified configuration");
+        }
+        Class<?> fabric = Class.forName("net.fabricmc.loader.api.FabricLoader", false, loader);
+        CodeSource source = fabric.getProtectionDomain().getCodeSource();
+        if (source == null || !source.getLocation().getProtocol().equals("file")) {
+            throw new UnsupportedOperationException("Legacy Fabric Loader has no verifiable local artifact");
+        }
+        for (String name : new String[] {"net.fabricmc.loader.impl.FabricLoaderImpl",
+                "net.fabricmc.loader.impl.launch.MappingConfiguration", "net.fabricmc.loader.impl.launch.knot.Knot"}) {
+            if (!source.equals(Class.forName(name, false, loader).getProtectionDomain().getCodeSource())) {
+                throw new UnsupportedOperationException("Legacy Fabric implementation classes have different owners");
+            }
+        }
+        verifyArtifact(Paths.get(source.getLocation().toURI()), pin.getAsJsonObject("loader"));
+        URL mappings = Class.forName("net.fabricmc.loader.impl.launch.MappingConfiguration", false, loader)
+            .getClassLoader().getResource("mappings/mappings.tiny");
+        if (mappings == null || !mappings.getProtocol().equals("jar")) {
+            throw new UnsupportedOperationException("Legacy Fabric runtime mapping source is unavailable");
+        }
+        URL jar = ((JarURLConnection)mappings.openConnection()).getJarFileURL();
+        if (!jar.getProtocol().equals("file")) {
+            throw new UnsupportedOperationException("Legacy Fabric mappings have no verifiable local artifact");
+        }
+        verifyArtifact(Paths.get(jar.toURI()), pin.getAsJsonObject("intermediary"));
+    }
+
+    static Path originalClient(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> fabric = Class.forName("net.fabricmc.loader.api.FabricLoader", false, loader);
+        Object instance = fabric.getMethod("getInstance").invoke(null);
+        Object share = fabric.getMethod("getObjectShare").invoke(instance);
+        Object value = Class.forName("net.fabricmc.loader.api.ObjectShare", false, loader)
+            .getMethod("get", String.class).invoke(share, "fabric-loader:inputGameJars");
+        if (!(value instanceof List<?>) || ((List<?>)value).size() != 1 || !(((List<?>)value).get(0) instanceof Path)) {
+            throw new UnsupportedOperationException("Legacy Fabric did not expose a single original Minecraft client artifact");
+        }
+        return (Path)((List<?>)value).get(0);
+    }
+
+    private static void verifyArtifact(Path path, JsonObject artifact) throws Exception {
+        if (!Files.isRegularFile(path) || Files.size(path) > 32 * 1024 * 1024) {
+            throw new UnsupportedOperationException("Legacy Fabric artifact is unavailable or exceeds its size limit");
+        }
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(path)) {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                sha1.update(buffer, 0, count);
+                sha256.update(buffer, 0, count);
+            }
+        }
+        if (!AgentRuntime.hex(sha1.digest()).equals(artifact.get("source_sha1").getAsString()) ||
+                !AgentRuntime.hex(sha256.digest()).equals(artifact.get("source_sha256").getAsString())) {
+            throw new UnsupportedOperationException("Legacy Fabric Loader or mappings differ from the verified exact-release configuration");
         }
     }
 

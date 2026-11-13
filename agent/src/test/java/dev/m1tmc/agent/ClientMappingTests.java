@@ -76,14 +76,16 @@ public final class ClientMappingTests {
             ClientInstrumentation.install(instrumentation, new ClientMappingProvisioner.Resolved(ClientMappingProvisioner.detectRelease(loader), mappings), loader);
         }
         ClientHooks hooks = new ClientHooks(mappings);
-        Class<?> mouse = Class.forName(mappings.type(ClientHooks.MOUSE), false, loader);
+        Class<?> mouse = Class.forName(mappings.type(hooks.legacy ? "net.minecraft.client.Minecraft" : ClientHooks.MOUSE), false, loader);
         Class<?> listener = Class.forName(mappings.type(hooks.listener), false, loader);
+        Class<?> renderer = hooks.legacy || mappings.preCamera()
+            ? Class.forName(mappings.type(hooks.legacy ? "legacy.Renderer" : "net.minecraft.client.renderer.GameRenderer"), false, loader) : null;
         Map<Class<?>, Integer> references = new HashMap<>();
         ClassFileTransformer observer = new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader candidate, String name, Class<?> type,
                     ProtectionDomain domain, byte[] bytes) {
-                if (type == mouse || type == listener) {
+                if (type == mouse || type == listener || type == renderer) {
                     references.put(type, adviceReferences(bytes, "dev.m1tmc.agent.ClientInputCapture"));
                 }
                 return null;
@@ -91,29 +93,36 @@ public final class ClientMappingTests {
         };
         int mouseMethods = mouse.getDeclaredMethods().length;
         int listenerMethods = listener.getDeclaredMethods().length;
+        int rendererMethods = renderer == null ? 0 : renderer.getDeclaredMethods().length;
         instrumentation.addTransformer(observer, true);
         try {
-            instrumentation.retransformClasses(mouse, listener);
+            instrumentation.retransformClasses(renderer == null ? new Class<?>[] {mouse, listener} : new Class<?>[] {mouse, listener, renderer});
         } finally {
             instrumentation.removeTransformer(observer);
         }
         if (!Integer.valueOf(2).equals(references.get(mouse)) || !Integer.valueOf(1).equals(references.get(listener)) ||
-                mouse.getDeclaredMethods().length != mouseMethods || listener.getDeclaredMethods().length != listenerMethods) {
+                mouse.getDeclaredMethods().length != mouseMethods || listener.getDeclaredMethods().length != listenerMethods ||
+                (renderer != null && (!Integer.valueOf(1).equals(references.get(renderer)) || renderer.getDeclaredMethods().length != rendererMethods))) {
             throw new AssertionError("Real remapped hook bytes must contain each advice exactly once and preserve transformed class layouts");
         }
         if (loaderAddedMethod) {
             mouse.getDeclaredMethod("m1tmc$fixture");
         }
-        for (String flag : new String[] {"mouseHook", "disconnectHook"}) {
+        for (String flag : renderer == null ? new String[] {"mouseHook", "disconnectHook"} : new String[] {"mouseHook", "disconnectHook", "targetHook"}) {
             Field field = ClientInputCapture.class.getDeclaredField(flag);
             field.setAccessible(true);
             if (!field.getBoolean(null)) {
                 throw new AssertionError("The real remapped hook was not reported installed: " + flag);
             }
         }
-        Constructor<?> access = Class.forName("dev.m1tmc.agent.ClientInputCapture$ModernAccess").getDeclaredConstructor(ClassLoader.class);
-        access.setAccessible(true);
-        Object resolved = access.newInstance(loader);
+        Object resolved;
+        if (hooks.legacy) {
+            resolved = new LegacyAccess(loader, mappings);
+        } else {
+            Constructor<?> access = Class.forName("dev.m1tmc.agent.ClientInputCapture$ModernAccess").getDeclaredConstructor(ClassLoader.class);
+            access.setAccessible(true);
+            resolved = access.newInstance(loader);
+        }
         if (hooks.buttonInfo) {
             verifyButtonCodes(loader, mappings, resolved);
         }

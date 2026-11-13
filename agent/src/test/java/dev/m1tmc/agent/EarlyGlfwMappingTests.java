@@ -33,6 +33,7 @@ import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.dynamic.scaffold.InstrumentedType;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.pool.TypePool;
 
@@ -284,23 +285,41 @@ public final class EarlyGlfwMappingTests {
     }
 
     static void verify(String jar, String release) throws Exception {
+        verify(jar, release, null);
+    }
+
+    static void verify(String jar, String release, ClientMappings runtime) throws Exception {
         JsonObject selection;
         try (java.io.InputStream input = EarlyGlfwMappingTests.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
             selection = JsonParser.parseString(new String(AgentRuntime.read(input, 8 * 1024 * 1024), StandardCharsets.UTF_8))
                 .getAsJsonObject().getAsJsonObject("releases").getAsJsonObject(release).getAsJsonObject("selection");
         }
+        if (runtime != null) {
+            for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
+                entry.setValue(new com.google.gson.JsonPrimitive(runtime.type(entry.getKey()).replace('.', '/')));
+            }
+            for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("members").entrySet()) {
+                int separator = entry.getKey().indexOf(':');
+                String owner = entry.getKey().substring(0, separator);
+                String name = entry.getKey().substring(separator + 1);
+                JsonArray value = new JsonArray();
+                value.add(runtime.member(owner, name));
+                value.add(runtime.descriptor(owner, name));
+                entry.setValue(value);
+            }
+        }
         if (!resolve(jar, selection).equals(selection)) {
             throw new AssertionError("Early GLFW bindings differ from exact-client structural evidence");
         }
-        ClientMappings mappings = ClientMappings.legacy(selection);
+        ClientMappings mappings = runtime == null ? ClientMappings.legacy(selection) : runtime;
         ClientHooks hooks = new ClientHooks(mappings);
         try (ClassFileLocator locator = new ClassFileLocator.Compound(new ClassFileLocator.ForJarFile(new JarFile(jar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
             TypePool pool = TypePool.Default.of(locator);
-            new ByteBuddy().redefine(pool.describe(mappings.type(MOUSE)).resolve(), locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(pool.describe(mappings.type(MOUSE)).resolve(), locator)
                 .visit(Advice.to(MouseInputAdvice.class).on(named(mappings.member(MOUSE, hooks.press)).and(hasDescriptor("(JIII)V"))))
                 .visit(Advice.to(MouseInputAdvice.Frame.class).on(named(mappings.member(MOUSE, hooks.frame)).and(hasDescriptor("()V")))).make();
-            new ByteBuddy().redefine(pool.describe(mappings.type(RENDERER)).resolve(), locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(pool.describe(mappings.type(RENDERER)).resolve(), locator)
                 .visit(Advice.to(LegacyInputAdvice.Target.class).on(named(mappings.member(RENDERER, "pick(float)")).and(hasDescriptor("(F)V")))).make();
             TypeDescription listener = pool.describe(mappings.type(hooks.listener)).resolve();
             ElementMatcher.Junction<MethodDescription> disconnect = named(mappings.member(ClientHooks.PACKET_LISTENER, hooks.disconnect))
@@ -308,7 +327,7 @@ public final class EarlyGlfwMappingTests {
             if (listener.getDeclaredMethods().filter(disconnect).size() != 1) {
                 throw new AssertionError("Concrete early GLFW listener must implement the mapped disconnect callback");
             }
-            new ByteBuddy().redefine(listener, locator)
+            new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN).redefine(listener, locator)
                 .visit(Advice.to(MouseInputAdvice.Disconnect.class).on(disconnect)).make();
         }
         System.out.println("Exact " + release + " GLFW callback, render-thread targeting semantics, mapped ownership and three transformations passed (static only).");
