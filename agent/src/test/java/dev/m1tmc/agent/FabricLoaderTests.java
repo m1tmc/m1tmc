@@ -39,10 +39,12 @@ public final class FabricLoaderTests {
         if (api.getMethod("getGameInstance").invoke(fabric) != null) {
             throw new AssertionError("The controlled loader check must not construct a Minecraft client");
         }
+        JsonObject definition = FabricCatalogTests.releases().getAsJsonObject(expectedRelease);
+        String expectedNamespace = definition.getAsJsonObject("fabric_selection").get("runtime_namespace").getAsString();
         String release = ClientMappingProvisioner.detectRelease(loader);
         FabricRuntime runtime = FabricRuntime.detect(loader, release);
-        if (runtime == null || !runtime.namespace.equals("intermediary") || !release.equals(expectedRelease)) {
-            throw new AssertionError("The real production Loader must identify the exact intermediary runtime for " + expectedRelease);
+        if (runtime == null || !runtime.namespace.equals(expectedNamespace) || !release.equals(expectedRelease)) {
+            throw new AssertionError("The real production Loader must identify the exact " + expectedNamespace + " runtime for " + expectedRelease);
         }
         verifyConfiguration(loader, release);
         ClientMappingProvisioner provisioner = new ClientMappingProvisioner(Paths.get(arguments[1]), (uri, limit) -> {
@@ -86,13 +88,28 @@ public final class FabricLoaderTests {
         Path loaderJar = Paths.get(fabric.getProtectionDomain().getCodeSource().getLocation().toURI());
         URL mappings = Class.forName("net.fabricmc.loader.impl.launch.MappingConfiguration", false, loader)
             .getClassLoader().getResource("mappings/mappings.tiny");
-        if (mappings == null || !mappings.getProtocol().equals("jar")) {
+        boolean official = pin.get("runtime_namespace").getAsString().equals("official");
+        if (official) {
+            Class<?> configuration = Class.forName("net.fabricmc.loader.impl.launch.MappingConfiguration", false, loader);
+            Object launcher = Class.forName("net.fabricmc.loader.impl.launch.FabricLauncherBase", false, loader)
+                .getMethod("getLauncher").invoke(null);
+            Object active = Class.forName("net.fabricmc.loader.impl.launch.FabricLauncher", false, loader)
+                .getMethod("getMappingConfiguration").invoke(launcher);
+            if ((boolean)configuration.getMethod("hasAnyMappings").invoke(active)) {
+                throw new AssertionError("Verified unobfuscated Fabric configuration must not remap game classes");
+            }
+        }
+        if ((!official && mappings == null) || (mappings != null && !mappings.getProtocol().equals("jar"))) {
             throw new AssertionError("Controlled Fabric checks require the pinned intermediary mapping artifact");
         }
-        Path intermediaryJar = Paths.get(((JarURLConnection)mappings.openConnection()).getJarFileURL().toURI());
+        Path intermediaryJar = mappings == null ? null
+            : Paths.get(((JarURLConnection)mappings.openConnection()).getJarFileURL().toURI());
         Path[] paths = {loaderJar, intermediaryJar};
         String[] kinds = {"loader", "intermediary"};
         for (int index = 0; index < paths.length; ++index) {
+            if (paths[index] == null) {
+                continue;
+            }
             JsonObject artifact = pin.getAsJsonObject(kinds[index]);
             byte[] bytes = Files.readAllBytes(paths[index]);
             String sha1 = AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes));

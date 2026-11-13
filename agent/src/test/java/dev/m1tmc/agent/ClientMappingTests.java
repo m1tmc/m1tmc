@@ -10,6 +10,7 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
@@ -112,8 +113,29 @@ public final class ClientMappingTests {
         }
         Constructor<?> access = Class.forName("dev.m1tmc.agent.ClientInputCapture$ModernAccess").getDeclaredConstructor(ClassLoader.class);
         access.setAccessible(true);
-        access.newInstance(loader);
+        Object resolved = access.newInstance(loader);
+        if (hooks.buttonInfo) {
+            verifyButtonCodes(loader, mappings, resolved);
+        }
         System.out.println("Controlled JVM: remapped mouse/disconnect instrumentation, camera/target access and class schema preservation passed; no game entrypoint or input was run.");
+    }
+
+    private static void verifyButtonCodes(ClassLoader loader, ClientMappings mappings, Object access) throws Exception {
+        String inputs = "com.mojang.blaze3d.platform.InputConstants";
+        int primary = mappings.integerConstant(loader, inputs, "MOUSE_BUTTON_LEFT");
+        int secondary = mappings.integerConstant(loader, inputs, "MOUSE_BUTTON_RIGHT");
+        Class<?> info = Class.forName(mappings.type("net.minecraft.client.input.MouseButtonInfo"), false, loader);
+        Constructor<?> button = info.getDeclaredConstructor(int.class, int.class);
+        Method translate = access.getClass().getDeclaredMethod("button", Object.class);
+        translate.setAccessible(true);
+        int[][] cases = {{primary, 0}, {secondary, 1}, {-1, -1}};
+        for (int[] value : cases) {
+            Object event = button.newInstance(value[0], 0);
+            if ((int)translate.invoke(access, event) != value[1]) {
+                throw new AssertionError("Actual client button codes must normalize to logical primary/secondary input and reject unknown buttons");
+            }
+        }
+        System.out.println("Actual client button records normalize " + primary + "/" + secondary + " to logical 0/1 and reject unknown buttons.");
     }
 
     static int adviceReferences(byte[] bytes, String advice) {

@@ -24,7 +24,8 @@ final class FabricRuntime {
         if (namespace == null || !Arrays.asList("official", "intermediary", "named").contains(namespace)) {
             throw new UnsupportedOperationException("Unsupported Fabric runtime namespace: " + namespace);
         }
-        if (!namespaces.contains("official") || !namespaces.contains(namespace)) {
+        if (!namespace.equals("official") &&
+                (namespaces == null || !namespaces.contains("official") || !namespaces.contains(namespace))) {
             throw new UnsupportedOperationException("Fabric runtime mappings lack official -> " + namespace + " information");
         }
         mapClass = api.getMethod("mapClassName", String.class, String.class);

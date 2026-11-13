@@ -30,23 +30,28 @@ public final class FabricCatalogTests {
     }
 
     public static void main(String[] arguments) throws Exception {
-        int count = 0;
-        Set<Integer> protocols = new HashSet<>();
+        int historicalCount = 0;
+        int modernCount = 0;
+        Set<Integer> historicalProtocols = new HashSet<>();
+        Set<Integer> modernProtocols = new HashSet<>();
         for (Map.Entry<String, JsonElement> entry : releases().entrySet()) {
             JsonObject release = entry.getValue().getAsJsonObject();
             int protocol = release.get("protocol").getAsInt();
-            if (protocol < 477 || protocol > 765) {
+            if (protocol < 477 || protocol > 777) {
                 continue;
             }
             String name = entry.getKey();
             JsonObject fabric = release.getAsJsonObject("fabric_selection");
             require(fabric != null, "Missing exact Fabric configuration: " + name);
             require(release.get("client_targets").getAsBoolean(), "Fabric requires verified client target declarations: " + name);
-            require(fabric.get("runtime_namespace").getAsString().equals("intermediary"), "Unexpected verified runtime namespace: " + name);
+            boolean unobfuscated = protocol >= 775;
+            String namespace = unobfuscated ? "official" : "intermediary";
+            require(fabric.get("runtime_namespace").getAsString().equals(namespace), "Unexpected verified runtime namespace: " + name);
             JsonObject loader = fabric.getAsJsonObject("loader");
             JsonObject intermediary = fabric.getAsJsonObject("intermediary");
             String loaderVersion = loader.get("source_revision").getAsString();
-            require(intermediary.get("source_revision").getAsString().equals(name), "Intermediary must belong to the exact Minecraft release: " + name);
+            require(intermediary.get("source_revision").getAsString().equals(unobfuscated ? "0.0.0" : name),
+                "Obfuscated clients require exact intermediary mappings; unobfuscated clients use the published empty placeholder: " + name);
             require(fabric.get("metadata_source").getAsString().equals("https://meta.fabricmc.net/v2/versions/loader/" + name + "/" + loaderVersion),
                 "Compatibility metadata must identify the exact game and Loader pair: " + name);
             require(fabric.get("metadata_sha256").getAsString().matches("[a-f0-9]{64}"), "Missing metadata identity: " + name);
@@ -57,10 +62,16 @@ public final class FabricCatalogTests {
                     !artifact.get("attribution").getAsString().isEmpty() && !artifact.get("license_source").getAsString().isEmpty(),
                     "Fabric artifact provenance must retain its source and attribution: " + name);
             }
-            ++count;
-            protocols.add(protocol);
+            if (protocol <= 765) {
+                ++historicalCount;
+                historicalProtocols.add(protocol);
+            } else {
+                ++modernCount;
+                modernProtocols.add(protocol);
+            }
         }
-        require(count == 29 && protocols.size() == 24, "Fabric coverage must include all 29 exact releases across 24 protocols");
-        System.out.println("Exact Fabric selection configuration pins: 29 releases / 24 protocols. Artifact and gameplay acceptance require separate checks.");
+        require(historicalCount == 29 && historicalProtocols.size() == 24, "Historical Fabric coverage must retain all 29 exact releases across 24 protocols");
+        require(modernCount == 19 && modernProtocols.size() == 12, "Modern Fabric coverage must include all 19 exact releases across protocols 766–777");
+        System.out.println("Exact Fabric selection configuration pins: 48 releases / 36 protocols. Artifact and gameplay acceptance require separate checks.");
     }
 }

@@ -213,6 +213,18 @@ public final class FabricRuntimeTests {
         resolver.namespace = "intermediary";
         resolver.namespaces = List.of("intermediary", "named");
         rejected(resolver, "Missing official mapping information must not fall back to guessed names.");
+        IdentityResolver official = new IdentityResolver();
+        for (Collection<String> empty : List.of(List.<String>of(), java.util.Collections.<String>singletonList(null))) {
+            official.namespaces = empty;
+            FabricRuntime identity = new FabricRuntime(official, Resolver.class);
+            require(identity.namespace.equals("official") && identity.type("net.minecraft.client.MouseHandler").equals("net.minecraft.client.MouseHandler") &&
+                    identity.descriptor("([Lnet/minecraft/world/phys/Vec3;)V").equals("([Lnet/minecraft/world/phys/Vec3;)V"),
+                "An official runtime must retain verified names without requiring a mapping namespace or intermediary classes");
+        }
+        official.namespace = "intermediary";
+        rejected(official, "An empty mapping tree must not enable an intermediary runtime");
+        official.namespace = "named";
+        rejected(official, "An empty mapping tree must not enable an unverified named runtime");
         testRemappedProvisioning(false);
         testRemappedProvisioning(true);
         FabricTargetTests.verify();
