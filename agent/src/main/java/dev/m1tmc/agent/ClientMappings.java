@@ -3,13 +3,15 @@
 package dev.m1tmc.agent;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.FieldVisitor;
@@ -19,7 +21,7 @@ import net.bytebuddy.jar.asm.Type;
 
 final class ClientMappings {
     private static final int CLASS_BYTES_LIMIT = 8 * 1024 * 1024;
-    private static final Set<String> CAPTURE_TYPES = Set.of(
+    private static final List<String> CAPTURE_TYPES = Arrays.asList(
         "net.minecraft.client.Minecraft", "net.minecraft.client.MouseHandler", "net.minecraft.client.Camera",
         "net.minecraft.client.renderer.GameRenderer", "net.minecraft.world.phys.Vec3", "com.mojang.math.Vector3f",
         "com.mojang.blaze3d.platform.Window", "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl",
@@ -33,15 +35,12 @@ final class ClientMappings {
     static ClientMappings named(ClassLoader loader) throws IOException {
         ClientMappings mappings = new ClientMappings();
         for (String owner : CAPTURE_TYPES) {
-            try (var input = loader.getResourceAsStream(owner.replace('.', '/') + ".class")) {
+            try (InputStream input = loader.getResourceAsStream(owner.replace('.', '/') + ".class")) {
                 if (input == null) {
                     continue;
                 }
-                byte[] bytes = input.readNBytes(CLASS_BYTES_LIMIT + 1);
-                if (bytes.length > CLASS_BYTES_LIMIT) {
-                    throw new IOException("Client class exceeds the mapping size limit");
-                }
-                var reader = new ClassReader(bytes);
+                byte[] bytes = AgentRuntime.read(input, CLASS_BYTES_LIMIT);
+                ClassReader reader = new ClassReader(bytes);
                 if (!reader.getClassName().replace('/', '.').equals(owner)) {
                     throw new IOException("Named client class identity differs from its resource");
                 }
@@ -62,7 +61,7 @@ final class ClientMappings {
                             return null;
                         }
                         StringBuilder method = new StringBuilder(name).append('(');
-                        var arguments = Type.getArgumentTypes(descriptor);
+                        Type[] arguments = Type.getArgumentTypes(descriptor);
                         for (int index = 0; index < arguments.length; ++index) {
                             if (index != 0) {
                                 method.append(',');
@@ -98,14 +97,14 @@ final class ClientMappings {
     }
 
     static ClientMappings read(Path path) throws IOException {
-        return read(Files.readString(path));
+        return read(new String(Files.readAllBytes(path), java.nio.charset.StandardCharsets.UTF_8));
     }
 
     static ClientMappings read(String content) {
         ClientMappings mappings = new ClientMappings();
         String owner = null;
         for (String line : content.split("\\R")) {
-            if (line.isBlank() || line.startsWith("#")) {
+            if (AgentRuntime.isBlank(line) || line.startsWith("#")) {
                 continue;
             }
             if (line.startsWith(" ") && owner == null) {
@@ -174,18 +173,18 @@ final class ClientMappings {
         if (name.endsWith("[]")) {
             return "[" + descriptorType(name.substring(0, name.length() - 2));
         }
-        return switch (name) {
-            case "void" -> "V";
-            case "boolean" -> "Z";
-            case "byte" -> "B";
-            case "char" -> "C";
-            case "short" -> "S";
-            case "int" -> "I";
-            case "long" -> "J";
-            case "float" -> "F";
-            case "double" -> "D";
-            default -> "L" + classes.getOrDefault(name, name).replace('.', '/') + ";";
-        };
+        switch (name) {
+            case "void": return "V";
+            case "boolean": return "Z";
+            case "byte": return "B";
+            case "char": return "C";
+            case "short": return "S";
+            case "int": return "I";
+            case "long": return "J";
+            case "float": return "F";
+            case "double": return "D";
+            default: return "L" + classes.getOrDefault(name, name).replace('.', '/') + ";";
+        }
     }
 
     ClientMappings remap(FabricRuntime runtime) throws ReflectiveOperationException {
@@ -195,7 +194,7 @@ final class ClientMappings {
                 continue;
             }
             mapped.classes.put(owner, runtime.type(type(owner)));
-            for (var entry : members.entrySet()) {
+            for (Map.Entry<String, String> entry : members.entrySet()) {
                 String prefix = owner + ":";
                 if (!entry.getKey().startsWith(prefix)) {
                     continue;

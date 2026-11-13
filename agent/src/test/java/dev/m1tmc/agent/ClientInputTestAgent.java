@@ -16,7 +16,7 @@ public final class ClientInputTestAgent {
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
         ClientInputTests.modernInput = "modern".equals(arguments);
         cache = Files.createTempDirectory("m1tmc-input-agent-");
-        var fixture = new ClientProvisioningTests.Fixture("incompatible".equals(arguments), arguments == null ? "baseline" : arguments);
+        ClientProvisioningTests.Fixture fixture = new ClientProvisioningTests.Fixture("incompatible".equals(arguments), arguments == null ? "baseline" : arguments);
         ClientInputTestAgent.instrumentation = instrumentation;
         resolver = new ClientMappingProvisioner(cache, (uri, limit) -> {
             try {

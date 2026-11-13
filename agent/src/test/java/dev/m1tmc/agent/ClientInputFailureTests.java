@@ -2,8 +2,11 @@
 
 package dev.m1tmc.agent;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 public final class ClientInputFailureTests {
     private static void require(boolean condition, String message) {
@@ -13,9 +16,9 @@ public final class ClientInputFailureTests {
     }
 
     public static void main(String[] arguments) throws Exception {
-        var listener = new ClientInputTests.Listener();
-        var mouse = new ClientInputTests.Mouse();
-        var failed = ClientInputCapture.class.getDeclaredField("accessFailed");
+        ClientInputTests.Listener listener = new ClientInputTests.Listener();
+        ClientInputTests.Mouse mouse = new ClientInputTests.Mouse();
+        Field failed = ClientInputCapture.class.getDeclaredField("accessFailed");
         failed.setAccessible(true);
         try {
             mouse.press(42, 0, 1, 0);
@@ -30,13 +33,13 @@ public final class ClientInputFailureTests {
             mouse.press(42, 1, 1, 0);
             listener.disconnect(new Object());
             require(mouse.gameplayPresses == 3, "Failed mouse transformation must preserve ordinary gameplay input.");
-            var access = ClientInputCapture.class.getDeclaredField("access");
+            Field access = ClientInputCapture.class.getDeclaredField("access");
             access.setAccessible(true);
             require(access.get(null) == null, "Partial hook installation must never advertise initialized camera capture.");
         } finally {
             ClientInputCapture.disconnect();
-            try (var files = Files.walk(ClientInputTestAgent.cache)) {
-                for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+            try (Stream<Path> files = Files.walk(ClientInputTestAgent.cache)) {
+                for (Path path : files.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) {
                     Files.delete(path);
                 }
             }

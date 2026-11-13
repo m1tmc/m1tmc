@@ -9,6 +9,8 @@ import static net.bytebuddy.matcher.ElementMatchers.returns;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
 import java.lang.instrument.Instrumentation;
+import java.nio.channels.Selector;
+import java.nio.channels.SocketChannel;
 import java.security.Key;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
@@ -32,6 +34,16 @@ public final class M1tmcAgent {
     }
 
     static void install(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
+        try (SocketChannel socket = LocalSocket.open();
+                Selector selector = socket.provider().openSelector()) {
+            if (!socket.isOpen() || !selector.isOpen()) {
+                throw new java.io.IOException("Local socket transport did not initialize");
+            }
+        } catch (Throwable failure) {
+            ClientInputCapture.hookFailed();
+            System.err.println("[m1tmc-agent] Disabled: local socket transport unavailable: " + failure);
+            return;
+        }
         ElementMatcher.Junction<MethodDescription> encryptSecretKey = secretEncryptionMethods();
 
         new AgentBuilder.Default()

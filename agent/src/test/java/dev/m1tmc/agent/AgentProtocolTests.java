@@ -2,14 +2,12 @@
 
 package dev.m1tmc.agent;
 
-import java.io.ByteArrayOutputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -20,7 +18,6 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -93,7 +90,7 @@ public final class AgentProtocolTests {
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
             require(Arrays.equals(decrypt.doFinal(result), secret), "Agent failures must not alter the encrypted login bytes.");
-            long failures = output.toString().lines().filter(line -> line.contains("Could not register login secret")).count();
+            long failures = Arrays.stream(output.toString().split("\\R")).filter(line -> line.contains("Could not register login secret")).count();
             require(failures == 1, "One encryption must attempt exactly one registration; received " + failures + " failure diagnostics.");
         } finally {
             System.setErr(originalError);
@@ -111,9 +108,9 @@ public final class AgentProtocolTests {
     }
 
     private static Method isolatedEncryptionMethod() throws Exception {
-        var type = new net.bytebuddy.ByteBuddy().redefine(dev.m1tmc.agent.fixture.IsolatedEncryption.class)
+        Class<?> type = new net.bytebuddy.ByteBuddy().redefine(dev.m1tmc.agent.fixture.IsolatedEncryption.class)
             .make()
-            .load(ClassLoader.getPlatformClassLoader(), net.bytebuddy.dynamic.loading.ClassLoadingStrategy.Default.WRAPPER)
+            .load(ClassLoader.getSystemClassLoader().getParent(), net.bytebuddy.dynamic.loading.ClassLoadingStrategy.Default.WRAPPER)
             .getLoaded();
         return type.getMethod("encrypt", Key.class, byte[].class);
     }
@@ -143,8 +140,8 @@ public final class AgentProtocolTests {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CompletableFuture<byte[]> received = new CompletableFuture<>();
         CompletableFuture<Void> releaseAcknowledgement = new CompletableFuture<>();
-        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
-            server.bind(UnixDomainSocketAddress.of(socketPath));
+        try (ServerSocketChannel server = TestSockets.open()) {
+            server.bind(LocalSocket.address(socketPath));
             Future<?> serverTask = executor.submit(() -> {
                 try (SocketChannel connection = server.accept()) {
                     byte[] message = readRegistration(connection, "Incomplete agent message");
@@ -170,7 +167,7 @@ public final class AgentProtocolTests {
             serverTask.get(3, TimeUnit.SECONDS);
             require(
                 Arrays.equals(Arrays.copyOfRange(message, 0, PROCESS_IDENTIFIER_OFFSET), new byte[] {'M', '1', 'K', '2'}), "Agent protocol must be versioned.");
-            require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(), "Agent PID must use big-endian encoding.");
+            require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == AgentRuntime.processId(), "Agent PID must use big-endian encoding.");
             require(
                 Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), MessageDigest.getInstance("SHA-256").digest(ciphertext)),
                 "Fingerprint must identify the actual RSA ciphertext.");
@@ -197,8 +194,8 @@ public final class AgentProtocolTests {
         ExecutorService executor = Executors.newFixedThreadPool(3);
         CompletableFuture<byte[][]> received = new CompletableFuture<>();
         CompletableFuture<Void> releaseAcknowledgements = new CompletableFuture<>();
-        try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
-            server.bind(UnixDomainSocketAddress.of(socketPath));
+        try (ServerSocketChannel server = TestSockets.open()) {
+            server.bind(LocalSocket.address(socketPath));
             Future<?> serverTask = executor.submit(() -> {
                 SocketChannel[] connections = new SocketChannel[2];
                 try {
@@ -243,7 +240,7 @@ public final class AgentProtocolTests {
                 byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(ciphertexts[index]);
                 int matches = 0;
                 for (byte[] message : messages) {
-                    require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == ProcessHandle.current().pid(),
+                    require(ByteBuffer.wrap(message).getLong(PROCESS_IDENTIFIER_OFFSET) == AgentRuntime.processId(),
                         "Concurrent registrations must retain their shared JVM PID.");
                     if (Arrays.equals(Arrays.copyOfRange(message, FINGERPRINT_OFFSET, SHARED_SECRET_OFFSET), fingerprint)) {
                         require(Arrays.equals(Arrays.copyOfRange(message, SHARED_SECRET_OFFSET, REGISTRATION_BYTES), secrets[index]),
@@ -290,10 +287,10 @@ public final class AgentProtocolTests {
             } finally {
                 System.setErr(originalError);
             }
-            require(diagnostics.toString().lines().filter(line -> line.contains("Login secret registered with m1tmc.")).count() == 1 &&
+            require(Arrays.stream(diagnostics.toString().split("\\R")).filter(line -> line.contains("Login secret registered with m1tmc.")).count() == 1 &&
                     !diagnostics.toString().contains("Could not register"), "The native receiver must acknowledge exactly one real agent registration.");
             String fingerprint = executor.submit(output::readLine).get(5, TimeUnit.SECONDS);
-            require(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(ciphertext)).equalsIgnoreCase(fingerprint),
+            require(AgentRuntime.hex(MessageDigest.getInstance("SHA-256").digest(ciphertext)).equalsIgnoreCase(fingerprint),
                 "The native receiver must correlate the actual encrypted login bytes.");
             Cipher decrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             decrypt.init(Cipher.DECRYPT_MODE, keys.getPrivate());
@@ -307,6 +304,7 @@ public final class AgentProtocolTests {
             executor.shutdownNow();
             output.close();
             Files.deleteIfExists(socket);
+            Files.deleteIfExists(socket.resolveSibling(socket.getFileName() + ".lock"));
             Files.deleteIfExists(socket.getParent());
             Files.delete(directory);
             restoreSocketProperty(previous);

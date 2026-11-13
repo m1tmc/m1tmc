@@ -58,6 +58,7 @@ The existing Windows and Linux bundle jobs preserve dependency notices under
 | Zlib | Zlib license; package copyright notices |
 | Byte Buddy 1.18.14 | Apache-2.0; unmodified JAR `META-INF/LICENSE` and `META-INF/NOTICE` |
 | Gson 2.11.0 | Apache-2.0; `META-INF/m1tmc/gson/LICENSE` and the original Maven metadata in the agent JAR |
+| junixsocket 2.11.1 (common and native-common) | Apache-2.0; upstream `LICENSE`, `NOTICE` and pinned source/artifact identities in `META-INF/m1tmc/junixsocket/` in the agent JAR |
 | GCC runtime (Linux) | GPL-3.0 with GCC Runtime Library Exception and other terms recorded in `gcc-14-base/copyright` |
 
 Linux runtime libraries are resolved from the recipient's system; Windows

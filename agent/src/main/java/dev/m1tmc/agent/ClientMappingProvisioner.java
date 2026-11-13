@@ -4,25 +4,29 @@ package dev.m1tmc.agent;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.JarURLConnection;
 import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.HexFormat;
-import java.util.List;
 
 final class ClientMappingProvisioner {
     static final URI MANIFEST = URI.create("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
@@ -32,7 +36,18 @@ final class ClientMappingProvisioner {
     interface Fetcher {
         byte[] fetch(URI uri, int limit) throws IOException;
     }
-    record Resolved(String release, ClientMappings mappings) {}
+    static final class Resolved {
+        private final String release;
+        private final ClientMappings mappings;
+
+        Resolved(String release, ClientMappings mappings) {
+            this.release = release;
+            this.mappings = mappings;
+        }
+
+        String release() { return release; }
+        ClientMappings mappings() { return mappings; }
+    }
     private final Path cache;
     private final Fetcher fetcher;
 
@@ -44,7 +59,7 @@ final class ClientMappingProvisioner {
     static ClientMappingProvisioner system() {
         String base = System.getProperty("os.name", "").startsWith("Windows")
             ? System.getenv("LOCALAPPDATA") : System.getenv("XDG_CACHE_HOME");
-        Path root = base == null || base.isBlank() ? Path.of(System.getProperty("user.home"), ".cache") : Path.of(base);
+        Path root = base == null || AgentRuntime.isBlank(base) ? Paths.get(System.getProperty("user.home"), ".cache") : Paths.get(base);
         return new ClientMappingProvisioner(root.resolve("m1tmc/agent/client-mappings"), ClientMappingProvisioner::download);
     }
 
@@ -53,7 +68,7 @@ final class ClientMappingProvisioner {
             if (input == null) {
                 return null;
             }
-            String release = json(read(input, 65536)).get("id").getAsString();
+            String release = json(AgentRuntime.read(input, 65536)).get("id").getAsString();
             if (release.length() >= 32 || !release.matches("[A-Za-z0-9._+-]+")) {
                 throw new IOException("Invalid Minecraft client release identity");
             }
@@ -83,7 +98,7 @@ final class ClientMappingProvisioner {
         }
         if (entry == null) {
             JsonObject manifest = json(fetcher.fetch(MANIFEST, JSON_LIMIT));
-            for (var candidate : manifest.getAsJsonArray("versions")) {
+            for (com.google.gson.JsonElement candidate : manifest.getAsJsonArray("versions")) {
                 JsonObject version = candidate.getAsJsonObject();
                 if (release.equals(version.get("id").getAsString())) {
                     entry = version;
@@ -117,19 +132,19 @@ final class ClientMappingProvisioner {
     }
 
     private static void verifyNamedClient(ClassLoader loader, JsonObject artifact) throws Exception {
-        var resource = loader.getResource("net/minecraft/client/MouseHandler.class");
-        var identity = loader.getResource("version.json");
+        URL resource = loader.getResource("net/minecraft/client/MouseHandler.class");
+        URL identity = loader.getResource("version.json");
         if (artifact == null || resource == null || identity == null || !resource.getProtocol().equals("jar") ||
                 !identity.getProtocol().equals("jar")) {
             throw new UnsupportedOperationException("No official mappings or verifiable unobfuscated client JAR; mouse capture unsupported");
         }
-        var connection = (java.net.JarURLConnection)resource.openConnection();
-        var versionConnection = (java.net.JarURLConnection)identity.openConnection();
-        var jar = connection.getJarFileURL();
+        JarURLConnection connection = (JarURLConnection)resource.openConnection();
+        JarURLConnection versionConnection = (JarURLConnection)identity.openConnection();
+        URL jar = connection.getJarFileURL();
         if (!jar.equals(versionConnection.getJarFileURL()) || !jar.getProtocol().equals("file")) {
             throw new UnsupportedOperationException("Unobfuscated client identity and input classes must come from the same official JAR");
         }
-        Path path = Path.of(jar.toURI());
+        Path path = Paths.get(jar.toURI());
         long size = artifact.get("size").getAsLong();
         if (size <= 0 || size > 256 * 1024 * 1024 || Files.size(path) != size) {
             throw new UnsupportedOperationException("Unobfuscated client differs from the exact official artifact");
@@ -142,7 +157,7 @@ final class ClientMappingProvisioner {
                 digest.update(buffer, 0, count);
             }
         }
-        if (!HexFormat.of().formatHex(digest.digest()).equals(artifact.get("sha1").getAsString())) {
+        if (!AgentRuntime.hex(digest.digest()).equals(artifact.get("sha1").getAsString())) {
             throw new UnsupportedOperationException("Unobfuscated client SHA-1 differs from the exact official artifact");
         }
     }
@@ -175,7 +190,7 @@ final class ClientMappingProvisioner {
     }
 
     private static String digest(byte[] bytes) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes));
+        return AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes));
     }
 
     private static JsonObject json(byte[] bytes) {
@@ -187,16 +202,8 @@ final class ClientMappingProvisioner {
             throw new IOException("Cached Minecraft artifact exceeds its size limit");
         }
         try (InputStream input = Files.newInputStream(path)) {
-            return read(input, limit);
+            return AgentRuntime.read(input, limit);
         }
-    }
-
-    private static byte[] read(InputStream input, int limit) throws IOException {
-        byte[] bytes = input.readNBytes(limit + 1);
-        if (bytes.length > limit) {
-            throw new IOException("Minecraft artifact exceeds its size limit");
-        }
-        return bytes;
     }
 
     static byte[] download(URI uri, int limit) throws IOException {
@@ -223,7 +230,7 @@ final class ClientMappingProvisioner {
                     throw new IOException("Minecraft artifact request failed: HTTP " + status);
                 }
                 try (InputStream input = connection.getInputStream()) {
-                    var output = new java.io.ByteArrayOutputStream();
+                    ByteArrayOutputStream output = new ByteArrayOutputStream();
                     byte[] buffer = new byte[65536];
                     while (true) {
                         if (System.nanoTime() - deadline >= 0) {
@@ -252,7 +259,7 @@ final class ClientMappingProvisioner {
         }
         if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.createDirectories(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-            var owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
+            UserPrincipal owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
             if (!Files.getOwner(path).equals(owner)) {
                 throw new IOException("Minecraft mapping cache belongs to another user");
             }
@@ -263,11 +270,11 @@ final class ClientMappingProvisioner {
             if (acl == null) {
                 throw new IOException("Private Minecraft mapping cache permissions are unavailable");
             }
-            var owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
+            UserPrincipal owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
             if (!acl.getOwner().equals(owner)) {
                 throw new IOException("Minecraft mapping cache belongs to another user");
             }
-            acl.setAcl(List.of(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+            acl.setAcl(Collections.singletonList(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
                 .setPermissions(EnumSet.allOf(AclEntryPermission.class))
                 .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
         }

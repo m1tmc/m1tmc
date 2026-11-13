@@ -13,6 +13,8 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0") {
         exclude(group = "com.google.errorprone", module = "error_prone_annotations")
     }
+    implementation("com.kohlschutter.junixsocket:junixsocket-common:2.11.1")
+    runtimeOnly("com.kohlschutter.junixsocket:junixsocket-native-common:2.11.1")
 }
 
 java {
@@ -24,6 +26,33 @@ java {
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
     options.encoding = "UTF-8"
+}
+
+tasks.compileJava { options.release.set(8) }
+
+val compatibilityTest = sourceSets.create("compatibilityTest") {
+    java.srcDir("src/test/java")
+    java.include("dev/m1tmc/agent/AgentProtocolTests.java", "dev/m1tmc/agent/ClientInputTests.java",
+        "dev/m1tmc/agent/ClientInputTestAgent.java", "dev/m1tmc/agent/ClientInputFailureTests.java",
+        "dev/m1tmc/agent/ClientClassLoaderTests.java", "dev/m1tmc/agent/ClientProvisioningTests.java",
+        "dev/m1tmc/agent/ClientMappingTests.java", "dev/m1tmc/agent/TestSockets.java",
+        "dev/m1tmc/agent/TransportFailureTests.java",
+        "dev/m1tmc/agent/fixture/IsolatedEncryption.java")
+    resources.srcDir("src/test/resources")
+    compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
+}
+
+tasks.named<JavaCompile>(compatibilityTest.compileJavaTaskName) { options.release.set(8) }
+
+val compatibilityTestAgent = tasks.register<Jar>("compatibilityTestAgent") {
+    dependsOn(compatibilityTest.classesTaskName)
+    archiveFileName.set("compatibility-test-agent.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
+    from(compatibilityTest.output)
+    from("src/test/resources/minecraft")
+    manifest {
+        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+    }
 }
 
 val compileBootstrap = tasks.register<JavaCompile>("compileBootstrap") {
@@ -58,6 +87,10 @@ tasks.jar {
 
     from("gradle/LICENSE") {
         into("META-INF/m1tmc/gson")
+    }
+
+    from("third_party/junixsocket") {
+        into("META-INF/m1tmc/junixsocket")
     }
 
     from(configurations.runtimeClasspath.get().map { dependency ->
@@ -191,3 +224,31 @@ val namedClientProvisioningTests = tasks.register<JavaExec>("namedClientProvisio
 }
 
 tasks.test { dependsOn(namedClientProvisioningTests) }
+
+val compatibilityChecks = listOf(
+    Triple("Protocol", "AgentProtocolTests", ""),
+    Triple("Input", "ClientInputTests", "historical"),
+    Triple("ClassLoader", "ClientClassLoaderTests", "isolated"),
+    Triple("Failure", "ClientInputFailureTests", "incompatible"),
+    Triple("Provisioning", "ClientProvisioningTests", "")
+).map { (name, main, fixture) ->
+    tasks.register<Exec>("compatibility${name}Tests") {
+        dependsOn(compatibilityTestAgent, tasks.jar)
+        doFirst {
+            val runtime = providers.gradleProperty("compatibilityJava").get()
+            val jar = tasks.jar.get().archiveFile.get().asFile.absolutePath
+            val classpath = files(compatibilityTest.output, jar).asPath
+            val command = mutableListOf(runtime)
+            if (name == "Protocol") {
+                command += "-javaagent:$jar"
+            } else if (fixture.isNotEmpty()) {
+                val family = if (name == "Input") providers.gradleProperty("compatibilityInputFamily").getOrElse(fixture) else fixture
+                command += "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family"
+            }
+            command += listOf("-cp", classpath, "dev.m1tmc.agent.$main")
+            commandLine(command)
+        }
+    }
+}
+
+tasks.register("compatibilityTests") { dependsOn(compatibilityChecks) }

@@ -19,8 +19,8 @@ public final class AgentBootstrap {
         try {
             String version = System.getProperty("java.specification.version", "0");
             int major = Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
-            if (major < 17) {
-                System.err.println("[m1tmc-agent] Disabled: Java 17 or newer is required for the local agent socket. Minecraft startup will continue.");
+            if (major < 8) {
+                System.err.println("[m1tmc-agent] Disabled: Java 8 or newer is required. Minecraft startup will continue.");
                 return;
             }
             Class.forName("dev.m1tmc.agent.M1tmcAgent").getMethod(entry, String.class, Instrumentation.class)

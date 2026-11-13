@@ -13,6 +13,15 @@ public final class AgentDistributionTests {
             if (!bootstrap.equals(attributes.getValue("Premain-Class")) || !bootstrap.equals(attributes.getValue("Agent-Class"))) {
                 throw new AssertionError("Both agent entry points must use the safe bootstrap");
             }
+            for (String name : new String[] {"LICENSE", "NOTICE", "UPSTREAM"}) {
+                if (jar.getJarEntry("META-INF/m1tmc/junixsocket/" + name) == null) {
+                    throw new AssertionError("Missing bundled transport notice: " + name);
+                }
+            }
+            if (jar.getJarEntry("lib/amd64-Linux-clang/jni/libjunixsocket-native-2.11.1.so") == null ||
+                    jar.getJarEntry("lib/amd64-Windows10-clang/jni/junixsocket-native-2.11.1.dll") == null) {
+                throw new AssertionError("The Java 8 transport must include native libraries for the release platforms");
+            }
             for (var entries = jar.entries(); entries.hasMoreElements();) {
                 var entry = entries.nextElement();
                 if (!entry.getName().endsWith(".class") || entry.getName().startsWith("META-INF/versions/")) {
@@ -24,13 +33,12 @@ public final class AgentDistributionTests {
                     }
                     input.readUnsignedShort();
                     int major = input.readUnsignedShort();
-                    int maximum = entry.getName().equals(bootstrap.replace('.', '/') + ".class") ? 52 : 61;
-                    if (major > maximum) {
+                    if (major > 52) {
                         throw new AssertionError("Class exceeds its supported JVM: " + entry.getName() + " (" + major + ")");
                     }
                 }
             }
         }
-        System.out.println("Packaged agent entry points, Java 8 bootstrap and Java 17 base classes/dependencies verified.");
+        System.out.println("Packaged agent entry points and Java 8 base classes/dependencies verified.");
     }
 }

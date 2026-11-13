@@ -5,16 +5,19 @@ package dev.m1tmc.agent;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 public final class ClientProvisioningTests {
     static final class Fixture {
@@ -34,8 +37,8 @@ public final class ClientProvisioningTests {
         }
 
         Fixture(boolean incompatibleInput, String family) throws Exception {
-            try (var resource = ClientProvisioningTests.class.getResourceAsStream("/input-mappings.txt")) {
-                String mappings = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+            try (InputStream resource = ClientProvisioningTests.class.getResourceAsStream("/input-mappings.txt")) {
+                String mappings = new String(AgentRuntime.read(resource, 65536), StandardCharsets.UTF_8);
                 if (family.equals("historical")) {
                     mappings = mappings.replace("turnPlayer(double) -> turn", "turnPlayer() -> turn")
                         .replace("ClientCommonPacketListenerImpl", "ClientPacketListener")
@@ -89,7 +92,7 @@ public final class ClientProvisioningTests {
     static JsonObject artifact(URI uri, byte[] bytes) throws Exception {
         JsonObject artifact = new JsonObject();
         artifact.addProperty("url", uri.toString());
-        artifact.addProperty("sha1", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes)));
+        artifact.addProperty("sha1", AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes)));
         artifact.addProperty("size", bytes.length);
         return artifact;
     }
@@ -106,21 +109,21 @@ public final class ClientProvisioningTests {
 
     public static void main(String[] arguments) throws Exception {
         Path root = Files.createTempDirectory("m1tmc-mappings-test-");
-        try (var loader = new URLClassLoader(new java.net.URL[] {Path.of("src/test/resources/minecraft").toUri().toURL()},
-                ClassLoader.getPlatformClassLoader())) {
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {Paths.get("src/test/resources/minecraft").toUri().toURL()},
+                ClassLoader.getSystemClassLoader().getParent())) {
             Fixture fixture = new Fixture();
             Path cache = root.resolve("cache");
-            var resolver = new ClientMappingProvisioner(cache, fixture::fetch);
+            ClientMappingProvisioner resolver = new ClientMappingProvisioner(cache, fixture::fetch);
             require(ClientMappingProvisioner.detectRelease(loader).equals(fixture.release), "Release detection must use the running client's version.json.");
-            var initial = resolver.resolve(loader);
+            ClientMappingProvisioner.Resolved initial = resolver.resolve(loader);
             require(initial.release().equals(fixture.release) && fixture.requests.get() == 3,
                 "A fresh client must automatically resolve manifest, authenticated metadata and matching mappings.");
             require(initial.mappings().member("net.minecraft.client.MouseHandler", "onPress(long,int,int,int)").equals("press"),
                 "Provisioned mappings must initialize the actual mapped input API.");
-            var offline = new ClientMappingProvisioner(cache, (uri, limit) -> { throw new IOException("Network is unavailable"); });
+            ClientMappingProvisioner offline = new ClientMappingProvisioner(cache, (uri, limit) -> { throw new IOException("Network is unavailable"); });
             require(offline.resolve(loader).release().equals(fixture.release), "Verified cached mappings must work without any network or user configuration.");
             String sha = artifact(fixture.mappings, fixture.mappingBytes).get("sha1").getAsString();
-            Files.writeString(cache.resolve(sha + ".txt"), "corrupted");
+            Files.write(cache.resolve(sha + ".txt"), "corrupted".getBytes(StandardCharsets.UTF_8));
             resolver.resolve(loader);
             require(fixture.requests.get() == 4, "Corrupted mappings must be reacquired and hash-verified from the cached official descriptor.");
             Files.delete(cache.resolve(sha + ".txt"));
@@ -136,11 +139,11 @@ public final class ClientProvisioningTests {
                 require(Files.getPosixFilePermissions(cache).equals(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")),
                     "Reusable mapping artifacts must be cached in a private directory.");
             }
-            require(ClientMappingProvisioner.detectRelease(ClassLoader.getPlatformClassLoader()) == null,
+            require(ClientMappingProvisioner.detectRelease(ClassLoader.getSystemClassLoader().getParent()) == null,
                 "A JVM without Minecraft identity must retain the existing non-input agent behavior.");
         } finally {
-            try (var files = Files.walk(root)) {
-                for (Path path : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+            try (Stream<Path> files = Files.walk(root)) {
+                for (Path path : files.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) {
                     Files.delete(path);
                 }
             }

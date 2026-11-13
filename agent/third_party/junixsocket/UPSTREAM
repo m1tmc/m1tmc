@@ -1,0 +1,9 @@
+junixsocket 2.11.1
+Source: https://github.com/kohlschutter/junixsocket/tree/52dc07433c4e53192f9d7ebf48b82128d227e810
+Tag: junixsocket-2.11.1
+License: Apache-2.0
+
+Unmodified upstream LICENSE and NOTICE accompany the bundled Java 8 transport.
+Maven Central artifacts (SHA-256):
+junixsocket-common-2.11.1.jar 152680589a359acd73773e3e7d9d9842007b7b86d8f8e0f828e1f87a81ad5d6a
+junixsocket-native-common-2.11.1.jar 9aa0db38f76b499e36c2b56e7bf5472ceb19ad4d21ebe71b25d1bc81f0336040

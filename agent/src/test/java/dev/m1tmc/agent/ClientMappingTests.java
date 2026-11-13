@@ -5,10 +5,18 @@ package dev.m1tmc.agent;
 import static net.bytebuddy.matcher.ElementMatchers.hasDescriptor;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 
+import java.lang.reflect.Constructor;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.pool.TypePool;
 
 public final class ClientMappingTests {
@@ -17,8 +25,8 @@ public final class ClientMappingTests {
         String clientJar;
         if (arguments.length == 3 && arguments[0].equals("--automatic")) {
             clientJar = arguments[1];
-            try (var loader = new java.net.URLClassLoader(new java.net.URL[] {Path.of(clientJar).toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
-                var resolved = new ClientMappingProvisioner(Path.of(arguments[2]), ClientMappingProvisioner::download).resolve(loader);
+            try (URLClassLoader loader = new URLClassLoader(new URL[] {Paths.get(clientJar).toUri().toURL()}, ClassLoader.getSystemClassLoader().getParent())) {
+                ClientMappingProvisioner.Resolved resolved = new ClientMappingProvisioner(Paths.get(arguments[2]), ClientMappingProvisioner::download).resolve(loader);
                 if (resolved == null) {
                     throw new AssertionError("The real Minecraft client must supply its own release identity");
                 }
@@ -26,37 +34,37 @@ public final class ClientMappingTests {
                 System.out.println("Automatically resolved exact-release client names for " + resolved.release());
             }
         } else if (arguments.length == 5 && arguments[0].equals("--fabric")) {
-            mappings = ClientMappings.read(Path.of(arguments[1]));
+            mappings = ClientMappings.read(Paths.get(arguments[1]));
             clientJar = arguments[2];
-            try (var fabricLoader = new java.net.URLClassLoader(new java.net.URL[] {
-                    Path.of(arguments[3]).toUri().toURL(), Path.of(arguments[4]).toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+            try (URLClassLoader fabricLoader = new URLClassLoader(new URL[] {
+                    Paths.get(arguments[3]).toUri().toURL(), Paths.get(arguments[4]).toUri().toURL()}, ClassLoader.getSystemClassLoader().getParent())) {
                 Class<?> configurationType = fabricLoader.loadClass("net.fabricmc.loader.impl.launch.MappingConfiguration");
                 Object configuration = configurationType.getConstructor().newInstance();
                 Object tree = configurationType.getMethod("getMappings").invoke(configuration);
                 Class<?> treeType = fabricLoader.loadClass("net.fabricmc.loader.impl.lib.mappingio.tree.MappingTree");
-                var constructor = fabricLoader.loadClass("net.fabricmc.loader.impl.MappingResolverImpl")
+                Constructor<?> constructor = fabricLoader.loadClass("net.fabricmc.loader.impl.MappingResolverImpl")
                     .getDeclaredConstructor(treeType, String.class);
                 constructor.setAccessible(true);
-                var runtime = new FabricRuntime(constructor.newInstance(tree, "intermediary"),
+                FabricRuntime runtime = new FabricRuntime(constructor.newInstance(tree, "intermediary"),
                     fabricLoader.loadClass("net.fabricmc.loader.api.MappingResolver"));
                 mappings = mappings.remap(runtime);
                 System.out.println("Resolved real Fabric mapping metadata with the installed Loader's MappingResolver (" + runtime.namespace + ").");
             }
         } else if (arguments.length == 2) {
-            mappings = ClientMappings.read(Path.of(arguments[0]));
+            mappings = ClientMappings.read(Paths.get(arguments[0]));
             clientJar = arguments[1];
         } else {
             throw new IllegalArgumentException("Expected mappings client-JAR, --automatic client-JAR cache-directory, or --fabric mappings runtime-client-JAR loader-JAR intermediary-mappings-JAR");
         }
-        try (var locator = new ClassFileLocator.Compound(
+        try (ClassFileLocator locator = new ClassFileLocator.Compound(
                 new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(clientJar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
             TypePool pool = TypePool.Default.of(locator);
             ClientHooks hooks = new ClientHooks(mappings);
             String mouse = ClientHooks.MOUSE;
-            var type = pool.describe(mappings.type(mouse)).resolve();
-            var presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
-            var frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
+            TypeDescription type = pool.describe(mappings.type(mouse)).resolve();
+            ElementMatcher.Junction<MethodDescription> presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
+            ElementMatcher.Junction<MethodDescription> frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
             if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                 throw new AssertionError("Client does not implement the mapped mouse API");
             }
@@ -72,14 +80,14 @@ public final class ClientMappingTests {
                 {"net.minecraft.client.Camera", "level"}, {"net.minecraft.world.phys.Vec3", "x", "y", "z"}
             };
             for (String[] entry : fields) {
-                var owner = pool.describe(mappings.type(entry[0])).resolve();
+                TypeDescription owner = pool.describe(mappings.type(entry[0])).resolve();
                 for (int index = 1; index < entry.length; ++index) {
                     if (owner.getDeclaredFields().filter(named(mappings.member(entry[0], entry[index])).and(hasDescriptor(mappings.descriptor(entry[0], entry[index])))).size() != 1) {
                         throw new AssertionError("Missing mapped field " + entry[0] + "." + entry[index]);
                     }
                 }
             }
-            var methods = new java.util.ArrayList<String[]>();
+            ArrayList<String[]> methods = new ArrayList<String[]>();
             methods.add(new String[] {mouse, "isMouseGrabbed()"});
             methods.add(new String[] {"net.minecraft.client.Minecraft", "getConnection()", "isWindowActive()", "getWindow()"});
             methods.add(new String[] {"net.minecraft.client.Camera",
@@ -99,7 +107,7 @@ public final class ClientMappingTests {
                 methods.add(new String[] {"com.mojang.math.Vector3f", "x()", "y()", "z()"});
             }
             for (String[] entry : methods) {
-                var owner = pool.describe(mappings.type(entry[0])).resolve();
+                TypeDescription owner = pool.describe(mappings.type(entry[0])).resolve();
                 for (int index = 1; index < entry.length; ++index) {
                     if (owner.getDeclaredMethods().filter(named(mappings.member(entry[0], entry[index])).and(hasDescriptor(mappings.descriptor(entry[0], entry[index])))).isEmpty()) {
                         throw new AssertionError("Missing mapped method " + entry[0] + "." + entry[index]);
@@ -108,8 +116,8 @@ public final class ClientMappingTests {
             }
             String listener = hooks.listener;
             String disconnect = hooks.disconnect;
-            var listenerType = pool.describe(mappings.type(listener)).resolve();
-            var disconnects = named(mappings.member("net.minecraft.network.PacketListener", disconnect))
+            TypeDescription listenerType = pool.describe(mappings.type(listener)).resolve();
+            ElementMatcher.Junction<MethodDescription> disconnects = named(mappings.member("net.minecraft.network.PacketListener", disconnect))
                 .and(hasDescriptor(mappings.descriptor("net.minecraft.network.PacketListener", disconnect)));
             if (listenerType.getDeclaredMethods().filter(disconnects).size() != 1) {
                 throw new AssertionError("Concrete client listener must implement the mapped PacketListener disconnect callback");

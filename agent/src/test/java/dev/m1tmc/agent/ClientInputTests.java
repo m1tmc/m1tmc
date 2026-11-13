@@ -2,25 +2,29 @@
 
 package dev.m1tmc.agent;
 
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
 public final class ClientInputTests {
     static boolean modernInput;
 
-    public record Button(int button) {}
+    public static final class Button {
+        private final int button;
+        public Button(int button) { this.button = button; }
+        public int button() { return button; }
+    }
 
     public static final class Gui {
         private final Client client;
@@ -97,9 +101,9 @@ public final class ClientInputTests {
         require(condition.getAsBoolean(), message);
     }
 
-    private static void login(byte[] fingerprint, byte[] secret, java.nio.file.Path socket) throws Exception {
+    private static void login(byte[] fingerprint, byte[] secret, Path socket) throws Exception {
         ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
-            .getMethod("login", byte[].class, byte[].class, java.nio.file.Path.class).invoke(null, fingerprint, secret, socket);
+            .getMethod("login", byte[].class, byte[].class, Path.class).invoke(null, fingerprint, secret, socket);
     }
 
     private static void disconnect() throws Exception {
@@ -108,8 +112,8 @@ public final class ClientInputTests {
     }
 
     public static void main(String[] arguments) throws Exception {
-        var directory = Files.createTempDirectory("m1tmc-input-");
-        var socket = directory.resolve("agent.sock");
+        Path directory = Files.createTempDirectory("m1tmc-input-");
+        Path socket = directory.resolve("agent.sock");
         byte[] fingerprint = new byte[32];
         byte[] secret = new byte[16];
         Arrays.fill(fingerprint, (byte)0x31);
@@ -124,10 +128,10 @@ public final class ClientInputTests {
         CountDownLatch blocked = new CountDownLatch(1);
         CountDownLatch unblock = new CountDownLatch(1);
         AtomicBoolean running = new AtomicBoolean(true);
-        var events = new CopyOnWriteArrayList<byte[]>();
-        var responses = new CopyOnWriteArrayList<Long>();
-        try (var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
-            server.bind(UnixDomainSocketAddress.of(socket));
+        CopyOnWriteArrayList<byte[]> events = new CopyOnWriteArrayList<byte[]>();
+        CopyOnWriteArrayList<Long> responses = new CopyOnWriteArrayList<Long>();
+        try (ServerSocketChannel server = TestSockets.open()) {
+            server.bind(TestSockets.address(socket));
             Thread worker = new Thread(() -> {
                 while (running.get()) {
                     try (SocketChannel channel = server.accept()) {
@@ -148,7 +152,8 @@ public final class ClientInputTests {
                             events.add(data);
                         }
                         long request = enabled.get() ? 7 : 0;
-                        ByteBuffer reply = ByteBuffer.allocate(16).putLong(revision.get()).putLong(request).flip();
+                        ByteBuffer reply = ByteBuffer.allocate(16).putLong(revision.get()).putLong(request);
+                        reply.flip();
                         while (reply.hasRemaining()) {
                             channel.write(reply);
                         }
@@ -252,8 +257,8 @@ public final class ClientInputTests {
             Files.deleteIfExists(socket);
             Files.delete(directory);
             if (ClientInputTestAgent.cache != null) {
-                try (var files = Files.walk(ClientInputTestAgent.cache)) {
-                    for (var path : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                try (Stream<Path> files = Files.walk(ClientInputTestAgent.cache)) {
+                    for (Path path : files.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) {
                         Files.delete(path);
                     }
                 }

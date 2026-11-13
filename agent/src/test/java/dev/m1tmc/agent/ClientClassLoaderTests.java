@@ -2,6 +2,8 @@
 
 package dev.m1tmc.agent;
 
+import java.io.InputStream;
+
 public final class ClientClassLoaderTests {
     public static void main(String[] arguments) throws Exception {
         ClassLoader loader = new ClassLoader(ClassLoader.getSystemClassLoader()) {
@@ -16,11 +18,11 @@ public final class ClientClassLoaderTests {
                 synchronized (getClassLoadingLock(name)) {
                     Class<?> type = findLoadedClass(name);
                     if (type == null) {
-                        try (var input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                        try (InputStream input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
                             if (input == null) {
                                 throw new ClassNotFoundException(name);
                             }
-                            byte[] bytes = input.readAllBytes();
+                            byte[] bytes = AgentRuntime.read(input, 1024 * 1024);
                             type = defineClass(name, bytes, 0, bytes.length);
                         } catch (java.io.IOException failure) {
                             throw new ClassNotFoundException(name, failure);
@@ -44,7 +46,7 @@ public final class ClientClassLoaderTests {
         }
         Thread installer = new Thread(() -> {
             try {
-                var resolved = ClientInputTestAgent.resolver.resolve(loader);
+                ClientMappingProvisioner.Resolved resolved = ClientInputTestAgent.resolver.resolve(loader);
                 ClientInstrumentation.install(ClientInputTestAgent.instrumentation, resolved, loader);
             } catch (Exception failure) {
                 throw new AssertionError("Isolated input instrumentation failed", failure);

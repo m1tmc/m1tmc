@@ -3,6 +3,7 @@
 package dev.m1tmc.agent;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Collection;
 
 final class FabricRuntime {
@@ -15,8 +16,8 @@ final class FabricRuntime {
     FabricRuntime(Object resolver, Class<?> api) throws ReflectiveOperationException {
         this.resolver = resolver;
         namespace = (String)api.getMethod("getCurrentRuntimeNamespace").invoke(resolver);
-        var namespaces = (Collection<?>)api.getMethod("getNamespaces").invoke(resolver);
-        if (namespace == null || !java.util.Set.of("official", "intermediary", "named").contains(namespace)) {
+        Collection<?> namespaces = (Collection<?>)api.getMethod("getNamespaces").invoke(resolver);
+        if (namespace == null || !Arrays.asList("official", "intermediary", "named").contains(namespace)) {
             throw new UnsupportedOperationException("Unsupported Fabric runtime namespace: " + namespace);
         }
         if (!namespaces.contains("official") || !namespaces.contains(namespace)) {

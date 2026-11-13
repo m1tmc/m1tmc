@@ -113,9 +113,16 @@ Add a `-javaagent` argument to the **JVM arguments for the Minecraft installatio
 "-javaagent:/home/USER/m1tmc-community-linux-x86_64-ubuntu-24.04/share/m1tmc/m1tmc-agent.jar"
 ```
 
-Replace `USER` and the example location with your own path. Keep the quotes if the path contains spaces. Your Minecraft profile needs **Java 17 or newer**, as well as a Java version compatible with the Minecraft release you're playing.
+Replace `USER` and the example location with your own path. Keep the quotes if the path contains spaces. Your Minecraft profile needs **Java 8 or newer**, as well as a Java version compatible with the Minecraft release you're playing.
 
 Restart Minecraft after changing the arguments. Launch Minecraft and m1tmc **as the same user**, start the m1tmc listener, then join its local address. In most cases, the default agent socket settings work without changes.
+
+The same agent JAR supports Java 8, 16, 17, 21 and 25. Java 16 and newer use
+the JDK's local sockets. Java 8 uses the bundled junixsocket transport and
+automatically loads its native library from a temporary directory. No additional
+JVM flags or separate native-library installation are needed. If the local
+transport cannot initialize, the agent reports that it is disabled and ordinary
+client startup continues.
 
 If your launcher uses a different Java installation from your system default, configure the arguments in the launcher—not in a system-wide Java setting.
 

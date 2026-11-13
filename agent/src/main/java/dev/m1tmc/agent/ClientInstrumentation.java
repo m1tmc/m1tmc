@@ -15,6 +15,9 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.matcher.ElementMatcher;
 
 final class ClientInstrumentation {
     private ClientInstrumentation() {}
@@ -24,7 +27,7 @@ final class ClientInstrumentation {
             System.err.println("[m1tmc-agent] Mouse capture unavailable: this JVM cannot retransform loaded client classes.");
             return;
         }
-        var candidates = new ArrayBlockingQueue<ClassLoader>(8);
+        ArrayBlockingQueue<ClassLoader> candidates = new ArrayBlockingQueue<ClassLoader>(8);
         ClassLoader system = ClassLoader.getSystemClassLoader();
         if (system.getResource("net/fabricmc/loader/api/FabricLoader.class") == null) {
             candidates.offer(system);
@@ -101,7 +104,7 @@ final class ClientInstrumentation {
             .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
             .with(new AgentBuilder.Listener.Adapter() {
                 @Override
-                public void onTransformation(net.bytebuddy.description.type.TypeDescription type, ClassLoader loader,
+                public void onTransformation(TypeDescription type, ClassLoader loader,
                         net.bytebuddy.utility.JavaModule module, boolean loaded, net.bytebuddy.dynamic.DynamicType dynamicType) {
                     if (loader == clientLoader) {
                         ClientInputCapture.hookInstalled(type.getName().equals(mappings.type(mouse)));
@@ -116,8 +119,8 @@ final class ClientInstrumentation {
             })
             .type(named(mappings.type(mouse)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
-                var frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
+                ElementMatcher.Junction<MethodDescription> presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
+                ElementMatcher.Junction<MethodDescription> frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
                 if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                     throw new IllegalStateException("Mapped mouse input methods are incompatible with this client");
                 }
@@ -126,7 +129,7 @@ final class ClientInstrumentation {
             })
             .type(named(mappings.type(listener)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var methods = named(mappings.member(ClientHooks.PACKET_LISTENER, hooks.disconnect))
+                ElementMatcher.Junction<MethodDescription> methods = named(mappings.member(ClientHooks.PACKET_LISTENER, hooks.disconnect))
                     .and(hasDescriptor(mappings.descriptor(ClientHooks.PACKET_LISTENER, hooks.disconnect)));
                 if (type.getDeclaredMethods().filter(methods).size() != 1) {
                     throw new IllegalStateException("Mapped client disconnect method is incompatible with this client");

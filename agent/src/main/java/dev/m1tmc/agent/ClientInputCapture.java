@@ -3,10 +3,9 @@
 package dev.m1tmc.agent;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
@@ -43,10 +42,65 @@ public final class ClientInputCapture {
     private static String release;
     private static long sequence;
 
-    private record Credentials(byte[] fingerprint, byte[] token, Path socket) {}
-    private record Context(Object mouse, Object connection, Object level) {}
-    private record Armed(Credentials credentials, Context context, long revision, long request, long expires, AtomicLong dropped, boolean revoked) {}
-    private record Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction) {}
+    private static final class Credentials {
+        final byte[] fingerprint;
+        final byte[] token;
+        final Path socket;
+
+        Credentials(byte[] fingerprint, byte[] token, Path socket) {
+            this.fingerprint = fingerprint;
+            this.token = token;
+            this.socket = socket;
+        }
+    }
+
+    private static final class Context {
+        final Object mouse;
+        final Object connection;
+        final Object level;
+
+        Context(Object mouse, Object connection, Object level) {
+            this.mouse = mouse;
+            this.connection = connection;
+            this.level = level;
+        }
+    }
+
+    private static final class Armed {
+        final Credentials credentials;
+        final Context context;
+        final long revision;
+        final long request;
+        final long expires;
+        final AtomicLong dropped;
+        final boolean revoked;
+
+        Armed(Credentials credentials, Context context, long revision, long request, long expires, AtomicLong dropped, boolean revoked) {
+            this.credentials = credentials;
+            this.context = context;
+            this.revision = revision;
+            this.request = request;
+            this.expires = expires;
+            this.dropped = dropped;
+            this.revoked = revoked;
+        }
+    }
+
+    private static final class Click {
+        final Armed armed;
+        final long sequence;
+        final long timestamp;
+        final double[] origin;
+        final double[] direction;
+
+        Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction) {
+            this.armed = armed;
+            this.sequence = sequence;
+            this.timestamp = timestamp;
+            this.origin = origin;
+            this.direction = direction;
+        }
+    }
 
     private ClientInputCapture() {}
 
@@ -257,9 +311,9 @@ public final class ClientInputCapture {
         message.flip();
         ByteBuffer response = ByteBuffer.allocate(Long.BYTES * 2);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX); Selector selector = Selector.open()) {
+        try (SocketChannel channel = LocalSocket.open(); Selector selector = channel.provider().openSelector()) {
             channel.configureBlocking(false);
-            boolean connected = channel.connect(UnixDomainSocketAddress.of(login.socket));
+            boolean connected = channel.connect(LocalSocket.address(login.socket));
             SelectionKey key = channel.register(selector, connected ? SelectionKey.OP_WRITE : SelectionKey.OP_CONNECT);
             while (response.hasRemaining()) {
                 if (System.nanoTime() >= deadline) {
@@ -313,11 +367,11 @@ public final class ClientInputCapture {
         final Method buttonCode;
 
         Access(ClassLoader loader) throws Exception {
-            try (var resource = loader.getResourceAsStream("version.json")) {
+            try (InputStream resource = loader.getResourceAsStream("version.json")) {
                 if (resource == null) {
                     throw new IOException("Missing client version identity");
                 }
-                String json = new String(resource.readNBytes(65536), java.nio.charset.StandardCharsets.UTF_8);
+                String json = new String(AgentRuntime.read(resource, 65536), java.nio.charset.StandardCharsets.UTF_8);
                 Matcher identity = Pattern.compile("\\\"id\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").matcher(json);
                 if (!identity.find() || !release.equals(identity.group(1))) {
                     throw new IOException("Client release does not match the automatically resolved mappings");
