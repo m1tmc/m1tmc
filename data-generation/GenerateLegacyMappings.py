@@ -160,6 +160,30 @@ def generate(assets, mappings, releases=None):
         method("full_cube", 197, 6459 if protocol == 47 else 11560)
         field("width", 864, 3206)
         field("height", 864, 3207)
+        if release in ("1.8.9", "1.9.4", "1.10.2"):
+            entry["bounds_revision"] = 1
+            entry["collision_append"] = [owner(identifier)["name"] for identifier in (197, 111, 117)]
+            getter_ids = [197, 1751, 1754, 2171, 1445, 1446, 114, 115, 134, 135, 137, 151, 153,
+                          169, 177, 180, 184, 202, 145, 203, 208, 207, 209, 211]
+            if protocol == 47:
+                getter_ids.append(116)
+                entry["selection_from_bounds"] = [owner(identifier)["name"] for identifier in (197, 205)]
+                entry["collision_from_bounds"] = [owner(identifier)["name"] for identifier in (197, 205)]
+                entry["prepared_append"] = [owner(143)["name"]]
+                method("bounds", 197, 8652)
+                method("outline", 197, 8657)
+                method("collision", 197, 8640)
+                method("ray", 197, 414)
+                method("append_collision", 197, 8642)
+                for index, name in enumerate(("min_x", "min_y", "min_z", "max_x", "max_y", "max_z")):
+                    field("bounds_" + name, 197, 473 + index)
+                    field(name, 231, 582 + index)
+            else:
+                getter_ids.append(2722)
+                if protocol == 210:
+                    getter_ids.append(3011)
+                entry["collision_uses_outline"] = [owner(identifier)["name"] for identifier in (197, 202)]
+            entry["collision_getters"] = [owner(identifier)["name"] for identifier in getter_ids]
         if protocol != 47:
             state_name = owner(2232)["name"]
             method("outline", 197, 11554)

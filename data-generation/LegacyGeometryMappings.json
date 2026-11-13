@@ -96,6 +96,31 @@
           "afh",
           "v",
           "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
         ]
       },
       "fields": {
@@ -106,8 +131,100 @@
         "height": [
           "pk",
           "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
         ]
-      }
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.9.4": {
       "protocol": 110,
@@ -257,7 +374,44 @@
           "bbf",
           "f"
         ]
-      }
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ajt",
+        "ajx",
+        "akd"
+      ],
+      "collision_uses_outline": [
+        "ajt",
+        "aon"
+      ],
+      "collision_getters": [
+        "ajt",
+        "ajj",
+        "ajy",
+        "ajl",
+        "ajo",
+        "ajp",
+        "ajz",
+        "aka",
+        "ali",
+        "alk",
+        "all",
+        "amn",
+        "amo",
+        "ank",
+        "anx",
+        "aoa",
+        "aoj",
+        "aon",
+        "aoo",
+        "apf",
+        "aph",
+        "api",
+        "apj",
+        "apn",
+        "alb"
+      ]
     },
     "1.10.2": {
       "protocol": 210,
@@ -407,7 +561,45 @@
           "bby",
           "f"
         ]
-      }
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "akf",
+        "akk",
+        "akq"
+      ],
+      "collision_uses_outline": [
+        "akf",
+        "apb"
+      ],
+      "collision_getters": [
+        "akf",
+        "ajv",
+        "akl",
+        "ajx",
+        "aka",
+        "akb",
+        "akm",
+        "akn",
+        "alv",
+        "alx",
+        "aly",
+        "ana",
+        "anb",
+        "any",
+        "aol",
+        "aoo",
+        "aox",
+        "apb",
+        "apc",
+        "apu",
+        "apw",
+        "apx",
+        "apy",
+        "aqc",
+        "alo",
+        "apq"
+      ]
     },
     "1.11.2": {
       "protocol": 316,
