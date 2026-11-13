@@ -93,7 +93,7 @@ void check_stale_and_cancelled() {
     service.wait_observations(3);
     require(service.pick().phase == WorldPickPhase::Cancelled && !service.pick().target, "Explicitly cancelled picks must ignore later interactions.");
     auto unsupported = service.binding();
-    unsupported.protocol = 768;
+    unsupported.protocol = -1;
     unsupported.request = next + 1;
     m1tmc::WorldActivity standalone;
     require(!standalone.arm_pick(unsupported), "Unsupported pick protocols must fail explicitly.");

@@ -168,6 +168,18 @@ public final class ClientInputCapture {
         return true;
     }
 
+    public static boolean button(Object mouse, long window, Object button, int action) {
+        Access current = access;
+        if (current == null || current.buttonCode == null) {
+            return false;
+        }
+        try {
+            return mouse(mouse, window, (int)current.buttonCode.invoke(button), action);
+        } catch (Throwable failure) {
+            return false;
+        }
+    }
+
     private static boolean applyControl(Credentials login, Context game, long revision, long request, long started) {
         if (accessFailed || !mouseHook || !disconnectHook || login == null || login != credentials || revision < 0 || request < 0) {
             return false;
@@ -279,6 +291,7 @@ public final class ClientInputCapture {
         final Field minecraft;
         final Field screen;
         final Field overlay;
+        final Field gui;
         final Field level;
         final Field player;
         final Field renderer;
@@ -295,6 +308,9 @@ public final class ClientInputCapture {
         final Method cameraPosition;
         final Method cameraDirection;
         final Method[] directionAxes;
+        final Method screenMethod;
+        final Method overlayMethod;
+        final Method buttonCode;
 
         Access(ClassLoader loader) throws Exception {
             try (var resource = loader.getResourceAsStream("version.json")) {
@@ -308,8 +324,19 @@ public final class ClientInputCapture {
                 }
             }
             minecraft = mappings.field(loader, MOUSE, "minecraft");
-            screen = mappings.field(loader, MINECRAFT, "screen");
-            overlay = mappings.field(loader, MINECRAFT, "overlay");
+            if (mappings.hasMember(MINECRAFT, "screen") && mappings.hasMember(MINECRAFT, "overlay")) {
+                screen = mappings.field(loader, MINECRAFT, "screen");
+                overlay = mappings.field(loader, MINECRAFT, "overlay");
+                gui = null;
+                screenMethod = null;
+                overlayMethod = null;
+            } else {
+                screen = null;
+                overlay = null;
+                gui = mappings.field(loader, MINECRAFT, "gui");
+                screenMethod = mappings.method(loader, "net.minecraft.client.gui.Gui", "screen()");
+                overlayMethod = mappings.method(loader, "net.minecraft.client.gui.Gui", "overlay()");
+            }
             level = mappings.field(loader, MINECRAFT, "level");
             player = mappings.field(loader, MINECRAFT, "player");
             renderer = mappings.field(loader, MINECRAFT, "gameRenderer");
@@ -321,12 +348,20 @@ public final class ClientInputCapture {
             grabbed = mappings.method(loader, MOUSE, "isMouseGrabbed()");
             focused = mappings.method(loader, MINECRAFT, "isWindowActive()");
             getWindow = mappings.method(loader, MINECRAFT, "getWindow()");
-            windowHandle = mappings.method(loader, WINDOW, "getWindow()");
-            camera = mappings.method(loader, RENDERER, "getMainCamera()");
-            cameraPosition = mappings.method(loader, CAMERA, "getPosition()");
-            cameraDirection = mappings.method(loader, CAMERA, "getLookVector()");
+            windowHandle = mappings.method(loader, WINDOW, mappings.firstMember(WINDOW, "getWindow()", "handle()"));
+            camera = mappings.method(loader, RENDERER, mappings.firstMember(RENDERER, "getMainCamera()", "mainCamera()"));
+            cameraPosition = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getPosition()", "position()"));
+            cameraDirection = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getLookVector()", "forwardVector()"));
             Class<?> directionType = cameraDirection.getReturnType();
-            directionAxes = new Method[] {directionType.getMethod("x"), directionType.getMethod("y"), directionType.getMethod("z")};
+            String legacyVector = "com.mojang.math.Vector3f";
+            if (mappings.hasType(legacyVector) && directionType.getName().equals(mappings.type(legacyVector))) {
+                directionAxes = new Method[] {mappings.method(loader, legacyVector, "x()"),
+                    mappings.method(loader, legacyVector, "y()"), mappings.method(loader, legacyVector, "z()")};
+            } else {
+                directionAxes = new Method[] {directionType.getMethod("x"), directionType.getMethod("y"), directionType.getMethod("z")};
+            }
+            buttonCode = new ClientHooks(mappings).buttonInfo
+                ? mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()") : null;
         }
 
         Context context(Object mouse) throws Exception {
@@ -338,7 +373,9 @@ public final class ClientInputCapture {
 
         boolean gameplay(Object mouse, long window) throws Exception {
             Object client = minecraft.get(mouse);
-            return screen.get(client) == null && overlay.get(client) == null && (boolean)grabbed.invoke(mouse) &&
+            Object currentScreen = screen == null ? screenMethod.invoke(gui.get(client)) : screen.get(client);
+            Object currentOverlay = overlay == null ? overlayMethod.invoke(gui.get(client)) : overlay.get(client);
+            return currentScreen == null && currentOverlay == null && (boolean)grabbed.invoke(mouse) &&
                 (boolean)focused.invoke(client) && window == (long)windowHandle.invoke(getWindow.invoke(client));
         }
 

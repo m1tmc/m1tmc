@@ -5,6 +5,16 @@ package dev.m1tmc.agent;
 import net.bytebuddy.asm.Advice;
 
 public final class MouseInputAdvice {
+    public static final class ButtonInfo {
+        @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class, suppress = Throwable.class)
+        public static boolean enter(@Advice.This Object mouse, @Advice.Argument(0) long window,
+                @Advice.Argument(1) Object button, @Advice.Argument(2) int action) throws Throwable {
+            return (boolean)ClassLoader.getSystemClassLoader().loadClass("dev.m1tmc.agent.ClientInputCapture")
+                .getMethod("button", Object.class, long.class, Object.class, int.class)
+                .invoke(null, mouse, window, button, action);
+        }
+    }
+
     @Advice.OnMethodEnter(skipOn = Advice.OnNonDefaultValue.class, suppress = Throwable.class)
     public static boolean enter(@Advice.This Object mouse, @Advice.Argument(0) long window,
             @Advice.Argument(1) int button, @Advice.Argument(2) int action) throws Throwable {

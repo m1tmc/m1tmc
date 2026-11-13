@@ -30,8 +30,33 @@ public final class ClientProvisioningTests {
         }
 
         Fixture(boolean incompatibleInput) throws Exception {
+            this(incompatibleInput, "baseline");
+        }
+
+        Fixture(boolean incompatibleInput, String family) throws Exception {
             try (var resource = ClientProvisioningTests.class.getResourceAsStream("/input-mappings.txt")) {
                 String mappings = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+                if (family.equals("historical")) {
+                    mappings = mappings.replace("turnPlayer(double) -> turn", "turnPlayer() -> turn")
+                        .replace("ClientCommonPacketListenerImpl", "ClientPacketListener")
+                        .replace("net.minecraft.network.DisconnectionDetails", "net.minecraft.network.chat.Component")
+                        .replace("org.joml.Vector3f", "com.mojang.math.Vector3f");
+                    mappings += "com.mojang.math.Vector3f -> dev.m1tmc.agent.ClientInputTests$Direction:\n"
+                        + "    float x() -> x\n    float y() -> y\n    float z() -> z\n";
+                } else if (family.equals("modern")) {
+                    mappings = mappings.replace("void onPress(long,int,int,int) -> press", "void onButton(long,net.minecraft.client.input.MouseButtonInfo,int) -> button")
+                        .replace("turnPlayer(double) -> turn", "handleAccumulatedMovement() -> turn")
+                        .replace("    net.minecraft.client.gui.screens.Screen screen -> screen\n", "    net.minecraft.client.gui.Gui gui -> gui\n")
+                        .replace("    net.minecraft.client.gui.screens.Overlay overlay -> overlay\n", "")
+                        .replace("getLookVector()", "forwardVector()").replace("getPosition()", "position()")
+                        .replace("getMainCamera()", "mainCamera()")
+                        .replace("long getWindow() -> handle", "long handle() -> handle");
+                    mappings += "net.minecraft.client.input.MouseButtonInfo -> dev.m1tmc.agent.ClientInputTests$Button:\n"
+                        + "    int button() -> button\n"
+                        + "net.minecraft.client.gui.Gui -> dev.m1tmc.agent.ClientInputTests$Gui:\n"
+                        + "    net.minecraft.client.gui.screens.Screen screen() -> screen\n"
+                        + "    net.minecraft.client.gui.screens.Overlay overlay() -> overlay\n";
+                }
                 mappingBytes = (incompatibleInput ? mappings.replace(" -> press", " -> missingPress") : mappings).getBytes(StandardCharsets.UTF_8);
             }
             JsonObject downloads = new JsonObject();

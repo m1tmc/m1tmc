@@ -18,6 +18,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
 
 public final class ClientInputTests {
+    static boolean modernInput;
+
+    public record Button(int button) {}
+
+    public static final class Gui {
+        private final Client client;
+        Gui(Client client) { this.client = client; }
+        public Object screen() { return client.screen; }
+        public Object overlay() { return client.overlay; }
+    }
     public static final class Window {
         public long handle() { return 42; }
     }
@@ -41,6 +51,7 @@ public final class ClientInputTests {
         public Camera camera() { return camera; }
     }
     public static final class Client {
+        public final Gui gui = new Gui(this);
         public Object screen;
         public Object overlay;
         public Object level = new Object();
@@ -57,8 +68,16 @@ public final class ClientInputTests {
         public boolean grabbed = true;
         public int gameplayPresses;
         public boolean grabbed() { return grabbed; }
-        public void turn(double time) {}
-        public void press(long window, int button, int action, int modifiers) { ++gameplayPresses; }
+        public void turn(double time) { turn(); }
+        public void turn() {}
+        public void press(long window, int button, int action, int modifiers) {
+            if (modernInput) {
+                button(window, new Button(button), action);
+            } else {
+                ++gameplayPresses;
+            }
+        }
+        public void button(long window, Button button, int action) { ++gameplayPresses; }
     }
     public static final class Listener {
         public void disconnect(Object reason) {}

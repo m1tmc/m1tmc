@@ -100,13 +100,51 @@ final class ClientMappingProvisioner {
             throw new IOException("Official Minecraft metadata has a different release identity");
         }
         JsonObject downloads = version.getAsJsonObject("downloads");
-        if (downloads == null || !downloads.has("client_mappings")) {
-            throw new UnsupportedOperationException("This release does not publish compatible official client mappings");
+        if (downloads == null) {
+            throw new UnsupportedOperationException("This release does not publish client artifacts");
         }
-        JsonObject artifact = downloads.getAsJsonObject("client_mappings");
-        byte[] mappings = acquire(artifact, ".txt", MAPPINGS_LIMIT, true);
+        ClientMappings resolved;
+        if (downloads.has("client_mappings")) {
+            JsonObject artifact = downloads.getAsJsonObject("client_mappings");
+            byte[] mappings = acquire(artifact, ".txt", MAPPINGS_LIMIT, true);
+            resolved = ClientMappings.read(new String(mappings, StandardCharsets.UTF_8));
+        } else {
+            verifyNamedClient(loader, downloads.getAsJsonObject("client"));
+            resolved = ClientMappings.named(loader);
+        }
         atomicWrite(entryPath, entry.toString().getBytes(StandardCharsets.UTF_8));
-        return new Resolved(release, ClientMappings.read(new String(mappings, StandardCharsets.UTF_8)));
+        return new Resolved(release, resolved);
+    }
+
+    private static void verifyNamedClient(ClassLoader loader, JsonObject artifact) throws Exception {
+        var resource = loader.getResource("net/minecraft/client/MouseHandler.class");
+        var identity = loader.getResource("version.json");
+        if (artifact == null || resource == null || identity == null || !resource.getProtocol().equals("jar") ||
+                !identity.getProtocol().equals("jar")) {
+            throw new UnsupportedOperationException("No official mappings or verifiable unobfuscated client JAR; mouse capture unsupported");
+        }
+        var connection = (java.net.JarURLConnection)resource.openConnection();
+        var versionConnection = (java.net.JarURLConnection)identity.openConnection();
+        var jar = connection.getJarFileURL();
+        if (!jar.equals(versionConnection.getJarFileURL()) || !jar.getProtocol().equals("file")) {
+            throw new UnsupportedOperationException("Unobfuscated client identity and input classes must come from the same official JAR");
+        }
+        Path path = Path.of(jar.toURI());
+        long size = artifact.get("size").getAsLong();
+        if (size <= 0 || size > 256 * 1024 * 1024 || Files.size(path) != size) {
+            throw new UnsupportedOperationException("Unobfuscated client differs from the exact official artifact");
+        }
+        MessageDigest digest = MessageDigest.getInstance("SHA-1");
+        try (InputStream input = Files.newInputStream(path)) {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = input.read(buffer)) >= 0) {
+                digest.update(buffer, 0, count);
+            }
+        }
+        if (!HexFormat.of().formatHex(digest.digest()).equals(artifact.get("sha1").getAsString())) {
+            throw new UnsupportedOperationException("Unobfuscated client SHA-1 differs from the exact official artifact");
+        }
     }
 
     private byte[] acquire(JsonObject artifact, String extension, int limit, boolean exact) throws Exception {

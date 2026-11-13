@@ -281,7 +281,7 @@ void check_reconnect() {
     ++replacement.observed.protocol_generation;
     require(!target_observed_world(replacement).selectable, "Mixed protocol generations must reject a viewpoint/terrain pairing.");
     replacement = input(first);
-    replacement.observed.protocol = 768;
+    replacement.observed.protocol = -1;
     const auto unsupported = target_observed_world(replacement);
     require(!unsupported.selectable && unsupported.message.find("viewpoint decoding is unavailable") != std::string::npos,
         "Unverified viewpoint layouts must report that viewpoint decoding is unavailable.");

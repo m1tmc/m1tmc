@@ -26,15 +26,25 @@ tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
 }
 
+val compileBootstrap = tasks.register<JavaCompile>("compileBootstrap") {
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    source("src/bootstrap/java")
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir("classes/java/bootstrap"))
+    options.release.set(8)
+}
+
 tasks.jar {
+    dependsOn(compileBootstrap)
+    from(compileBootstrap.flatMap { it.destinationDirectory })
     archiveFileName.set("m1tmc-agent.jar")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 
     manifest {
         attributes(
-            "Premain-Class" to "dev.m1tmc.agent.M1tmcAgent",
-            "Agent-Class" to "dev.m1tmc.agent.M1tmcAgent",
+            "Premain-Class" to "dev.m1tmc.agent.AgentBootstrap",
+            "Agent-Class" to "dev.m1tmc.agent.AgentBootstrap",
             "Can-Retransform-Classes" to "true",
             "Multi-Release" to "true"
         )
@@ -142,3 +152,42 @@ val clientInputFailureTests = tasks.register<JavaExec>("clientInputFailureTests"
 tasks.test {
     dependsOn(fabricRuntimeTests, clientClassLoaderTests, clientInputFailureTests)
 }
+
+for (family in listOf("historical", "modern")) {
+    val familyTests = tasks.register<JavaExec>("${family}InputTests") {
+        dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
+        classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+        jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=$family")
+        mainClass.set("dev.m1tmc.agent.ClientInputTests")
+    }
+    tasks.test { dependsOn(familyTests) }
+}
+
+tasks.register<JavaExec>("clientMappingTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    providers.gradleProperty("clientLibraries").orNull?.let {
+        classpath(files(it.split(File.pathSeparator)))
+    }
+    mainClass.set("dev.m1tmc.agent.ClientMappingTests")
+    doFirst {
+        args("--automatic", providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
+    }
+}
+
+val agentDistributionTests = tasks.register<JavaExec>("agentDistributionTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.AgentDistributionTests")
+    args(tasks.jar.get().archiveFile.get().asFile.absolutePath)
+}
+
+tasks.test { dependsOn(agentDistributionTests) }
+
+val namedClientProvisioningTests = tasks.register<JavaExec>("namedClientProvisioningTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.NamedClientProvisioningTests")
+}
+
+tasks.test { dependsOn(namedClientProvisioningTests) }

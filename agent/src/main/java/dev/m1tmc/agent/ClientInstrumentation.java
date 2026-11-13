@@ -63,6 +63,9 @@ final class ClientInstrumentation {
                         continue;
                     }
                     if (resolved == null) {
+                        if (loader.getResource("net/minecraft/client/main/Main.class") != null) {
+                            System.err.println("[m1tmc-agent] Mouse capture unavailable: client has no exact release identity; legacy LWJGL2 input is unsupported.");
+                        }
                         continue;
                     }
                     FabricRuntime fabric = FabricRuntime.detect(loader, resolved.release());
@@ -89,12 +92,9 @@ final class ClientInstrumentation {
 
     static void install(Instrumentation instrumentation, ClientMappingProvisioner.Resolved resolved, ClassLoader clientLoader) {
         ClientMappings mappings = resolved.mappings();
-        String mouse = "net.minecraft.client.MouseHandler";
-        String listener = "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl";
-        String press = mappings.member(mouse, "onPress(long,int,int,int)");
-        String turn = mappings.member(mouse, "turnPlayer(double)");
-        String disconnectOwner = "net.minecraft.network.PacketListener";
-        String disconnect = mappings.member(disconnectOwner, "onDisconnect(net.minecraft.network.DisconnectionDetails)");
+        ClientHooks hooks = new ClientHooks(mappings);
+        String mouse = ClientHooks.MOUSE;
+        String listener = hooks.listener;
         ClientInputCapture.configure(mappings, resolved.release());
         new AgentBuilder.Default()
             .disableClassFormatChanges()
@@ -116,17 +116,18 @@ final class ClientInstrumentation {
             })
             .type(named(mappings.type(mouse)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var presses = named(press).and(hasDescriptor(mappings.descriptor(mouse, "onPress(long,int,int,int)")));
-                var frames = named(turn).and(hasDescriptor(mappings.descriptor(mouse, "turnPlayer(double)")));
+                var presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
+                var frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
                 if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                     throw new IllegalStateException("Mapped mouse input methods are incompatible with this client");
                 }
-                return builder.visit(Advice.to(MouseInputAdvice.class).on(presses))
+                return builder.visit(Advice.to(hooks.buttonInfo ? MouseInputAdvice.ButtonInfo.class : MouseInputAdvice.class).on(presses))
                     .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames));
             })
             .type(named(mappings.type(listener)), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                var methods = named(disconnect).and(hasDescriptor(mappings.descriptor(disconnectOwner, "onDisconnect(net.minecraft.network.DisconnectionDetails)")));
+                var methods = named(mappings.member(ClientHooks.PACKET_LISTENER, hooks.disconnect))
+                    .and(hasDescriptor(mappings.descriptor(ClientHooks.PACKET_LISTENER, hooks.disconnect)));
                 if (type.getDeclaredMethods().filter(methods).size() != 1) {
                     throw new IllegalStateException("Mapped client disconnect method is incompatible with this client");
                 }

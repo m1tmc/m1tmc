@@ -23,7 +23,7 @@ public final class ClientMappingTests {
                     throw new AssertionError("The real Minecraft client must supply its own release identity");
                 }
                 mappings = resolved.mappings();
-                System.out.println("Automatically detected and provisioned official client mappings for " + resolved.release());
+                System.out.println("Automatically resolved exact-release client names for " + resolved.release());
             }
         } else if (arguments.length == 5 && arguments[0].equals("--fabric")) {
             mappings = ClientMappings.read(Path.of(arguments[1]));
@@ -52,19 +52,23 @@ public final class ClientMappingTests {
                 new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(clientJar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
             TypePool pool = TypePool.Default.of(locator);
-            String mouse = "net.minecraft.client.MouseHandler";
+            ClientHooks hooks = new ClientHooks(mappings);
+            String mouse = ClientHooks.MOUSE;
             var type = pool.describe(mappings.type(mouse)).resolve();
-            var presses = named(mappings.member(mouse, "onPress(long,int,int,int)")).and(hasDescriptor(mappings.descriptor(mouse, "onPress(long,int,int,int)")));
-            var frames = named(mappings.member(mouse, "turnPlayer(double)")).and(hasDescriptor(mappings.descriptor(mouse, "turnPlayer(double)")));
+            var presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
+            var frames = named(mappings.member(mouse, hooks.frame)).and(hasDescriptor(mappings.descriptor(mouse, hooks.frame)));
             if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                 throw new AssertionError("Client does not implement the mapped mouse API");
             }
             new ByteBuddy().redefine(type, locator)
-                .visit(Advice.to(MouseInputAdvice.class).on(presses))
+                .visit(Advice.to(hooks.buttonInfo ? MouseInputAdvice.ButtonInfo.class : MouseInputAdvice.class).on(presses))
                 .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames))
                 .make();
             String[][] fields = {
-                {mouse, "minecraft"}, {"net.minecraft.client.Minecraft", "screen", "overlay", "level", "player", "gameRenderer"},
+                {mouse, "minecraft"}, {"net.minecraft.client.Minecraft", "level", "player", "gameRenderer"},
+                mappings.hasMember("net.minecraft.client.Minecraft", "screen")
+                    ? new String[] {"net.minecraft.client.Minecraft", "screen", "overlay"}
+                    : new String[] {"net.minecraft.client.Minecraft", "gui"},
                 {"net.minecraft.client.Camera", "level"}, {"net.minecraft.world.phys.Vec3", "x", "y", "z"}
             };
             for (String[] entry : fields) {
@@ -75,12 +79,25 @@ public final class ClientMappingTests {
                     }
                 }
             }
-            String[][] methods = {
-                {mouse, "isMouseGrabbed()"}, {"net.minecraft.client.Minecraft", "getConnection()", "isWindowActive()", "getWindow()"},
-                {"net.minecraft.client.Camera", "getPosition()", "getLookVector()"},
-                {"net.minecraft.client.renderer.GameRenderer", "getMainCamera()"},
-                {"com.mojang.blaze3d.platform.Window", "getWindow()"}
-            };
+            var methods = new java.util.ArrayList<String[]>();
+            methods.add(new String[] {mouse, "isMouseGrabbed()"});
+            methods.add(new String[] {"net.minecraft.client.Minecraft", "getConnection()", "isWindowActive()", "getWindow()"});
+            methods.add(new String[] {"net.minecraft.client.Camera",
+                mappings.firstMember("net.minecraft.client.Camera", "getPosition()", "position()"),
+                mappings.firstMember("net.minecraft.client.Camera", "getLookVector()", "forwardVector()")});
+            methods.add(new String[] {"net.minecraft.client.renderer.GameRenderer",
+                mappings.firstMember("net.minecraft.client.renderer.GameRenderer", "getMainCamera()", "mainCamera()")});
+            methods.add(new String[] {"com.mojang.blaze3d.platform.Window",
+                mappings.firstMember("com.mojang.blaze3d.platform.Window", "getWindow()", "handle()")});
+            if (hooks.buttonInfo) {
+                methods.add(new String[] {"net.minecraft.client.input.MouseButtonInfo", "button()"});
+            }
+            if (!mappings.hasMember("net.minecraft.client.Minecraft", "screen")) {
+                methods.add(new String[] {"net.minecraft.client.gui.Gui", "screen()", "overlay()"});
+            }
+            if (mappings.hasType("com.mojang.math.Vector3f")) {
+                methods.add(new String[] {"com.mojang.math.Vector3f", "x()", "y()", "z()"});
+            }
             for (String[] entry : methods) {
                 var owner = pool.describe(mappings.type(entry[0])).resolve();
                 for (int index = 1; index < entry.length; ++index) {
@@ -89,8 +106,8 @@ public final class ClientMappingTests {
                     }
                 }
             }
-            String listener = "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl";
-            String disconnect = "onDisconnect(net.minecraft.network.DisconnectionDetails)";
+            String listener = hooks.listener;
+            String disconnect = hooks.disconnect;
             var listenerType = pool.describe(mappings.type(listener)).resolve();
             var disconnects = named(mappings.member("net.minecraft.network.PacketListener", disconnect))
                 .and(hasDescriptor(mappings.descriptor("net.minecraft.network.PacketListener", disconnect)));
