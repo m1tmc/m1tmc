@@ -12,6 +12,19 @@
 
 namespace m1tmc {
 
+bool client_target_dimension_matches(const ClientTarget& target, const WorldSnapshot& source) {
+    const auto* definition = get_protocol_definition(source.protocol);
+    if (!definition || !definition->chunks || target.dimension < -1 || target.dimension > 1) {
+        return false;
+    }
+    if (definition->chunks->numeric_dimension) {
+        return source.world_name == "Dimension " + std::to_string(target.dimension);
+    }
+    const std::string_view name = target.dimension == -1 ? "minecraft:the_nether"
+        : target.dimension == 1 ? "minecraft:the_end" : "minecraft:overworld";
+    return source.world_name == name;
+}
+
 namespace {
 
 using Point = std::array<double, 3>;
@@ -176,10 +189,10 @@ WorldTargetResult target_observed_world(
     }
     if (input.client_target) {
         const auto& target = *input.client_target;
-        result.eye_evidence = "Vanilla Minecraft targeting ray captured on the client render thread";
-        if (!input.client_camera || !definition->chunks->numeric_dimension ||
+        result.eye_evidence = "Minecraft client ray captured on the client thread";
+        if (!input.client_camera ||
             target.world_sequence != input.source->dimension_sequence ||
-            input.source->world_name != "Dimension " + std::to_string(target.dimension) ||
+            !client_target_dimension_matches(target, *input.source) ||
             !input.observed.player || !input.observed.player->reliable_lifetime || input.observed.player->id != target.player_id) {
             result.message = "Client target belongs to an unconfirmed world or player lifetime";
             return finish();

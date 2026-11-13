@@ -13,6 +13,8 @@ struct ClientCamera {
     std::array<double, 3> direction{};
 };
 
+bool client_target_dimension_matches(const ClientTarget& target, const WorldSnapshot& source);
+
 struct WorldTargetInput {
     std::shared_ptr<const WorldSnapshot> source;
     EntityTargetSnapshot observed;

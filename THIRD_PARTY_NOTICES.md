@@ -45,6 +45,13 @@ The generator checks these pins against the mapping archives; no Minecraft
 bytecode or game assets are distributed with the adapter. Its legacy selection
 bindings are also packaged in the agent at
 `META-INF/m1tmc/LegacyGeometryMappings.json`, retaining these pins and attribution.
+The four GLFW selections derived through the official 1.14.4 mapping bridge
+are omitted from this snapshot. The registry retains exact-release Fabric
+intermediary (CC0-1.0) and official source hashes and attribution. Official
+client mappings are acquired under
+the Microsoft/Mojang terms included in those mapping files; their exact source
+URLs, SHA-1 and SHA-256 pins are retained. Complete official mappings and game
+bytecode are not bundled in the agent.
 Additional exact-release intermediary bindings use the upstream CC0-1.0 v2 tree
 at revision `04d5556a2ef685b4c8ac94e291f42174890745b0`. Their individual source
 URLs and SHA-256 hashes, including namespace bridge files, remain in that registry.

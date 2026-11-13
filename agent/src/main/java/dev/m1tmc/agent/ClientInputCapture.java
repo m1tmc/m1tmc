@@ -3,7 +3,6 @@
 package dev.m1tmc.agent;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -16,8 +15,6 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class ClientInputCapture {
     private static final String MINECRAFT = "net.minecraft.client.Minecraft";
@@ -115,6 +112,8 @@ public final class ClientInputCapture {
         boolean gameplay(Object input, long window) throws Exception;
         double[][] camera(Object input) throws Exception;
         default int button(Object value) throws Exception { return -1; }
+        default LegacyView view() { return null; }
+        default void clear() {}
     }
 
     static final class LegacyView {
@@ -126,11 +125,11 @@ public final class ClientInputCapture {
         final int[] target;
         final double[] point;
         final long entityToken;
-        final LegacyAccess.EntityBinding entityBinding;
+        final ClientEntityBindings.Binding entityBinding;
         final long captured;
 
         LegacyView(Context context, double[][] ray, int dimension, int playerId, int kind, int[] target,
-                double[] point, LegacyAccess.EntityBinding entityBinding) {
+                double[] point, ClientEntityBindings.Binding entityBinding) {
             this.context = context;
             this.ray = ray;
             this.dimension = dimension;
@@ -237,6 +236,9 @@ public final class ClientInputCapture {
 
     static void hookFailed() {
         accessFailed = true;
+        if (access != null) {
+            access.clear();
+        }
         expireCapture(true);
         context = null;
     }
@@ -254,8 +256,8 @@ public final class ClientInputCapture {
     public static void disconnect() {
         credentials = null;
         grant = null;
-        if (access instanceof LegacyAccess) {
-            ((LegacyAccess)access).clear();
+        if (access != null) {
+            access.clear();
         }
         loginConnection = null;
         armed.set(null);
@@ -313,7 +315,10 @@ public final class ClientInputCapture {
     }
 
     public static boolean mouse(Object mouse, long window, int button, int action) {
-        return capture(mouse, window, button, action, true);
+        Access current = access;
+        boolean fresh = !(current instanceof ModernAccess) || !mappings.clientTargets() ||
+            ((ModernAccess)current).transition(button, action);
+        return capture(mouse, window, button, action, fresh);
     }
 
     private static boolean capture(Object mouse, long window, int button, int action, boolean fresh) {
@@ -343,7 +348,7 @@ public final class ClientInputCapture {
             if (!fresh) {
                 return true;
             }
-            LegacyView view = current instanceof LegacyAccess ? ((LegacyAccess)current).view() : null;
+            LegacyView view = current.view();
             Grant confirmed = grant;
             if (view != null && (confirmed == null || confirmed.credentials != credentials ||
                     !sameContext(confirmed.view.context, view.context) || confirmed.world == 0)) {
@@ -386,7 +391,7 @@ public final class ClientInputCapture {
                 return false;
             }
             Grant confirmed = grant;
-            if (request != 0 && mappings.legacy() && (confirmed == null || confirmed.world == 0 ||
+            if (request != 0 && (mappings.legacy() || (access != null && access.view() != null)) && (confirmed == null || confirmed.world == 0 ||
                     confirmed.credentials != login || !sameContext(confirmed.view.context, current))) {
                 return false;
             }
@@ -424,7 +429,7 @@ public final class ClientInputCapture {
                     continue;
                 }
                 long started = System.nanoTime();
-                LegacyView view = click != null ? click.view : access instanceof LegacyAccess ? ((LegacyAccess)access).view() : null;
+                LegacyView view = click != null ? click.view : access.view();
                 if (mappings.legacy() && view == null) {
                     expireCapture(false);
                     continue;
@@ -530,22 +535,20 @@ public final class ClientInputCapture {
         final Method screenMethod;
         final Method overlayMethod;
         final Method buttonCode;
+        final Field windowField;
+        final ClientTargetAccess targets;
+        private final boolean[] down = new boolean[2];
+        private volatile LegacyView view;
+        private Thread clientThread;
 
         ModernAccess(ClassLoader loader) throws Exception {
-            try (InputStream resource = loader.getResourceAsStream("version.json")) {
-                if (resource == null) {
-                    throw new IOException("Missing client version identity");
-                }
-                String json = new String(AgentRuntime.read(resource, 65536), java.nio.charset.StandardCharsets.UTF_8);
-                Matcher identity = Pattern.compile("\\\"id\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").matcher(json);
-                if (!identity.find() || !release.equals(identity.group(1))) {
-                    throw new IOException("Client release does not match the automatically resolved mappings");
-                }
+            if (!release.equals(ClientMappingProvisioner.detectRelease(loader))) {
+                throw new IOException("Client release does not match the automatically resolved mappings");
             }
             minecraft = mappings.field(loader, MOUSE, "minecraft");
-            if (mappings.hasMember(MINECRAFT, "screen") && mappings.hasMember(MINECRAFT, "overlay")) {
+            if (mappings.hasMember(MINECRAFT, "screen")) {
                 screen = mappings.field(loader, MINECRAFT, "screen");
-                overlay = mappings.field(loader, MINECRAFT, "overlay");
+                overlay = mappings.hasMember(MINECRAFT, "overlay") ? mappings.field(loader, MINECRAFT, "overlay") : null;
                 gui = null;
                 screenMethod = null;
                 overlayMethod = null;
@@ -566,14 +569,17 @@ public final class ClientInputCapture {
             connection = mappings.method(loader, MINECRAFT, "getConnection()");
             grabbed = mappings.method(loader, MOUSE, "isMouseGrabbed()");
             focused = mappings.method(loader, MINECRAFT, "isWindowActive()");
-            getWindow = mappings.method(loader, MINECRAFT, "getWindow()");
+            getWindow = mappings.hasMember(MINECRAFT, "getWindow()") ? mappings.method(loader, MINECRAFT, "getWindow()") : null;
+            windowField = getWindow == null ? mappings.field(loader, MINECRAFT, "window") : null;
             windowHandle = mappings.method(loader, WINDOW, mappings.firstMember(WINDOW, "getWindow()", "handle()"));
             camera = mappings.method(loader, RENDERER, mappings.firstMember(RENDERER, "getMainCamera()", "mainCamera()"));
             cameraPosition = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getPosition()", "position()"));
             cameraDirection = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getLookVector()", "forwardVector()"));
             Class<?> directionType = cameraDirection.getReturnType();
             String legacyVector = "com.mojang.math.Vector3f";
-            if (mappings.hasType(legacyVector) && directionType.getName().equals(mappings.type(legacyVector))) {
+            if (directionType.getName().equals(mappings.type(VECTOR))) {
+                directionAxes = null;
+            } else if (mappings.hasType(legacyVector) && directionType.getName().equals(mappings.type(legacyVector))) {
                 directionAxes = new Method[] {mappings.method(loader, legacyVector, "x()"),
                     mappings.method(loader, legacyVector, "y()"), mappings.method(loader, legacyVector, "z()")};
             } else {
@@ -581,6 +587,19 @@ public final class ClientInputCapture {
             }
             buttonCode = new ClientHooks(mappings).buttonInfo
                 ? mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()") : null;
+            targets = mappings.clientTargets() ? new ClientTargetAccess(loader, mappings) : null;
+        }
+
+        public LegacyView view() { return view; }
+        public void clear() { view = null; }
+
+        boolean transition(int button, int action) {
+            if (button < 0 || button >= down.length || (action != 0 && action != 1)) {
+                return false;
+            }
+            boolean fresh = action == 1 && !down[button];
+            down[button] = action == 1;
+            return fresh;
         }
 
         public int button(Object value) throws Exception {
@@ -588,18 +607,28 @@ public final class ClientInputCapture {
         }
 
         public Context context(Object mouse) throws Exception {
+            if (clientThread == null) {
+                clientThread = Thread.currentThread();
+            }
+            if (Thread.currentThread() != clientThread) {
+                return null;
+            }
             Object client = minecraft.get(mouse);
             Object world = level.get(client);
             Object listener = connection.invoke(client);
-            return world == null || player.get(client) == null || listener == null ? null : new Context(mouse, listener, world, player.get(client));
+            if (world == null || player.get(client) == null || listener == null) {
+                view = null;
+                return null;
+            }
+            return new Context(mouse, listener, world, player.get(client));
         }
 
         public boolean gameplay(Object mouse, long window) throws Exception {
             Object client = minecraft.get(mouse);
             Object currentScreen = screen == null ? screenMethod.invoke(gui.get(client)) : screen.get(client);
-            Object currentOverlay = overlay == null ? overlayMethod.invoke(gui.get(client)) : overlay.get(client);
+            Object currentOverlay = overlay != null ? overlay.get(client) : overlayMethod == null ? null : overlayMethod.invoke(gui.get(client));
             return currentScreen == null && currentOverlay == null && (boolean)grabbed.invoke(mouse) &&
-                (boolean)focused.invoke(client) && window == (long)windowHandle.invoke(getWindow.invoke(client));
+                (boolean)focused.invoke(client) && window == (long)windowHandle.invoke(getWindow == null ? windowField.get(client) : getWindow.invoke(client));
         }
 
         public double[][] camera(Object mouse) throws Exception {
@@ -613,8 +642,10 @@ public final class ClientInputCapture {
             double[] origin = {x.getDouble(position), y.getDouble(position), z.getDouble(position)};
             double[] vector = new double[3];
             double length = 0;
+            Field[] positionAxes = {x, y, z};
             for (int axis = 0; axis < 3; ++axis) {
-                vector[axis] = ((Number)directionAxes[axis].invoke(direction)).doubleValue();
+                vector[axis] = directionAxes == null ? positionAxes[axis].getDouble(direction)
+                    : ((Number)directionAxes[axis].invoke(direction)).doubleValue();
                 length += vector[axis] * vector[axis];
                 if (!Double.isFinite(origin[axis]) || !Double.isFinite(vector[axis]) || Math.abs(origin[axis]) > 30000000) {
                     throw new IOException("Invalid camera");
@@ -623,7 +654,12 @@ public final class ClientInputCapture {
             if (Math.abs(length - 1) > 0.001) {
                 throw new IOException("Invalid camera direction");
             }
-            return new double[][] {origin, vector};
+            double[][] ray = {origin, vector};
+            if (targets != null) {
+                Context game = context(mouse);
+                view = game == null ? null : targets.snapshot(client, game, ray);
+            }
+            return ray;
         }
     }
 }

@@ -31,12 +31,13 @@ void check_direction() {
 }
 
 void check_client_confirmed_legacy_targets() {
-    for (const int protocol : {4, 5, 47, 340}) {
+    for (const int protocol : {4, 5, 47, 340, 498, 754, 756, 765}) {
         auto source = air_world(0, 0);
         source->protocol = protocol;
-        source->release = protocol == 4 ? "1.7.2" : protocol == 5 ? "1.7.10" : protocol == 47 ? "1.8.9" : "1.12.2";
-        source->world_name = "Dimension 0";
-        source->dimension = {"Dimension 0", 0, 256, true, true};
+        const auto* definition = m1tmc::get_protocol_definition(protocol);
+        source->release = definition->minecraft_releases.back();
+        source->world_name = definition->chunks->numeric_dimension ? "Dimension 0" : "minecraft:overworld";
+        source->dimension = {source->world_name, 0, 256, true, true};
         auto target = ray(source);
         target.observed.player->reliable_lifetime = true;
         target.client_camera = m1tmc::ClientCamera{{0.5, 70.25, 0.5}, {1, 0, 0}};
@@ -95,6 +96,10 @@ void check_client_confirmed_legacy_targets() {
         --target.client_target->world_sequence;
         target.observed.entities.clear();
         require(!target_observed_world(target).selectable, "An unobserved client entity ID must not fabricate an entity target or lifetime.");
+        target.client_target->kind = m1tmc::ClientTargetKind::Block;
+        target.client_target->entity_lifetime = 0;
+        target.client_target->dimension = -1;
+        require(!target_observed_world(target).selectable, "A different vanilla dimension must not reuse the acknowledged world ownership.");
     }
 }
 

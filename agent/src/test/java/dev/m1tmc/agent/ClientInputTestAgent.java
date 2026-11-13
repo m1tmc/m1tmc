@@ -14,9 +14,9 @@ public final class ClientInputTestAgent {
     static ClientMappingProvisioner resolver;
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
-        if (arguments != null && arguments.startsWith("lwjgl")) {
+        if (arguments != null && (arguments.startsWith("lwjgl") || arguments.startsWith("glfw"))) {
             ClientInstrumentation.install(instrumentation,
-                new ClientMappingProvisioner.Resolved("legacy-fixture", LegacyInputTests.mappings(arguments)),
+                new ClientMappingProvisioner.Resolved(arguments.startsWith("glfw") ? "input-fixture" : "legacy-fixture", LegacyInputTests.mappings(arguments)),
                 ClassLoader.getSystemClassLoader());
             return;
         }

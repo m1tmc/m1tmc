@@ -3,33 +3,12 @@
 package dev.m1tmc.agent;
 
 import java.io.IOException;
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 final class LegacyAccess implements ClientInputCapture.Access {
     private static final String CLIENT = "net.minecraft.client.Minecraft";
-    private static final int MAXIMUM_ENTITY_BINDINGS = 256;
-
-    static final class EntityBinding {
-        final WeakReference<Object> entity;
-        final long token;
-        private final AtomicLong lifetime = new AtomicLong();
-
-        EntityBinding(Object entity, long token) {
-            this.entity = new WeakReference<>(entity);
-            this.token = token;
-        }
-
-        void acknowledge(long next) {
-            lifetime.updateAndGet(previous -> previous < 0 || (previous != 0 && previous != next) ? -1 : next);
-        }
-
-        long confirmedLifetime() { return Math.max(0, lifetime.get()); }
-    }
     private final Field world;
     private final Field player;
     private final Field screen;
@@ -58,9 +37,7 @@ final class LegacyAccess implements ClientInputCapture.Access {
     private final Method active;
     private final boolean[] down = new boolean[2];
     private volatile ClientInputCapture.LegacyView view;
-    private final ArrayList<EntityBinding> entityBindings = new ArrayList<>();
-    private WeakReference<Object> bindingWorld = new WeakReference<>(null);
-    private long entityToken;
+    private final ClientEntityBindings entityBindings = new ClientEntityBindings();
     private Thread clientThread;
 
     LegacyAccess(ClassLoader loader, ClientMappings mappings) throws Exception {
@@ -104,9 +81,9 @@ final class LegacyAccess implements ClientInputCapture.Access {
         active = Class.forName("org.lwjgl.opengl.Display", false, loader).getMethod("isActive");
     }
 
-    void clear() { view = null; }
+    public void clear() { view = null; }
 
-    ClientInputCapture.LegacyView view() { return view; }
+    public ClientInputCapture.LegacyView view() { return view; }
 
     Object update(Object renderer, float partialTick) throws Exception {
         if (clientThread == null) {
@@ -135,7 +112,7 @@ final class LegacyAccess implements ClientInputCapture.Access {
             throw new IOException("Invalid vanilla targeting direction");
         }
         int kind = 0;
-        EntityBinding binding = null;
+        ClientEntityBindings.Binding binding = null;
         int[] target = new int[3];
         double[] point = new double[3];
         Object result = hit.get(client);
@@ -152,7 +129,7 @@ final class LegacyAccess implements ClientInputCapture.Access {
                 if (entity != null && entityWorld.get(entity) == game.level) {
                     int id = (int)entityId.invoke(entity);
                     if (worldEntity.invoke(game.level, id) == entity) {
-                        binding = entityBinding(game.level, entity);
+                        binding = entityBindings.bind(game.level, entity);
                         target[0] = id;
                         kind = 2;
                     }
@@ -165,25 +142,6 @@ final class LegacyAccess implements ClientInputCapture.Access {
         view = new ClientInputCapture.LegacyView(game, ray, dimension.getInt(game.player),
             (int)entityId.invoke(game.player), kind, target, point, binding);
         return client;
-    }
-
-    private EntityBinding entityBinding(Object level, Object entity) throws IOException {
-        if (bindingWorld.get() != level) {
-            entityBindings.clear();
-            bindingWorld = new WeakReference<>(level);
-        }
-        entityBindings.removeIf(binding -> binding.entity.get() == null);
-        for (EntityBinding binding : entityBindings) {
-            if (binding.entity.get() == entity) {
-                return binding;
-            }
-        }
-        if (entityBindings.size() >= MAXIMUM_ENTITY_BINDINGS) {
-            throw new IOException("Legacy entity selection identity capacity reached");
-        }
-        EntityBinding binding = new EntityBinding(entity, ++entityToken);
-        entityBindings.add(binding);
-        return binding;
     }
 
     private double[] vector(Object value) throws Exception {

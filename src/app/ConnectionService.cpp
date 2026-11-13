@@ -503,9 +503,9 @@ AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input)
     }
     const auto observed = input.target ? targeting_snapshot(pick_session) : EntityTargetSnapshot{};
     const auto reply = [&](AgentInputControl control) {
-        if (input.target && protocol->chunks && protocol->chunks->numeric_dimension && observed.player &&
+        if (input.target && observed.player &&
             observed.player->reliable_lifetime && observed.session == source->session && observed.world_sequence == source->dimension_sequence &&
-            observed.player->id == input.target->player_id && source->world_name == "Dimension " + to_string(input.target->dimension)) {
+            observed.player->id == input.target->player_id && client_target_dimension_matches(*input.target, *source)) {
             control.world_sequence = source->dimension_sequence;
             if (input.target->kind == ClientTargetKind::Entity) {
                 const auto entity = std::find_if(observed.entities.begin(), observed.entities.end(),

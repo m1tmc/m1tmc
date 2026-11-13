@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import zipfile
 
@@ -77,6 +78,71 @@ def selection_mappings(mappings, definitions, release):
                 members.append([*resolved[:3], value[3]])
         result[key] = {"name": current["name"], "members": members}
     return result
+
+
+def glfw_selection(mappings, definitions, release):
+    baseline = definitions["releases"][release]["official_selection_bridge"]
+    verify_mapping_sources(mappings, baseline, definitions["releases"][baseline])
+    classes = {}
+    declarations = {}
+    owner = None
+    for line in (mappings / baseline / "client.txt").read_text().splitlines():
+        if line.startswith("#") or " -> " not in line:
+            continue
+        declaration, official = line.strip().split(" -> ")
+        if not line.startswith(" "):
+            owner = declaration
+            classes[owner] = official.rstrip(":")
+        else:
+            declaration = re.sub(r"^(?:\d+:\d+:)+", "", declaration)
+            result, name = declaration.split(" ", 1)
+            declarations[owner, name] = (result, official)
+
+    def descriptor(name):
+        if name.endswith("[]"):
+            return "[" + descriptor(name[:-2])
+        primitive = {"void": "V", "boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I", "long": "J", "float": "F", "double": "D"}
+        return primitive.get(name) or "L" + classes.get(name, name).replace(".", "/") + ";"
+
+    selected = {
+        "net.minecraft.client.Minecraft": ["level", "player", "gameRenderer", "screen", "overlay", "window", "hitResult", "getConnection()", "isWindowActive()"],
+        "net.minecraft.client.MouseHandler": ["minecraft", "onPress(long,int,int,int)", "turnPlayer()", "isMouseGrabbed()"],
+        "net.minecraft.client.Camera": ["level", "getPosition()", "getLookVector()"],
+        "net.minecraft.client.renderer.GameRenderer": ["getMainCamera()"],
+        "com.mojang.blaze3d.platform.Window": ["getWindow()"],
+        "net.minecraft.network.PacketListener": ["onDisconnect(net.minecraft.network.chat.Component)"],
+        "net.minecraft.client.multiplayer.ClientPacketListener": [],
+        "net.minecraft.world.phys.Vec3": ["x", "y", "z"],
+        "net.minecraft.world.phys.HitResult": ["getType()", "getLocation()"],
+        "net.minecraft.world.phys.BlockHitResult": ["getBlockPos()"],
+        "net.minecraft.world.phys.EntityHitResult": ["getEntity()"],
+        "net.minecraft.core.Vec3i": ["getX()", "getY()", "getZ()"],
+        "net.minecraft.world.entity.Entity": ["level", "dimension", "getId()"],
+        "net.minecraft.world.level.Level": ["getEntity(int)"],
+        "net.minecraft.world.level.dimension.DimensionType": ["getId()"],
+    }
+    bridge = read_tiny(mappings / baseline / "intermediary.jar")
+    target = read_tiny(mappings / release / "intermediary.jar")
+    by_official = {value["name"]: key for key, value in bridge.items()}
+    selection = {"input": "glfw", "client_targets": True, "classes": {}, "members": {}}
+    for owner, members in selected.items():
+        identity = by_official[classes[owner]]
+        selection["classes"][owner] = target[identity]["name"]
+        for name in members:
+            result, official = declarations[owner, name]
+            kind = "m" if "(" in name else "f"
+            signature = descriptor(result)
+            if kind == "m":
+                arguments = name.split("(", 1)[1][:-1]
+                signature = "(" + "".join(descriptor(argument) for argument in arguments.split(",") if argument) + ")" + signature
+            shared = [value for value in bridge[identity]["members"] if value[:3] == [kind, signature, official]]
+            if len(shared) != 1:
+                raise ValueError((baseline, owner, name, shared))
+            resolved = [value for value in target[identity]["members"] if value[0] == kind and value[3] == shared[0][3]]
+            if len(resolved) != 1:
+                raise ValueError((release, owner, name, resolved))
+            selection["members"][owner + ":" + name] = [resolved[0][2], resolved[0][1]]
+    return selection
 
 
 def generate(assets, mappings, releases=None):
@@ -267,6 +333,11 @@ def add_selection(assets, mappings, definitions, releases):
             version = json.loads(metadata)
             if version["id"] != release or version["downloads"]["client"]["sha1"] != entry["client_sha1"]:
                 raise ValueError("Official metadata has a different exact client identity: " + release)
+        if "official_selection_bridge" in entry:
+            entry["selection"] = glfw_selection(mappings, definitions, release)
+            continue
+        if entry.get("client_targets"):
+            continue
         classes = selection_mappings(mappings, definitions, release)
         aliases = {"net.minecraft.client.Minecraft": 1600, "legacy.Renderer": 524,
                    "legacy.Entity": 864, "legacy.LivingEntity": 1699, "legacy.World": 1150,
@@ -342,7 +413,8 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     if arguments.selection_only:
         retained = json.loads(arguments.output.read_text())
-        selected = arguments.release or [release for release, entry in retained["releases"].items() if "selection" in entry]
+        selected = arguments.release or [release for release, entry in retained["releases"].items()
+                                        if "selection" in entry or entry.get("client_targets")]
         add_selection(arguments.assets, arguments.mappings, retained, selected)
         arguments.output.write_text(json.dumps(retained, indent=2) + "\n")
         raise SystemExit(0)
@@ -353,7 +425,12 @@ if __name__ == "__main__":
             for release, entry in retained["releases"].items():
                 if entry.get("selection_only"):
                     generated["releases"][release] = entry
-        selected = [release for release in generated["releases"] if "selection" in retained["releases"].get(release, {})]
+        for release, entry in generated["releases"].items():
+            previous = retained["releases"].get(release, {})
+            if "selection_unavailable" in previous:
+                entry["selection_unavailable"] = previous["selection_unavailable"]
+        selected = [release for release in generated["releases"] if "selection" in retained["releases"].get(release, {})
+                    or retained["releases"].get(release, {}).get("client_targets")]
         add_selection(arguments.assets, arguments.mappings, generated, selected)
         if arguments.release:
             retained["releases"].update(generated["releases"])

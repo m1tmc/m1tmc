@@ -70,6 +70,14 @@ final class ClientMappingProvisioner {
             }
             String release = json(AgentRuntime.read(input, 65536)).get("id").getAsString();
             if (release.length() >= 32 || !release.matches("[A-Za-z0-9._+-]+")) {
+                try {
+                    JsonObject verified = verifiedDefinition(loader);
+                    if (verified != null) {
+                        return verified.get("id").getAsString();
+                    }
+                } catch (Exception failure) {
+                    throw new IOException("Client build identity does not belong to a verified official artifact", failure);
+                }
                 throw new IOException("Invalid Minecraft client release identity");
             }
             return release;
@@ -119,7 +127,13 @@ final class ClientMappingProvisioner {
             throw new UnsupportedOperationException("This release does not publish client artifacts");
         }
         ClientMappings resolved;
-        if (downloads.has("client_mappings")) {
+        JsonObject pinned = bundledDefinition(release);
+        if (pinned != null && (pinned.has("selection") || pinned.has("client_targets"))) {
+            verifyExpectedClient(loader, release);
+        }
+        if (pinned != null && pinned.has("selection") && !downloads.has("client_mappings")) {
+            resolved = ClientMappings.legacy(pinned.getAsJsonObject("selection"));
+        } else if (downloads.has("client_mappings")) {
             JsonObject artifact = downloads.getAsJsonObject("client_mappings");
             byte[] mappings = acquire(artifact, ".txt", MAPPINGS_LIMIT, true);
             resolved = ClientMappings.read(new String(mappings, StandardCharsets.UTF_8));
@@ -127,11 +141,44 @@ final class ClientMappingProvisioner {
             verifyNamedClient(loader, downloads.getAsJsonObject("client"));
             resolved = ClientMappings.named(loader);
         }
+        if (pinned != null && pinned.has("client_targets") && pinned.get("client_targets").getAsBoolean()) {
+            resolved.verifySources(loader);
+            resolved.enableClientTargets();
+        }
         atomicWrite(entryPath, entry.toString().getBytes(StandardCharsets.UTF_8));
         return new Resolved(release, resolved);
     }
 
+    private static JsonObject bundledDefinition(String release) throws IOException {
+        try (InputStream input = ClientMappingProvisioner.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
+            if (input == null) {
+                throw new IOException("Packaged historical mapping pins are unavailable");
+            }
+            return json(AgentRuntime.read(input, JSON_LIMIT)).getAsJsonObject("releases").getAsJsonObject(release);
+        }
+    }
+
     private Resolved resolveLegacy(ClassLoader loader) throws Exception {
+        JsonObject definition = verifiedDefinition(loader);
+        if (definition == null) {
+            return null;
+        }
+        if (!definition.has("selection")) {
+            String reason = definition.has("selection_unavailable") ? definition.get("selection_unavailable").getAsString()
+                : "No verified selection adapter";
+            throw new UnsupportedOperationException(reason + " (Minecraft " + definition.get("id").getAsString() + ")");
+        }
+        return new Resolved(definition.get("id").getAsString(), ClientMappings.legacy(definition.getAsJsonObject("selection")));
+    }
+
+    private static void verifyExpectedClient(ClassLoader loader, String release) throws Exception {
+        JsonObject verified = verifiedDefinition(loader);
+        if (verified == null || !release.equals(verified.get("id").getAsString())) {
+            throw new UnsupportedOperationException("Client release identity and official artifact do not match");
+        }
+    }
+
+    private static JsonObject verifiedDefinition(ClassLoader loader) throws Exception {
         URL main = loader.getResource("net/minecraft/client/main/Main.class");
         if (main == null || !main.getProtocol().equals("jar")) {
             return null;
@@ -165,18 +212,18 @@ final class ClientMappingProvisioner {
                 JsonObject definition = entry.getValue().getAsJsonObject();
                 if (identity.equals(definition.get("client_sha1").getAsString()) &&
                         strongIdentity.equals(definition.get("client_sha256").getAsString())) {
-                    if (!definition.has("selection")) {
-                        throw new UnsupportedOperationException("No verified selection adapter for Minecraft " + entry.getKey());
-                    }
                     JsonObject selection = definition.getAsJsonObject("selection");
-                    for (java.util.Map.Entry<String, com.google.gson.JsonElement> type : selection.getAsJsonObject("classes").entrySet()) {
-                        URL resource = loader.getResource(type.getValue().getAsString().replace('.', '/') + ".class");
-                        if (resource == null || !resource.getProtocol().equals("jar") ||
-                                !((JarURLConnection)resource.openConnection()).getJarFileURL().equals(jar)) {
-                            throw new UnsupportedOperationException("Legacy client classes do not belong to the verified official JAR");
+                    if (selection != null) {
+                        for (java.util.Map.Entry<String, com.google.gson.JsonElement> type : selection.getAsJsonObject("classes").entrySet()) {
+                            URL resource = loader.getResource(type.getValue().getAsString().replace('.', '/') + ".class");
+                            if (resource == null || !resource.getProtocol().equals("jar") ||
+                                    !((JarURLConnection)resource.openConnection()).getJarFileURL().equals(jar)) {
+                                throw new UnsupportedOperationException("Legacy client classes do not belong to the verified official JAR");
+                            }
                         }
                     }
-                    return new Resolved(entry.getKey(), ClientMappings.legacy(selection));
+                    definition.addProperty("id", entry.getKey());
+                    return definition;
                 }
             }
         }

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "license": "CC0-1.0",
+  "provenance": "mixed",
   "attribution": "Legacy Fabric Yarn and intermediary contributors",
   "releases": {
     "1.8.9": {
@@ -2283,7 +2283,8 @@
         "net.minecraft.world.phys.Vec3/x": "b",
         "net.minecraft.world.phys.Vec3/y": "c",
         "net.minecraft.world.phys.Vec3/z": "d"
-      }
+      },
+      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
     },
     "1.7.6": {
       "protocol": 5,
@@ -6237,6 +6238,639 @@
           ]
         }
       }
+    },
+    "1.14": {
+      "protocol": 477,
+      "client_sha1": "7a762a59345c13af7d87111207a93f5a8607f6c0",
+      "client_sha256": "93907cbf0655aa5f10d049efa4d745f4250eecc5d0d5d1268046eec3144f323a",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/0fd01dd81eaa451d3130b1cf025a10f129585b10/1.14.json",
+      "metadata_sha1": "0fd01dd81eaa451d3130b1cf025a10f129585b10",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14/intermediary-1.14-v2.jar",
+          "source_revision": "1.14",
+          "source_sha256": "45e354d58c74473865054faa62a229e30f46ba2019000affdb3fb748df3fde17",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        }
+      ],
+      "official_selection_bridge": "1.14.4"
+    },
+    "1.14.1": {
+      "protocol": 480,
+      "client_sha1": "55ba86ddcbc3579397f41910463ffd4056e1e523",
+      "client_sha256": "7194d1326cf796f62ac55f3cb56f851c232895639ae27510f3207d5a73f91814",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/183e49ba0fabb5ef8a304f8f5907fa887f40c466/1.14.1.json",
+      "metadata_sha1": "183e49ba0fabb5ef8a304f8f5907fa887f40c466",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.1/intermediary-1.14.1-v2.jar",
+          "source_revision": "1.14.1",
+          "source_sha256": "486f4e72a87d697c5d9e155a49158bec28117faa73e3f1201c3f8a616b42569d",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        }
+      ],
+      "official_selection_bridge": "1.14.4"
+    },
+    "1.14.3": {
+      "protocol": 490,
+      "client_sha1": "af100b34ec7ef2b8b9cf7775b544d21d690dddec",
+      "client_sha256": "4063062677433988e012fba53e42e4c21adb6919ac7f061f19f3c6e75b334e07",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/e21618620e02be5a14543d1d17ffdba941d09aa8/1.14.3.json",
+      "metadata_sha1": "e21618620e02be5a14543d1d17ffdba941d09aa8",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.3/intermediary-1.14.3-v2.jar",
+          "source_revision": "1.14.3",
+          "source_sha256": "f2e9990c00fa87ddc7158a95afb735a947ae26d1997b52916226e11c612542a9",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        }
+      ],
+      "official_selection_bridge": "1.14.4"
+    },
+    "1.14.4": {
+      "protocol": 498,
+      "client_sha1": "8c325a0c5bd674dd747d6ebaa4c791fd363ad8a9",
+      "client_sha256": "b3b2a798e2d67b566008fe4a03767ae2c7ff3f8c7ba6751e7b71fc7299672d0a",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/be146d5f66a3627ed0a87c234c4d8dde8ab35098/1.14.4.json",
+      "metadata_sha1": "be146d5f66a3627ed0a87c234c4d8dde8ab35098",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/6073e4ba6949217eb708c4512be2ccc1850a603f/client.txt",
+          "source_revision": "1.14.4",
+          "source_sha1": "6073e4ba6949217eb708c4512be2ccc1850a603f",
+          "source_sha256": "2dd53a5e70ba493cf6e33c0fc52bbdf4c57f9429c7a13842565aa825fd44d910",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/6073e4ba6949217eb708c4512be2ccc1850a603f/client.txt",
+          "attribution": "Microsoft Corporation"
+        },
+        {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.4/intermediary-1.14.4-v2.jar",
+          "source_revision": "1.14.4",
+          "source_sha256": "0d7786a3d6a4926a818d4cbb79ced019578f85ecc6ffdecb6d6725b5bd2706ea",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        }
+      ]
+    },
+    "1.15": {
+      "protocol": 573,
+      "client_sha1": "7b07fd09d1e3aae1bc7a1304fedc73bfe5d81800",
+      "client_sha256": "41eee66b4c8e76c018745a63a46a15097cc1c6482c94b38801054938a010b21b",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/833322370ab320e77717097082effe1d124d48bd/1.15.json",
+      "metadata_sha1": "833322370ab320e77717097082effe1d124d48bd",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/580c412cfa5869318a3a02d6b018a83781bf3ae7/client.txt",
+          "source_revision": "1.15",
+          "source_sha1": "580c412cfa5869318a3a02d6b018a83781bf3ae7",
+          "source_sha256": "11415bc25024658f0ef1c1a0028df282135299e526a689de2f29c4662edf931a",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/580c412cfa5869318a3a02d6b018a83781bf3ae7/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.15.1": {
+      "protocol": 575,
+      "client_sha1": "8b11614bea9293592a947ea8f4fd72981ea66677",
+      "client_sha256": "6e28ecd008d0ca5e1dcd346dbc2882430f02a77a78864d57acc49fc8bc1b5358",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/18c3063de87ae126b4e017121219ba802be0755b/1.15.1.json",
+      "metadata_sha1": "18c3063de87ae126b4e017121219ba802be0755b",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/054ee5085ec49b6d037d10d43c04fd4c9c3b9f4b/client.txt",
+          "source_revision": "1.15.1",
+          "source_sha1": "054ee5085ec49b6d037d10d43c04fd4c9c3b9f4b",
+          "source_sha256": "f46186d0ed9d17e073e16ae2c98675dbbc70b4a29495700837aa5de9c1b42c34",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/054ee5085ec49b6d037d10d43c04fd4c9c3b9f4b/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.15.2": {
+      "protocol": 578,
+      "client_sha1": "e3f78cd16f9eb9a52307ed96ebec64241cc5b32d",
+      "client_sha256": "4a73008a73f3824b7c711750a5a37556df8614f193c0a531e292dad159a73a7c",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/e9d0adb8f642abe422909ede50f651b2b58a3573/1.15.2.json",
+      "metadata_sha1": "e9d0adb8f642abe422909ede50f651b2b58a3573",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/1fbf9f0bc9c326af859b3ccf71c2a8f5edc47ef8/client.txt",
+          "source_revision": "1.15.2",
+          "source_sha1": "1fbf9f0bc9c326af859b3ccf71c2a8f5edc47ef8",
+          "source_sha256": "65ad295b6cf63821f5d8f961c128128475e6d39386358d22eb238a3ce6e31777",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/1fbf9f0bc9c326af859b3ccf71c2a8f5edc47ef8/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16": {
+      "protocol": 735,
+      "client_sha1": "228fdf45541c4c2fe8aec4f20e880cb8fcd46621",
+      "client_sha256": "00740ef4475d4cd0a1d7064f89602f759c45ff9afe29da9b0ee0b9037ebb2a71",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/e9d21d375f9c961f0e9731d4e463306d76e77c48/1.16.json",
+      "metadata_sha1": "e9d21d375f9c961f0e9731d4e463306d76e77c48",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/9539840a7dbea682b305858fe138bd03ee7823cf/client.txt",
+          "source_revision": "1.16",
+          "source_sha1": "9539840a7dbea682b305858fe138bd03ee7823cf",
+          "source_sha256": "53d46abe149aadd367be8789207c53a7cee46ba8382e5bfd60247eb22984119d",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/9539840a7dbea682b305858fe138bd03ee7823cf/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16.1": {
+      "protocol": 736,
+      "client_sha1": "c9abbe8ee4fa490751ca70635340b7cf00db83ff",
+      "client_sha256": "b4831e7b63b10588ff06ea86322108d916c536446f3aea3ae988b7fe3e1f66ef",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/54fa3af57d041d2771e66d390197b2c0288e697c/1.16.1.json",
+      "metadata_sha1": "54fa3af57d041d2771e66d390197b2c0288e697c",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/ddf517a4f6750f4c15189de4e03246ae1f916cf5/client.txt",
+          "source_revision": "1.16.1",
+          "source_sha1": "ddf517a4f6750f4c15189de4e03246ae1f916cf5",
+          "source_sha256": "6cc374f819bca44d940f8912044b07bdac3e240a02e37117ae1d4ad63c21409b",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/ddf517a4f6750f4c15189de4e03246ae1f916cf5/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16.2": {
+      "protocol": 751,
+      "client_sha1": "653e97a2d1d76f87653f02242d243cdee48a5144",
+      "client_sha256": "19960f4e3c60f2723f361844d2b4020b8bf2160bd91a1e1efde8ce5aea4ff73d",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/998d9ef5770d05c20d760dc16cf85151f35009f2/1.16.2.json",
+      "metadata_sha1": "998d9ef5770d05c20d760dc16cf85151f35009f2",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/16d12d67cd5341bfc848340f61f3ff6b957537fe/client.txt",
+          "source_revision": "1.16.2",
+          "source_sha1": "16d12d67cd5341bfc848340f61f3ff6b957537fe",
+          "source_sha256": "c95a7046ab43371cc476b8b51978c6f2155c62f4cc5756b05c8ef81e0f11691f",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/16d12d67cd5341bfc848340f61f3ff6b957537fe/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16.3": {
+      "protocol": 753,
+      "client_sha1": "1321521b2caf934f7fc9665aab7e059a7b2bfcdf",
+      "client_sha256": "da85197babd989a7de318774cf5d97bcef95e89a70c9fa9a4c8180463e9589fa",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/6485dd131ef68c968041a9f6fd73094b027e42e1/1.16.3.json",
+      "metadata_sha1": "6485dd131ef68c968041a9f6fd73094b027e42e1",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/faac5028fbca3859db970cc4ca041aeec55f6d9d/client.txt",
+          "source_revision": "1.16.3",
+          "source_sha1": "faac5028fbca3859db970cc4ca041aeec55f6d9d",
+          "source_sha256": "c41c58faaf3a3b651d8883b9b1df355cb6ad59c4d6296b2e1ffc3dfe2bf9be3e",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/faac5028fbca3859db970cc4ca041aeec55f6d9d/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16.4": {
+      "protocol": 754,
+      "client_sha1": "1952d94a0784e7abda230aae6a1e8fc0522dba99",
+      "client_sha256": "d6740464ee2bdf37d285c5d368d2e16497492427fb5783e2db3482bbf0079ed0",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/596ad61fda7612d9edf8881cf81869276bdb7f82/1.16.4.json",
+      "metadata_sha1": "596ad61fda7612d9edf8881cf81869276bdb7f82",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/0837de813d1a6b67e23da3c520a84e872c8d2f0e/client.txt",
+          "source_revision": "1.16.4",
+          "source_sha1": "0837de813d1a6b67e23da3c520a84e872c8d2f0e",
+          "source_sha256": "93f188a0038fec8c2402d78e7acca983680978d6a9237c1fab80f22caddb00fe",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/0837de813d1a6b67e23da3c520a84e872c8d2f0e/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.16.5": {
+      "protocol": 754,
+      "client_sha1": "37fd3c903861eeff3bc24b71eed48f828b5269c8",
+      "client_sha256": "00b5ebbc33e95ea88c1ab80601599c9827e9aa861d93ccc2cfcbbfd996e86263",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/fba9f7833e858a1257d810d21a3a9e3c967f9077/1.16.5.json",
+      "metadata_sha1": "fba9f7833e858a1257d810d21a3a9e3c967f9077",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/374c6b789574afbdc901371207155661e0509e17/client.txt",
+          "source_revision": "1.16.5",
+          "source_sha1": "374c6b789574afbdc901371207155661e0509e17",
+          "source_sha256": "7931ed6d723eceb1d621d05a76e10ddf643bf468c6ecf1c4ecf377bd72cf8b8c",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/374c6b789574afbdc901371207155661e0509e17/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.17": {
+      "protocol": 755,
+      "client_sha1": "1cf89c77ed5e72401b869f66410934804f3d6f52",
+      "client_sha256": "14122287d4e4256c2d65ec8c0ccfa3b56448495fa3ccabc87d0f0eeb4fa1c30f",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/0d9ace8a2ecfd1f4c782786f4b985a499240ff12/1.17.json",
+      "metadata_sha1": "0d9ace8a2ecfd1f4c782786f4b985a499240ff12",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/227d16f520848747a59bef6f490ae19dc290a804/client.txt",
+          "source_revision": "1.17",
+          "source_sha1": "227d16f520848747a59bef6f490ae19dc290a804",
+          "source_sha256": "191b957aaa40b294402feef29651ae7a9f1263ec22c5382f3b8fa0a4918b0471",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/227d16f520848747a59bef6f490ae19dc290a804/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.17.1": {
+      "protocol": 756,
+      "client_sha1": "8d9b65467c7913fcf6f5b2e729d44a1e00fde150",
+      "client_sha256": "a49b4a56c5bbe15c9ed9fe53efa9a591f265a1f5ba7d6aa9739a58ea7a92b79d",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/e0e7ab5ed6f55bbd874ef95be3c9356d67e64b57/1.17.1.json",
+      "metadata_sha1": "e0e7ab5ed6f55bbd874ef95be3c9356d67e64b57",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/e4d540e0cba05a6097e885dffdf363e621f87d3f/client.txt",
+          "source_revision": "1.17.1",
+          "source_sha1": "e4d540e0cba05a6097e885dffdf363e621f87d3f",
+          "source_sha256": "2b28ded68f8602aaf2f35ef92dd10ee41ba2cf9723e29570155d60e1723848e9",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/e4d540e0cba05a6097e885dffdf363e621f87d3f/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.18": {
+      "protocol": 757,
+      "client_sha1": "d49eb6caed53d23927648c97451503442f9e26fd",
+      "client_sha256": "381e090ef22584526113bcccf26ae38a310a22094d14c2d0dec72b71fdf65aaa",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/7367ea8b7cad7c7830192441bb2846be0d2ceeac/1.18.json",
+      "metadata_sha1": "7367ea8b7cad7c7830192441bb2846be0d2ceeac",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/e824c89c612c0b9cb438ef739c44726c59bbf679/client.txt",
+          "source_revision": "1.18",
+          "source_sha1": "e824c89c612c0b9cb438ef739c44726c59bbf679",
+          "source_sha256": "b4c7d514328050fa09ac04818d21e4be0b58e75c6b0847e56ce09f6637b8877b",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/e824c89c612c0b9cb438ef739c44726c59bbf679/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.18.1": {
+      "protocol": 757,
+      "client_sha1": "7e46fb47609401970e2818989fa584fd467cd036",
+      "client_sha256": "737c28a56c8980fcd8574465c61538ebde8f511bdd035c69d0cbe27953f892aa",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/7ff864e988a2c29907154d5f9701e87e5d5e554a/1.18.1.json",
+      "metadata_sha1": "7ff864e988a2c29907154d5f9701e87e5d5e554a",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/99ade839eacf69b8bed88c91bd70ca660aee47bb/client.txt",
+          "source_revision": "1.18.1",
+          "source_sha1": "99ade839eacf69b8bed88c91bd70ca660aee47bb",
+          "source_sha256": "a7a4109255dfb74b9552b339482f0714bb0e7e7143d1059b0bf62a526d2c2a84",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/99ade839eacf69b8bed88c91bd70ca660aee47bb/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.18.2": {
+      "protocol": 758,
+      "client_sha1": "2e9a3e3107cca00d6bc9c97bf7d149cae163ef21",
+      "client_sha256": "1d09e3639644b6b2254499469d0765cc005a286d19f3fa595b0ed8fb07971ec7",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/334b33fcba3c9be4b7514624c965256535bd7eba/1.18.2.json",
+      "metadata_sha1": "334b33fcba3c9be4b7514624c965256535bd7eba",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/a661c6a55a0600bd391bdbbd6827654c05b2109c/client.txt",
+          "source_revision": "1.18.2",
+          "source_sha1": "a661c6a55a0600bd391bdbbd6827654c05b2109c",
+          "source_sha256": "a2aa6ee1030bfef79e9b2e08e79de1637fdd7ecb5bf8891cf2e9a4b186042543",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/a661c6a55a0600bd391bdbbd6827654c05b2109c/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.19": {
+      "protocol": 759,
+      "client_sha1": "c0898ec7c6a5a2eaa317770203a1554260699994",
+      "client_sha256": "ffd4fb3037d4110085b4d3d2dc47b760695528eb14292c3e5f7c758983c6d764",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/14bbfb25fb1c1c798e3c9b9482b081a78d1f3a9d/1.19.json",
+      "metadata_sha1": "14bbfb25fb1c1c798e3c9b9482b081a78d1f3a9d",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/150346d1c0b4acec0b4eb7f58b86e3ea1aa730f3/client.txt",
+          "source_revision": "1.19",
+          "source_sha1": "150346d1c0b4acec0b4eb7f58b86e3ea1aa730f3",
+          "source_sha256": "9e31de7fc15b1bac0e58abc441a5e56c320266112feaea981bcffd41dd6201e1",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/150346d1c0b4acec0b4eb7f58b86e3ea1aa730f3/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.19.1": {
+      "protocol": 760,
+      "client_sha1": "90d438c3e432add8848a9f9f368ce5a52f6bc4a7",
+      "client_sha256": "146d4018cfed50c5e77483940653091f186d2eea9ad42fc40939f5c72d6b7f52",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/39d5e8925d37490c6f2abb2e02b8c6f1b35719df/1.19.1.json",
+      "metadata_sha1": "39d5e8925d37490c6f2abb2e02b8c6f1b35719df",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/fc8e22d42c0e4eb1899e2acf7e97eae917e1cb94/client.txt",
+          "source_revision": "1.19.1",
+          "source_sha1": "fc8e22d42c0e4eb1899e2acf7e97eae917e1cb94",
+          "source_sha256": "9b2dfe745719f4de1ce3fb23baeb24e31623c1fcc249e39bbdb068ad7f600236",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/fc8e22d42c0e4eb1899e2acf7e97eae917e1cb94/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.19.2": {
+      "protocol": 760,
+      "client_sha1": "055b30d860ead928cba3849ba920c88b6950b654",
+      "client_sha256": "e1ac65de9b471b6916cc457fdcff00c1bafac17027aa79100c4df893b3d956db",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/ed548106acf3ac7e8205a6ee8fd2710facfa164f/1.19.2.json",
+      "metadata_sha1": "ed548106acf3ac7e8205a6ee8fd2710facfa164f",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/8e8c9be5dc27802caba47053d4fdea328f7f89bd/client.txt",
+          "source_revision": "1.19.2",
+          "source_sha1": "8e8c9be5dc27802caba47053d4fdea328f7f89bd",
+          "source_sha256": "c5db94c44c1ce6c5d3bfce64152831090310c202f4abe4375adbb3454afcec76",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/8e8c9be5dc27802caba47053d4fdea328f7f89bd/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.19.3": {
+      "protocol": 761,
+      "client_sha1": "977727ec9ab8b4631e5c12839f064092f17663f8",
+      "client_sha256": "b7228c23dbc8988129561af3918dd469577de842d2eb3c7dabe00316bf9a44d6",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/5a447c52810ced5a8535b5f635f6bc63c94df64e/1.19.3.json",
+      "metadata_sha1": "5a447c52810ced5a8535b5f635f6bc63c94df64e",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/42366909cc612e76208d34bf1356f05a88e08a1d/client.txt",
+          "source_revision": "1.19.3",
+          "source_sha1": "42366909cc612e76208d34bf1356f05a88e08a1d",
+          "source_sha256": "f72a4675ae77fa16966a0338567e30ee3a64bb7476932e264e8b25937f664a1b",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/42366909cc612e76208d34bf1356f05a88e08a1d/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.19.4": {
+      "protocol": 762,
+      "client_sha1": "958928a560c9167687bea0cefeb7375da1e552a8",
+      "client_sha256": "0e79cf7f07c107e9a1fe22ed703e472372b44149e64114944f0811abbd25f3ec",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/509d363de59da2f2350fee270f11ace8a9412948/1.19.4.json",
+      "metadata_sha1": "509d363de59da2f2350fee270f11ace8a9412948",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/f14771b764f943c154d3a6fcb47694477e328148/client.txt",
+          "source_revision": "1.19.4",
+          "source_sha1": "f14771b764f943c154d3a6fcb47694477e328148",
+          "source_sha256": "5ef270b938f89cfc77371e0deee9f9044c41d9a373fa11dcb1fd1923272c4606",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/f14771b764f943c154d3a6fcb47694477e328148/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.20": {
+      "protocol": 763,
+      "client_sha1": "e575a48efda46cf88111ba05b624ef90c520eef1",
+      "client_sha256": "5ac9ead135746f5f27048f2e01d8d5bdc2dabc4d91422f73ef2435f4c3d24aff",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/a645b4aeda8c8d2a7b12550ecc91de5ba3a8d5e1/1.20.json",
+      "metadata_sha1": "a645b4aeda8c8d2a7b12550ecc91de5ba3a8d5e1",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/a4cd9a97400f7ecfe4dba23e427549ebc5815d66/client.txt",
+          "source_revision": "1.20",
+          "source_sha1": "a4cd9a97400f7ecfe4dba23e427549ebc5815d66",
+          "source_sha256": "fdd921d6bcc7657850f78514d36bb57af0b8a340786d12c46ec18d9c46c039de",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/a4cd9a97400f7ecfe4dba23e427549ebc5815d66/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.20.1": {
+      "protocol": 763,
+      "client_sha1": "0c3ec587af28e5a785c0b4a7b8a30f9a8f78f838",
+      "client_sha256": "56b71336d2b4fdffd197f56595b0da93e32a946f78f382a299b8f4b92758bb0f",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/3ecf2cab995685d345a257326ba72192b7911250/1.20.1.json",
+      "metadata_sha1": "3ecf2cab995685d345a257326ba72192b7911250",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/6c48521eed01fe2e8ecdadbd5ae348415f3c47da/client.txt",
+          "source_revision": "1.20.1",
+          "source_sha1": "6c48521eed01fe2e8ecdadbd5ae348415f3c47da",
+          "source_sha256": "67bfc33ef0c7103f002d6ac134f8eddd3d67e2ce45d266e83816d1a2e2c9b01d",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/6c48521eed01fe2e8ecdadbd5ae348415f3c47da/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.20.2": {
+      "protocol": 764,
+      "client_sha1": "82d1974e75fc984c5ed4b038e764e50958ac61a0",
+      "client_sha256": "fa1a19be56a506426308abbc1cad85f299a7fc6dae4335559351ba0246713fda",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/2b1c2be7cf1d1137b77716962b71e147b614c50c/1.20.2.json",
+      "metadata_sha1": "2b1c2be7cf1d1137b77716962b71e147b614c50c",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/5c292ff7d3161977041116698e295083fd5ec8f5/client.txt",
+          "source_revision": "1.20.2",
+          "source_sha1": "5c292ff7d3161977041116698e295083fd5ec8f5",
+          "source_sha256": "d4e2eb2b32ae7bd2e95ea3a8391813a7b6795e20884cf01d989dce68f906e2fd",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/5c292ff7d3161977041116698e295083fd5ec8f5/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.20.3": {
+      "protocol": 765,
+      "client_sha1": "b178a327a96f2cf1c9f98a45e5588d654a3e4369",
+      "client_sha256": "bef21938224902dd925e2d89dcfe1d2540656d4cf7a5abd2b93e0402d135c655",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/b1023e33c4c35e8cb72127c7b4745236fa47b9d4/1.20.3.json",
+      "metadata_sha1": "b1023e33c4c35e8cb72127c7b4745236fa47b9d4",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
+          "source_revision": "1.20.3",
+          "source_sha1": "be76ecc174ea25580bdc9bf335481a5192d9f3b7",
+          "source_sha256": "ad03c803d866062909dd378ed5f1611687dc0ed0a76cc7fd57e968a99d641e5f",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.20.4": {
+      "protocol": 765,
+      "client_sha1": "fd19469fed4a4b4c15b2d5133985f0e3e7816a8a",
+      "client_sha256": "9221ab461a491bf9661cd8e773a5e662aaa43d600fa7970b8c12bbfb0431b838",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/bd984a42a9b403c620eae6cd77a1095850ca4479/1.20.4.json",
+      "metadata_sha1": "bd984a42a9b403c620eae6cd77a1095850ca4479",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
+          "source_revision": "1.20.4",
+          "source_sha1": "be76ecc174ea25580bdc9bf335481a5192d9f3b7",
+          "source_sha256": "ad03c803d866062909dd378ed5f1611687dc0ed0a76cc7fd57e968a99d641e5f",
+          "file": "client.txt",
+          "license": "Mojang mappings terms",
+          "license_source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
+          "attribution": "Microsoft Corporation"
+        }
+      ]
+    },
+    "1.14.2": {
+      "protocol": 485,
+      "client_sha1": "ca6c5a139045967229975c0c0b7f93e78b4314c2",
+      "client_sha256": "9b740c9fd4955981125ebd3cd086baa8b4392963d043a3480b5b942a96637c25",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd/1.14.2.json",
+      "metadata_sha1": "83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd",
+      "client_targets": true,
+      "selection_only": true,
+      "sources": [
+        {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.2/intermediary-1.14.2-v2.jar",
+          "source_revision": "1.14.2",
+          "source_sha256": "f73883d007c64858ae0f26533fe47ec5d3a051cede6892c8d6531fc5122e459e",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        }
+      ],
+      "official_selection_bridge": "1.14.4"
+    },
+    "1.13": {
+      "protocol": 393,
+      "client_sha1": "c0b970952cdd279912da384cdbfc0c26e6c6090b",
+      "client_sha256": "d807a5ed9428b6c16b64888fd2b7fa76dcf5c55d06f96f7c0c47762c3fc3e26e",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92/1.13.json",
+      "metadata_sha1": "c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92",
+      "selection_only": true,
+      "sources": [],
+      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
+    },
+    "1.13.1": {
+      "protocol": 401,
+      "client_sha1": "8de235e5ec3a7fce168056ea395d21cbdec18d7c",
+      "client_sha256": "f0b4cf6d1a87ae150f87a535651138ca7b82bdad8853f76e7ddbff1dd610ac87",
+      "metadata_source": "https://piston-meta.mojang.com/v1/packages/f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f/1.13.1.json",
+      "metadata_sha1": "f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f",
+      "selection_only": true,
+      "sources": [],
+      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
     }
   }
 }

@@ -26,18 +26,44 @@ final class ClientMappings {
         "net.minecraft.client.renderer.GameRenderer", "net.minecraft.world.phys.Vec3", "com.mojang.math.Vector3f",
         "com.mojang.blaze3d.platform.Window", "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl",
         "net.minecraft.client.multiplayer.ClientPacketListener", "net.minecraft.network.PacketListener",
-        "net.minecraft.client.gui.Gui", "net.minecraft.client.input.MouseButtonInfo");
+        "net.minecraft.client.gui.Gui", "net.minecraft.client.input.MouseButtonInfo",
+        "net.minecraft.world.entity.Entity", "net.minecraft.world.level.Level",
+        "net.minecraft.world.level.dimension.DimensionType", "net.minecraft.resources.ResourceKey",
+        "net.minecraft.world.phys.HitResult", "net.minecraft.world.phys.BlockHitResult",
+        "net.minecraft.world.phys.EntityHitResult", "net.minecraft.core.Vec3i");
     private final Map<String, String> classes = new HashMap<>();
     private final Map<String, String> members = new HashMap<>();
     private final Map<String, String> declarations = new HashMap<>();
     private final Map<String, String> descriptors = new HashMap<>();
     private boolean legacy;
+    private boolean clientTargets;
 
     boolean legacy() { return legacy; }
+    boolean clientTargets() { return clientTargets; }
+    void enableClientTargets() { clientTargets = true; }
+
+    void verifySources(ClassLoader loader) throws IOException {
+        java.net.URL main = loader.getResource("net/minecraft/client/main/Main.class");
+        if (main == null || !main.getProtocol().equals("jar")) {
+            throw new IOException("Client classes have no verified JAR source");
+        }
+        java.net.URL jar = ((java.net.JarURLConnection)main.openConnection()).getJarFileURL();
+        for (String owner : CAPTURE_TYPES) {
+            if (!hasType(owner)) {
+                continue;
+            }
+            java.net.URL resource = loader.getResource(type(owner).replace('.', '/') + ".class");
+            if (resource == null || !resource.getProtocol().equals("jar") ||
+                    !jar.equals(((java.net.JarURLConnection)resource.openConnection()).getJarFileURL())) {
+                throw new IOException("Mapped client classes do not belong to the verified official JAR: " + owner);
+            }
+        }
+    }
 
     static ClientMappings legacy(com.google.gson.JsonObject selection) {
         ClientMappings mappings = new ClientMappings();
-        mappings.legacy = true;
+        mappings.legacy = !selection.has("input") || !selection.get("input").getAsString().equals("glfw");
+        mappings.clientTargets = selection.has("client_targets") && selection.get("client_targets").getAsBoolean();
         for (Map.Entry<String, com.google.gson.JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
             mappings.classes.put(entry.getKey(), entry.getValue().getAsString());
         }

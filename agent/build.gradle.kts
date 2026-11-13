@@ -272,6 +272,18 @@ val legacyInputChecks = listOf("lwjgl17", "lwjgl18", "lwjgl112", "lwjglFailure")
 }
 tasks.register("legacyInputTests") { dependsOn(legacyInputChecks) }
 
+for (family in listOf("glfwEarly", "glfwTargets")) {
+    tasks.register<Exec>("${family}Tests") {
+        dependsOn(compatibilityTestAgent, tasks.jar)
+        doFirst {
+            commandLine(providers.gradleProperty("compatibilityJava").get(),
+                "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family",
+                "-cp", files(compatibilityTest.output, tasks.jar.get().archiveFile).asPath,
+                "dev.m1tmc.agent.LegacyInputTests", "input")
+        }
+    }
+}
+
 val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests") {
     dependsOn(tasks.testClasses, tasks.jar)
     classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })

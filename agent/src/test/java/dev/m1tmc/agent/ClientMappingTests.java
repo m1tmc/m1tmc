@@ -83,6 +83,12 @@ public final class ClientMappingTests {
                     : new String[] {"net.minecraft.client.Minecraft", "gui"},
                 {"net.minecraft.client.Camera", "level"}, {"net.minecraft.world.phys.Vec3", "x", "y", "z"}
             };
+            if (!mappings.hasMember("net.minecraft.client.Minecraft", "getWindow()")) {
+                TypeDescription client = pool.describe(mappings.type("net.minecraft.client.Minecraft")).resolve();
+                if (client.getDeclaredFields().filter(named(mappings.member("net.minecraft.client.Minecraft", "window"))).size() != 1) {
+                    throw new AssertionError("Historical GLFW client must expose its mapped window field");
+                }
+            }
             for (String[] entry : fields) {
                 TypeDescription owner = pool.describe(mappings.type(entry[0])).resolve();
                 for (int index = 1; index < entry.length; ++index) {
@@ -93,7 +99,10 @@ public final class ClientMappingTests {
             }
             ArrayList<String[]> methods = new ArrayList<String[]>();
             methods.add(new String[] {mouse, "isMouseGrabbed()"});
-            methods.add(new String[] {"net.minecraft.client.Minecraft", "getConnection()", "isWindowActive()", "getWindow()"});
+            methods.add(new String[] {"net.minecraft.client.Minecraft", "getConnection()", "isWindowActive()"});
+            if (mappings.hasMember("net.minecraft.client.Minecraft", "getWindow()")) {
+                methods.add(new String[] {"net.minecraft.client.Minecraft", "getWindow()"});
+            }
             methods.add(new String[] {"net.minecraft.client.Camera",
                 mappings.firstMember("net.minecraft.client.Camera", "getPosition()", "position()"),
                 mappings.firstMember("net.minecraft.client.Camera", "getLookVector()", "forwardVector()")});
@@ -115,6 +124,34 @@ public final class ClientMappingTests {
                 for (int index = 1; index < entry.length; ++index) {
                     if (owner.getDeclaredMethods().filter(named(mappings.member(entry[0], entry[index])).and(hasDescriptor(mappings.descriptor(entry[0], entry[index])))).isEmpty()) {
                         throw new AssertionError("Missing mapped method " + entry[0] + "." + entry[index]);
+                    }
+                }
+            }
+            if (mappings.clientTargets()) {
+                String[][] targets = {
+                    {"net.minecraft.world.entity.Entity", "getId()"},
+                    {"net.minecraft.world.level.Level", "getEntity(int)"},
+                    {"net.minecraft.world.phys.HitResult", "getType()", "getLocation()"},
+                    {"net.minecraft.world.phys.BlockHitResult", "getBlockPos()"},
+                    {"net.minecraft.world.phys.EntityHitResult", "getEntity()"},
+                    {"net.minecraft.core.Vec3i", "getX()", "getY()", "getZ()"},
+                    mappings.hasMember("net.minecraft.world.level.Level", "dimension()")
+                        ? new String[] {"net.minecraft.world.level.Level", "dimension()"}
+                        : new String[] {"net.minecraft.world.level.dimension.DimensionType", "getId()"}
+                };
+                for (String[] entry : targets) {
+                    TypeDescription owner = pool.describe(mappings.type(entry[0])).resolve();
+                    for (int index = 1; index < entry.length; ++index) {
+                        if (owner.getDeclaredMethods().filter(named(mappings.member(entry[0], entry[index]))
+                                .and(hasDescriptor(mappings.descriptor(entry[0], entry[index])))).size() != 1) {
+                            throw new AssertionError("Missing exact client target method " + entry[0] + "." + entry[index]);
+                        }
+                    }
+                }
+                for (String[] field : new String[][] {{"net.minecraft.client.Minecraft", "hitResult"}, {"net.minecraft.world.entity.Entity", "level"}}) {
+                    if (pool.describe(mappings.type(field[0])).resolve().getDeclaredFields().filter(named(mappings.member(field[0], field[1]))
+                            .and(hasDescriptor(mappings.descriptor(field[0], field[1])))).size() != 1) {
+                        throw new AssertionError("Missing exact client target field " + field[0] + "." + field[1]);
                     }
                 }
             }

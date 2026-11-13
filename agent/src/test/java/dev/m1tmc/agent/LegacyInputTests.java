@@ -25,6 +25,8 @@ import org.lwjgl.opengl.Display;
 public final class LegacyInputTests {
     static boolean separatePoll;
     static boolean saturationCase;
+    static boolean glfwInput;
+    private static MouseHandler mouseHandler;
     private static Thread clientThread;
 
     public enum Kind { MISS, BLOCK, ENTITY }
@@ -45,12 +47,22 @@ public final class LegacyInputTests {
     public static final class World {
         public final Map<Integer, Entity> entities = new HashMap<>();
         public Entity entity(int id) { onClientThread(); return entities.get(id); }
+        public Key dimension() { onClientThread(); return new Key(); }
+    }
+
+    public static final class Key {
+        public String location() { return "minecraft:overworld"; }
+    }
+
+    public static final class Dimension {
+        public int id() { return 0; }
     }
 
     public static final class Entity {
         public World world;
         public int dimension;
         public int id;
+        public Dimension dimensionType = new Dimension();
         Entity(World world, int id) { this.world = world; this.id = id; }
         public int id() { return id; }
         public Vector origin(float partialTick) { onClientThread(); return new Vector(10 + partialTick, 70.25, -80.5); }
@@ -65,6 +77,9 @@ public final class LegacyInputTests {
         public Entity entity;
         public Vector point = new Vector(-301.9, 70.25, -80.5);
         public Position position() { return new Position(); }
+        public Kind type() { onClientThread(); return kind; }
+        public Vector location() { onClientThread(); return point; }
+        public Entity target() { onClientThread(); return entity; }
     }
 
     public static final class Client {
@@ -72,12 +87,17 @@ public final class LegacyInputTests {
         public Entity player = new Entity(world, 42);
         public Entity camera = player;
         public Object screen;
+        public Object overlay;
         public Object listener = new Object();
         public boolean focused = true;
         public Hit hit = new Hit();
         public int gameplay;
+        public final Window window = new Window();
+        public final Renderer renderer = new Renderer(this);
         public Object connection() { return listener; }
         public Entity camera() { return camera; }
+        public boolean active() { return focused && Display.active; }
+        public Window window() { return window; }
         public void tick() { while (Mouse.next()) { ++gameplay; } }
         public void poll() { while (Mouse.next()) { ++gameplay; } }
         public void broken() { ++gameplay; }
@@ -85,8 +105,35 @@ public final class LegacyInputTests {
 
     public static final class Renderer {
         public Client client;
+        public final Camera camera = new Camera();
         Renderer(Client client) { this.client = client; }
-        public void target(float partialTick) {}
+        public void target(float partialTick) { camera.level = client.world; }
+        public Camera camera() { return camera; }
+    }
+
+    public static final class Window {
+        public long handle() { return 42; }
+    }
+
+    public static final class Direction {
+        public float x() { return -1; }
+        public float y() { return 0; }
+        public float z() { return 0; }
+    }
+
+    public static final class Camera {
+        public World level;
+        public Vector position() { return new Vector(10.5, 70.25, -80.5); }
+        public Vector direction() { return new Vector(-1, 0, 0); }
+        public Direction forward() { return new Direction(); }
+    }
+
+    public static final class MouseHandler {
+        public final Client client;
+        MouseHandler(Client client) { this.client = client; }
+        public boolean grabbed() { return Mouse.grabbed; }
+        public void turn() {}
+        public void press(long window, int button, int action, int modifiers) { ++client.gameplay; }
     }
 
     public static final class Listener {
@@ -94,6 +141,11 @@ public final class LegacyInputTests {
     }
 
     static ClientMappings mappings(String family) {
+        if (family.startsWith("glfw")) {
+            glfwInput = true;
+            saturationCase = family.equals("glfwTargets");
+            return glfwMappings(family.equals("glfwEarly"));
+        }
         separatePoll = family.equals("lwjgl112");
         saturationCase = family.equals("lwjgl18");
         JsonObject classes = new JsonObject();
@@ -153,6 +205,73 @@ public final class LegacyInputTests {
         return ClientMappings.legacy(selection);
     }
 
+    private static ClientMappings glfwMappings(boolean early) {
+        JsonObject classes = new JsonObject();
+        String[][] aliases = {
+            {"net.minecraft.client.Minecraft", Client.class.getName()},
+            {"net.minecraft.client.MouseHandler", MouseHandler.class.getName()},
+            {"net.minecraft.client.Camera", Camera.class.getName()},
+            {"net.minecraft.client.renderer.GameRenderer", Renderer.class.getName()},
+            {"com.mojang.blaze3d.platform.Window", Window.class.getName()},
+            {"net.minecraft.client.multiplayer.ClientPacketListener", Listener.class.getName()},
+            {"net.minecraft.network.PacketListener", Listener.class.getName()},
+            {"net.minecraft.world.phys.Vec3", Vector.class.getName()},
+            {"net.minecraft.world.phys.HitResult", Hit.class.getName()},
+            {"net.minecraft.world.phys.BlockHitResult", Hit.class.getName()},
+            {"net.minecraft.world.phys.EntityHitResult", Hit.class.getName()},
+            {"net.minecraft.core.Vec3i", Position.class.getName()},
+            {"net.minecraft.world.entity.Entity", Entity.class.getName()},
+            {"net.minecraft.world.level.Level", World.class.getName()},
+            {"net.minecraft.world.level.dimension.DimensionType", Dimension.class.getName()},
+            {"net.minecraft.resources.ResourceKey", Key.class.getName()}
+        };
+        for (String[] alias : aliases) {
+            classes.addProperty(alias[0], alias[1]);
+        }
+        JsonObject members = new JsonObject();
+        String client = "net.minecraft.client.Minecraft:";
+        for (String[] field : new String[][] {{"level", "world"}, {"player", "player"}, {"gameRenderer", "renderer"},
+                {"screen", "screen"}, {"overlay", "overlay"}, {"window", "window"}, {"hitResult", "hit"}}) {
+            binding(members, client + field[0], field[1], "Ljava/lang/Object;");
+        }
+        binding(members, client + "getConnection()", "connection", "()Ljava/lang/Object;");
+        binding(members, client + "isWindowActive()", "active", "()Z");
+        if (!early) {
+            binding(members, client + "getWindow()", "window", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.world.level.Level:dimension()", "dimension", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.resources.ResourceKey:location()", "location", "()Ljava/lang/String;");
+        }
+        binding(members, "net.minecraft.client.MouseHandler:minecraft", "client", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.MouseHandler:onPress(long,int,int,int)", "press", "(JIII)V");
+        binding(members, "net.minecraft.client.MouseHandler:turnPlayer()", "turn", "()V");
+        binding(members, "net.minecraft.client.MouseHandler:isMouseGrabbed()", "grabbed", "()Z");
+        binding(members, "net.minecraft.client.Camera:level", "level", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.Camera:getPosition()", "position", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.Camera:getLookVector()", early ? "direction" : "forward", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.renderer.GameRenderer:getMainCamera()", "camera", "()Ljava/lang/Object;");
+        binding(members, "com.mojang.blaze3d.platform.Window:getWindow()", "handle", "()J");
+        binding(members, "net.minecraft.network.PacketListener:onDisconnect(net.minecraft.network.chat.Component)", "disconnect", "(Ljava/lang/Object;)V");
+        binding(members, "net.minecraft.world.phys.HitResult:getType()", "type", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.HitResult:getLocation()", "location", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.BlockHitResult:getBlockPos()", "position", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.EntityHitResult:getEntity()", "target", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.entity.Entity:level", "world", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.entity.Entity:dimension", "dimensionType", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.entity.Entity:getId()", "id", "()I");
+        binding(members, "net.minecraft.world.level.Level:getEntity(int)", "entity", "(I)Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.level.dimension.DimensionType:getId()", "id", "()I");
+        for (String axis : new String[] {"x", "y", "z"}) {
+            binding(members, "net.minecraft.world.phys.Vec3:" + axis, axis, "D");
+            binding(members, "net.minecraft.core.Vec3i:get" + axis.toUpperCase() + "()", axis, "()I");
+        }
+        JsonObject selection = new JsonObject();
+        selection.addProperty("input", "glfw");
+        selection.addProperty("client_targets", true);
+        selection.add("classes", classes);
+        selection.add("members", members);
+        return ClientMappings.legacy(selection);
+    }
+
     private static void binding(JsonObject members, String key, String name, String descriptor) {
         JsonArray value = new JsonArray();
         value.add(name);
@@ -170,7 +289,18 @@ public final class LegacyInputTests {
         }
     }
 
-    private static void poll(Client client) { if (separatePoll) { client.poll(); } else { client.tick(); } }
+    private static void poll(Client client) {
+        if (glfwInput) {
+            mouseHandler.turn();
+            while (Mouse.next()) {
+                mouseHandler.press(42, Mouse.getEventButton(), Mouse.getEventButtonState() ? 1 : 0, 0);
+            }
+        } else if (separatePoll) {
+            client.poll();
+        } else {
+            client.tick();
+        }
+    }
 
     private static void press(Client client, int button) {
         Mouse.push(button, true);
@@ -233,7 +363,8 @@ public final class LegacyInputTests {
             process.getOutputStream().write("STOP\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             process.getOutputStream().flush();
             require(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "The native selection fixture must shut down cleanly");
-            System.out.println("Java 8 instrumented LWJGL2 clicks authenticated and decoded by the actual native endpoint.");
+            System.out.println("Instrumented " + (glfwInput ? "GLFW" : "LWJGL2") + " clicks on Java " +
+                System.getProperty("java.specification.version") + " authenticated and decoded by the actual native endpoint.");
         } finally {
             ClientInputCapture.disconnect();
             if (previous == null) { System.clearProperty("m1tmc.agent.socket"); }
@@ -252,7 +383,8 @@ public final class LegacyInputTests {
     public static void main(String[] arguments) throws Exception {
         clientThread = Thread.currentThread();
         Client client = new Client();
-        Renderer renderer = new Renderer(client);
+        Renderer renderer = client.renderer;
+        mouseHandler = new MouseHandler(client);
         if (arguments.length == 2 && arguments[0].equals("native")) {
             nativeReceiver(client, renderer, arguments[1]);
             return;
@@ -433,6 +565,7 @@ public final class LegacyInputTests {
             Files.deleteIfExists(socket);
             Files.delete(root);
         }
-        System.out.println("Instrumented LWJGL2 events, coordinate families, entity identity, persistent pairs, disarm and world/session isolation passed (simulated client).");
+        System.out.println("Instrumented " + (glfwInput ? "GLFW" : "LWJGL2") +
+            " events, coordinate families, entity identity, persistent pairs, disarm and world/session isolation passed (simulated client).");
     }
 }
