@@ -38,6 +38,7 @@ val compatibilityTest = sourceSets.create("compatibilityTest") {
         "dev/m1tmc/agent/ClientMappingTests.java", "dev/m1tmc/agent/TestSockets.java",
         "dev/m1tmc/agent/TransportFailureTests.java",
         "dev/m1tmc/agent/LegacyMappingTests.java", "dev/m1tmc/agent/LegacyInputTests.java",
+        "dev/m1tmc/agent/EarlyGlfwMappingTests.java",
         "dev/m1tmc/agent/LegacyProvisioningTests.java",
         "org/lwjgl/input/Mouse.java", "org/lwjgl/opengl/Display.java",
         "dev/m1tmc/agent/fixture/IsolatedEncryption.java")
@@ -272,14 +273,14 @@ val legacyInputChecks = listOf("lwjgl17", "lwjgl18", "lwjgl112", "lwjglFailure")
 }
 tasks.register("legacyInputTests") { dependsOn(legacyInputChecks) }
 
-for (family in listOf("glfwEarly", "glfwTargets")) {
+for (family in listOf("glfwEarly", "glfwTargets", "glfw113", "glfw113Type", "glfw113Failure")) {
     tasks.register<Exec>("${family}Tests") {
         dependsOn(compatibilityTestAgent, tasks.jar)
         doFirst {
             commandLine(providers.gradleProperty("compatibilityJava").get(),
                 "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family",
                 "-cp", files(compatibilityTest.output, tasks.jar.get().archiveFile).asPath,
-                "dev.m1tmc.agent.LegacyInputTests", "input")
+                "dev.m1tmc.agent.LegacyInputTests", if (family.endsWith("Failure")) "failure" else "input")
         }
     }
 }

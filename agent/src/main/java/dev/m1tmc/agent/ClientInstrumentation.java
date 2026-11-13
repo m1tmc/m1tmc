@@ -101,6 +101,7 @@ final class ClientInstrumentation {
         ClientHooks hooks = new ClientHooks(mappings);
         String mouse = hooks.legacy ? "net.minecraft.client.Minecraft" : ClientHooks.MOUSE;
         String listener = hooks.listener;
+        String renderer = hooks.legacy ? "legacy.Renderer" : "net.minecraft.client.renderer.GameRenderer";
         ClientInputCapture.configure(mappings, resolved.release());
         new AgentBuilder.Default()
             .disableClassFormatChanges()
@@ -110,7 +111,7 @@ final class ClientInstrumentation {
                 public void onTransformation(TypeDescription type, ClassLoader loader,
                         net.bytebuddy.utility.JavaModule module, boolean loaded, net.bytebuddy.dynamic.DynamicType dynamicType) {
                     if (loader == clientLoader) {
-                        if (hooks.legacy && type.getName().equals(mappings.type("legacy.Renderer"))) {
+                        if ((hooks.legacy || hooks.preCamera) && type.getName().equals(mappings.type(renderer))) {
                             ClientInputCapture.targetHookInstalled();
                         } else {
                             ClientInputCapture.hookInstalled(type.getName().equals(mappings.type(mouse)));
@@ -139,13 +140,14 @@ final class ClientInstrumentation {
                 return builder.visit(Advice.to(hooks.buttonInfo ? MouseInputAdvice.ButtonInfo.class : MouseInputAdvice.class).on(presses))
                     .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames));
             })
-            .type((hooks.legacy ? named(mappings.type("legacy.Renderer")) : net.bytebuddy.matcher.ElementMatchers.none()), is(clientLoader))
+            .type((hooks.legacy || hooks.preCamera ? named(mappings.type(renderer)) : net.bytebuddy.matcher.ElementMatchers.none()), is(clientLoader))
             .transform((builder, type, loader, module, domain) -> {
-                if (!hooks.legacy) {
+                if (!hooks.legacy && !hooks.preCamera) {
                     return builder;
                 }
-                ElementMatcher.Junction<MethodDescription> target = named(mappings.member("legacy.Renderer", hooks.frame))
-                    .and(hasDescriptor(mappings.descriptor("legacy.Renderer", hooks.frame)));
+                String targetName = hooks.legacy ? hooks.frame : "pick(float)";
+                ElementMatcher.Junction<MethodDescription> target = named(mappings.member(renderer, targetName))
+                    .and(hasDescriptor(mappings.descriptor(renderer, targetName)));
                 if (type.getDeclaredMethods().filter(target).size() != 1) {
                     throw new IllegalStateException("Mapped legacy targeting method is incompatible");
                 }

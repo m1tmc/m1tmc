@@ -179,7 +179,7 @@ public final class ClientInputCapture {
     static void targetHookInstalled() { targetHook = true; }
 
     private static boolean hooksReady() {
-        return mouseHook && disconnectHook && (mappings == null || !mappings.legacy() || targetHook);
+        return mouseHook && disconnectHook && (mappings == null || (!mappings.legacy() && !mappings.preCamera()) || targetHook);
     }
 
     public static void legacyFrame(Object renderer, float partialTick) {
@@ -189,10 +189,13 @@ public final class ClientInputCapture {
             } else if (access instanceof LegacyAccess) {
                 Object client = ((LegacyAccess)access).update(renderer, partialTick);
                 frame(client);
+            } else if (access instanceof ModernAccess && mappings.preCamera()) {
+                Object mouse = ((ModernAccess)access).targetingFrame(renderer, partialTick);
+                frame(mouse);
             }
         } catch (Throwable failure) {
-            if (access instanceof LegacyAccess) {
-                ((LegacyAccess)access).clear();
+            if (access != null) {
+                access.clear();
             }
             expireCapture(true);
             context = null;
@@ -542,7 +545,10 @@ public final class ClientInputCapture {
         private Thread clientThread;
 
         ModernAccess(ClassLoader loader) throws Exception {
-            if (!release.equals(ClientMappingProvisioner.detectRelease(loader))) {
+            String detected = ClientMappingProvisioner.detectRelease(loader);
+            if (detected == null && mappings.preCamera()) {
+                ClientMappingProvisioner.verifyExpectedClient(loader, release);
+            } else if (!release.equals(detected)) {
                 throw new IOException("Client release does not match the automatically resolved mappings");
             }
             minecraft = mappings.field(loader, MOUSE, "minecraft");
@@ -562,7 +568,7 @@ public final class ClientInputCapture {
             level = mappings.field(loader, MINECRAFT, "level");
             player = mappings.field(loader, MINECRAFT, "player");
             renderer = mappings.field(loader, MINECRAFT, "gameRenderer");
-            cameraLevel = mappings.field(loader, CAMERA, "level");
+            cameraLevel = mappings.preCamera() ? null : mappings.field(loader, CAMERA, "level");
             x = mappings.field(loader, VECTOR, "x");
             y = mappings.field(loader, VECTOR, "y");
             z = mappings.field(loader, VECTOR, "z");
@@ -572,12 +578,12 @@ public final class ClientInputCapture {
             getWindow = mappings.hasMember(MINECRAFT, "getWindow()") ? mappings.method(loader, MINECRAFT, "getWindow()") : null;
             windowField = getWindow == null ? mappings.field(loader, MINECRAFT, "window") : null;
             windowHandle = mappings.method(loader, WINDOW, mappings.firstMember(WINDOW, "getWindow()", "handle()"));
-            camera = mappings.method(loader, RENDERER, mappings.firstMember(RENDERER, "getMainCamera()", "mainCamera()"));
-            cameraPosition = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getPosition()", "position()"));
-            cameraDirection = mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getLookVector()", "forwardVector()"));
-            Class<?> directionType = cameraDirection.getReturnType();
+            camera = mappings.preCamera() ? null : mappings.method(loader, RENDERER, mappings.firstMember(RENDERER, "getMainCamera()", "mainCamera()"));
+            cameraPosition = mappings.preCamera() ? null : mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getPosition()", "position()"));
+            cameraDirection = mappings.preCamera() ? null : mappings.method(loader, CAMERA, mappings.firstMember(CAMERA, "getLookVector()", "forwardVector()"));
+            Class<?> directionType = cameraDirection == null ? null : cameraDirection.getReturnType();
             String legacyVector = "com.mojang.math.Vector3f";
-            if (directionType.getName().equals(mappings.type(VECTOR))) {
+            if (directionType == null || directionType.getName().equals(mappings.type(VECTOR))) {
                 directionAxes = null;
             } else if (mappings.hasType(legacyVector) && directionType.getName().equals(mappings.type(legacyVector))) {
                 directionAxes = new Method[] {mappings.method(loader, legacyVector, "x()"),
@@ -591,10 +597,22 @@ public final class ClientInputCapture {
         }
 
         public LegacyView view() { return view; }
-        public void clear() { view = null; }
+        public void clear() {
+            view = null;
+            if (targets != null) {
+                targets.clear();
+            }
+        }
+
+        Object targetingFrame(Object renderer, float partialTick) throws Exception {
+            Object mouse = targets.mouse(renderer);
+            Context game = context(mouse);
+            targets.targetingFrame(minecraft.get(mouse), game, partialTick);
+            return mouse;
+        }
 
         boolean transition(int button, int action) {
-            if (button < 0 || button >= down.length || (action != 0 && action != 1)) {
+            if (Thread.currentThread() != clientThread || button < 0 || button >= down.length || (action != 0 && action != 1)) {
                 return false;
             }
             boolean fresh = action == 1 && !down[button];
@@ -617,7 +635,7 @@ public final class ClientInputCapture {
             Object world = level.get(client);
             Object listener = connection.invoke(client);
             if (world == null || player.get(client) == null || listener == null) {
-                view = null;
+                clear();
                 return null;
             }
             return new Context(mouse, listener, world, player.get(client));
@@ -633,6 +651,12 @@ public final class ClientInputCapture {
 
         public double[][] camera(Object mouse) throws Exception {
             Object client = minecraft.get(mouse);
+            if (camera == null) {
+                Context game = context(mouse);
+                double[][] ray = targets.ray(game);
+                view = targets.snapshot(client, game, ray);
+                return ray;
+            }
             Object main = camera.invoke(renderer.get(client));
             if (cameraLevel.get(main) != level.get(client)) {
                 throw new IOException("Camera belongs to a different world");

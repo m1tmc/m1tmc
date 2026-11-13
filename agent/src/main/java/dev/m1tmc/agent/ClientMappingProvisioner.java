@@ -171,7 +171,7 @@ final class ClientMappingProvisioner {
         return new Resolved(definition.get("id").getAsString(), ClientMappings.legacy(definition.getAsJsonObject("selection")));
     }
 
-    private static void verifyExpectedClient(ClassLoader loader, String release) throws Exception {
+    static void verifyExpectedClient(ClassLoader loader, String release) throws Exception {
         JsonObject verified = verifiedDefinition(loader);
         if (verified == null || !release.equals(verified.get("id").getAsString())) {
             throw new UnsupportedOperationException("Client release identity and official artifact do not match");

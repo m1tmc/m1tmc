@@ -6,6 +6,9 @@ import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
+import net.bytebuddy.agent.builder.AgentBuilder;
+import net.bytebuddy.asm.Advice;
+import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
 
 public final class ClientInputTestAgent {
     public static final CountDownLatch releaseDownload = new CountDownLatch(1);
@@ -15,6 +18,13 @@ public final class ClientInputTestAgent {
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
         if (arguments != null && (arguments.startsWith("lwjgl") || arguments.startsWith("glfw"))) {
+            if (arguments.equals("glfw113Failure")) {
+                new AgentBuilder.Default().disableClassFormatChanges()
+                    .type(declaresMethod(M1tmcAgent.secretEncryptionMethods()))
+                    .transform((builder, type, loader, module, domain) -> builder.visit(
+                        Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())))
+                    .installOn(instrumentation);
+            }
             ClientInstrumentation.install(instrumentation,
                 new ClientMappingProvisioner.Resolved(arguments.startsWith("glfw") ? "input-fixture" : "legacy-fixture", LegacyInputTests.mappings(arguments)),
                 ClassLoader.getSystemClassLoader());

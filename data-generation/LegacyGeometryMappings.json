@@ -2284,7 +2284,171 @@
         "net.minecraft.world.phys.Vec3/y": "c",
         "net.minecraft.world.phys.Vec3/z": "d"
       },
-      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
+      "structural_glfw": true,
+      "client_targets": true,
+      "selection": {
+        "input": "glfw",
+        "pre_camera": true,
+        "client_targets": true,
+        "classes": {
+          "net.minecraft.client.Minecraft": "cft",
+          "net.minecraft.world.entity.Entity": "aer",
+          "net.minecraft.world.level.Level": "axy",
+          "net.minecraft.world.phys.HitResult": "ceb",
+          "net.minecraft.world.phys.Vec3": "cee",
+          "net.minecraft.core.Vec3i": "ff",
+          "net.minecraft.core.BlockPos": "el",
+          "net.minecraft.world.level.dimension.DimensionType": "bod",
+          "net.minecraft.client.multiplayer.ClientPacketListener": "crd",
+          "net.minecraft.network.PacketListener": "ib",
+          "net.minecraft.network.chat.Component": "ij",
+          "net.minecraft.client.renderer.GameRenderer": "cty",
+          "net.minecraft.client.MouseHandler": "cfv",
+          "com.mojang.blaze3d.platform.Window": "cgd"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:level": [
+            "g",
+            "Lcrg;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "i",
+            "Lctj;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lckd;"
+          ],
+          "net.minecraft.client.Minecraft:hitResult": [
+            "s",
+            "Lceb;"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "o",
+            "()Lcrd;"
+          ],
+          "net.minecraft.client.Minecraft:getCameraEntity()": [
+            "S",
+            "()Laer;"
+          ],
+          "net.minecraft.world.entity.Entity:level": [
+            "m",
+            "Laxy;"
+          ],
+          "net.minecraft.world.entity.Entity:getId()": [
+            "Q",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:getEyePosition(float)": [
+            "i",
+            "(F)Lcee;"
+          ],
+          "net.minecraft.world.entity.Entity:getViewVector(float)": [
+            "f",
+            "(F)Lcee;"
+          ],
+          "net.minecraft.world.level.Level:getEntity(int)": [
+            "a",
+            "(I)Laer;"
+          ],
+          "net.minecraft.world.phys.HitResult:getBlockPos()": [
+            "a",
+            "()Lel;"
+          ],
+          "net.minecraft.world.phys.Vec3:x": [
+            "b",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:y": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.core.Vec3i:getX()": [
+            "o",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getY()": [
+            "p",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getZ()": [
+            "q",
+            "()I"
+          ],
+          "net.minecraft.network.PacketListener:onDisconnect(net.minecraft.network.chat.Component)": [
+            "a",
+            "(Lij;)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:pick(float)": [
+            "a",
+            "(F)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:minecraft": [
+            "f",
+            "Lcft;"
+          ],
+          "net.minecraft.client.Minecraft:gameRenderer": [
+            "n",
+            "Lcty;"
+          ],
+          "net.minecraft.client.MouseHandler:onPress(long,int,int,int)": [
+            "a",
+            "(JIII)V"
+          ],
+          "net.minecraft.client.MouseHandler:turnPlayer()": [
+            "a",
+            "()V"
+          ],
+          "net.minecraft.client.MouseHandler:minecraft": [
+            "a",
+            "Lcft;"
+          ],
+          "net.minecraft.client.Minecraft:mouseHandler": [
+            "u",
+            "Lcfv;"
+          ],
+          "net.minecraft.client.MouseHandler:isMouseGrabbed()": [
+            "h",
+            "()Z"
+          ],
+          "net.minecraft.client.Minecraft:isWindowActive()": [
+            "ai",
+            "()Z"
+          ],
+          "com.mojang.blaze3d.platform.Window:getWindow()": [
+            "j",
+            "()J"
+          ],
+          "net.minecraft.client.Minecraft:window": [
+            "f",
+            "Lcgd;"
+          ],
+          "net.minecraft.world.phys.HitResult:type": [
+            "a",
+            "Lceb$a;"
+          ],
+          "net.minecraft.world.phys.HitResult:location": [
+            "c",
+            "Lcee;"
+          ],
+          "net.minecraft.world.phys.HitResult:entity": [
+            "d",
+            "Laer;"
+          ],
+          "net.minecraft.world.level.dimension.DimensionType:getId()": [
+            "c",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:dimension": [
+            "ap",
+            "Lbod;"
+          ]
+        }
+      }
     },
     "1.7.6": {
       "protocol": 5,
@@ -6859,8 +7023,192 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92/1.13.json",
       "metadata_sha1": "c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92",
       "selection_only": true,
-      "sources": [],
-      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "7bdbb3a5e99e79ba55c71b45228a2bd2fd218211a91890974fdff04ac8839d5c",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "1c9d533b05f9dbeacf936dc805807bf6a9599fb5f50491852bd170bd61873848",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "structural_glfw": true,
+      "client_targets": true,
+      "selection_bridge": "1.13.2",
+      "selection": {
+        "input": "glfw",
+        "pre_camera": true,
+        "client_targets": true,
+        "classes": {
+          "net.minecraft.client.Minecraft": "cfi",
+          "net.minecraft.world.entity.Entity": "aeo",
+          "net.minecraft.world.level.Level": "axs",
+          "net.minecraft.world.phys.HitResult": "cdq",
+          "net.minecraft.world.phys.Vec3": "cdt",
+          "net.minecraft.core.Vec3i": "ff",
+          "net.minecraft.core.BlockPos": "ej",
+          "net.minecraft.world.level.dimension.DimensionType": "bnu",
+          "net.minecraft.client.multiplayer.ClientPacketListener": "cqs",
+          "net.minecraft.network.PacketListener": "ib",
+          "net.minecraft.network.chat.Component": "ij",
+          "net.minecraft.client.renderer.GameRenderer": "ctn",
+          "net.minecraft.client.MouseHandler": "cfk",
+          "com.mojang.blaze3d.platform.Window": "cfs"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:level": [
+            "g",
+            "Lcqv;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "i",
+            "Lcsy;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lcjs;"
+          ],
+          "net.minecraft.client.Minecraft:hitResult": [
+            "s",
+            "Lcdq;"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "o",
+            "()Lcqs;"
+          ],
+          "net.minecraft.client.Minecraft:getCameraEntity()": [
+            "S",
+            "()Laeo;"
+          ],
+          "net.minecraft.world.entity.Entity:level": [
+            "m",
+            "Laxs;"
+          ],
+          "net.minecraft.world.entity.Entity:getId()": [
+            "Q",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:getEyePosition(float)": [
+            "i",
+            "(F)Lcdt;"
+          ],
+          "net.minecraft.world.entity.Entity:getViewVector(float)": [
+            "f",
+            "(F)Lcdt;"
+          ],
+          "net.minecraft.world.level.Level:getEntity(int)": [
+            "a",
+            "(I)Laeo;"
+          ],
+          "net.minecraft.world.phys.HitResult:getBlockPos()": [
+            "a",
+            "()Lej;"
+          ],
+          "net.minecraft.world.phys.Vec3:x": [
+            "b",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:y": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.core.Vec3i:getX()": [
+            "o",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getY()": [
+            "p",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getZ()": [
+            "q",
+            "()I"
+          ],
+          "net.minecraft.network.PacketListener:onDisconnect(net.minecraft.network.chat.Component)": [
+            "a",
+            "(Lij;)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:pick(float)": [
+            "a",
+            "(F)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:minecraft": [
+            "f",
+            "Lcfi;"
+          ],
+          "net.minecraft.client.Minecraft:gameRenderer": [
+            "n",
+            "Lctn;"
+          ],
+          "net.minecraft.client.MouseHandler:onPress(long,int,int,int)": [
+            "a",
+            "(JIII)V"
+          ],
+          "net.minecraft.client.MouseHandler:turnPlayer()": [
+            "a",
+            "()V"
+          ],
+          "net.minecraft.client.MouseHandler:minecraft": [
+            "a",
+            "Lcfi;"
+          ],
+          "net.minecraft.client.Minecraft:mouseHandler": [
+            "u",
+            "Lcfk;"
+          ],
+          "net.minecraft.client.MouseHandler:isMouseGrabbed()": [
+            "h",
+            "()Z"
+          ],
+          "net.minecraft.client.Minecraft:isWindowActive()": [
+            "ai",
+            "()Z"
+          ],
+          "com.mojang.blaze3d.platform.Window:getWindow()": [
+            "j",
+            "()J"
+          ],
+          "net.minecraft.client.Minecraft:window": [
+            "f",
+            "Lcfs;"
+          ],
+          "net.minecraft.world.phys.HitResult:type": [
+            "a",
+            "Lcdq$a;"
+          ],
+          "net.minecraft.world.phys.HitResult:location": [
+            "c",
+            "Lcdt;"
+          ],
+          "net.minecraft.world.phys.HitResult:entity": [
+            "d",
+            "Laeo;"
+          ],
+          "net.minecraft.world.level.dimension.DimensionType:getId()": [
+            "a",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:dimension": [
+            "ap",
+            "I"
+          ]
+        }
+      }
     },
     "1.13.1": {
       "protocol": 401,
@@ -6869,8 +7217,192 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f/1.13.1.json",
       "metadata_sha1": "f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f",
       "selection_only": true,
-      "sources": [],
-      "selection_unavailable": "Pre-Camera GLFW selection bindings are not verified for this exact client"
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.1.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "985cfbee8b6d41dbcd7b16049360065e6bfddf45b08e4990d86f36afc05108e2",
+          "file": "intermediary.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        },
+        {
+          "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.2.tiny",
+          "source_revision": "04d5556a2ef685b4c8ac94e291f42174890745b0",
+          "source_sha256": "1c9d533b05f9dbeacf936dc805807bf6a9599fb5f50491852bd170bd61873848",
+          "file": "bridge.tiny",
+          "license": "CC0-1.0",
+          "license_source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/LICENSE",
+          "attribution": "Legacy Fabric intermediary contributors"
+        }
+      ],
+      "structural_glfw": true,
+      "client_targets": true,
+      "selection_bridge": "1.13.2",
+      "selection": {
+        "input": "glfw",
+        "pre_camera": true,
+        "client_targets": true,
+        "classes": {
+          "net.minecraft.client.Minecraft": "cfs",
+          "net.minecraft.world.entity.Entity": "aer",
+          "net.minecraft.world.level.Level": "axx",
+          "net.minecraft.world.phys.HitResult": "cea",
+          "net.minecraft.world.phys.Vec3": "ced",
+          "net.minecraft.core.Vec3i": "ff",
+          "net.minecraft.core.BlockPos": "el",
+          "net.minecraft.world.level.dimension.DimensionType": "boc",
+          "net.minecraft.client.multiplayer.ClientPacketListener": "crc",
+          "net.minecraft.network.PacketListener": "ib",
+          "net.minecraft.network.chat.Component": "ij",
+          "net.minecraft.client.renderer.GameRenderer": "ctx",
+          "net.minecraft.client.MouseHandler": "cfu",
+          "com.mojang.blaze3d.platform.Window": "cgc"
+        },
+        "members": {
+          "net.minecraft.client.Minecraft:level": [
+            "g",
+            "Lcrf;"
+          ],
+          "net.minecraft.client.Minecraft:player": [
+            "i",
+            "Lcti;"
+          ],
+          "net.minecraft.client.Minecraft:screen": [
+            "m",
+            "Lckc;"
+          ],
+          "net.minecraft.client.Minecraft:hitResult": [
+            "s",
+            "Lcea;"
+          ],
+          "net.minecraft.client.Minecraft:getConnection()": [
+            "o",
+            "()Lcrc;"
+          ],
+          "net.minecraft.client.Minecraft:getCameraEntity()": [
+            "S",
+            "()Laer;"
+          ],
+          "net.minecraft.world.entity.Entity:level": [
+            "m",
+            "Laxx;"
+          ],
+          "net.minecraft.world.entity.Entity:getId()": [
+            "Q",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:getEyePosition(float)": [
+            "i",
+            "(F)Lced;"
+          ],
+          "net.minecraft.world.entity.Entity:getViewVector(float)": [
+            "f",
+            "(F)Lced;"
+          ],
+          "net.minecraft.world.level.Level:getEntity(int)": [
+            "a",
+            "(I)Laer;"
+          ],
+          "net.minecraft.world.phys.HitResult:getBlockPos()": [
+            "a",
+            "()Lel;"
+          ],
+          "net.minecraft.world.phys.Vec3:x": [
+            "b",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:y": [
+            "c",
+            "D"
+          ],
+          "net.minecraft.world.phys.Vec3:z": [
+            "d",
+            "D"
+          ],
+          "net.minecraft.core.Vec3i:getX()": [
+            "o",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getY()": [
+            "p",
+            "()I"
+          ],
+          "net.minecraft.core.Vec3i:getZ()": [
+            "q",
+            "()I"
+          ],
+          "net.minecraft.network.PacketListener:onDisconnect(net.minecraft.network.chat.Component)": [
+            "a",
+            "(Lij;)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:pick(float)": [
+            "a",
+            "(F)V"
+          ],
+          "net.minecraft.client.renderer.GameRenderer:minecraft": [
+            "f",
+            "Lcfs;"
+          ],
+          "net.minecraft.client.Minecraft:gameRenderer": [
+            "n",
+            "Lctx;"
+          ],
+          "net.minecraft.client.MouseHandler:onPress(long,int,int,int)": [
+            "a",
+            "(JIII)V"
+          ],
+          "net.minecraft.client.MouseHandler:turnPlayer()": [
+            "a",
+            "()V"
+          ],
+          "net.minecraft.client.MouseHandler:minecraft": [
+            "a",
+            "Lcfs;"
+          ],
+          "net.minecraft.client.Minecraft:mouseHandler": [
+            "u",
+            "Lcfu;"
+          ],
+          "net.minecraft.client.MouseHandler:isMouseGrabbed()": [
+            "h",
+            "()Z"
+          ],
+          "net.minecraft.client.Minecraft:isWindowActive()": [
+            "ai",
+            "()Z"
+          ],
+          "com.mojang.blaze3d.platform.Window:getWindow()": [
+            "j",
+            "()J"
+          ],
+          "net.minecraft.client.Minecraft:window": [
+            "f",
+            "Lcgc;"
+          ],
+          "net.minecraft.world.phys.HitResult:type": [
+            "a",
+            "Lcea$a;"
+          ],
+          "net.minecraft.world.phys.HitResult:location": [
+            "c",
+            "Lced;"
+          ],
+          "net.minecraft.world.phys.HitResult:entity": [
+            "d",
+            "Laer;"
+          ],
+          "net.minecraft.world.level.dimension.DimensionType:getId()": [
+            "c",
+            "()I"
+          ],
+          "net.minecraft.world.entity.Entity:dimension": [
+            "ap",
+            "Lboc;"
+          ]
+        }
+      }
     }
   }
 }

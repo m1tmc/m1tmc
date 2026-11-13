@@ -11,9 +11,11 @@ final class ClientHooks {
     final String disconnect;
     final boolean buttonInfo;
     final boolean legacy;
+    final boolean preCamera;
 
     ClientHooks(ClientMappings mappings) {
         legacy = mappings.legacy();
+        preCamera = mappings.preCamera();
         if (legacy) {
             press = mappings.firstMember("net.minecraft.client.Minecraft", "poll()", "tick()");
             frame = "target(float)";

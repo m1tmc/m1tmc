@@ -35,6 +35,10 @@ public final class ClientMappingTests {
                     LegacyMappingTests.verify(mappings, clientJar, resolved.release());
                     return;
                 }
+                if (mappings.preCamera()) {
+                    EarlyGlfwMappingTests.verify(clientJar, resolved.release());
+                    return;
+                }
                 System.out.println("Automatically resolved exact-release client names for " + resolved.release());
             }
         } else if (arguments.length == 5 && arguments[0].equals("--fabric")) {

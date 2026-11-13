@@ -26,6 +26,7 @@ public final class LegacyInputTests {
     static boolean separatePoll;
     static boolean saturationCase;
     static boolean glfwInput;
+    static boolean preCameraInput;
     private static MouseHandler mouseHandler;
     private static Thread clientThread;
 
@@ -66,7 +67,11 @@ public final class LegacyInputTests {
         Entity(World world, int id) { this.world = world; this.id = id; }
         public int id() { return id; }
         public Vector origin(float partialTick) { onClientThread(); return new Vector(10 + partialTick, 70.25, -80.5); }
-        public Vector direction(float partialTick) { onClientThread(); return new Vector(-1, 0, 0); }
+        public Vector direction(float partialTick) {
+            onClientThread();
+            require(!preCameraInput || partialTick == 1.0f, "Pre-Camera targeting must use vanilla full-tick view rotation");
+            return new Vector(-1, 0, 0);
+        }
     }
 
     public static final class Hit {
@@ -94,6 +99,7 @@ public final class LegacyInputTests {
         public int gameplay;
         public final Window window = new Window();
         public final Renderer renderer = new Renderer(this);
+        public MouseHandler mouse;
         public Object connection() { return listener; }
         public Entity camera() { return camera; }
         public boolean active() { return focused && Display.active; }
@@ -108,6 +114,7 @@ public final class LegacyInputTests {
         public final Camera camera = new Camera();
         Renderer(Client client) { this.client = client; }
         public void target(float partialTick) { camera.level = client.world; }
+        public void pick(float partialTick) { target(partialTick); }
         public Camera camera() { return camera; }
     }
 
@@ -143,7 +150,11 @@ public final class LegacyInputTests {
     static ClientMappings mappings(String family) {
         if (family.startsWith("glfw")) {
             glfwInput = true;
-            saturationCase = family.equals("glfwTargets");
+            preCameraInput = family.startsWith("glfw113");
+            saturationCase = family.equals("glfwTargets") || family.equals("glfw113Type");
+            if (preCameraInput) {
+                return preCameraMappings(family);
+            }
             return glfwMappings(family.equals("glfwEarly"));
         }
         separatePoll = family.equals("lwjgl112");
@@ -206,6 +217,10 @@ public final class LegacyInputTests {
     }
 
     private static ClientMappings glfwMappings(boolean early) {
+        return ClientMappings.legacy(glfwSelection(early));
+    }
+
+    private static JsonObject glfwSelection(boolean early) {
         JsonObject classes = new JsonObject();
         String[][] aliases = {
             {"net.minecraft.client.Minecraft", Client.class.getName()},
@@ -269,6 +284,36 @@ public final class LegacyInputTests {
         selection.addProperty("client_targets", true);
         selection.add("classes", classes);
         selection.add("members", members);
+        return selection;
+    }
+
+    private static ClientMappings preCameraMappings(String family) {
+        JsonObject selection = glfwSelection(true);
+        selection.addProperty("pre_camera", true);
+        JsonObject classes = selection.getAsJsonObject("classes");
+        classes.remove("net.minecraft.client.Camera");
+        classes.remove("net.minecraft.world.phys.BlockHitResult");
+        classes.remove("net.minecraft.world.phys.EntityHitResult");
+        JsonObject members = selection.getAsJsonObject("members");
+        for (String name : new String[] {"net.minecraft.client.Camera:level", "net.minecraft.client.Camera:getPosition()",
+                "net.minecraft.client.Camera:getLookVector()", "net.minecraft.client.renderer.GameRenderer:getMainCamera()",
+                "net.minecraft.world.phys.HitResult:getType()", "net.minecraft.world.phys.HitResult:getLocation()",
+                "net.minecraft.world.phys.BlockHitResult:getBlockPos()", "net.minecraft.world.phys.EntityHitResult:getEntity()"}) {
+            members.remove(name);
+        }
+        binding(members, "net.minecraft.client.Minecraft:mouseHandler", "mouse", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.Minecraft:getCameraEntity()", "camera", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.renderer.GameRenderer:minecraft", "client", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.client.renderer.GameRenderer:pick(float)", family.endsWith("Failure") ? "missing" : "pick", "(F)V");
+        binding(members, "net.minecraft.world.phys.HitResult:type", "kind", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.HitResult:location", "point", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.HitResult:entity", "entity", "Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.phys.HitResult:getBlockPos()", "position", "()Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.entity.Entity:getEyePosition(float)", "origin", "(F)Ljava/lang/Object;");
+        binding(members, "net.minecraft.world.entity.Entity:getViewVector(float)", "direction", "(F)Ljava/lang/Object;");
+        if (family.equals("glfw113")) {
+            binding(members, "net.minecraft.world.entity.Entity:dimension", "dimension", "I");
+        }
         return ClientMappings.legacy(selection);
     }
 
@@ -311,11 +356,19 @@ public final class LegacyInputTests {
     private static void await(Renderer renderer, BooleanSupplier ready, String message) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
         while (!ready.getAsBoolean() && System.nanoTime() < deadline) {
-            renderer.target(0.5f);
+            target(renderer);
             poll(renderer.client);
             Thread.sleep(5);
         }
         require(ready.getAsBoolean(), message);
+    }
+
+    private static void target(Renderer renderer) {
+        if (preCameraInput) {
+            renderer.pick(0.5f);
+        } else {
+            renderer.target(0.5f);
+        }
     }
 
     private static void nativeReceiver(Client client, Renderer renderer, String executable) throws Exception {
@@ -385,6 +438,7 @@ public final class LegacyInputTests {
         Client client = new Client();
         Renderer renderer = client.renderer;
         mouseHandler = new MouseHandler(client);
+        client.mouse = mouseHandler;
         if (arguments.length == 2 && arguments[0].equals("native")) {
             nativeReceiver(client, renderer, arguments[1]);
             return;
@@ -395,6 +449,9 @@ public final class LegacyInputTests {
             require(failed.getBoolean(null), "An unverified polling body must fail instrumentation");
             press(client, 0);
             require(client.gameplay == 2, "Failed hooks must preserve all original polling");
+            if (preCameraInput) {
+                AgentProtocolTests.main(new String[0]);
+            }
             return;
         }
         Path root = Files.createTempDirectory("m1tmc-legacy-input-");
@@ -476,7 +533,7 @@ public final class LegacyInputTests {
             client.world.entities.put(43, target);
             client.hit.kind = Kind.ENTITY;
             client.hit.entity = target;
-            renderer.target(0.5f);
+            target(renderer);
             await(renderer, () -> acknowledgedEntity.get() == 88, "Hover evidence must bind the native entity lifetime before selection");
             press(client, 1);
             await(renderer, () -> events.size() == 6, "Entity selection must remain persistent");
@@ -509,6 +566,28 @@ public final class LegacyInputTests {
             Display.active = false; press(client, 0); Display.active = true;
             Thread.sleep(30);
             require(events.size() == before, "GUI, focus and mouse capture restrictions must preserve ordinary input without selections");
+            if (preCameraInput) {
+                AtomicBoolean consumed = new AtomicBoolean();
+                AtomicBoolean completed = new AtomicBoolean();
+                Thread unrelated = new Thread(() -> {
+                    consumed.set(ClientInputCapture.mouse(mouseHandler, 42, 0, 1));
+                    completed.set(true);
+                }, "unrelated-input");
+                unrelated.start();
+                unrelated.join();
+                require(completed.get() && !consumed.get() && events.size() == before, "Off-thread callbacks must not read targets or alter client input ownership");
+                Thread.sleep(175);
+                press(client, 0);
+                require(events.size() == before, "An expired render snapshot must not fabricate an eye origin or selection");
+                client.camera = new Entity(new World(), 42);
+                target(renderer);
+                press(client, 0);
+                require(events.size() == before, "A camera entity from another world must invalidate pre-Camera capture");
+                client.camera = client.player;
+                revision.incrementAndGet();
+                await(renderer, () -> acknowledgedRevision.get() == revision.get() && acknowledgedRequest.get() == 7,
+                    "Explicit rearming must recover after invalid historical targeting context");
+            }
             revision.incrementAndGet(); request.set(8);
             await(renderer, () -> acknowledgedRequest.get() == 8, "Mode replacement must acknowledge the new request");
             press(client, 0);
@@ -517,7 +596,7 @@ public final class LegacyInputTests {
             if (saturationCase) {
                 pause.set(true);
                 require(blocked.await(1, TimeUnit.SECONDS), "The worker must pause while the bounded queue is saturated");
-                renderer.target(0.5f);
+                target(renderer);
                 int gameplay = client.gameplay;
                 for (int count = 0; count < 256; ++count) { press(client, 0); }
                 require(client.gameplay == gameplay + 256, "Armed presses must remain consumed; releases must retain normal handling during saturation");
@@ -537,13 +616,13 @@ public final class LegacyInputTests {
             require(events.size() == stopped, "A new native world must not arm stale client state");
             client.world = new World(); client.player = new Entity(client.world, 42); client.camera = client.player;
             client.hit.kind = Kind.BLOCK; client.hit.entity = null;
-            renderer.target(0.5f);
+            target(renderer);
             await(renderer, () -> acknowledgedRequest.get() == 9, "World replacement must require a new explicit arm revision");
             press(client, 0);
             await(renderer, () -> events.size() == stopped + 1, "A fresh world must permit a newly owned request");
             require(events.get(stopped).getLong(196) == 78, "Old world acknowledgements must not cross a world replacement");
             client.player = new Entity(client.world, 42); client.camera = client.player;
-            renderer.target(0.5f);
+            target(renderer);
             press(client, 0);
             require(events.size() == stopped + 1, "Respawn must invalidate the previous player object's selection ownership");
             world.set(79); revision.incrementAndGet(); request.set(10);

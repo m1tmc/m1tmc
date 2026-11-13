@@ -37,9 +37,11 @@ final class ClientMappings {
     private final Map<String, String> descriptors = new HashMap<>();
     private boolean legacy;
     private boolean clientTargets;
+    private boolean preCamera;
 
     boolean legacy() { return legacy; }
     boolean clientTargets() { return clientTargets; }
+    boolean preCamera() { return preCamera; }
     void enableClientTargets() { clientTargets = true; }
 
     void verifySources(ClassLoader loader) throws IOException {
@@ -64,6 +66,7 @@ final class ClientMappings {
         ClientMappings mappings = new ClientMappings();
         mappings.legacy = !selection.has("input") || !selection.get("input").getAsString().equals("glfw");
         mappings.clientTargets = selection.has("client_targets") && selection.get("client_targets").getAsBoolean();
+        mappings.preCamera = selection.has("pre_camera") && selection.get("pre_camera").getAsBoolean();
         for (Map.Entry<String, com.google.gson.JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
             mappings.classes.put(entry.getKey(), entry.getValue().getAsString());
         }

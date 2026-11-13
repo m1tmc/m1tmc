@@ -4,6 +4,9 @@ import argparse
 import hashlib
 import json
 import re
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 import zipfile
 
@@ -143,6 +146,49 @@ def glfw_selection(mappings, definitions, release):
                 raise ValueError((release, owner, name, resolved))
             selection["members"][owner + ":" + name] = [resolved[0][2], resolved[0][1]]
     return selection
+
+
+def early_glfw_selection(assets, mappings, definitions, release):
+    classes = selection_mappings(mappings, definitions, release)
+    aliases = {"net.minecraft.client.Minecraft": 1600, "net.minecraft.world.entity.Entity": 864,
+               "net.minecraft.world.level.Level": 1150, "net.minecraft.world.phys.HitResult": 234,
+               "net.minecraft.world.phys.Vec3": 236, "net.minecraft.core.Vec3i": 1167,
+               "net.minecraft.core.BlockPos": 2552, "net.minecraft.world.level.dimension.DimensionType": 3793,
+               "net.minecraft.client.multiplayer.ClientPacketListener": 1845, "net.minecraft.network.PacketListener": 701,
+               "net.minecraft.network.chat.Component": 1982}
+    seed = {"input": "glfw", "pre_camera": True, "client_targets": True, "classes": {}, "members": {}}
+    for alias, identifier in aliases.items():
+        seed["classes"][alias] = classes["net/minecraft/class_" + str(identifier)]["name"]
+    bindings = {
+        "net.minecraft.client.Minecraft": {"level": 3803, "player": 10310, "screen": 3816, "hitResult": 3822,
+                                            "getConnection()": 2960, "getCameraEntity()": 9388},
+        "net.minecraft.world.entity.Entity": {"level": 3248, "getId()": 8365, "getEyePosition(float)": 10958, "getViewVector(float)": 6146},
+        "net.minecraft.world.level.Level": {"getEntity(int)": 2133},
+        "net.minecraft.world.phys.HitResult": {"getBlockPos()": 9344},
+        "net.minecraft.world.phys.Vec3": {"x": 605, "y": 606, "z": 607},
+        "net.minecraft.core.Vec3i": {"getX()": 10572, "getY()": 10573, "getZ()": 10574},
+        "net.minecraft.network.PacketListener": {"onDisconnect(net.minecraft.network.chat.Component)": 7456},
+    }
+    for alias, members in bindings.items():
+        owner = classes["net/minecraft/class_" + str(aliases[alias])]
+        for name, identifier in members.items():
+            kind = "m" if "(" in name else "f"
+            mapped = ("method_" if kind == "m" else "field_") + str(identifier)
+            matches = [value for value in owner["members"] if value[0] == kind and value[3] == mapped]
+            if len(matches) != 1:
+                raise ValueError((release, alias, name, matches))
+            seed["members"][alias + ":" + name] = [matches[0][2], matches[0][1]]
+    agent = Path(__file__).parent.parent / "agent/build"
+    if not (agent / "classes/java/compatibilityTest/dev/m1tmc/agent/EarlyGlfwMappingTests.class").is_file() or not (agent / "libs/m1tmc-agent.jar").is_file():
+        raise ValueError("Build agent jar and compatibilityTestClasses before generating early GLFW bindings")
+    classpath = os.pathsep.join(str(path) for path in [agent / "classes/java/compatibilityTest", agent / "libs/m1tmc-agent.jar"])
+    with tempfile.TemporaryDirectory(prefix="m1tmc-early-glfw-") as temporary:
+        source = Path(temporary) / "seed.json"
+        output = Path(temporary) / "selection.json"
+        source.write_text(json.dumps(seed))
+        subprocess.run(["java", "-cp", classpath, "dev.m1tmc.agent.EarlyGlfwMappingTests",
+                        str(assets / release / "client.jar"), str(source), str(output)], check=True)
+        return json.loads(output.read_text())
 
 
 def generate(assets, mappings, releases=None):
@@ -333,6 +379,9 @@ def add_selection(assets, mappings, definitions, releases):
             version = json.loads(metadata)
             if version["id"] != release or version["downloads"]["client"]["sha1"] != entry["client_sha1"]:
                 raise ValueError("Official metadata has a different exact client identity: " + release)
+        if entry.get("structural_glfw"):
+            entry["selection"] = early_glfw_selection(assets, mappings, definitions, release)
+            continue
         if "official_selection_bridge" in entry:
             entry["selection"] = glfw_selection(mappings, definitions, release)
             continue
@@ -427,8 +476,9 @@ if __name__ == "__main__":
                     generated["releases"][release] = entry
         for release, entry in generated["releases"].items():
             previous = retained["releases"].get(release, {})
-            if "selection_unavailable" in previous:
-                entry["selection_unavailable"] = previous["selection_unavailable"]
+            for key in ("selection_unavailable", "structural_glfw", "client_targets"):
+                if key in previous:
+                    entry[key] = previous[key]
         selected = [release for release in generated["releases"] if "selection" in retained["releases"].get(release, {})
                     or retained["releases"].get(release, {}).get("client_targets")]
         add_selection(arguments.assets, arguments.mappings, generated, selected)

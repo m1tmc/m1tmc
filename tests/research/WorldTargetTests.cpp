@@ -31,7 +31,7 @@ void check_direction() {
 }
 
 void check_client_confirmed_legacy_targets() {
-    for (const int protocol : {4, 5, 47, 340, 498, 754, 756, 765}) {
+    for (const int protocol : {4, 5, 47, 340, 393, 401, 404, 498, 754, 756, 765}) {
         auto source = air_world(0, 0);
         source->protocol = protocol;
         const auto* definition = m1tmc::get_protocol_definition(protocol);
