@@ -22,14 +22,24 @@ def read_tiny(path):
     return classes
 
 
-def generate(assets, mappings):
+def generate(assets, mappings, releases=None):
     definitions = json.loads((Path(__file__).parent.parent / "src/protocol/data/EntityTypes.json").read_text())
     result = {"format": 1, "license": "CC0-1.0", "attribution": "Legacy Fabric Yarn and intermediary contributors", "releases": {}}
-    for protocol, release in [(47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2")]:
+    for protocol, release in [(4, "1.7.2"), (5, "1.7.10"), (47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2")]:
+        if releases and release not in releases:
+            continue
         observation = definitions["observation_sources"][str(protocol)]
         if "releases" in observation:
             observation = next(value for value in observation["releases"] if value["release"] == release)
-        sources = observation["mapping_sources"]
+        sources = observation.get("mapping_sources")
+        if release == "1.7.2":
+            sources = [
+                {"source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.2+build.603/yarn-1.7.2+build.603-v2.jar",
+                 "source_revision": "1.7.2+build.603", "source_sha256": "0afd73661e20d20a75163b4defedc29dd9106f95115f8a184fb3978c401feaba",
+                 "license": "CC0-1.0", "license_source": "https://github.com/Legacy-Fabric/yarn#license", "attribution": "Legacy Fabric Yarn contributors"},
+                {"source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.2/intermediary-1.7.2-v2.jar",
+                 "source_revision": "1.7.2", "source_sha256": "f6f1f793f41f08e7edeb943c3e88575b035068353f74eac3c62d8c3b739323d7",
+                 "license": "CC0-1.0", "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license", "attribution": "Legacy Fabric intermediary contributors"}]
         for kind, source in zip(("yarn", "intermediary"), sources):
             data = (mappings / release / (kind + ".jar")).read_bytes()
             if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
@@ -60,6 +70,27 @@ def generate(assets, mappings):
             value = next(value for value in owner(identifier)["members"] if value[0] == "f" and value[3] == "field_" + str(member))
             entry["fields"][alias] = [owner(identifier)["name"], value[2]]
 
+        if protocol < 47:
+            entry["offset_cross_blocks"] = [31, 37, 38]
+            entry["static_collision_append"] = [owner(identifier)["name"] for identifier in (197, 111, 117)]
+            for alias, identifier in [("block", 197), ("entity", 864), ("world", 1150), ("view", 1158), ("box", 231),
+                                      ("texture", 1557), ("texture_registry", 1558)]:
+                entry["classes"][alias] = owner(identifier)["name"]
+            for alias, identifier, member in [("bootstrap", 1541, 8095), ("get_block", 197, 6448), ("block_id", 197, 6445),
+                                               ("bounds", 197, 425), ("render_type", 197, 429),
+                                               ("outline", 197, 427), ("ray", 197, 414), ("append_collision", 197, 413),
+                                               ("register_icons", 197, 4791), ("get_icon", 197, 395), ("texture_name", 1557, 5348),
+                                               ("metadata", 1158, 3777), ("entity_create", 867, 2567), ("entity_name", 867, 2573),
+                                               ("fluid_height", 153, 330), ("opaque", 197, 449), ("full_cube", 197, 6459),
+                                               ("box", 231, 581), ("cross_geometry", 535, 1445), ("cross_render", 535, 1477)]:
+                method(alias, identifier, member)
+            for index, name in enumerate(("min_x", "min_y", "min_z", "max_x", "max_y", "max_z")):
+                field("bounds_" + name, 197, 473 + index)
+                field(name, 231, 582 + index)
+            field("width", 864, 3206)
+            field("height", 864, 3207)
+            result["releases"][release] = entry
+            continue
         for alias, identifier in [("block", 197), ("state", 2232), ("model_shapes", 2429), ("entity", 864), ("world", 1150),
                                   ("view", 1158), ("position", 2552), ("box", 231)]:
             entry["classes"][alias] = owner(identifier)["name"]
@@ -96,5 +127,11 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path)
     parser.add_argument("mappings", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--release", action="append", choices=["1.7.2", "1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2"])
     arguments = parser.parse_args()
-    arguments.output.write_text(json.dumps(generate(arguments.assets, arguments.mappings), indent=2) + "\n")
+    generated = generate(arguments.assets, arguments.mappings, arguments.release)
+    if arguments.release and arguments.output.exists():
+        retained = json.loads(arguments.output.read_text())
+        retained["releases"].update(generated["releases"])
+        generated = retained
+    arguments.output.write_text(json.dumps(generated, indent=2) + "\n")

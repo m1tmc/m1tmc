@@ -61,8 +61,12 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             document.at("identities").size() != identities->size()) {
             return {};
         }
-        if (legacy && (!definition || !definition->chunks || !definition->chunks->legacy_numeric_states() || result->version.protocol < 47 ||
+        const bool classic = legacy && result->version.protocol < 47;
+        if (legacy && (!definition || !definition->chunks || !definition->chunks->legacy_numeric_states() ||
                 !document.at("models").is_array() || document.at("models").size() != identities->size())) {
+            return {};
+        }
+        if (classic && (!document.at("visuals").is_array() || document.at("visuals").size() != identities->size())) {
             return {};
         }
         result->runtime_sha256 = document.at("runtime_sha256").get<std::string>();
@@ -129,6 +133,9 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
             if (legacy) {
                 const auto& location = document.at("models")[index];
+                if (classic && !location.is_null()) {
+                    return {};
+                }
                 std::string resource;
                 if (!location.is_null()) {
                     resource = location.get<std::string>();
@@ -141,6 +148,30 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
                     }
                 }
                 result->model_locations.push_back(std::move(resource));
+                if (classic) {
+                    const auto& visual = document.at("visuals")[index];
+                    std::optional<BlockGeometryVisual> decoded;
+                    if (!visual.is_null()) {
+                        if (identity.name.empty() || !visual.is_array() || visual.size() != 3 || !visual[0].is_number_integer() ||
+                            !visual[1].is_boolean() || !visual[2].is_array() || visual[2].size() != 6) {
+                            return {};
+                        }
+                        const auto shape = visual[0].get<std::int64_t>();
+                        if (shape < 0 || static_cast<std::size_t>(shape) >= result->shapes.size() || result->shapes[shape].empty() ||
+                            (visual[1].get<bool>() && result->shapes[shape].size() != 1)) {
+                            return {};
+                        }
+                        decoded = BlockGeometryVisual{static_cast<std::int32_t>(shape), visual[1], visual[2].get<std::array<std::string, 6>>()};
+                        constexpr std::string_view texture_prefix = "minecraft:blocks/";
+                        for (const auto& texture : decoded->textures) {
+                            if (!texture.starts_with(texture_prefix) || texture.size() <= texture_prefix.size() || texture.size() > 128 ||
+                                texture.substr(texture_prefix.size()).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
+                                return {};
+                            }
+                        }
+                    }
+                    result->visuals.push_back(std::move(decoded));
+                }
             }
             const auto& value = document.at("states")[index];
             if (!value.is_array() || value.size() != 9 || !value[4].is_boolean() || !value[5].is_array() ||

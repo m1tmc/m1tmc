@@ -191,6 +191,225 @@ public class ExtractGeometry {
         return registerShape(boxes);
     }
 
+    private static final String[] BOX_AXES = {"min_x", "min_y", "min_z", "max_x", "max_y", "max_z"};
+
+    private static double[] classicBounds(Object block) throws Exception {
+        double[] bounds = new double[6];
+        for (int axis = 0; axis < 6; ++axis) {
+            bounds[axis] = legacyField("bounds_" + BOX_AXES[axis]).getDouble(block);
+        }
+        return bounds;
+    }
+
+    private static void restoreClassicBounds(Object block, double[] bounds) throws Exception {
+        for (int axis = 0; axis < 6; ++axis) {
+            legacyField("bounds_" + BOX_AXES[axis]).setDouble(block, bounds[axis]);
+        }
+    }
+
+    private static int classicBoxes(List<?> values) throws Exception {
+        List<double[]> boxes = new ArrayList<>();
+        for (Object value : values) {
+            if (value != null) {
+                double[] bounds = new double[6];
+                for (int axis = 0; axis < 6; ++axis) {
+                    bounds[axis] = legacyField(BOX_AXES[axis]).getDouble(value);
+                }
+                requireClassicBounds(bounds);
+                boxes.add(bounds);
+            }
+        }
+        return registerShape(boxes);
+    }
+
+    private static void requireClassicBounds(double[] bounds) {
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!Double.isFinite(bounds[axis]) || !Double.isFinite(bounds[axis + 3]) || bounds[axis] > bounds[axis + 3]) {
+                throw new IllegalArgumentException("Unusable historical bounds for this metadata state");
+            }
+        }
+    }
+
+    private static Object classicTextureRegistry() throws Exception {
+        Class<?> iconType = legacyClass("texture");
+        String nameMethod = legacyMethod("texture_name").getName();
+        Class<?> registryType = legacyClass("texture_registry");
+        return Proxy.newProxyInstance(registryType.getClassLoader(), new Class<?>[]{registryType}, (object, method, values) -> {
+            if (method.getReturnType() != iconType || values == null || values.length != 1 || !(values[0] instanceof String)) {
+                throw new UnsupportedOperationException("Unexpected texture registration contract");
+            }
+            String name = (String) values[0];
+            return Proxy.newProxyInstance(iconType.getClassLoader(), new Class<?>[]{iconType}, (icon, accessor, arguments) -> {
+                if (accessor.getName().equals(nameMethod) || accessor.getName().equals("toString")) {
+                    return name;
+                }
+                if (accessor.getName().equals("equals")) {
+                    return icon == arguments[0];
+                }
+                if (accessor.getName().equals("hashCode")) {
+                    return System.identityHashCode(icon);
+                }
+                throw new UnsupportedOperationException("Texture coordinates are not needed for face identity extraction");
+            });
+        });
+    }
+
+    private static List<String> classicTextures(Object block, int metadata) throws Exception {
+        List<String> textures = new ArrayList<>();
+        for (int face : new int[]{4, 5, 0, 1, 2, 3}) {
+            Object icon = legacyMethod("get_icon").invoke(block, face, metadata);
+            if (icon == null) {
+                return null;
+            }
+            String name = (String) legacyMethod("texture_name").invoke(icon);
+            name = name.replaceFirst("^minecraft:", "");
+            if (!name.startsWith("blocks/")) {
+                name = "blocks/" + name;
+            }
+            textures.add("minecraft:" + name);
+        }
+        return textures;
+    }
+
+    private static Map<String, Object> extractClassic(JsonObject request) throws Exception {
+        List<Object> states = new ArrayList<>();
+        List<String> identities = new ArrayList<>();
+        List<Object> visuals = new ArrayList<>();
+        Map<Object, double[]> baselines = new java.util.IdentityHashMap<>();
+        Object registry = classicTextureRegistry();
+        Object air = legacyMethod("get_block").invoke(null, 0);
+        int empty = registerShape(new ArrayList<>());
+        int cube = registerShape(List.of(new double[]{0, 0, 0, 1, 1, 1}));
+        Object query = legacyMethod("box").invoke(null, -2.0, -2.0, -2.0, 3.0, 3.0, 3.0);
+        Method ray = legacyMethod("ray");
+        Method selection = legacyMethod("outline");
+        Method appendCollision = legacyMethod("append_collision");
+        Method boundsSetter = legacyMethod("bounds");
+        String metadataMethod = legacyMethod("metadata").getName();
+        var expected = request.getAsJsonArray("blocks");
+        for (int numeric = 0; numeric < expected.size(); numeric += 16) {
+            Object block = legacyMethod("get_block").invoke(null, numeric >> 4);
+            if (!expected.get(numeric).getAsString().isEmpty() && block != null &&
+                    ((Number) legacyMethod("block_id").invoke(null, block)).intValue() == (numeric >> 4)) {
+                baselines.put(block, classicBounds(block));
+                legacyMethod("register_icons").invoke(block, registry);
+            }
+        }
+        for (int numeric = 0; numeric < expected.size(); ++numeric) {
+            String name = expected.get(numeric).getAsString();
+            identities.add(name.isEmpty() ? "Block{}" : "Block{" + name + "}[block_id=" + (numeric >> 4) + ",metadata=" + (numeric & 15) + "]");
+            int outline = -1;
+            int collision = -1;
+            int flags = 3;
+            boolean opaque = false;
+            int fluid = 0;
+            double height = 0;
+            Object visual = null;
+            Object block = legacyMethod("get_block").invoke(null, numeric >> 4);
+            if (!name.isEmpty() && block != null && ((Number) legacyMethod("block_id").invoke(null, block)).intValue() == (numeric >> 4)) {
+                double[] baseline = baselines.get(block);
+                final int metadata = numeric & 15;
+                int[] origin = {0, 0, 0};
+                Class<?> viewType = legacyClass("view");
+                Object view = Proxy.newProxyInstance(viewType.getClassLoader(), new Class<?>[]{viewType}, (object, method, values) -> {
+                    boolean self = values != null && values.length >= 3 && values[0].equals(origin[0]) && values[1].equals(origin[1]) && values[2].equals(origin[2]);
+                    if (method.getReturnType() == legacyClass("block")) {
+                        contextual = contextual || !self;
+                        return self ? block : air;
+                    }
+                    if (method.getName().equals(metadataMethod) && self) {
+                        return metadata;
+                    }
+                    contextual = true;
+                    if (method.getReturnType() == int.class) {
+                        return 0;
+                    }
+                    if (method.getReturnType() == boolean.class) {
+                        return false;
+                    }
+                    return null;
+                });
+                try {
+                    restoreClassicBounds(block, baseline);
+                    contextual = false;
+                    boundsSetter.invoke(block, view, 0, 0, 0);
+                    double[] bounds = classicBounds(block);
+                    requireClassicBounds(bounds);
+                    origin[0] = origin[2] = 1;
+                    restoreClassicBounds(block, baseline);
+                    boundsSetter.invoke(block, view, 1, 0, 1);
+                    boolean dependent = contextual || !Arrays.equals(bounds, classicBounds(block));
+                    origin[0] = origin[2] = 0;
+                    if (!dependent && block.getClass().getMethod(boundsSetter.getName(), boundsSetter.getParameterTypes()).getDeclaringClass() != legacyClass("block")) {
+                        restoreClassicBounds(block, new double[]{0.125, 0.25, 0.375, 0.875, 0.75, 0.625});
+                        boundsSetter.invoke(block, view, 0, 0, 0);
+                        dependent = contextual || !Arrays.equals(bounds, classicBounds(block));
+                    }
+                    restoreClassicBounds(block, bounds);
+                    opaque = (boolean) legacyMethod("opaque").invoke(block) && (boolean) legacyMethod("full_cube").invoke(block);
+                    if (!dependent && block.getClass().getMethod(ray.getName(), ray.getParameterTypes()).getDeclaringClass() == legacyClass("block") &&
+                            block.getClass().getMethod(selection.getName(), selection.getParameterTypes()).getDeclaringClass() == legacyClass("block")) {
+                        Object box = selection.invoke(block, null, 0, 0, 0);
+                        outline = classicBoxes(box == null ? List.of() : List.of(box));
+                        flags &= ~1;
+                    }
+                    if (!dependent) {
+                        String owner = block.getClass().getMethod(appendCollision.getName(), appendCollision.getParameterTypes()).getDeclaringClass().getName();
+                        boolean staticAppend = false;
+                        for (var candidate : legacy.getAsJsonArray("static_collision_append")) {
+                            staticAppend = staticAppend || candidate.getAsString().equals(owner);
+                        }
+                        if (staticAppend) {
+                            try {
+                                List<Object> boxes = new ArrayList<>();
+                                appendCollision.invoke(block, null, 0, 0, 0, query, boxes, null);
+                                collision = classicBoxes(boxes);
+                                flags &= ~2;
+                            } catch (ReflectiveOperationException | RuntimeException error) {
+                                collision = -1;
+                            }
+                        }
+                        restoreClassicBounds(block, bounds);
+                        int renderType = ((Number) legacyMethod("render_type").invoke(block)).intValue();
+                        boolean offset = false;
+                        for (var id : legacy.getAsJsonArray("offset_cross_blocks")) {
+                            offset = offset || id.getAsInt() == (numeric >> 4);
+                        }
+                        if (renderType == 0 || (renderType == 1 && !offset)) {
+                            List<String> textures = classicTextures(block, metadata);
+                            if (textures != null) {
+                                int shape = renderType == 0 ? registerShape(List.of(bounds))
+                                    : registerShape(List.of(new double[]{0.05, 0, 0.05, 0.95, 1, 0.95}));
+                                visual = Arrays.asList(shape, renderType == 1, textures);
+                            }
+                        }
+                    }
+                    if (name.equals("minecraft:water") || name.equals("minecraft:flowing_water") ||
+                            name.equals("minecraft:lava") || name.equals("minecraft:flowing_lava")) {
+                        fluid = name.endsWith("water") ? 1 : 2;
+                        height = 1 - ((Number) legacyMethod("fluid_height").invoke(null, metadata)).doubleValue();
+                        outline = collision = empty;
+                        flags = 0;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    visual = null;
+                } finally {
+                    restoreClassicBounds(block, baseline);
+                }
+            }
+            states.add(Arrays.asList(outline, collision, opaque ? cube : -1, flags, opaque, new double[0], fluid, height, 0));
+            visuals.add(visual);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("format", 4);
+        result.put("models", new Object[states.size()]);
+        result.put("visuals", visuals);
+        result.put("states", states);
+        result.put("identities", identities);
+        result.put("shapes", shapes);
+        return result;
+    }
+
     private static void extractLegacy(String[] args) throws Exception {
         String release = args[0];
         int protocol = Integer.parseInt(args[1]);
@@ -208,6 +427,11 @@ public class ExtractGeometry {
             throw new IllegalArgumentException("Legacy runtime provenance mismatch");
         }
         legacyMethod("bootstrap").invoke(null);
+        if (protocol < 47) {
+            Map<String, Object> result = extractClassic(request);
+            write(release, protocol, provenance, result, legacyEntities(request), Path.of(args[4]), legacyClass("block"));
+            return;
+        }
         Object modelShapes = legacyClass("model_shapes").getConstructors()[0].newInstance(new Object[]{null});
         Object mapper = legacyMethod("mapper").invoke(modelShapes);
         Map<?, ?> models = (Map<?, ?>) legacyMethod("models").invoke(mapper);
@@ -235,7 +459,6 @@ public class ExtractGeometry {
                 try {
                     Object block = legacyMethod("get_block").invoke(null, numeric >> 4);
                     Object state = legacyMethod("from_meta").invoke(block, numeric & 15);
-                    // The encoded numeric identity is authoritative; display-name aliases are not model resource names.
                     int encoded = ((Number) legacyMethod("encode_state").invoke(null, state)).intValue();
                     int blockId = encoded & 4095;
                     int metadata = (encoded >> 12) & 15;
@@ -296,13 +519,21 @@ public class ExtractGeometry {
                             flags = 0;
                         }
                     }
-                } catch (java.lang.reflect.InvocationTargetException error) {
-                    // Invalid metadata is not a different block's default state.
-                }
+                } catch (java.lang.reflect.InvocationTargetException error) {}
             }
             blocks.add(Arrays.asList(outline, collision, opaque ? cube : -1, flags, opaque, new double[0], fluid, height, 0));
             locations.add(location);
         }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("format", 4);
+        result.put("models", locations);
+        result.put("states", blocks);
+        result.put("identities", identities);
+        result.put("shapes", shapes);
+        write(release, protocol, provenance, result, legacyEntities(request), Path.of(args[4]), legacyClass("block"));
+    }
+
+    private static Map<String, Object> legacyEntities(JsonObject request) throws Exception {
         Map<String, Object> entities = new LinkedHashMap<>();
         for (var entry : request.getAsJsonObject("entities").entrySet()) {
             try {
@@ -316,17 +547,9 @@ public class ExtractGeometry {
                     throw new IllegalArgumentException("Legacy entity registry mismatch: " + entry.getKey());
                 }
                 entities.put(name, Arrays.asList(legacyField("width").getFloat(entity), legacyField("height").getFloat(entity)));
-            } catch (java.lang.reflect.InvocationTargetException error) {
-                // A world-dependent constructor cannot establish reference dimensions here.
-            }
+            } catch (java.lang.reflect.InvocationTargetException error) {}
         }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("format", 4);
-        result.put("models", locations);
-        result.put("states", blocks);
-        result.put("identities", identities);
-        result.put("shapes", shapes);
-        write(release, protocol, provenance, result, entities, Path.of(args[4]), legacyClass("block"));
+        return entities;
     }
 
     public static void main(String[] args) throws Exception {

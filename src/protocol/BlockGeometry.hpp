@@ -36,6 +36,12 @@ struct BlockGeometryState {
     bool collision_offset = false;
 };
 
+struct BlockGeometryVisual {
+    std::int32_t shape = -1;
+    bool crossed = false;
+    std::array<std::string, 6> textures;
+};
+
 struct BlockGeometryTable {
     std::vector<std::vector<GeometryBox>> shapes;
     std::vector<BlockGeometryState> states;
@@ -44,6 +50,7 @@ struct BlockGeometryTable {
     std::string provenance;
     std::string client_sha1;
     std::vector<std::string> model_locations;
+    std::vector<std::optional<BlockGeometryVisual>> visuals;
     std::span<const GeometryBox> boxes(std::int32_t index) const;
 };
 
