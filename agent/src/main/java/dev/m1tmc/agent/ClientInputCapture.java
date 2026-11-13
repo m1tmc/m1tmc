@@ -538,6 +538,8 @@ public final class ClientInputCapture {
         final Method screenMethod;
         final Method overlayMethod;
         final Method buttonCode;
+        final int primaryButton;
+        final int secondaryButton;
         final Field windowField;
         final ClientTargetAccess targets;
         private final boolean[] down = new boolean[2];
@@ -593,6 +595,14 @@ public final class ClientInputCapture {
             }
             buttonCode = new ClientHooks(mappings).buttonInfo
                 ? mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()") : null;
+            String inputs = "com.mojang.blaze3d.platform.InputConstants";
+            primaryButton = buttonCode != null && mappings.hasType(inputs)
+                ? mappings.integerConstant(loader, inputs, "MOUSE_BUTTON_LEFT") : 0;
+            secondaryButton = buttonCode != null && mappings.hasType(inputs)
+                ? mappings.integerConstant(loader, inputs, "MOUSE_BUTTON_RIGHT") : 1;
+            if (primaryButton < 0 || secondaryButton < 0 || primaryButton == secondaryButton) {
+                throw new IOException("Invalid client mouse button constants");
+            }
             targets = mappings.clientTargets() ? new ClientTargetAccess(loader, mappings) : null;
         }
 
@@ -621,7 +631,17 @@ public final class ClientInputCapture {
         }
 
         public int button(Object value) throws Exception {
-            return buttonCode == null ? -1 : (int)buttonCode.invoke(value);
+            if (buttonCode == null) {
+                return -1;
+            }
+            int code = (int)buttonCode.invoke(value);
+            if (code == primaryButton) {
+                return 0;
+            }
+            if (code == secondaryButton) {
+                return 1;
+            }
+            return -1;
         }
 
         public Context context(Object mouse) throws Exception {

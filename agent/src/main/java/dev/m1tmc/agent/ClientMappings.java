@@ -30,7 +30,8 @@ final class ClientMappings {
         "net.minecraft.world.entity.Entity", "net.minecraft.world.level.Level",
         "net.minecraft.world.level.dimension.DimensionType", "net.minecraft.resources.ResourceKey",
         "net.minecraft.world.phys.HitResult", "net.minecraft.world.phys.BlockHitResult",
-        "net.minecraft.world.phys.EntityHitResult", "net.minecraft.core.Vec3i");
+        "net.minecraft.world.phys.EntityHitResult", "net.minecraft.core.Vec3i",
+        "com.mojang.blaze3d.platform.InputConstants");
     private final Map<String, String> classes = new HashMap<>();
     private final Map<String, String> members = new HashMap<>();
     private final Map<String, String> declarations = new HashMap<>();
@@ -180,6 +181,30 @@ final class ClientMappings {
             throw new IllegalArgumentException("Client mappings lack " + name);
         }
         return mapped;
+    }
+
+    int integerConstant(ClassLoader loader, String owner, String name) throws IOException {
+        String mapped = member(owner, name);
+        final Integer[] constant = new Integer[1];
+        try (InputStream input = loader.getResourceAsStream(type(owner).replace('.', '/') + ".class")) {
+            if (input == null) {
+                throw new IOException("Missing client constants: " + owner);
+            }
+            new ClassReader(AgentRuntime.read(input, CLASS_BYTES_LIMIT)).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public FieldVisitor visitField(int access, String field, String descriptor, String signature, Object value) {
+                    if (field.equals(mapped) && descriptor.equals("I") && value instanceof Integer &&
+                            (access & (Opcodes.ACC_STATIC | Opcodes.ACC_FINAL)) == (Opcodes.ACC_STATIC | Opcodes.ACC_FINAL)) {
+                        constant[0] = (Integer)value;
+                    }
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        if (constant[0] == null) {
+            throw new IOException("Missing exact client integer constant: " + owner + "." + name);
+        }
+        return constant[0];
     }
 
     String member(String owner, String name) {

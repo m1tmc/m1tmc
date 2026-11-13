@@ -52,6 +52,8 @@ client mappings are acquired under
 the Microsoft/Mojang terms included in those mapping files; their exact source
 URLs, SHA-1 and SHA-256 pins are retained. Complete official mappings and game
 bytecode are not bundled in the agent.
+Official unobfuscated clients use names and input constants verified directly
+against the checksum-identified client artifact, without an obfuscation mapping file.
 Additional exact-release intermediary bindings use the upstream CC0-1.0 v2 tree
 at revision `04d5556a2ef685b4c8ac94e291f42174890745b0`. Their individual source
 URLs and SHA-256 hashes, including namespace bridge files, remain in that registry.

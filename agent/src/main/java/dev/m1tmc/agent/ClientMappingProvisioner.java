@@ -128,7 +128,11 @@ final class ClientMappingProvisioner {
         }
         ClientMappings resolved;
         JsonObject pinned = bundledDefinition(release);
-        if (pinned != null && (pinned.has("selection") || pinned.has("client_targets"))) {
+        boolean vanilla = FabricRuntime.detect(loader, release) == null;
+        if (vanilla && pinned == null && loader.getResource("net/minecraft/client/main/Main.class") != null) {
+            throw new UnsupportedOperationException("No verified selection adapter for Minecraft " + release);
+        }
+        if (vanilla && pinned != null && (pinned.has("selection") || pinned.has("client_targets"))) {
             verifyExpectedClient(loader, release);
         }
         if (pinned != null && pinned.has("selection") && !downloads.has("client_mappings")) {
@@ -141,7 +145,7 @@ final class ClientMappingProvisioner {
             verifyNamedClient(loader, downloads.getAsJsonObject("client"));
             resolved = ClientMappings.named(loader);
         }
-        if (pinned != null && pinned.has("client_targets") && pinned.get("client_targets").getAsBoolean()) {
+        if (vanilla && pinned != null && pinned.has("client_targets") && pinned.get("client_targets").getAsBoolean()) {
             resolved.verifySources(loader);
             resolved.enableClientTargets();
         }

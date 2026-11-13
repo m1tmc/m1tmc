@@ -20,6 +20,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 public final class ClientProvisioningTests {
+    private static boolean constantsInitialized;
+
+    public static final class InputConstantsFixture {
+        public static final int LEFT = 1;
+        public static final int RIGHT = 3;
+        public static final int DYNAMIC = Integer.parseInt("1");
+        static { constantsInitialized = true; }
+    }
+
     static final class Fixture {
         final Map<URI, byte[]> artifacts = new HashMap<>();
         final AtomicInteger requests = new AtomicInteger();
@@ -108,6 +117,18 @@ public final class ClientProvisioningTests {
     }
 
     public static void main(String[] arguments) throws Exception {
+        ClientMappings constants = ClientMappings.read("com.mojang.blaze3d.platform.InputConstants -> " + InputConstantsFixture.class.getName()
+            + ":\n    int MOUSE_BUTTON_LEFT -> LEFT\n    int MOUSE_BUTTON_RIGHT -> RIGHT\n    int DYNAMIC -> DYNAMIC\n");
+        String inputs = "com.mojang.blaze3d.platform.InputConstants";
+        require(constants.integerConstant(ClientProvisioningTests.class.getClassLoader(), inputs, "MOUSE_BUTTON_LEFT") == 1 &&
+                constants.integerConstant(ClientProvisioningTests.class.getClassLoader(), inputs, "MOUSE_BUTTON_RIGHT") == 3,
+            "Exact button constants must be read without executing client initialization");
+        try {
+            constants.integerConstant(ClientProvisioningTests.class.getClassLoader(), inputs, "DYNAMIC");
+            throw new AssertionError("Dynamic client fields must not be used as verified constant evidence");
+        } catch (IOException expected) {
+            require(!constantsInitialized, "Constant verification must never initialize Minecraft input classes");
+        }
         Path root = Files.createTempDirectory("m1tmc-mappings-test-");
         try (URLClassLoader loader = new URLClassLoader(new URL[] {Paths.get("src/test/resources/minecraft").toUri().toURL()},
                 ClassLoader.getSystemClassLoader().getParent())) {

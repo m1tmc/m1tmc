@@ -17,7 +17,7 @@ public final class ClientInputTestAgent {
     static ClientMappingProvisioner resolver;
 
     public static void premain(String arguments, Instrumentation instrumentation) throws Exception {
-        if (arguments != null && (arguments.startsWith("lwjgl") || arguments.startsWith("glfw"))) {
+        if (arguments != null && (arguments.startsWith("lwjgl") || arguments.startsWith("glfw") || arguments.startsWith("sdl"))) {
             if (arguments.equals("glfw113Failure")) {
                 new AgentBuilder.Default().disableClassFormatChanges()
                     .type(declaresMethod(M1tmcAgent.secretEncryptionMethods()))
@@ -26,7 +26,7 @@ public final class ClientInputTestAgent {
                     .installOn(instrumentation);
             }
             ClientInstrumentation.install(instrumentation,
-                new ClientMappingProvisioner.Resolved(arguments.startsWith("glfw") ? "input-fixture" : "legacy-fixture", LegacyInputTests.mappings(arguments)),
+                new ClientMappingProvisioner.Resolved(arguments.startsWith("lwjgl") ? "legacy-fixture" : "input-fixture", LegacyInputTests.mappings(arguments)),
                 ClassLoader.getSystemClassLoader());
             return;
         }

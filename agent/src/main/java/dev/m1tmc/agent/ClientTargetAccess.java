@@ -69,7 +69,8 @@ final class ClientTargetAccess {
         }
         if (mappings.hasMember("net.minecraft.world.level.Level", "dimension()")) {
             worldDimension = mappings.method(loader, "net.minecraft.world.level.Level", "dimension()");
-            dimensionLocation = mappings.method(loader, "net.minecraft.resources.ResourceKey", "location()");
+            dimensionLocation = mappings.method(loader, "net.minecraft.resources.ResourceKey",
+                mappings.firstMember("net.minecraft.resources.ResourceKey", "location()", "identifier()"));
             entityDimension = null;
             dimensionId = null;
         } else {

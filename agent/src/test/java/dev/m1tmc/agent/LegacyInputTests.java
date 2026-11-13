@@ -27,6 +27,8 @@ public final class LegacyInputTests {
     static boolean saturationCase;
     static boolean glfwInput;
     static boolean preCameraInput;
+    static boolean buttonInput;
+    static boolean sdlInput;
     private static MouseHandler mouseHandler;
     private static Thread clientThread;
 
@@ -53,6 +55,7 @@ public final class LegacyInputTests {
 
     public static final class Key {
         public String location() { return "minecraft:overworld"; }
+        public String identifier() { return "minecraft:overworld"; }
     }
 
     public static final class Dimension {
@@ -93,6 +96,7 @@ public final class LegacyInputTests {
         public Entity camera = player;
         public Object screen;
         public Object overlay;
+        public final Gui gui = new Gui(this);
         public Object listener = new Object();
         public boolean focused = true;
         public Hit hit = new Hit();
@@ -107,6 +111,24 @@ public final class LegacyInputTests {
         public void tick() { while (Mouse.next()) { ++gameplay; } }
         public void poll() { while (Mouse.next()) { ++gameplay; } }
         public void broken() { ++gameplay; }
+    }
+
+    public static final class Gui {
+        private final Client client;
+        Gui(Client client) { this.client = client; }
+        public Object screen() { onClientThread(); return client.screen; }
+        public Object overlay() { onClientThread(); return client.overlay; }
+    }
+
+    public static final class Button {
+        private final int button;
+        Button(int button) { this.button = button; }
+        public int button() { return button; }
+    }
+
+    public static final class SdlInputConstants {
+        public static final int MOUSE_BUTTON_LEFT = 1;
+        public static final int MOUSE_BUTTON_RIGHT = 3;
     }
 
     public static final class Renderer {
@@ -141,6 +163,7 @@ public final class LegacyInputTests {
         public boolean grabbed() { return Mouse.grabbed; }
         public void turn() {}
         public void press(long window, int button, int action, int modifiers) { ++client.gameplay; }
+        public void button(long window, Button button, int action) { ++client.gameplay; }
     }
 
     public static final class Listener {
@@ -148,12 +171,17 @@ public final class LegacyInputTests {
     }
 
     static ClientMappings mappings(String family) {
-        if (family.startsWith("glfw")) {
+        if (family.startsWith("glfw") || family.startsWith("sdl")) {
             glfwInput = true;
             preCameraInput = family.startsWith("glfw113");
-            saturationCase = family.equals("glfwTargets") || family.equals("glfw113Type");
+            sdlInput = family.equals("sdlTargets");
+            buttonInput = family.equals("glfwButtons") || family.equals("glfwNamed") || sdlInput;
+            saturationCase = family.equals("glfwTargets") || family.equals("glfw113Type") || family.equals("glfwNamed");
             if (preCameraInput) {
                 return preCameraMappings(family);
+            }
+            if (buttonInput) {
+                return buttonMappings(family.equals("glfwNamed") || sdlInput);
             }
             return glfwMappings(family.equals("glfwEarly"));
         }
@@ -317,6 +345,42 @@ public final class LegacyInputTests {
         return ClientMappings.legacy(selection);
     }
 
+    private static ClientMappings buttonMappings(boolean namedClient) {
+        JsonObject selection = glfwSelection(false);
+        JsonObject classes = selection.getAsJsonObject("classes");
+        classes.addProperty("net.minecraft.client.input.MouseButtonInfo", Button.class.getName());
+        JsonObject members = selection.getAsJsonObject("members");
+        members.remove("net.minecraft.client.MouseHandler:onPress(long,int,int,int)");
+        members.remove("net.minecraft.client.MouseHandler:turnPlayer()");
+        binding(members, "net.minecraft.client.MouseHandler:onButton(long,net.minecraft.client.input.MouseButtonInfo,int)",
+            "button", "(JL" + Button.class.getName().replace('.', '/') + ";I)V");
+        binding(members, "net.minecraft.client.MouseHandler:handleAccumulatedMovement()", "turn", "()V");
+        binding(members, "net.minecraft.client.input.MouseButtonInfo:button()", "button", "()I");
+        if (namedClient) {
+            classes.addProperty("net.minecraft.client.gui.Gui", Gui.class.getName());
+            for (String member : new String[] {"net.minecraft.client.Minecraft:screen", "net.minecraft.client.Minecraft:overlay",
+                    "net.minecraft.resources.ResourceKey:location()", "net.minecraft.client.Camera:getPosition()",
+                    "net.minecraft.client.Camera:getLookVector()", "net.minecraft.client.renderer.GameRenderer:getMainCamera()",
+                    "com.mojang.blaze3d.platform.Window:getWindow()"}) {
+                members.remove(member);
+            }
+            binding(members, "net.minecraft.client.Minecraft:gui", "gui", "Ljava/lang/Object;");
+            binding(members, "net.minecraft.client.gui.Gui:screen()", "screen", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.client.gui.Gui:overlay()", "overlay", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.resources.ResourceKey:identifier()", "identifier", "()Ljava/lang/String;");
+            binding(members, "net.minecraft.client.Camera:position()", "position", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.client.Camera:forwardVector()", "forward", "()Ljava/lang/Object;");
+            binding(members, "net.minecraft.client.renderer.GameRenderer:mainCamera()", "camera", "()Ljava/lang/Object;");
+            binding(members, "com.mojang.blaze3d.platform.Window:handle()", "handle", "()J");
+        }
+        if (sdlInput) {
+            classes.addProperty("com.mojang.blaze3d.platform.InputConstants", SdlInputConstants.class.getName());
+            binding(members, "com.mojang.blaze3d.platform.InputConstants:MOUSE_BUTTON_LEFT", "MOUSE_BUTTON_LEFT", "I");
+            binding(members, "com.mojang.blaze3d.platform.InputConstants:MOUSE_BUTTON_RIGHT", "MOUSE_BUTTON_RIGHT", "I");
+        }
+        return ClientMappings.legacy(selection);
+    }
+
     private static void binding(JsonObject members, String key, String name, String descriptor) {
         JsonArray value = new JsonArray();
         value.add(name);
@@ -338,7 +402,19 @@ public final class LegacyInputTests {
         if (glfwInput) {
             mouseHandler.turn();
             while (Mouse.next()) {
-                mouseHandler.press(42, Mouse.getEventButton(), Mouse.getEventButtonState() ? 1 : 0, 0);
+                int button = Mouse.getEventButton();
+                int action = Mouse.getEventButtonState() ? 1 : 0;
+                if (buttonInput) {
+                    int code = button;
+                    if (sdlInput && button == 0) {
+                        code = SdlInputConstants.MOUSE_BUTTON_LEFT;
+                    } else if (sdlInput && button == 1) {
+                        code = SdlInputConstants.MOUSE_BUTTON_RIGHT;
+                    }
+                    mouseHandler.button(42, new Button(code), action);
+                } else {
+                    mouseHandler.press(42, button, action, 0);
+                }
             }
         } else if (separatePoll) {
             client.poll();
@@ -416,7 +492,7 @@ public final class LegacyInputTests {
             process.getOutputStream().write("STOP\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             process.getOutputStream().flush();
             require(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "The native selection fixture must shut down cleanly");
-            System.out.println("Instrumented " + (glfwInput ? "GLFW" : "LWJGL2") + " clicks on Java " +
+            System.out.println("Instrumented " + (sdlInput ? "SDL" : glfwInput ? "GLFW" : "LWJGL2") + " clicks on Java " +
                 System.getProperty("java.specification.version") + " authenticated and decoded by the actual native endpoint.");
         } finally {
             ClientInputCapture.disconnect();
@@ -560,13 +636,21 @@ public final class LegacyInputTests {
             await(renderer, () -> events.size() == 8, "A replacement entity object must remain selectable in the persistent mode");
             require(events.get(7).getLong(252) == 89, "Replacement entity identity must carry its new acknowledged lifetime");
             int before = events.size();
+            if (sdlInput) {
+                int gameplay = client.gameplay;
+                for (int code : new int[] {0, 2, 8}) {
+                    mouseHandler.button(42, new Button(code), 1);
+                    mouseHandler.button(42, new Button(code), 0);
+                }
+                require(client.gameplay == gameplay + 6, "SDL middle, auxiliary and invalid buttons must retain ordinary input");
+            }
             client.screen = new Object(); press(client, 0); client.screen = null;
             client.focused = false; press(client, 0); client.focused = true;
             Mouse.grabbed = false; press(client, 0); Mouse.grabbed = true;
             Display.active = false; press(client, 0); Display.active = true;
             Thread.sleep(30);
             require(events.size() == before, "GUI, focus and mouse capture restrictions must preserve ordinary input without selections");
-            if (preCameraInput) {
+            if (glfwInput) {
                 AtomicBoolean consumed = new AtomicBoolean();
                 AtomicBoolean completed = new AtomicBoolean();
                 Thread unrelated = new Thread(() -> {
@@ -576,6 +660,8 @@ public final class LegacyInputTests {
                 unrelated.start();
                 unrelated.join();
                 require(completed.get() && !consumed.get() && events.size() == before, "Off-thread callbacks must not read targets or alter client input ownership");
+            }
+            if (preCameraInput) {
                 Thread.sleep(175);
                 press(client, 0);
                 require(events.size() == before, "An expired render snapshot must not fabricate an eye origin or selection");
@@ -644,7 +730,7 @@ public final class LegacyInputTests {
             Files.deleteIfExists(socket);
             Files.delete(root);
         }
-        System.out.println("Instrumented " + (glfwInput ? "GLFW" : "LWJGL2") +
+        System.out.println("Instrumented " + (sdlInput ? "SDL" : glfwInput ? "GLFW" : "LWJGL2") +
             " events, coordinate families, entity identity, persistent pairs, disarm and world/session isolation passed (simulated client).");
     }
 }

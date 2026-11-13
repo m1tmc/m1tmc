@@ -152,6 +152,14 @@ public final class ClientMappingTests {
                         }
                     }
                 }
+                if (mappings.hasMember("net.minecraft.world.level.Level", "dimension()")) {
+                    String key = "net.minecraft.resources.ResourceKey";
+                    String identifier = mappings.firstMember(key, "location()", "identifier()");
+                    if (pool.describe(mappings.type(key)).resolve().getDeclaredMethods().filter(named(mappings.member(key, identifier))
+                            .and(hasDescriptor(mappings.descriptor(key, identifier)))).size() != 1) {
+                        throw new AssertionError("Missing exact dimension identifier accessor");
+                    }
+                }
                 for (String[] field : new String[][] {{"net.minecraft.client.Minecraft", "hitResult"}, {"net.minecraft.world.entity.Entity", "level"}}) {
                     if (pool.describe(mappings.type(field[0])).resolve().getDeclaredFields().filter(named(mappings.member(field[0], field[1]))
                             .and(hasDescriptor(mappings.descriptor(field[0], field[1])))).size() != 1) {
@@ -170,6 +178,7 @@ public final class ClientMappingTests {
             new ByteBuddy().redefine(listenerType, locator)
                 .visit(Advice.to(MouseInputAdvice.Disconnect.class).on(disconnects)).make();
         }
+        ClientInputBytecodeTests.verify(mappings, clientJar);
         System.out.println("Real client JAR mapping and mouse bytecode transformation passed; no live mouse input was exercised.");
     }
 }
