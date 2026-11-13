@@ -273,6 +273,41 @@ void verify_legacy_geometry(const std::filesystem::path& directory) {
     }
 }
 
+void verify_historical_flattened_geometry(const std::filesystem::path& directory) {
+    auto blocks = synthetic_blocks(404, "1.13.2");
+    const json provenance{{"release", "1.13.2"}, {"protocol", 404}, {"server_sha1", std::string(40, 'a')},
+        {"mappings_sha1", std::string(40, 'b')}, {"metadata_sha1", std::string(40, 'c')},
+        {"runtime_sha256", std::string(64, 'd')}, {"client_sha1", std::string(40, 'e')}};
+    blocks["format"] = 3;
+    blocks["runtime_sha256"] = provenance["runtime_sha256"];
+    blocks["provenance"] = provenance;
+    json entities{{"format", 3}, {"release", "1.13.2"}, {"protocol", 404}, {"runtime_sha256", provenance["runtime_sha256"]},
+        {"provenance", provenance}, {"dimensions", {{"creeper", {0.6, 1.7}}}}};
+    const auto save_pair = [&] {
+        save(directory / "WorldGeometry.json.gz", gzip(blocks.dump()));
+        save(directory / "EntityGeometry.json", entities.dump());
+    };
+    save_pair();
+    require(m1tmc::import_local_geometry(directory).has_value(), "Flattened states must support historical artifact identity and partial reference dimensions.");
+    const auto retained = m1tmc::local_geometry(404, "1.13.2");
+    require(retained && retained->blocks->model_locations.empty() && retained->blocks->visuals.empty() &&
+            retained->blocks->client_sha1 == provenance["client_sha1"].get<std::string>() && retained->entities.size() == 1 &&
+            !m1tmc::get_entity_type_dimensions(404, "player", "1.13.2"),
+        "Historical identity must not turn flattened IDs into numeric metadata or invent missing dimensions.");
+    entities["format"] = 2;
+    save_pair();
+    require(!m1tmc::import_local_geometry(directory), "Partial historical dimensions must declare their own availability.");
+    entities["format"] = 3;
+    entities["provenance"]["client_sha1"] = std::string(40, 'f');
+    save_pair();
+    require(!m1tmc::import_local_geometry(directory) && m1tmc::local_geometry(404, "1.13.2") == retained,
+        "Mismatched artifact identity must preserve the previous validated dataset.");
+    entities["provenance"] = provenance;
+    blocks["provenance"]["client_sha1"] = "invalid";
+    save_pair();
+    require(!m1tmc::import_local_geometry(directory), "Flattened historical client checksums must pass the same validation as numeric releases.");
+}
+
 }
 
 int main() {
@@ -286,6 +321,7 @@ int main() {
         verify(temporary / "synthetic");
         verify_multiple_releases(temporary / "multiple");
         verify_legacy_geometry(temporary / "legacy");
+        verify_historical_flattened_geometry(temporary / "historical");
         std::filesystem::remove_all(temporary);
     } catch (...) {
         std::filesystem::remove_all(temporary);

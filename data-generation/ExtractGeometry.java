@@ -129,6 +129,10 @@ public class ExtractGeometry {
     }
 
     private static void bootstrap() throws Exception {
+        if (legacy != null) {
+            legacyMethod("bootstrap").invoke(null);
+            return;
+        }
         try {
             method("net.minecraft.SharedConstants", "tryDetectVersion").invoke(null);
         } catch (NoSuchMethodException error) {
@@ -410,7 +414,7 @@ public class ExtractGeometry {
         return result;
     }
 
-    private static void extractLegacy(String[] args) throws Exception {
+    private static JsonObject historicalAdapter(String[] args, Map<?, ?> provenance) throws Exception {
         String release = args[0];
         int protocol = Integer.parseInt(args[1]);
         var adapters = json.fromJson(Files.readString(Path.of(args[2])), JsonObject.class);
@@ -418,15 +422,21 @@ public class ExtractGeometry {
         var request = json.fromJson(Files.readString(Path.of(args[5])), JsonObject.class);
         if (legacy == null || legacy.get("protocol").getAsInt() != protocol || !request.get("release").getAsString().equals(release) ||
                 request.get("protocol").getAsInt() != protocol) {
-            throw new IllegalArgumentException("No verified legacy adapter for this exact release");
+            throw new IllegalArgumentException("No verified historical adapter for this exact release");
         }
-        Map<?, ?> provenance = json.fromJson(Files.readString(Path.of(args[3])), Map.class);
         if (!legacy.get("client_sha1").getAsString().equals(provenance.get("client_sha1")) ||
                 !legacy.get("client_sha256").getAsString().equals(provenance.get("runtime_sha256")) ||
-                !legacy.get("server_sha1").getAsString().equals(provenance.get("server_sha1"))) {
-            throw new IllegalArgumentException("Legacy runtime provenance mismatch");
+                !legacy.get("server_sha1").getAsString().equals(provenance.get("server_sha1")) ||
+                (legacy.has("metadata_sha1") && !legacy.get("metadata_sha1").getAsString().equals(provenance.get("metadata_sha1")))) {
+            throw new IllegalArgumentException("Historical runtime provenance mismatch");
         }
-        legacyMethod("bootstrap").invoke(null);
+        return request;
+    }
+
+    private static void extractLegacy(String[] args, JsonObject request, Map<?, ?> provenance) throws Exception {
+        String release = args[0];
+        int protocol = Integer.parseInt(args[1]);
+        bootstrap();
         if (protocol < 47) {
             Map<String, Object> result = extractClassic(request);
             write(release, protocol, provenance, result, legacyEntities(request), Path.of(args[4]), legacyClass("block"));
@@ -553,27 +563,40 @@ public class ExtractGeometry {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 6) {
-            extractLegacy(args);
-            return;
-        }
-        if (args.length != 5) {
+        if (args.length != 5 && args.length != 6) {
             throw new IllegalArgumentException("Expected release, protocol, official mappings, provenance JSON and output path");
         }
         String release = args[0];
         int protocol = Integer.parseInt(args[1]);
-        mappings(Path.of(args[2]));
+        Map<?, ?> provenance = json.fromJson(Files.readString(Path.of(args[3])), Map.class);
+        JsonObject request = null;
+        if (args.length == 6) {
+            request = historicalAdapter(args, provenance);
+            if (!legacy.has("flattened") || !legacy.get("flattened").getAsBoolean()) {
+                extractLegacy(args, request, provenance);
+                return;
+            }
+            for (var entry : legacy.getAsJsonObject("classes").entrySet()) {
+                classes.put(entry.getKey(), entry.getValue().getAsString());
+            }
+            for (var entry : legacy.getAsJsonObject("members").entrySet()) {
+                members.put(entry.getKey(), entry.getValue().getAsString());
+            }
+        } else {
+            mappings(Path.of(args[2]));
+        }
         if (!classes.isEmpty() && !classes.containsKey(stateOwner)) {
             stateOwner = "net.minecraft.world.level.block.state.BlockState";
         }
-        Map<?, ?> provenance = json.fromJson(Files.readString(Path.of(args[3])), Map.class);
-        try (var input = ExtractGeometry.class.getClassLoader().getResourceAsStream("version.json")) {
-            if (input == null) {
-                throw new IllegalArgumentException("Runtime has no authoritative version identity");
-            }
-            Map<?, ?> version = json.fromJson(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), Map.class);
-            if (!release.equals(version.get("id")) || ((Number) version.get("protocol_version")).intValue() != protocol) {
-                throw new IllegalArgumentException("Runtime release or protocol mismatch");
+        if (legacy == null) {
+            try (var input = ExtractGeometry.class.getClassLoader().getResourceAsStream("version.json")) {
+                if (input == null) {
+                    throw new IllegalArgumentException("Runtime has no authoritative version identity");
+                }
+                Map<?, ?> version = json.fromJson(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), Map.class);
+                if (!release.equals(version.get("id")) || ((Number) version.get("protocol_version")).intValue() != protocol) {
+                    throw new IllegalArgumentException("Runtime release or protocol mismatch");
+                }
             }
         }
         bootstrap();
@@ -620,6 +643,9 @@ public class ExtractGeometry {
         List<Object> blocks = new ArrayList<>();
         List<String> identities = new ArrayList<>();
         for (Object state : states) {
+            if (legacy != null && ((Number) legacyMethod("encode_state").invoke(null, state)).intValue() != blocks.size()) {
+                throw new IllegalArgumentException("Historical state registry order does not match its wire IDs");
+            }
             double[] offset = new double[3];
             Object displacement = offset(state, view, zero);
             for (int axis = 0; axis < 3; ++axis) {
@@ -679,8 +705,22 @@ public class ExtractGeometry {
                 throw new IllegalArgumentException("Unexpected non-vanilla entity identity");
             }
             name = name.substring("minecraft:".length());
-            Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
-            entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
+            if (legacy != null) {
+                int id = ((Number) legacyMethod("entity_id").invoke(entityTypes, type)).intValue();
+                var expected = request.getAsJsonObject("entities").get(Integer.toString(id));
+                if (expected == null || !expected.getAsString().equals(name)) {
+                    throw new IllegalArgumentException("Historical entity registry identity mismatch: " + id);
+                }
+                try {
+                    Object entity = legacyMethod("entity_create").invoke(type, new Object[]{null});
+                    if (entity != null) {
+                        entities.put(name, Arrays.asList(legacyField("width").getFloat(entity), legacyField("height").getFloat(entity)));
+                    }
+                } catch (java.lang.reflect.InvocationTargetException error) {}
+            } else {
+                Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
+                entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
+            }
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("format", 3);
@@ -711,7 +751,7 @@ public class ExtractGeometry {
         result.put("provenance", provenance);
         result.put("context", "vanilla empty collision context; neighbor-reading shapes are flagged");
         Map<String, Object> entityReport = new LinkedHashMap<>();
-        entityReport.put("format", result.get("format").equals(4) ? 3 : 2);
+        entityReport.put("format", provenance.containsKey("client_sha1") ? 3 : 2);
         entityReport.put("release", release);
         entityReport.put("protocol", protocol);
         entityReport.put("runtime_sha256", result.get("runtime_sha256"));

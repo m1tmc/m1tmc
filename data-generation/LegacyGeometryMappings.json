@@ -1114,6 +1114,103 @@
         "ajq",
         "ajw"
       ]
+    },
+    "1.13.2": {
+      "protocol": 404,
+      "client_sha1": "30bfe37a8db404db11c7edf02cb5165817afb4d9",
+      "client_sha256": "3410887ba652f25792c7675bfaf9140e73b60e93cfbf113a803f8a98cb05c0f9",
+      "server_sha1": "3737db93722a9e39eeada7c27e7aca28b144ffa7",
+      "sources": [
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.13.2+build.604/yarn-1.13.2+build.604-v2.jar",
+          "source_revision": "1.13.2+build.604",
+          "source_sha256": "89daade74a11cf9bcee3044bfe64f0ca26ab5299b9ae09c06f2830987b37a6b8",
+          "attribution": "Legacy Fabric Yarn contributors",
+          "license_source": "https://github.com/Legacy-Fabric/yarn",
+          "license": "CC0-1.0"
+        },
+        {
+          "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.13.2/intermediary-1.13.2-v2.jar",
+          "source_revision": "1.13.2",
+          "source_sha256": "cfc603d7847bed70d72f24868ebe445050784da9d65f3ab1fc7f6bb0d1c5117b",
+          "attribution": "Legacy Fabric contributors",
+          "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
+          "license": "CC0-1.0"
+        }
+      ],
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bcs",
+        "net.minecraft.world.level.block.Block$OffsetType": "bcs$b",
+        "net.minecraft.world.level.block.state.BlockState": "blc",
+        "net.minecraft.core.BlockPos": "el",
+        "net.minecraft.world.level.BlockGetter": "axk",
+        "net.minecraft.world.level.material.FluidState": "byw",
+        "net.minecraft.world.phys.Vec3": "cee",
+        "net.minecraft.world.phys.AABB": "cea",
+        "net.minecraft.world.phys.shapes.VoxelShape": "cew",
+        "net.minecraft.core.Registry": "fc"
+      },
+      "methods": {
+        "bootstrap": [
+          "pf",
+          "c",
+          "()V"
+        ],
+        "encode_state": [
+          "bcs",
+          "l",
+          "(Lblc;)I"
+        ],
+        "entity_create": [
+          "aev",
+          "a",
+          "(Laxy;)Laer;"
+        ],
+        "entity_id": [
+          "fc",
+          "a",
+          "(Ljava/lang/Object;)I"
+        ]
+      },
+      "fields": {
+        "width": [
+          "aer",
+          "H"
+        ],
+        "height": [
+          "aer",
+          "I"
+        ]
+      },
+      "flattened": true,
+      "metadata_sha1": "fa3ddc22146c46bfeb0e9d322c6f83b937e25005",
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "c",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "f",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "k",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "s",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "q",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getOwnHeight()": "f",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "e",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "r",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d"
+      }
     }
   }
 }

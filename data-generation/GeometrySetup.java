@@ -44,7 +44,7 @@ public class GeometrySetup {
         int exitCode = 0;
         try {
             if (args.length != 9 && args.length != 11) {
-                throw new IllegalArgumentException("Usage: java GeometrySetup.java <server.jar> <m1tmc-geometry> <ExtractGeometry.java> <mappings-or-adapter> <release> <protocol> <server-sha1> <mappings-sha1> <metadata-sha1> [<client.jar> <client-sha1>]. Asset hashes must come from official metadata; a legacy adapter must match the bundled checksum. Requires JDK 17+ or the release Java requirement, whichever is newer.");
+                throw new IllegalArgumentException("Usage: java GeometrySetup.java <server.jar> <m1tmc-geometry> <ExtractGeometry.java> <mappings-or-adapter> <release> <protocol> <server-sha1> <mappings-sha1> <metadata-sha1> [<client.jar> <client-sha1>]. Asset hashes must come from official metadata; a historical adapter must match the bundled checksum. Requires JDK 17+ or the release Java requirement, whichever is newer.");
             }
             Path server = Path.of(args[0]).toAbsolutePath();
             Path validator = Path.of(args[1]).toAbsolutePath();
@@ -74,14 +74,14 @@ public class GeometrySetup {
                 throw new IllegalStateException("Geometry requires an absolute per-user directory.");
             }
             temporary = Files.createTempDirectory(root, "setup-");
-            boolean legacy = args.length == 11;
+            boolean historical = args.length == 11;
             Path bundleCopy = temporary.resolve("server.jar");
             Files.copy(server, bundleCopy);
             if (!digest(bundleCopy, "SHA-1").equals(args[6])) {
                 throw new IllegalArgumentException("The server bundle changed during setup.");
             }
             List<String> classpath = new ArrayList<>();
-            if (legacy) {
+            if (historical) {
                 Path client = Path.of(args[9]).toAbsolutePath();
                 if (!args[10].matches("[0-9a-f]{40}") || !Files.isRegularFile(client) || Files.size(client) > 128 * 1024 * 1024 ||
                         !digest(client, "SHA-1").equals(args[10])) {
@@ -119,7 +119,7 @@ public class GeometrySetup {
                 }
             }
             String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-            if (!legacy && Files.size(mappings) == 0) {
+            if (!historical && Files.size(mappings) == 0) {
                 try (ZipFile runtime = new ZipFile(classpath.get(0))) {
                     if (runtime.getEntry("net/minecraft/world/level/block/Block.class") == null) {
                         throw new IllegalArgumentException("This release has no official runtime mappings. Its obfuscated runtime is not supported by the geometry extractor; approximate terrain remains available.");
@@ -128,17 +128,17 @@ public class GeometrySetup {
             }
             String provenance = "{\"release\":\"" + release + "\",\"protocol\":" + protocol + ",\"server_sha1\":\"" + args[6] + "\",\"mappings_sha1\":\"" + args[7] +
                 "\",\"metadata_sha1\":\"" + args[8] + "\",\"runtime_sha256\":\"" + digest(Path.of(classpath.get(0)), "SHA-256") + "\"" +
-                (legacy ? ",\"client_sha1\":\"" + args[10] + "\"" : "") + "}";
+                (historical ? ",\"client_sha1\":\"" + args[10] + "\"" : "") + "}";
             Path provenancePath = temporary.resolve("provenance.json");
             Files.writeString(provenancePath, provenance);
             System.out.println("Generating Minecraft " + release + " geometry locally…");
             List<String> extraction = new ArrayList<>(List.of(java, "-Xmx512m", "-cp", String.join(File.pathSeparator, classpath), extractor.toString(), release,
                 Integer.toString(protocol), mappings.toString(), provenancePath.toString(), temporary.resolve("WorldGeometry.json.gz").toString()));
-            if (legacy) {
+            if (historical) {
                 Path request = temporary.resolve("request.json");
                 run(List.of(validator.toString(), "describe", Integer.toString(protocol), release), temporary, request);
                 if (Files.size(request) > 2 * 1024 * 1024) {
-                    throw new IllegalArgumentException("Legacy registry description exceeds the limit");
+                    throw new IllegalArgumentException("Historical registry description exceeds the limit");
                 }
                 extraction.add(request.toString());
             }

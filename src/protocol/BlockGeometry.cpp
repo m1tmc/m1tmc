@@ -76,7 +76,8 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
             }
         } else {
             const auto& provenance = document.at("provenance");
-            if (!provenance.is_object() || provenance.size() != (legacy ? 7 : 6) || provenance.at("release") != result->version.release ||
+            const bool client_identity = legacy || provenance.contains("client_sha1");
+            if (!provenance.is_object() || provenance.size() != (client_identity ? 7 : 6) || provenance.at("release") != result->version.release ||
                 provenance.at("protocol") != result->version.protocol) {
                 return {};
             }
@@ -91,7 +92,7 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
                 return {};
             }
             result->provenance = provenance.dump();
-            if (legacy) {
+            if (client_identity) {
                 result->client_sha1 = provenance.at("client_sha1").get<std::string>();
                 if (result->client_sha1.size() != 40 || result->client_sha1.find_first_not_of("0123456789abcdef") != std::string::npos) {
                     return {};

@@ -25,7 +25,7 @@ def read_tiny(path):
 def generate(assets, mappings, releases=None):
     definitions = json.loads((Path(__file__).parent.parent / "src/protocol/data/EntityTypes.json").read_text())
     result = {"format": 1, "license": "CC0-1.0", "attribution": "Legacy Fabric Yarn and intermediary contributors", "releases": {}}
-    for protocol, release in [(4, "1.7.2"), (5, "1.7.10"), (47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2")]:
+    for protocol, release in [(4, "1.7.2"), (5, "1.7.10"), (47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2"), (404, "1.13.2")]:
         if releases and release not in releases:
             continue
         observation = definitions["observation_sources"][str(protocol)]
@@ -59,16 +59,66 @@ def generate(assets, mappings, releases=None):
         def owner(identifier):
             return classes["net/minecraft/class_" + str(identifier)]
 
-        def method(alias, identifier, member, predicate=lambda value: True):
+        def method_binding(identifier, member, predicate=lambda value: True):
             matches = [value for value in owner(identifier)["members"] if value[0] == "m" and value[3] == "method_" + str(member) and predicate(value)]
             if len(matches) != 1:
-                raise ValueError((release, alias, matches))
+                raise ValueError((release, identifier, member, matches))
             value = matches[0]
-            entry["methods"][alias] = [owner(identifier)["name"], value[2], value[1]]
+            return [owner(identifier)["name"], value[2], value[1]]
+
+        def method(alias, identifier, member, predicate=lambda value: True):
+            entry["methods"][alias] = method_binding(identifier, member, predicate)
+
+        def field_binding(identifier, member):
+            value = next(value for value in owner(identifier)["members"] if value[0] == "f" and value[3] == "field_" + str(member))
+            return [owner(identifier)["name"], value[2]]
 
         def field(alias, identifier, member):
-            value = next(value for value in owner(identifier)["members"] if value[0] == "f" and value[3] == "field_" + str(member))
-            entry["fields"][alias] = [owner(identifier)["name"], value[2]]
+            entry["fields"][alias] = field_binding(identifier, member)
+
+        if release == "1.13.2":
+            entry["flattened"] = True
+            entry["metadata_sha1"] = hashlib.sha1((assets / release / "version.json").read_bytes()).hexdigest()
+            entry["members"] = {}
+            aliases = {"net.minecraft.world.level.block.Block": 197, "net.minecraft.world.level.block.Block$OffsetType": "197$class_2177",
+                       "net.minecraft.world.level.block.state.BlockState": 2232, "net.minecraft.core.BlockPos": 2552,
+                       "net.minecraft.world.level.BlockGetter": 1158, "net.minecraft.world.level.material.FluidState": 4024,
+                       "net.minecraft.world.phys.Vec3": 236, "net.minecraft.world.phys.AABB": 231,
+                       "net.minecraft.world.phys.shapes.VoxelShape": 4100, "net.minecraft.core.Registry": 1366}
+            for alias, identifier in aliases.items():
+                entry["classes"][alias] = owner(identifier)["name"]
+            for alias, signature, identifier, member in [
+                    ("net.minecraft.world.level.block.state.BlockState", "getBlock()", 2232, 9028),
+                    ("net.minecraft.world.level.block.state.BlockState", "getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16898),
+                    ("net.minecraft.world.level.block.state.BlockState", "getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16900),
+                    ("net.minecraft.world.level.block.state.BlockState", "getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16902),
+                    ("net.minecraft.world.level.block.state.BlockState", "isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16896),
+                    ("net.minecraft.world.level.block.state.BlockState", "getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16906),
+                    ("net.minecraft.world.level.block.state.BlockState", "getFluidState()", 2232, 16915),
+                    ("net.minecraft.world.level.block.Block", "getOffsetType()", 197, 8634),
+                    ("net.minecraft.world.phys.shapes.VoxelShape", "toAabbs()", 4100, 18087),
+                    ("net.minecraft.world.level.material.FluidState", "getType()", 4024, 17807),
+                    ("net.minecraft.world.level.material.FluidState", "isEmpty()", 4024, 17809),
+                    ("net.minecraft.world.level.material.FluidState", "getOwnHeight()", 4024, 17810),
+                    ("net.minecraft.core.Registry", "getKey(java.lang.Object)", 1366, 19959)]:
+                entry["members"][alias + "/" + signature] = method_binding(identifier, member)[1]
+            for alias, name, identifier, member in [
+                    ("net.minecraft.world.level.block.Block", "BLOCK_STATE_REGISTRY", 197, 9284),
+                    ("net.minecraft.world.level.block.Block$OffsetType", "NONE", "197$class_2177", 9286),
+                    ("net.minecraft.core.Registry", "ENTITY_TYPE", 1366, 21330)]:
+                entry["members"][alias + "/" + name] = field_binding(identifier, member)[1]
+            for axis, name in enumerate(("minX", "minY", "minZ", "maxX", "maxY", "maxZ")):
+                entry["members"]["net.minecraft.world.phys.AABB/" + name] = field_binding(231, 13256 + axis)[1]
+            for axis, name in enumerate(("x", "y", "z")):
+                entry["members"]["net.minecraft.world.phys.Vec3/" + name] = field_binding(236, 605 + axis)[1]
+            method("bootstrap", 1541, 8095)
+            method("encode_state", 197, 16601)
+            method("entity_create", 3460, 15616)
+            method("entity_id", 1366, 12580)
+            field("width", 864, 3206)
+            field("height", 864, 3207)
+            result["releases"][release] = entry
+            continue
 
         if protocol < 47:
             entry["offset_cross_blocks"] = [31, 37, 38]
@@ -127,7 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path)
     parser.add_argument("mappings", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--release", action="append", choices=["1.7.2", "1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2"])
+    parser.add_argument("--release", action="append", choices=["1.7.2", "1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2", "1.13.2"])
     arguments = parser.parse_args()
     generated = generate(arguments.assets, arguments.mappings, arguments.release)
     if arguments.release and arguments.output.exists():
