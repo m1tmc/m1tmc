@@ -78,7 +78,7 @@ public final class FabricRuntimeTests {
         }
     }
 
-    private static void testRemappedProvisioning() throws Exception {
+    private static void testRemappedProvisioning(boolean historicalNamespace) throws Exception {
         Path root = Files.createTempDirectory("m1tmc-fabric-provisioning-");
         try {
             new ByteBuddy().subclass(IdentityResolver.class).name("net.fabricmc.loader.api.MappingResolver")
@@ -97,7 +97,7 @@ public final class FabricRuntimeTests {
                 .defineField("version", String.class, Visibility.PUBLIC)
                 .defineMethod("getGameId", String.class, Visibility.PUBLIC).intercept(FixedValue.value("minecraft"))
                 .defineMethod("getGameVersion", String.class, Visibility.PUBLIC).intercept(FieldAccessor.ofField("version"))
-                .defineMethod("getRuntimeNamespace", String.class, Visibility.PUBLIC).intercept(FixedValue.value("official"))
+                .defineMethod(historicalNamespace ? "getTargetNamespace" : "getRuntimeNamespace", String.class, Visibility.PUBLIC).intercept(FixedValue.value("official"))
                 .make().saveIn(root.toFile());
             new ByteBuddy().subclass(Object.class).name("net.fabricmc.loader.impl.launch.FabricLauncher")
                 .defineField("target", ClassLoader.class, Visibility.PUBLIC)
@@ -158,6 +158,9 @@ public final class FabricRuntimeTests {
                     require(expected.getMessage().contains("classloader"), "Discovery must diagnose incorrect transformed class ownership");
                 }
                 launcherType.getField("target").set(launcher, loader);
+                Files.writeString(root.resolve("version.json"), "{\"id\":\"1.21.8 / 0123456789abcdef0123456789abcdef\"}");
+                require(ClientMappingProvisioner.detectRelease(loader).equals("1.21.8"),
+                    "Fabric must resolve historical build hashes through its exact game identity, without hashing the remapped JAR as vanilla");
                 Files.delete(root.resolve("version.json"));
                 try {
                     new ClientMappingProvisioner(root.resolve("legacy-cache"), fixture::fetch).resolve(loader);
@@ -210,7 +213,8 @@ public final class FabricRuntimeTests {
         resolver.namespace = "intermediary";
         resolver.namespaces = List.of("intermediary", "named");
         rejected(resolver, "Missing official mapping information must not fall back to guessed names.");
-        testRemappedProvisioning();
+        testRemappedProvisioning(false);
+        testRemappedProvisioning(true);
         FabricTargetTests.verify();
         System.out.println("Fabric namespace, member descriptor and unsupported-mapping tests passed.");
     }

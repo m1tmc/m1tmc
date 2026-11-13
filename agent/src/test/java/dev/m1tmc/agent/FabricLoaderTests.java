@@ -2,16 +2,28 @@
 
 package dev.m1tmc.agent;
 
+import com.google.gson.JsonObject;
 import java.lang.reflect.Field;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public final class FabricLoaderTests {
     public static void main(String[] arguments) throws Exception {
-        if (arguments.length != 2 || ClientInputTestAgent.instrumentation == null) {
+        if ((arguments.length != 2 && arguments.length != 3) || ClientInputTestAgent.instrumentation == null) {
             throw new IllegalArgumentException("Expected official client JAR and mapping cache, with the artifact test agent and Fabric dependencies on the classpath");
+        }
+        String expectedRelease;
+        try (URLClassLoader official = new URLClassLoader(new URL[] {Paths.get(arguments[0]).toUri().toURL()},
+                ClassLoader.getSystemClassLoader().getParent())) {
+            expectedRelease = ClientMappingProvisioner.detectRelease(official);
+            ClientMappingProvisioner.verifyExpectedClient(official, expectedRelease);
         }
         Path directory = Files.createTempDirectory("m1tmc-fabric-loader-");
         System.setProperty("fabric.gameJarPath.client", Paths.get(arguments[0]).toAbsolutePath().toString());
@@ -29,9 +41,10 @@ public final class FabricLoaderTests {
         }
         String release = ClientMappingProvisioner.detectRelease(loader);
         FabricRuntime runtime = FabricRuntime.detect(loader, release);
-        if (runtime == null || !runtime.namespace.equals("intermediary") || !release.equals("1.21.8")) {
-            throw new AssertionError("The real production Loader must identify the exact 1.21.8 intermediary runtime");
+        if (runtime == null || !runtime.namespace.equals("intermediary") || !release.equals(expectedRelease)) {
+            throw new AssertionError("The real production Loader must identify the exact intermediary runtime for " + expectedRelease);
         }
+        verifyConfiguration(loader, release);
         ClientMappingProvisioner provisioner = new ClientMappingProvisioner(Paths.get(arguments[1]), (uri, limit) -> {
             throw new java.io.IOException("The controlled Loader test requires previously verified cached artifacts: " + uri);
         });
@@ -47,10 +60,47 @@ public final class FabricLoaderTests {
             throw new AssertionError("Discovery through Main must verify and install the actual Knot/Mixin client target mappings");
         }
         ClientMappingTests.verifyInstrumentation(loader, mappings, false, false);
+        Class<?> mouse = Class.forName(mappings.type(ClientHooks.MOUSE), false, loader);
+        Path remapped = Paths.get(mouse.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Set<String> encryptionOwners = ClientInputBytecodeTests.verify(mappings, remapped.toString());
+        if (arguments.length == 3) {
+            if (!arguments[2].equals("--protocol")) {
+                throw new IllegalArgumentException("Unknown Fabric check: " + arguments[2]);
+            }
+            ClientMappingTests.verifyEncryptionInstrumentation(loader, encryptionOwners);
+            AgentProtocolTests.main(new String[0]);
+        }
         if (api.getMethod("getGameInstance").invoke(fabric) != null) {
             throw new AssertionError("Mapping verification must not initialize the Minecraft client");
         }
-        System.out.println("Actual Fabric Loader initialization, production namespace, automatic classloader discovery, exact release provisioning and Knot/Mixin class ownership passed. Minecraft's entrypoint was not invoked; no live acceptance was tested.");
+        System.out.println("Actual Fabric Loader initialization, production namespace, automatic classloader discovery, exact release provisioning and Knot/Mixin class ownership passed for " + release + ". Minecraft's entrypoint was not invoked; no live acceptance was tested.");
+    }
+
+    private static void verifyConfiguration(ClassLoader loader, String release) throws Exception {
+        JsonObject definition = FabricCatalogTests.releases().getAsJsonObject(release);
+        if (definition == null || !definition.has("fabric_selection")) {
+            return;
+        }
+        JsonObject pin = definition.getAsJsonObject("fabric_selection");
+        Class<?> fabric = Class.forName("net.fabricmc.loader.api.FabricLoader", false, loader);
+        Path loaderJar = Paths.get(fabric.getProtectionDomain().getCodeSource().getLocation().toURI());
+        URL mappings = Class.forName("net.fabricmc.loader.impl.launch.MappingConfiguration", false, loader)
+            .getClassLoader().getResource("mappings/mappings.tiny");
+        if (mappings == null || !mappings.getProtocol().equals("jar")) {
+            throw new AssertionError("Controlled Fabric checks require the pinned intermediary mapping artifact");
+        }
+        Path intermediaryJar = Paths.get(((JarURLConnection)mappings.openConnection()).getJarFileURL().toURI());
+        Path[] paths = {loaderJar, intermediaryJar};
+        String[] kinds = {"loader", "intermediary"};
+        for (int index = 0; index < paths.length; ++index) {
+            JsonObject artifact = pin.getAsJsonObject(kinds[index]);
+            byte[] bytes = Files.readAllBytes(paths[index]);
+            String sha1 = AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes));
+            String sha256 = AgentRuntime.hex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            if (!sha1.equals(artifact.get("source_sha1").getAsString()) || !sha256.equals(artifact.get("source_sha256").getAsString())) {
+                throw new AssertionError("Runtime Fabric " + kinds[index] + " differs from the exact configuration pin for " + release);
+            }
+        }
     }
 
     private static Object capture(String name) throws Exception {

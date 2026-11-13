@@ -44,7 +44,8 @@ final class FabricRuntime {
         if (!(boolean)fabric.getMethod("isModLoaded", String.class).invoke(instance, "minecraft")) {
             throw new UnsupportedOperationException("Fabric has no Minecraft runtime identity");
         }
-        if (!release.equals(fabric.getMethod("getRawGameVersion").invoke(instance))) {
+        String rawVersion = rawVersion(fabric, instance, loader);
+        if (!release.equals(rawVersion)) {
             throw new UnsupportedOperationException("Fabric game identity differs from the detected Minecraft release");
         }
         if (!"CLIENT".equals(String.valueOf(fabric.getMethod("getEnvironmentType").invoke(instance)))) {
@@ -65,11 +66,45 @@ final class FabricRuntime {
         }
         Object resolver = fabric.getMethod("getMappingResolver").invoke(instance);
         FabricRuntime runtime = new FabricRuntime(resolver, Class.forName("net.fabricmc.loader.api.MappingResolver", false, loader));
-        String namespace = (String)configurationApi.getMethod("getRuntimeNamespace").invoke(configuration);
+        Method runtimeNamespace;
+        try {
+            runtimeNamespace = configurationApi.getMethod("getRuntimeNamespace");
+        } catch (NoSuchMethodException olderLoader) {
+            runtimeNamespace = configurationApi.getMethod("getTargetNamespace");
+        }
+        String namespace = (String)runtimeNamespace.invoke(configuration);
         if (!runtime.namespace.equals(namespace)) {
             throw new UnsupportedOperationException("Fabric launcher and resolver runtime namespaces differ");
         }
         return runtime;
+    }
+
+    static String release(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> fabric;
+        try {
+            fabric = Class.forName("net.fabricmc.loader.api.FabricLoader", false, loader);
+        } catch (ClassNotFoundException absent) {
+            return null;
+        }
+        Object instance = fabric.getMethod("getInstance").invoke(null);
+        if (!(boolean)fabric.getMethod("isModLoaded", String.class).invoke(instance, "minecraft")) {
+            throw new UnsupportedOperationException("Fabric has no Minecraft runtime identity");
+        }
+        return rawVersion(fabric, instance, loader);
+    }
+
+    private static String rawVersion(Class<?> fabric, Object instance, ClassLoader loader) throws ReflectiveOperationException {
+        try {
+            return (String)fabric.getMethod("getRawGameVersion").invoke(instance);
+        } catch (NoSuchMethodException olderLoader) {
+            Class<?> implementation = Class.forName("net.fabricmc.loader.impl.FabricLoaderImpl", false, loader);
+            Object provider = implementation.getMethod("getGameProvider").invoke(instance);
+            Class<?> providerApi = Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, loader);
+            if (!"minecraft".equals(providerApi.getMethod("getGameId").invoke(provider))) {
+                throw new UnsupportedOperationException("Fabric game provider is not Minecraft");
+            }
+            return (String)providerApi.getMethod("getRawGameVersion").invoke(provider);
+        }
     }
 
     String type(String official) throws ReflectiveOperationException {

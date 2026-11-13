@@ -6421,7 +6421,30 @@
           "attribution": "Fabric intermediary contributors"
         }
       ],
-      "official_selection_bridge": "1.14.4"
+      "official_selection_bridge": "1.14.4",
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14/0.15.11",
+        "metadata_sha256": "c4d4ca1380c3e071fa7dd34c56f6eea3fac2aec08c67ab1d6d66605c109c0327",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14/intermediary-1.14.jar",
+          "source_sha1": "60f5e9caff48ce22361f9251e090ef8bc6a1f2d2",
+          "source_sha256": "c33b213dc5bf826430f071bfc3d8c2f4a22ab5e284628fb6eb51174c9bab723a",
+          "source_revision": "1.14",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.14.1": {
       "protocol": 480,
@@ -6441,7 +6464,30 @@
           "attribution": "Fabric intermediary contributors"
         }
       ],
-      "official_selection_bridge": "1.14.4"
+      "official_selection_bridge": "1.14.4",
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.1/0.15.11",
+        "metadata_sha256": "468fc08aad99750c4b3837450a5e768bd2d7113a0672299448283f733a181c8f",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.1/intermediary-1.14.1.jar",
+          "source_sha1": "d813749b19c50ff4c1bb009ee800373300b33e5c",
+          "source_sha256": "dba29df6bee6a55390d5dd3754397048456d0037fdefbb921bbf157da9f95fb8",
+          "source_revision": "1.14.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.14.3": {
       "protocol": 490,
@@ -6461,7 +6507,30 @@
           "attribution": "Fabric intermediary contributors"
         }
       ],
-      "official_selection_bridge": "1.14.4"
+      "official_selection_bridge": "1.14.4",
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.3/0.15.11",
+        "metadata_sha256": "890c34eb70fc246e631c57504363ed5d8e767dd1748bb3b99a0c6a89ac242344",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.3/intermediary-1.14.3.jar",
+          "source_sha1": "d4a72a034c5b70ad538d3cd8b9af5991b4235c12",
+          "source_sha256": "22fa72b7c4d6e55d2c04e5d713995fcc9d0798e352b1348e16072673baec24ce",
+          "source_revision": "1.14.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.14.4": {
       "protocol": 498,
@@ -6490,7 +6559,30 @@
           "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
           "attribution": "Fabric intermediary contributors"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.4/0.15.11",
+        "metadata_sha256": "3b46c8a70cc1b84932ad797e62654a0ed93b7735633b962149c6b41d19a221b7",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.4/intermediary-1.14.4.jar",
+          "source_sha1": "f8613a7dc1dc128acf47623cd46b91a38e91ae98",
+          "source_sha256": "4a04f2966028194e33a45f0ca89b15d4595ecde4f0ac5e845aec46e7f7f3a44f",
+          "source_revision": "1.14.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.15": {
       "protocol": 573,
@@ -6511,7 +6603,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/580c412cfa5869318a3a02d6b018a83781bf3ae7/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.15/0.15.11",
+        "metadata_sha256": "325563794f2cec59cc4a20317759fbdba9410c218e75460598f67a282690cc1f",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.15/intermediary-1.15.jar",
+          "source_sha1": "d9c925d740fde7737d234a5939917302a1a630f7",
+          "source_sha256": "5c8cc27b721109079f7cf146e74109f75e700896b9d2cddd7f511fdaec678499",
+          "source_revision": "1.15",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.15.1": {
       "protocol": 575,
@@ -6532,7 +6647,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/054ee5085ec49b6d037d10d43c04fd4c9c3b9f4b/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.15.1/0.15.11",
+        "metadata_sha256": "ef4ca4cf343bf6a9092cbdccc6691b6824f6546c9f5aaee72754c6dd22914a72",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.15.1/intermediary-1.15.1.jar",
+          "source_sha1": "7c2de984e48ebd8f4eb3fc93315888613a77698f",
+          "source_sha256": "653fa940ff9f075cf1f83af04f92d51342735d10e93c2f630565ae505d69f1a9",
+          "source_revision": "1.15.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.15.2": {
       "protocol": 578,
@@ -6553,7 +6691,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/1fbf9f0bc9c326af859b3ccf71c2a8f5edc47ef8/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.15.2/0.15.11",
+        "metadata_sha256": "11c1d5f4efdfa743fa5511c3c330a401b10b9036cd5164875aa5c31d662aa693",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.15.2/intermediary-1.15.2.jar",
+          "source_sha1": "bb30ce20b0b60439f6f62a5fbe4c80590bb691be",
+          "source_sha256": "39733282ac7ea8010506abbec1c143522a812cde1cd4903a0d8b88ced9f64205",
+          "source_revision": "1.15.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16": {
       "protocol": 735,
@@ -6574,7 +6735,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/9539840a7dbea682b305858fe138bd03ee7823cf/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16/0.15.11",
+        "metadata_sha256": "7bc613cf26a1acb3a90f3e2388e601dd9f22cef7b8eada6122d8fcd2df522393",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16/intermediary-1.16.jar",
+          "source_sha1": "de0cc4f44c7a206decaa7915f110bb6c53abc00a",
+          "source_sha256": "a1c5ecde1a86c89a6d653dd8fd18ea840592609decfb242ce6921d3d2742b1b9",
+          "source_revision": "1.16",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16.1": {
       "protocol": 736,
@@ -6595,7 +6779,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/ddf517a4f6750f4c15189de4e03246ae1f916cf5/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16.1/0.15.11",
+        "metadata_sha256": "85a40f6bd4b04b8c08d7350803a3ec724538c423beb3adb01a8857c40176d706",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16.1/intermediary-1.16.1.jar",
+          "source_sha1": "6ba65f70a48f56b5a55425335ddc71c41bf81442",
+          "source_sha256": "11a04e6faa68d9b9ac5c499e6382e0223b83ee95635a07b9b190ea0ac4b20df6",
+          "source_revision": "1.16.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16.2": {
       "protocol": 751,
@@ -6616,7 +6823,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/16d12d67cd5341bfc848340f61f3ff6b957537fe/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16.2/0.15.11",
+        "metadata_sha256": "e729733de9642525bc40e3c2a8eb0921ab409903264d8867e913abd605ebe0c5",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16.2/intermediary-1.16.2.jar",
+          "source_sha1": "dd216635f7dfa9d281c288dfb223b777f7364fa6",
+          "source_sha256": "c34780e171797f21ecd17a5c28c9670fbafc34da8c80c3da7ba65547f0c1c941",
+          "source_revision": "1.16.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16.3": {
       "protocol": 753,
@@ -6637,7 +6867,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/faac5028fbca3859db970cc4ca041aeec55f6d9d/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16.3/0.15.11",
+        "metadata_sha256": "211d8be982943971974526a77ffbd0309019ed7804b96ee0db7f347f0b1ebfa6",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16.3/intermediary-1.16.3.jar",
+          "source_sha1": "3833dbc500442f3fe6040880fe5e0d3dba98e71a",
+          "source_sha256": "e26cf0c4a32e0555b0a5494d556951cc545ecd7c4d822c7e57fb5673a22624ad",
+          "source_revision": "1.16.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16.4": {
       "protocol": 754,
@@ -6658,7 +6911,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/0837de813d1a6b67e23da3c520a84e872c8d2f0e/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16.4/0.15.11",
+        "metadata_sha256": "d4250d041a5d23733e614c2fd318ebd6ce90ff4c44155fbc0e5797a07cf37682",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16.4/intermediary-1.16.4.jar",
+          "source_sha1": "d4f33ede5e3698cce7452b2f82438a1ced01f23f",
+          "source_sha256": "d973debe0878c33c06393d896c8c1905121166e02b77ab85b54c50e896ea9e33",
+          "source_revision": "1.16.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.16.5": {
       "protocol": 754,
@@ -6679,7 +6955,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/374c6b789574afbdc901371207155661e0509e17/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.16.5/0.15.11",
+        "metadata_sha256": "22e9bfd09c83a636df56339b9cc1b620b9fe38328a4faefacb99dbc813457d46",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.16.5/intermediary-1.16.5.jar",
+          "source_sha1": "f67ca1c57db2c12efbcc73df312efe879b6e49af",
+          "source_sha256": "81ce6ae1ac18393416227a0afb805b1923b88a3aed308966ccc3f1badf61d4e2",
+          "source_revision": "1.16.5",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.17": {
       "protocol": 755,
@@ -6700,7 +6999,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/227d16f520848747a59bef6f490ae19dc290a804/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.17/0.15.11",
+        "metadata_sha256": "3be09b76189c8893f7fc72f3ff203ae6438b168a41ed6077b951e4cf7bd7b388",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.17/intermediary-1.17.jar",
+          "source_sha1": "878ff3e8169326e3e67754380dfdf02cbfd6168a",
+          "source_sha256": "87da075b93bfdaa21d5d09b980d468d25a808c59a79b2a12030a71e3c79639ec",
+          "source_revision": "1.17",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.17.1": {
       "protocol": 756,
@@ -6721,7 +7043,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/e4d540e0cba05a6097e885dffdf363e621f87d3f/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.17.1/0.15.11",
+        "metadata_sha256": "8cd61f1f0382b38213bd047a8c3b2141cf2b60ba502058f6a32815eed003f55f",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.17.1/intermediary-1.17.1.jar",
+          "source_sha1": "1328aad96d218d2c9d058e1d59779ab2d36327ba",
+          "source_sha256": "5e2c014969682e99b5d0b79c8f2eeb7ae204703e3f51c7cc2d6b19f548647080",
+          "source_revision": "1.17.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.18": {
       "protocol": 757,
@@ -6742,7 +7087,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/e824c89c612c0b9cb438ef739c44726c59bbf679/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.18/0.15.11",
+        "metadata_sha256": "f98f50a9aeab88bdff209eef5f23ef72dae74dca973f02f15ab7b3acb0999ab8",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.18/intermediary-1.18.jar",
+          "source_sha1": "d4e09357dc32b56f7b50da11f0614bdf2bf1e93d",
+          "source_sha256": "d25ddef8d9bccd87857e8f59897d42097a9b4cc04cba126c2c0125df36fe4ac2",
+          "source_revision": "1.18",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.18.1": {
       "protocol": 757,
@@ -6763,7 +7131,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/99ade839eacf69b8bed88c91bd70ca660aee47bb/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.18.1/0.15.11",
+        "metadata_sha256": "d5372f99695e741231601550f174e840182d08a4f73f79e5b66c861551e97c21",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.18.1/intermediary-1.18.1.jar",
+          "source_sha1": "b20c9f8c1cb1b176e4d5b8ecf8c15affaf678f84",
+          "source_sha256": "290af99ea3d9d2c1cd0dfeb3620f521b7de655bcd2474ca1b13bdafdd513dfe5",
+          "source_revision": "1.18.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.18.2": {
       "protocol": 758,
@@ -6784,7 +7175,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/a661c6a55a0600bd391bdbbd6827654c05b2109c/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.18.2/0.15.11",
+        "metadata_sha256": "9906a58bcfac943cf41d823d7a87181ed0b18717d18ae6a17e788acec057ebe1",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.18.2/intermediary-1.18.2.jar",
+          "source_sha1": "6daf54be0e2212e0ac34568d225efeda726d297f",
+          "source_sha256": "c81ff5f544881baa84eb5b04720805bb9fed40494715688fc881655cdf4b352e",
+          "source_revision": "1.18.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.19": {
       "protocol": 759,
@@ -6805,7 +7219,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/150346d1c0b4acec0b4eb7f58b86e3ea1aa730f3/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.19/0.15.11",
+        "metadata_sha256": "172af43f7c35b710d8e55dd4ac9e082a968c384746b6951242e1b26831f70e1b",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.19/intermediary-1.19.jar",
+          "source_sha1": "256e7aff7c416cd2372bbfb8f348f484d2929c71",
+          "source_sha256": "38a68bc3395ee20e602d8cefdb1900310dead225fde16a95e4d7faf58b15684d",
+          "source_revision": "1.19",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.19.1": {
       "protocol": 760,
@@ -6826,7 +7263,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/fc8e22d42c0e4eb1899e2acf7e97eae917e1cb94/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.19.1/0.15.11",
+        "metadata_sha256": "ccd4d76658c85715d2eeb34217f2af80d4ac79a97de0d4fc30df0af6691a28d9",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.19.1/intermediary-1.19.1.jar",
+          "source_sha1": "7881b067f2a5eb7bcd18befdae875db191edec58",
+          "source_sha256": "4a50aa4d904d59258581c2907c914dd336a33167af4b10b03aaf73aa51cfc620",
+          "source_revision": "1.19.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.19.2": {
       "protocol": 760,
@@ -6847,7 +7307,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/8e8c9be5dc27802caba47053d4fdea328f7f89bd/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.19.2/0.15.11",
+        "metadata_sha256": "68709d1fc9c6b94d4a79a16b6d50a9fd3d604e302f3140075dc6df06f0a7c455",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.19.2/intermediary-1.19.2.jar",
+          "source_sha1": "9264b892918b70d28a1cf8bc4c07fdc6a1463628",
+          "source_sha256": "a98525d120f1fca94c224253ebf6f0206a0e401f1797139c40977cc6bdf58e07",
+          "source_revision": "1.19.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.19.3": {
       "protocol": 761,
@@ -6868,7 +7351,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/42366909cc612e76208d34bf1356f05a88e08a1d/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.19.3/0.15.11",
+        "metadata_sha256": "6476a698b7a9b1af7dd9f217f634331003d5071f5f69ecc19fb31a5c0fa8116c",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.19.3/intermediary-1.19.3.jar",
+          "source_sha1": "00d42fea99c3f2fd1f97f92b29f9e1b637576e8b",
+          "source_sha256": "ae08eb459342986c4af0dc664e7224710105c57c19b4d9e693cb436afc30c658",
+          "source_revision": "1.19.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.19.4": {
       "protocol": 762,
@@ -6889,7 +7395,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/f14771b764f943c154d3a6fcb47694477e328148/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.19.4/0.15.11",
+        "metadata_sha256": "d46102fe738d3e1549009adac7c543030f780ed45dda392a1a1c549c8058411d",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.19.4/intermediary-1.19.4.jar",
+          "source_sha1": "e9852a6227fd3dae2484d2368d0c6092ca438481",
+          "source_sha256": "c18dfa919ef8539a679682be9db2534c7cea95ec841b5dc488625aa03be05b36",
+          "source_revision": "1.19.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.20": {
       "protocol": 763,
@@ -6910,7 +7439,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/a4cd9a97400f7ecfe4dba23e427549ebc5815d66/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.20/0.15.11",
+        "metadata_sha256": "2ea5218d8e9e77c82be14b7b5a3ca6d4521a9184705ab7ba74e5a7c93e851402",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.20/intermediary-1.20.jar",
+          "source_sha1": "e0981580a07b1f40d622539f360efb6e154dbfe8",
+          "source_sha256": "297816a8f98570a5f502a530fb6af121a1725835a02c09baeeff8d5ac3fe24cd",
+          "source_revision": "1.20",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.20.1": {
       "protocol": 763,
@@ -6931,7 +7483,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/6c48521eed01fe2e8ecdadbd5ae348415f3c47da/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.20.1/0.15.11",
+        "metadata_sha256": "f3aeea96527af4700c5a6e5f60d91adfc85e5880eb544a96c04f3cbde5f72617",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.20.1/intermediary-1.20.1.jar",
+          "source_sha1": "97d0bff94981e37bd7a4362deee53c9a84e3fb21",
+          "source_sha256": "caa3fd87dd353fc826a109a2d16f886d6519b47422e3a77cfa0ba8be5829a21e",
+          "source_revision": "1.20.1",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.20.2": {
       "protocol": 764,
@@ -6952,7 +7527,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/5c292ff7d3161977041116698e295083fd5ec8f5/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.20.2/0.15.11",
+        "metadata_sha256": "dd1c7d9a0897171d4d654b8cd38e004dc008ba6f52ff8678e9bfea436ab4ba9c",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.20.2/intermediary-1.20.2.jar",
+          "source_sha1": "f62279990f40cc87d2cd02216bcc0c0057737157",
+          "source_sha256": "eb7292226a6a3c07e3545898ee463f7990eb6c840a5971a8a5e73804c84d7e67",
+          "source_revision": "1.20.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.20.3": {
       "protocol": 765,
@@ -6973,7 +7571,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.20.3/0.15.11",
+        "metadata_sha256": "664a198704c577d15adc4daca8d4864bf0e479f894805ac20f1ce70ef6cd55a6",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.20.3/intermediary-1.20.3.jar",
+          "source_sha1": "0e4e485206795a5fd88c46919225994b466e4e20",
+          "source_sha256": "716a6dee722d5db2f086a6d1640c903499621eb688c389e53f5742d99bc5fcc4",
+          "source_revision": "1.20.3",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.20.4": {
       "protocol": 765,
@@ -6994,7 +7615,30 @@
           "license_source": "https://piston-data.mojang.com/v1/objects/be76ecc174ea25580bdc9bf335481a5192d9f3b7/client.txt",
           "attribution": "Microsoft Corporation"
         }
-      ]
+      ],
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.20.4/0.15.11",
+        "metadata_sha256": "b8b34da45aba0d03b6acf853561a8ad083b1cb77d98316f6d1eaed4f175f5cf1",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.20.4/intermediary-1.20.4.jar",
+          "source_sha1": "fa2b25eb8a067e91159ab3b38c7f1a161126d346",
+          "source_sha256": "e02f1f4f81d05de83bb253e2d75d78335c19edee803e34fc6eb4e834baaf8b46",
+          "source_revision": "1.20.4",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.14.2": {
       "protocol": 485,
@@ -7014,7 +7658,30 @@
           "attribution": "Fabric intermediary contributors"
         }
       ],
-      "official_selection_bridge": "1.14.4"
+      "official_selection_bridge": "1.14.4",
+      "fabric_selection": {
+        "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.2/0.15.11",
+        "metadata_sha256": "bafcbfbcb0c3ecf23a95438d4af94a25b1e44c05549b86ac13e3cde768e09e54",
+        "runtime_namespace": "intermediary",
+        "intermediary": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.2/intermediary-1.14.2.jar",
+          "source_sha1": "23be88bf8a3e35590fb14866ef15160c94680b61",
+          "source_sha256": "d870d315d71bd344f56f27a91dd855e63bf5f05f45124081917224520b1476a6",
+          "source_revision": "1.14.2",
+          "license": "CC0-1.0",
+          "license_source": "https://github.com/FabricMC/intermediary/blob/master/LICENSE",
+          "attribution": "Fabric intermediary contributors"
+        },
+        "loader": {
+          "source": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.11/fabric-loader-0.15.11.jar",
+          "source_sha1": "9c2be53d84ec5c4fb58bb5b8d9c8a629047c9ee9",
+          "source_sha256": "f58fca271b5b48dd4f8faad792b09002439e8444d50af670b8493de3b2d85f08",
+          "source_revision": "0.15.11",
+          "license": "Apache-2.0",
+          "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
+          "attribution": "FabricMC"
+        }
+      }
     },
     "1.13": {
       "protocol": 393,

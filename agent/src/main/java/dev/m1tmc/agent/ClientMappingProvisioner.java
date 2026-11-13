@@ -69,14 +69,21 @@ final class ClientMappingProvisioner {
                 return null;
             }
             String release = json(AgentRuntime.read(input, 65536)).get("id").getAsString();
-            if (release.length() >= 32 || !release.matches("[A-Za-z0-9._+-]+")) {
+            if (!validRelease(release)) {
                 try {
+                    String fabricRelease = FabricRuntime.release(loader);
+                    if (fabricRelease != null) {
+                        if (!validRelease(fabricRelease)) {
+                            throw new UnsupportedOperationException("Invalid Fabric Minecraft release identity");
+                        }
+                        return fabricRelease;
+                    }
                     JsonObject verified = verifiedDefinition(loader);
                     if (verified != null) {
                         return verified.get("id").getAsString();
                     }
                 } catch (Exception failure) {
-                    throw new IOException("Client build identity does not belong to a verified official artifact", failure);
+                    throw new IOException("Client build identity does not belong to a verified Minecraft release", failure);
                 }
                 throw new IOException("Invalid Minecraft client release identity");
             }
@@ -84,6 +91,10 @@ final class ClientMappingProvisioner {
         } catch (RuntimeException failure) {
             throw new IOException("Invalid Minecraft version.json", failure);
         }
+    }
+
+    private static boolean validRelease(String release) {
+        return release != null && release.length() < 32 && release.matches("[A-Za-z0-9._+-]+");
     }
 
     Resolved resolve(ClassLoader loader) throws Exception {

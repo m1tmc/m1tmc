@@ -20,6 +20,7 @@ import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
@@ -71,7 +72,7 @@ public final class ClientMappingTests {
     static void verifyInstrumentation(ClassLoader loader, ClientMappings mappings, boolean loaderAddedMethod, boolean installHooks) throws Exception {
         Instrumentation instrumentation = ClientInputTestAgent.instrumentation;
         if (installHooks) {
-            ClientInstrumentation.install(instrumentation, new ClientMappingProvisioner.Resolved("1.21.8", mappings), loader);
+            ClientInstrumentation.install(instrumentation, new ClientMappingProvisioner.Resolved(ClientMappingProvisioner.detectRelease(loader), mappings), loader);
         }
         ClientHooks hooks = new ClientHooks(mappings);
         Class<?> mouse = Class.forName(mappings.type(ClientHooks.MOUSE), false, loader);
@@ -82,21 +83,7 @@ public final class ClientMappingTests {
             public byte[] transform(ClassLoader candidate, String name, Class<?> type,
                     ProtectionDomain domain, byte[] bytes) {
                 if (type == mouse || type == listener) {
-                    int[] count = {0};
-                    new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
-                        @Override
-                        public MethodVisitor visitMethod(int access, String method, String descriptor, String signature, String[] exceptions) {
-                            return new MethodVisitor(Opcodes.ASM9) {
-                                @Override
-                                public void visitLdcInsn(Object value) {
-                                    if (value.equals("dev.m1tmc.agent.ClientInputCapture")) {
-                                        ++count[0];
-                                    }
-                                }
-                            };
-                        }
-                    }, 0);
-                    references.put(type, count[0]);
+                    references.put(type, adviceReferences(bytes, "dev.m1tmc.agent.ClientInputCapture"));
                 }
                 return null;
             }
@@ -127,6 +114,52 @@ public final class ClientMappingTests {
         access.setAccessible(true);
         access.newInstance(loader);
         System.out.println("Controlled JVM: remapped mouse/disconnect instrumentation, camera/target access and class schema preservation passed; no game entrypoint or input was run.");
+    }
+
+    static int adviceReferences(byte[] bytes, String advice) {
+        int[] count = {0};
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String method, String descriptor, String signature, String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        if (value.equals(advice)) {
+                            ++count[0];
+                        }
+                    }
+                };
+            }
+        }, 0);
+        return count[0];
+    }
+
+    static void verifyEncryptionInstrumentation(ClassLoader loader, Set<String> owners) throws Exception {
+        Map<String, Integer> references = new HashMap<>();
+        ClassFileTransformer observer = new ClassFileTransformer() {
+            @Override
+            public byte[] transform(ClassLoader candidate, String name, Class<?> type, ProtectionDomain domain, byte[] bytes) {
+                if (candidate == loader && owners.contains(name)) {
+                    references.put(name, adviceReferences(bytes, "dev.m1tmc.agent.AgentLogin"));
+                }
+                return null;
+            }
+        };
+        Instrumentation instrumentation = ClientInputTestAgent.instrumentation;
+        instrumentation.addTransformer(observer);
+        try {
+            for (String owner : owners) {
+                if (Class.forName(owner.replace('/', '.'), false, loader).getClassLoader() != loader) {
+                    throw new AssertionError("Encryption observation must use the actual game loader: " + owner);
+                }
+            }
+        } finally {
+            instrumentation.removeTransformer(observer);
+        }
+        if (references.size() != owners.size() || references.values().stream().anyMatch(count -> count == 0)) {
+            throw new AssertionError("Each actual remapped encryption class must receive login-observation advice");
+        }
+        System.out.println("Actual Knot encryption classes contain key-observation advice; no Minecraft client was constructed.");
     }
 
     public static void main(String[] arguments) throws Exception {

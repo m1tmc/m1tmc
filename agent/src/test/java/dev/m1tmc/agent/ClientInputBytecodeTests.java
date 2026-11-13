@@ -19,6 +19,7 @@ import java.util.jar.JarFile;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.dynamic.scaffold.InstrumentedType;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.Handle;
@@ -31,6 +32,7 @@ final class ClientInputBytecodeTests {
     private static final class Method {
         final String owner;
         final Set<String> calls = new HashSet<>();
+        final Set<String> directCalls = new HashSet<>();
         final Set<String> fields = new HashSet<>();
         final Set<Integer> instructions = new HashSet<>();
         final Set<Integer> integers = new HashSet<>();
@@ -72,6 +74,7 @@ final class ClientInputBytecodeTests {
                         @Override
                         public void visitMethodInsn(int opcode, String target, String name, String descriptor, boolean isInterface) {
                             method.calls.add(key(target, name, descriptor));
+                            method.directCalls.add(key(target, name, descriptor));
                         }
 
                         @Override
@@ -131,10 +134,11 @@ final class ClientInputBytecodeTests {
         return false;
     }
 
-    static void verify(ClientMappings mappings, String clientJar) throws Exception {
+    static Set<String> verify(ClientMappings mappings, String clientJar) throws Exception {
         ClientHooks hooks = new ClientHooks(mappings);
         String client = "net.minecraft.client.Minecraft";
         String mouse = ClientHooks.MOUSE;
+        Set<String> crypto = new HashSet<>();
         try (JarFile jar = new JarFile(clientJar)) {
             Map<String, Method> methods = index(jar);
             String press = member(mappings, mouse, hooks.press);
@@ -160,6 +164,12 @@ final class ClientInputBytecodeTests {
             String execute = key(mappings.type(client).replace('.', '/'), "execute", "(Ljava/lang/Runnable;)V");
             boolean scheduled = callbacks.stream().anyMatch(callback -> reaches(methods, callback, press) &&
                 methods.get(callback) != null && methods.get(callback).calls.contains(execute));
+            boolean clientPoll = methods.entrySet().stream().anyMatch(entry ->
+                entry.getValue().owner.equals(mappings.type(client).replace('.', '/')) &&
+                reaches(methods, entry.getKey(), frame) &&
+                reaches(methods, entry.getKey(), "org/lwjgl/glfw/GLFW:glfwPollEvents()V"));
+            boolean direct = clientPoll && callbacks.stream().anyMatch(callback -> callback.equals(press) ||
+                (methods.get(callback) != null && methods.get(callback).directCalls.contains(press)));
             boolean sdl = methods.entrySet().stream().anyMatch(entry ->
                 entry.getValue().calls.contains("org/lwjgl/sdl/SDLEvents:SDL_PollEvent(Lorg/lwjgl/sdl/SDL_Event;)Z") &&
                 reaches(methods, entry.getKey(), press));
@@ -170,7 +180,7 @@ final class ClientInputBytecodeTests {
                     method.instructions.contains(Opcodes.ICONST_0) && method.calls.contains(execute) &&
                     reaches(methods, entry.getKey(), press);
             });
-            if (!(glfw && scheduled) && !(sdl && sdlPress)) {
+            if (!(glfw && (scheduled || direct)) && !(sdl && sdlPress)) {
                 throw new AssertionError("No verified native mouse-button dispatch reaches the client-thread handler");
             }
             String inputs = "com.mojang.blaze3d.platform.InputConstants";
@@ -194,7 +204,6 @@ final class ClientInputBytecodeTests {
             if (!movement || !dispatched) {
                 throw new AssertionError("Mouse movement hook lacks client dispatch, focus or capture evidence");
             }
-            Set<String> crypto = new HashSet<>();
             for (Method method : methods.values()) {
                 if (method.encryptor) {
                     crypto.add(method.owner);
@@ -207,11 +216,13 @@ final class ClientInputBytecodeTests {
                     ClassFileLocator.ForClassLoader.ofSystemLoader())) {
                 TypePool pool = TypePool.Default.of(locator);
                 for (String owner : crypto) {
-                    new ByteBuddy().redefine(pool.describe(owner.replace('/', '.')).resolve(), locator)
+                    new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN)
+                        .redefine(pool.describe(owner.replace('/', '.')).resolve(), locator)
                         .visit(Advice.to(SecretKeyAdvice.class).on(M1tmcAgent.secretEncryptionMethods())).make();
                 }
             }
         }
         System.out.println("Exact native callback dispatch, action/window/GUI checks, focused client movement and encryption transformations passed (static only).");
+        return crypto;
     }
 }

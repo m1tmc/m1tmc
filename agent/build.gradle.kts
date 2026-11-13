@@ -40,7 +40,7 @@ val compatibilityTest = sourceSets.create("compatibilityTest") {
         "dev/m1tmc/agent/LegacyMappingTests.java", "dev/m1tmc/agent/LegacyInputTests.java",
         "dev/m1tmc/agent/EarlyGlfwMappingTests.java",
         "dev/m1tmc/agent/ClientInputBytecodeTests.java",
-        "dev/m1tmc/agent/LegacyProvisioningTests.java",
+        "dev/m1tmc/agent/LegacyProvisioningTests.java", "dev/m1tmc/agent/FabricLoaderTests.java", "dev/m1tmc/agent/FabricCatalogTests.java",
         "org/lwjgl/input/Mouse.java", "org/lwjgl/opengl/Display.java",
         "dev/m1tmc/agent/fixture/IsolatedEncryption.java")
     resources.srcDir("src/test/resources")
@@ -294,25 +294,36 @@ val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests"
 tasks.test { dependsOn(legacyProvisioningTests) }
 
 val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
-    dependsOn(tasks.testClasses)
+    dependsOn(compatibilityTest.classesTaskName)
     archiveFileName.set("artifact-test-agent.jar")
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
-    from(sourceSets.test.get().output.classesDirs)
+    from(compatibilityTest.output.classesDirs)
     manifest {
         attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
     }
 }
 
-tasks.register<JavaExec>("fabricLoaderTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientArtifactTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output.classesDirs, tasks.jar.flatMap { it.archiveFile })
-    providers.gradleProperty("fabricLibraries").orNull?.let {
-        classpath(files(it.split(File.pathSeparator)))
-    }
-    mainClass.set("dev.m1tmc.agent.FabricLoaderTests")
-    jvmArgs("-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact")
+tasks.register<Exec>("fabricLoaderTests") {
+    dependsOn(tasks.jar, clientArtifactTestAgent)
     doFirst {
-        args(providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
+        val runtime = providers.gradleProperty("compatibilityJava").orNull
+            ?: javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }.get().executablePath.asFile.absolutePath
+        val libraries = providers.gradleProperty("fabricLibraries").get().split(File.pathSeparator)
+        val classpath = files(compatibilityTest.output.classesDirs, tasks.jar.get().archiveFile, libraries).asPath
+        val command = mutableListOf(runtime, "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact",
+            "-cp", classpath, "dev.m1tmc.agent.FabricLoaderTests",
+            providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
+        if (providers.gradleProperty("fabricProtocolChecks").getOrElse("false").toBoolean()) {
+            command += "--protocol"
+        }
+        commandLine(command)
     }
 }
+
+val fabricCatalogTests = tasks.register<JavaExec>("fabricCatalogTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.FabricCatalogTests")
+}
+
+tasks.test { dependsOn(fabricCatalogTests) }
