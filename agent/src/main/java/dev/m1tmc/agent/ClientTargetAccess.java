@@ -5,7 +5,6 @@ package dev.m1tmc.agent;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.concurrent.TimeUnit;
 
 final class ClientTargetAccess {
     private final Field hit;
@@ -116,7 +115,7 @@ final class ClientTargetAccess {
 
     double[][] ray(ClientInputCapture.Context context) throws IOException {
         if (!ClientInputCapture.sameContext(rayContext, context) || targetingRay == null ||
-                System.nanoTime() - targetingTime > TimeUnit.MILLISECONDS.toNanos(150)) {
+                System.nanoTime() - targetingTime > ClientInputCapture.TARGET_FRAME_NANOS) {
             clear();
             throw new IOException("No current vanilla targeting frame");
         }

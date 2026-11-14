@@ -5,7 +5,6 @@ package dev.m1tmc.agent;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.concurrent.TimeUnit;
 
 final class LegacyAccess implements ClientInputCapture.Access {
     private static final String CLIENT = "net.minecraft.client.Minecraft";
@@ -164,17 +163,7 @@ final class LegacyAccess implements ClientInputCapture.Access {
     }
 
     public ClientInputCapture.Context context(Object client) throws Exception {
-        ClientInputCapture.LegacyView current = view;
-        if (Thread.currentThread() != clientThread) {
-            return null;
-        }
-        boolean valid = current != null &&
-            System.nanoTime() - current.captured < TimeUnit.MILLISECONDS.toNanos(150) &&
-            ClientInputCapture.sameContext(current.context, game(client));
-        if (!valid) {
-            view = null;
-        }
-        return valid ? current.context : null;
+        return Thread.currentThread() == clientThread ? game(client) : null;
     }
 
     public boolean gameplay(Object client, long window) throws Exception {
@@ -183,10 +172,12 @@ final class LegacyAccess implements ClientInputCapture.Access {
     }
 
     public double[][] camera(Object client) throws Exception {
-        if (context(client) == null) {
+        ClientInputCapture.LegacyView current = view;
+        if (current == null || System.nanoTime() - current.captured >= ClientInputCapture.TARGET_FRAME_NANOS ||
+                !ClientInputCapture.sameContext(current.context, context(client))) {
             throw new IOException("No current vanilla targeting frame");
         }
-        return view.ray;
+        return current.ray;
     }
 
     int eventButton() throws Exception { return (int)button.invoke(null); }

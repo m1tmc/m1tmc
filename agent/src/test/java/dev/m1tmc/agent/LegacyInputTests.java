@@ -447,6 +447,20 @@ public final class LegacyInputTests {
         }
     }
 
+    private static void pollBeforeFreshTarget(Client client, Renderer renderer) throws Exception {
+        if (glfwInput && !preCameraInput) {
+            return;
+        }
+        java.lang.reflect.Field accessField = ClientInputCapture.class.getDeclaredField("access");
+        accessField.setAccessible(true);
+        ClientInputCapture.Access access = (ClientInputCapture.Access)accessField.get(null);
+        java.lang.reflect.Field captured = ClientInputCapture.LegacyView.class.getDeclaredField("captured");
+        captured.setAccessible(true);
+        captured.setLong(access.view(), System.nanoTime() - ClientInputCapture.TARGET_FRAME_NANOS - 1);
+        poll(client);
+        target(renderer);
+    }
+
     private static void nativeReceiver(Client client, Renderer renderer, String executable) throws Exception {
         Path root = Files.createTempDirectory("m1tmc-legacy-native-");
         Path socket = root.resolve("ipc/agent.sock");
@@ -486,6 +500,7 @@ public final class LegacyInputTests {
             cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, keys.getPublic());
             AgentLogin.observe(keys.getPublic(), secret, cipher.doFinal(secret));
             await(renderer, () -> registered.get() && armed.get(), "The actual Java worker must authenticate and acknowledge native capture ownership");
+            pollBeforeFreshTarget(client, renderer);
             for (int click = 0; click < 4; ++click) { press(client, 0); }
             await(renderer, () -> clicks.get() == 4, "Actual instrumented Java clicks must reach the existing native receiver repeatedly");
             ClientInputCapture.disconnect();
@@ -592,12 +607,13 @@ public final class LegacyInputTests {
             revision.set(1);
             request.set(7);
             await(renderer, () -> acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7, "Legacy input must acknowledge persistent capture");
+            pollBeforeFreshTarget(client, renderer);
             Mouse.push(0, true);
             Mouse.push(0, true);
             Mouse.push(0, false);
             Mouse.push(-1, false);
             poll(client);
-            await(renderer, () -> events.size() == 1, "Held-button repeats and movement must not create duplicate selections");
+            await(renderer, () -> events.size() == 1, "Polling before a fresh target must preserve capture; held-button repeats and movement must not duplicate selections");
             ByteBuffer selected = events.get(0);
             require(selected.getLong(196) == 77 && selected.getInt(208) == 42 && selected.getInt(212) == 1 &&
                 selected.getInt(216) == -302 && selected.getInt(220) == 70 && selected.getInt(224) == -80,
@@ -660,6 +676,12 @@ public final class LegacyInputTests {
                 unrelated.start();
                 unrelated.join();
                 require(completed.get() && !consumed.get() && events.size() == before, "Off-thread callbacks must not read targets or alter client input ownership");
+            } else {
+                AtomicBoolean consumed = new AtomicBoolean();
+                Thread unrelated = new Thread(() -> consumed.set(ClientInputCapture.legacyMouse(client)), "unrelated-legacy-input");
+                unrelated.start();
+                unrelated.join();
+                require(!consumed.get() && events.size() == before, "Off-thread LWJGL2 callbacks must not read native mouse events or change capture ownership");
             }
             if (preCameraInput) {
                 Thread.sleep(175);

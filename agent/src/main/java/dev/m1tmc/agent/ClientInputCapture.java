@@ -24,6 +24,7 @@ public final class ClientInputCapture {
     private static final String VECTOR = "net.minecraft.world.phys.Vec3";
     private static final String WINDOW = "com.mojang.blaze3d.platform.Window";
     private static final int INPUT_BYTES = 4 + 32 + 32 + Long.BYTES * 6 + Double.BYTES * 6 + 32;
+    static final long TARGET_FRAME_NANOS = TimeUnit.MILLISECONDS.toNanos(150);
     private static final long LEASE_NANOS = TimeUnit.MILLISECONDS.toNanos(150);
     private static final ArrayBlockingQueue<Click> clicks = new ArrayBlockingQueue<>(64);
     private static volatile Credentials credentials;
@@ -191,6 +192,7 @@ public final class ClientInputCapture {
                 frame(client);
             } else if (access instanceof ModernAccess && mappings.preCamera()) {
                 Object mouse = ((ModernAccess)access).targetingFrame(renderer, partialTick);
+                access.camera(mouse);
                 frame(mouse);
             }
         } catch (Throwable failure) {
@@ -208,6 +210,9 @@ public final class ClientInputCapture {
         }
         try {
             LegacyAccess current = (LegacyAccess)access;
+            if (current.context(client) == null) {
+                return false;
+            }
             int button = current.eventButton();
             boolean pressed = current.eventPressed();
             boolean fresh = current.transition(button, pressed);
@@ -279,7 +284,7 @@ public final class ClientInputCapture {
                 return;
             }
             Context next = current.context(mouse);
-            if (next != null) {
+            if (next != null && !mappings.legacy() && !mappings.preCamera()) {
                 current.camera(mouse);
             }
             if (next != null && credentials != null) {
@@ -415,7 +420,7 @@ public final class ClientInputCapture {
                 if (access == null && clientLoader != null && !accessFailed) {
                     try {
                         access = mappings.legacy() ? new LegacyAccess(clientLoader, mappings) : new ModernAccess(clientLoader);
-                        System.err.println("[m1tmc-agent] Mapped Minecraft mouse capture ready for " + release + ".");
+                        System.err.println("[m1tmc-agent] Mapped Minecraft input access resolved for " + release + "; waiting for hooks and gameplay targeting.");
                     } catch (Throwable failure) {
                         accessFailed = true;
                         System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
@@ -433,7 +438,8 @@ public final class ClientInputCapture {
                 }
                 long started = System.nanoTime();
                 LegacyView view = click != null ? click.view : access.view();
-                if (mappings.legacy() && view == null) {
+                if ((mappings.legacy() || mappings.clientTargets()) &&
+                        (view == null || System.nanoTime() - view.captured >= TARGET_FRAME_NANOS)) {
                     expireCapture(false);
                     continue;
                 }
