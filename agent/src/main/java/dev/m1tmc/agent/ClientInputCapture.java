@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class ClientInputCapture {
@@ -38,9 +39,15 @@ public final class ClientInputCapture {
     private static volatile ClassLoader clientLoader;
     private static final AtomicReference<Armed> armed = new AtomicReference<>();
     private static volatile Access access;
-    private static ClientMappings mappings;
-    private static String release;
+    private static volatile ClientMappings mappings;
+    private static volatile String release;
     private static long sequence;
+    private static final AtomicBoolean workerStarted = new AtomicBoolean();
+    private static final AtomicLong statusSequence = new AtomicLong();
+    private static volatile long failureCode;
+    private static Credentials reportedCredentials;
+    private static long reportedFlags = -1;
+    private static long reportedFailure = -1;
 
     private static final class Credentials {
         final byte[] fingerprint;
@@ -199,8 +206,7 @@ public final class ClientInputCapture {
             if (access != null) {
                 access.clear();
             }
-            expireCapture(true);
-            context = null;
+            invalidateContext();
         }
     }
 
@@ -227,11 +233,24 @@ public final class ClientInputCapture {
     private ClientInputCapture() {}
 
     static void configure(ClientMappings next, String version) {
-        mappings = next;
         release = version;
-        Thread worker = new Thread(ClientInputCapture::run, "m1tmc-block-selection");
-        worker.setDaemon(true);
-        worker.start();
+        accessFailed = false;
+        failureCode = 0;
+        mappings = next;
+        startWorker();
+    }
+
+    private static void startWorker() {
+        if (workerStarted.compareAndSet(false, true)) {
+            Thread worker = new Thread(ClientInputCapture::run, "m1tmc-block-selection");
+            worker.setDaemon(true);
+            worker.start();
+        }
+    }
+
+    static void mappingFailed() {
+        hookFailed();
+        failureCode = 1;
     }
 
     static void hookInstalled(boolean mouse) {
@@ -243,6 +262,7 @@ public final class ClientInputCapture {
     }
 
     static void hookFailed() {
+        failureCode = 2;
         accessFailed = true;
         if (access != null) {
             access.clear();
@@ -259,6 +279,7 @@ public final class ClientInputCapture {
         loginConnection = null;
         credentials = login;
         armed.set(new Armed(login, null, 0, 0, 0, new AtomicLong(), false));
+        startWorker();
     }
 
     public static void disconnect() {
@@ -294,8 +315,13 @@ public final class ClientInputCapture {
                 }
                 loginConnection = next.connection;
             }
-            Context previous = context;
-            if (next == null || previous == null || !sameContext(next, previous)) {
+            if (next == null) {
+                invalidateContext();
+                return;
+            }
+            Armed selection = armed.get();
+            Context previous = context != null ? context : selection == null ? null : selection.context;
+            if (previous != null && !sameContext(next, previous)) {
                 expireCapture(true);
             }
             context = next;
@@ -304,9 +330,15 @@ public final class ClientInputCapture {
                 accessFailed = true;
                 System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
             }
-            expireCapture(true);
-            context = null;
+            invalidateContext();
         }
+    }
+
+    private static void invalidateContext() {
+        expireCapture(false);
+        grant = null;
+        clicks.clear();
+        context = null;
     }
 
     private static boolean active(Armed state) {
@@ -385,7 +417,8 @@ public final class ClientInputCapture {
     }
 
     private static boolean applyControl(Credentials login, Context game, long revision, long request, long started) {
-        if (accessFailed || !hooksReady() || login == null || login != credentials || revision < 0 || request < 0) {
+        if (login == null || login != credentials || revision < 0 || request < 0 ||
+                (request != 0 && (accessFailed || !hooksReady()))) {
             return false;
         }
         while (true) {
@@ -411,23 +444,80 @@ public final class ClientInputCapture {
         }
     }
 
+    private static long capabilities() {
+        if (mappings == null) {
+            return 0;
+        }
+        long flags = 1 | (mouseHook ? 2 : 0) | (disconnectHook ? 4 : 0);
+        boolean targetReady = (!mappings.legacy() && !mappings.preCamera()) || targetHook;
+        flags |= targetReady ? 8 : 0;
+        Access current = access;
+        flags |= current != null ? 16 : 0;
+        flags |= context != null ? 32 : 0;
+        LegacyView view = current == null ? null : current.view();
+        if ((view != null && System.nanoTime() - view.captured < TARGET_FRAME_NANOS) ||
+                (current != null && !mappings.legacy() && !mappings.clientTargets())) {
+            flags |= 64;
+        }
+        return flags;
+    }
+
+    private static void reportStatus(Credentials login, long flags, boolean heartbeat) {
+        boolean changed = reportedCredentials != login || reportedFlags != flags || reportedFailure != failureCode;
+        if (!changed && !heartbeat) {
+            return;
+        }
+        if (reportedCredentials != login || (reportedFlags & 31) != (flags & 31) || reportedFailure != failureCode) {
+            System.err.println("[m1tmc-agent] Input capabilities for " + release + ": flags=" + flags + ", failure=" + failureCode);
+        }
+        reportedCredentials = login;
+        reportedFlags = flags;
+        reportedFailure = failureCode;
+        ByteBuffer message = ByteBuffer.allocate(124);
+        message.put(new byte[]{'M', '1', 'S', '1'}).put(login.fingerprint).put(login.token);
+        message.putLong(statusSequence.incrementAndGet()).putLong(flags).putLong(failureCode);
+        if (release != null) {
+            message.put(release.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        message.position(124);
+        message.flip();
+        try {
+            transfer(login, message, 1);
+        } catch (IOException unavailable) {
+            // Older receivers can keep using the unchanged M1I2/M1I3 selection exchange.
+        }
+    }
+
     private static void run() {
         while (true) {
-            Credentials login = credentials;
-            Context game = context;
             try {
                 Click click = clicks.poll(20, TimeUnit.MILLISECONDS);
-                if (access == null && clientLoader != null && !accessFailed) {
+                if (access == null && mappings != null && clientLoader != null && !accessFailed) {
                     try {
                         access = mappings.legacy() ? new LegacyAccess(clientLoader, mappings) : new ModernAccess(clientLoader);
                         System.err.println("[m1tmc-agent] Mapped Minecraft input access resolved for " + release + "; waiting for hooks and gameplay targeting.");
                     } catch (Throwable failure) {
+                        failureCode = 3;
                         accessFailed = true;
                         System.err.println("[m1tmc-agent] Mouse capture unavailable for this client: " + failure);
                     }
                 }
-                if (accessFailed || !hooksReady() || login == null || game == null) {
+                Credentials login = credentials;
+                if (login == null) {
+                    continue;
+                }
+                long flags = capabilities();
+                boolean ready = !accessFailed && (flags & 127) == 127;
+                reportStatus(login, flags, !ready);
+                Context game = context;
+                if (!ready || game == null) {
                     expireCapture(false);
+                    if (mappings != null) {
+                        long[] control = exchange(login, null, null);
+                        if (control[1] == 0) {
+                            applyControl(login, game, control[0], 0, System.nanoTime());
+                        }
+                    }
                     continue;
                 }
                 Armed state = armed.get();
@@ -488,7 +578,12 @@ public final class ClientInputCapture {
             message.putLong(entity);
         }
         message.flip();
-        ByteBuffer response = ByteBuffer.allocate(Long.BYTES * (view == null ? 2 : 4));
+        ByteBuffer response = transfer(login, message, Long.BYTES * (view == null ? 2 : 4));
+        return new long[] {response.getLong(), response.getLong(), view == null ? 0 : response.getLong(), view == null ? 0 : response.getLong()};
+    }
+
+    private static ByteBuffer transfer(Credentials login, ByteBuffer message, int responseBytes) throws IOException {
+        ByteBuffer response = ByteBuffer.allocate(responseBytes);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
         try (SocketChannel channel = LocalSocket.open(); Selector selector = channel.provider().openSelector()) {
             channel.configureBlocking(false);
@@ -517,7 +612,7 @@ public final class ClientInputCapture {
             }
         }
         response.flip();
-        return new long[] {response.getLong(), response.getLong(), view == null ? 0 : response.getLong(), view == null ? 0 : response.getLong()};
+        return response;
     }
 
     private static final class ModernAccess implements Access {

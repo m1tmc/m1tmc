@@ -264,8 +264,15 @@ void check_controls(bool region, bool entity = false) {
         input.active_request = control.request;
         exchange(service, socket, input);
         std::this_thread::sleep_for(m1tmc::AGENT_INPUT_LEASE + 20ms);
-        require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Cancelled && !exchange(service, socket, input).request,
-            "An expired active Region lease must stop the mode and reject automatic rearming on later heartbeats.");
+        require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Waiting && !service.world_pick_snapshot().client_input,
+            "An expired capture lease must stop input while preserving the explicitly armed mode.");
+        require(exchange(service, socket, input).request == 3 && service.world_pick_snapshot().client_input,
+            "Fresh authenticated control must resume the same mode without a manual rearm.");
+        service.cancel_world_pick(3, "Stopped");
+        control = exchange(service, socket, input);
+        input.control_revision = control.revision;
+        input.active_request = 0;
+        exchange(service, socket, input);
         binding.request = 4;
         require(service.arm_world_pick(1, binding).has_value(), "The fixture must explicitly rearm before testing stale clicks.");
         control = exchange(service, socket, input);

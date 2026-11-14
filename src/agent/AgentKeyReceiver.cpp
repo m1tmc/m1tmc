@@ -113,6 +113,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         connections.clear();
         key_handler = {};
         input_handler = {};
+        input_status_handler = {};
         socket_file.remove();
     }
 
@@ -168,6 +169,11 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
             finish_connection(connection);
             return;
         }
+        if (connection->message_size == AGENT_INPUT_STATUS_BYTE_COUNT) {
+            const auto status = decode_agent_input_status(std::span(connection->message).first(connection->message_size));
+            write_acknowledgement(connection, status && input_status_handler && input_status_handler(*status));
+            return;
+        }
         if (connection->message_size >= AGENT_INPUT_BYTE_COUNT) {
             const auto input = decode_agent_input(std::span(connection->message).first(connection->message_size));
             if (!input || !input_handler) {
@@ -221,11 +227,13 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 const auto& header = connection->message;
                 if (header[0] != byte{'M'} || header[1] != byte{'1'} ||
                     !((header[2] == byte{'K'} && header[3] == byte{'2'}) ||
-                      (header[2] == byte{'I'} && (header[3] == byte{'2'} || header[3] == byte{'3'})))) {
+                      (header[2] == byte{'I'} && (header[3] == byte{'2'} || header[3] == byte{'3'})) ||
+                      (header[2] == byte{'S'} && header[3] == byte{'1'}))) {
                     self->finish_connection(connection);
                     return;
                 }
-                connection->message_size = header[2] != byte{'I'} ? AGENT_REGISTRATION_BYTE_COUNT
+                connection->message_size = header[2] == byte{'S'} ? AGENT_INPUT_STATUS_BYTE_COUNT
+                    : header[2] != byte{'I'} ? AGENT_REGISTRATION_BYTE_COUNT
                     : header[3] == byte{'3'} ? AGENT_TARGET_INPUT_BYTE_COUNT : AGENT_INPUT_BYTE_COUNT;
                 async_read(connection->socket, buffer(connection->message.data() + 4, connection->message_size - 4),
                     [self, connection](const error_code& error, size_t bytes_read) { self->receive_message(connection, error, bytes_read); });
@@ -237,6 +245,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     stream_protocol::acceptor acceptor;
     KeyHandler key_handler;
     InputHandler input_handler;
+    InputStatusHandler input_status_handler;
     milliseconds registration_timeout;
     size_t maximum_connections;
     unordered_set<shared_ptr<AgentConnection>> connections;
@@ -257,6 +266,10 @@ AgentKeyReceiver::~AgentKeyReceiver() {
 
 void AgentKeyReceiver::set_input_handler(InputHandler handler) {
     state->input_handler = move(handler);
+}
+
+void AgentKeyReceiver::set_input_status_handler(InputStatusHandler handler) {
+    state->input_status_handler = move(handler);
 }
 
 void AgentKeyReceiver::start() {

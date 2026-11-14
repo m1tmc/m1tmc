@@ -368,7 +368,8 @@ WorldTargetResult target_observed_world(
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
     const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
-    const bool reference_geometry = entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
+    const bool reference_geometry = geometry && geometry->version.matches(input.source->protocol, input.source->release) &&
+        entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
     for (const auto& entity : input.observed.entities) {
         if (input.client_camera && !input.entities_only) {
             break;

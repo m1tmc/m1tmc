@@ -26,6 +26,8 @@ public:
     AgentKeyReceiver& operator=(const AgentKeyReceiver&) = delete;
     using InputHandler = std::function<AgentInputControl(const AgentInput&)>;
     void set_input_handler(InputHandler handler);
+    using InputStatusHandler = std::function<bool(const AgentInputStatus&)>;
+    void set_input_status_handler(InputStatusHandler handler);
     void start();
     void stop();
 

@@ -447,6 +447,22 @@ public final class LegacyInputTests {
         }
     }
 
+    private static boolean captureActive() {
+        try {
+            java.lang.reflect.Field field = ClientInputCapture.class.getDeclaredField("armed");
+            field.setAccessible(true);
+            Object state = ((java.util.concurrent.atomic.AtomicReference<?>)field.get(null)).get();
+            if (state == null) {
+                return false;
+            }
+            java.lang.reflect.Method active = ClientInputCapture.class.getDeclaredMethod("active", state.getClass());
+            active.setAccessible(true);
+            return (boolean)active.invoke(null, state);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
     private static void pollBeforeFreshTarget(Client client, Renderer renderer) throws Exception {
         if (glfwInput && !preCameraInput) {
             return;
@@ -573,7 +589,9 @@ public final class LegacyInputTests {
                 while (running.get()) {
                     try (SocketChannel channel = server.accept()) {
                         ByteBuffer message = ByteBuffer.allocate(260);
-                        while (message.hasRemaining() && channel.read(message) >= 0) {}
+                        if (!TestSockets.readInput(channel, message)) {
+                            continue;
+                        }
                         require(!message.hasRemaining() && message.get(3) == '3', "Legacy input must use the bounded extension on the existing channel");
                         require(Arrays.equals(Arrays.copyOfRange(message.array(), 4, 36), fingerprint) &&
                             Arrays.equals(Arrays.copyOfRange(message.array(), 36, 68), token), "Selection must preserve session authentication");
@@ -607,6 +625,14 @@ public final class LegacyInputTests {
             revision.set(1);
             request.set(7);
             await(renderer, () -> acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7, "Legacy input must acknowledge persistent capture");
+            World retainedWorld = client.world;
+            client.world = null;
+            target(renderer);
+            poll(client);
+            require(!captureActive(), "Missing gameplay context must immediately stop capturing clicks");
+            client.world = retainedWorld;
+            await(renderer, LegacyInputTests::captureActive,
+                "A fresh matching gameplay context must recover the existing authenticated request without rearming");
             pollBeforeFreshTarget(client, renderer);
             Mouse.push(0, true);
             Mouse.push(0, true);

@@ -33,10 +33,19 @@ int main(int count, char** arguments) {
         return true;
     });
     if (selection) {
+        receiver.set_input_status_handler([&](const m1tmc::AgentInputStatus& status) {
+            require(registrations == 1 && status.fingerprint == fingerprint && status.token == token,
+                "Capability diagnostics must use the same authenticated connection credentials.");
+            return true;
+        });
         receiver.set_input_handler([&](const m1tmc::AgentInput& input) {
             require(registrations == 1 && input.fingerprint == fingerprint && input.token == token,
                 "Actual Java selection messages must authenticate against their registered login secret.");
-            require(input.target && input.target->player_id == 42 && input.target->dimension == 0,
+            if (!input.target) {
+                require(input.sequence == 0 && input.request == 0, "Preparing hooks may only send a heartbeat, never a fabricated target.");
+                return m1tmc::AgentInputControl{1, 7};
+            }
+            require(input.target->player_id == 42 && input.target->dimension == 0,
                 "Legacy selection must retain its player and dimension context.");
             if (!active && input.active_request == 7 && input.control_revision == 1 && input.target->world_sequence == 77) {
                 active = true;

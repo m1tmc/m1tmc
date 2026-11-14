@@ -41,6 +41,7 @@ public:
     void acknowledge_world_selections(std::uint64_t request, std::uint64_t through_sequence);
     void cancel_world_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot world_pick_snapshot();
+    WorldInputStatus world_input_status(std::uint64_t session) const;
     std::size_t pending_world_chunks() const;
     EntityTargetSnapshot targeting_snapshot(std::uint64_t session) const;
     EntityViewpoint viewpoint_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t lifetime) const;
@@ -116,6 +117,15 @@ private:
     AgentInputControl input_control;
     WorldPickSnapshot retained_pick;
     std::chrono::steady_clock::time_point input_lease_until{};
+    struct InputStatusObservation {
+        AgentInputStatus report;
+        std::chrono::steady_clock::time_point contact{};
+        std::chrono::steady_clock::time_point confirmed{};
+        std::uint64_t protocol_generation = 0;
+        std::uint64_t world_sequence = 0;
+    };
+    std::map<std::string, InputStatusObservation> input_status;
+    bool handle_agent_input_status(const AgentInputStatus& status);
     AgentInputControl handle_agent_input(const AgentInput& input);
 };
 

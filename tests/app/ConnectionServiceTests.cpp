@@ -8,6 +8,12 @@
 #include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/asio/local/stream_protocol.hpp>
+#include "agent/AgentKeyReceiver.hpp"
+#include "protocol/play/PlayPacketName.hpp"
+
+#include <bit>
 #include <boost/asio/write.hpp>
 
 #include <chrono>
@@ -43,14 +49,14 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 using std::filesystem::path;
 
-void wait_until(ConnectionService& service, const std::function<bool()>& done) {
+void wait_until(ConnectionService& service, const std::function<bool()>& done, std::source_location location = std::source_location::current()) {
     const auto deadline = steady_clock::now() + std::chrono::seconds(3);
     while (!done() && steady_clock::now() < deadline) {
         service.io_context().restart();
         service.io_context().run_for(milliseconds(10));
     }
 
-    require(done(), "Connection service operation must complete within its test deadline.");
+    require(done(), "Connection service operation must complete within its test deadline.", location);
 }
 
 ProxySettings relay_settings(io_context& context, unsigned short target) {
@@ -84,6 +90,166 @@ public:
     }
     std::shared_ptr<const m1tmc::WorldSnapshot> observed() const { return observations->world_snapshot("world-connection"); }
 };
+
+class InputServiceHarness : public ConnectionService {
+public:
+    void input_socket(const path& socket) {
+        options.agent_socket = socket;
+        start_agent();
+    }
+    m1tmc::Sha256Digest credentials(const m1tmc::AgentKeyFingerprint& fingerprint, const string& session) {
+        m1tmc::AgentKey key{1, fingerprint, {}};
+        key.shared_secret.fill(std::byte{0x72});
+        const auto token = m1tmc::sha256_digest(key.shared_secret).value();
+        require(keys->store(key) && keys->take(fingerprint, session).has_value(), "Input credentials must bind to the actual connection.");
+        return token;
+    }
+};
+
+void test_late_input_readiness() {
+    InputServiceHarness service;
+    auto& context = service.io_context();
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
+    auto settings = relay_settings(context, upstream.local_endpoint().port());
+    settings.mode = "offline-intercept";
+    require(service.begin_start(settings).has_value(), "Input readiness fixture must start.");
+    wait_until(service, [&] { return service.snapshot().state == ProxyConnectionState::Listening; });
+    tcp::socket client(context), peer(context);
+    bool connected = false;
+    upstream.async_accept(peer, [&](const error_code& error) {
+        require(!error, "Input readiness fixture must accept its upstream.");
+        connected = true;
+    });
+    client.connect({address_v4::loopback(), static_cast<unsigned short>(std::stoul(settings.listen_port))});
+    wait_until(service, [&] { return connected; });
+    const auto send = [](tcp::socket& socket, const MinecraftPacket& packet) {
+        const auto data = encode_minecraft_frame(encode_minecraft_packet(packet).value()).value();
+        write(socket, buffer(data));
+    };
+    const auto handshake = encode_minecraft_frame(encode_handshake_packet({47, "local.invalid", 25565, HandshakeIntent::Login}).value()).value();
+    write(client, buffer(handshake));
+    send(client, {0, encode_minecraft_string("Tester")});
+    wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Login; });
+    auto success = encode_minecraft_string("00000000-0000-0000-0000-000000000000");
+    const auto name = encode_minecraft_string("Tester");
+    success.insert(success.end(), name.begin(), name.end());
+    send(peer, {2, success});
+    wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Play; });
+    send(peer, {m1tmc::test::play_packet_identifier(47, m1tmc::PacketDirection::ServerToClient, "login"),
+        m1tmc::test::world::payload(m1tmc::test::world::fixture(47), "login")});
+    wait_until(service, [&] { return service.world_snapshot(1) && service.world_snapshot(1)->dimension.available; });
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-input-readiness-" + settings.listen_port);
+    std::filesystem::create_directories(directory);
+    std::filesystem::permissions(directory, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+    const auto socket_path = directory / "agent.sock";
+    service.input_socket(socket_path);
+    m1tmc::AgentKeyFingerprint fingerprint{};
+    fingerprint.fill(std::byte{0x37});
+    const auto token = service.credentials(fingerprint, service.session_snapshots().front().identity);
+    const auto exchange = [&](std::vector<std::byte> message, std::size_t size, bool bad_auth = false) {
+        std::copy(fingerprint.begin(), fingerprint.end(), message.begin() + 4);
+        std::copy(token.begin(), token.end(), message.begin() + 36);
+        if (bad_auth) {
+            message[36] ^= std::byte{1};
+        }
+        boost::asio::local::stream_protocol::socket socket(context);
+        socket.connect(socket_path.string());
+        write(socket, buffer(message));
+        wait_until(service, [&] { return socket.available() >= size; });
+        std::vector<std::byte> response(size);
+        boost::asio::read(socket, buffer(response));
+        return response;
+    };
+    const auto put = [](auto& message, std::size_t offset, std::uint64_t value, std::size_t width = 8) {
+        for (std::size_t index = 0; index < width; ++index) {
+            message[offset + index] = static_cast<std::byte>(value >> ((width - index - 1) * 8));
+        }
+    };
+    const auto report = [&](std::uint64_t sequence, std::uint64_t flags, std::uint64_t failure = 0, bool bad_auth = false) {
+        std::vector<std::byte> message(m1tmc::AGENT_INPUT_STATUS_BYTE_COUNT);
+        message[0] = std::byte{'M'};
+        message[1] = std::byte{'1'};
+        message[2] = std::byte{'S'};
+        message[3] = std::byte{'1'};
+        put(message, 68, sequence);
+        put(message, 76, flags);
+        put(message, 84, failure);
+        const string release = "1.8.9";
+        std::copy(release.begin(), release.end(), reinterpret_cast<char*>(message.data() + 92));
+        return exchange(std::move(message), 1, bad_auth).front() == std::byte{1};
+    };
+    using m1tmc::WorldInputReadiness;
+    require(service.world_input_status(1).readiness == WorldInputReadiness::WaitingForAgent, "World readiness must not imply agent readiness.");
+    require(!report(1, 127, 0, true) && service.world_input_status(1).readiness == WorldInputReadiness::WaitingForAgent,
+        "Unauthenticated diagnostic claims must never establish agent presence or capability.");
+    require(report(1, 1) && service.world_input_status(1).readiness == WorldInputReadiness::Preparing,
+        "Partial hook installation must remain preparing.");
+    require(!report(1, 127), "Replayed diagnostic status must not change readiness.");
+    require(report(2, 31) && service.world_input_status(1).readiness == WorldInputReadiness::ContextUnavailable,
+        "Installed hooks must still require a fresh validated gameplay context.");
+    std::uint64_t revision = 0;
+    std::uint64_t active = 0;
+    const auto heartbeat = [&] {
+        std::vector<std::byte> message(m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT);
+        message[0] = std::byte{'M'};
+        message[1] = std::byte{'1'};
+        message[2] = std::byte{'I'};
+        message[3] = std::byte{'3'};
+        put(message, 116, std::bit_cast<std::uint64_t>(1.0));
+        put(message, 172, revision);
+        put(message, 180, active);
+        const string release = "1.8.9";
+        std::copy(release.begin(), release.end(), reinterpret_cast<char*>(message.data() + 140));
+        const auto world = service.world_snapshot(1);
+        const auto player = service.targeting_snapshot(1).player;
+        require(player.has_value(), "Join Game must establish a real player lifetime.");
+        put(message, 196, world->dimension_sequence);
+        put(message, 204, 0, 4);
+        put(message, 208, player->id, 4);
+        const auto response = exchange(std::move(message), 32);
+        const auto get = [&](std::size_t offset) {
+            std::uint64_t value = 0;
+            for (std::size_t index = offset; index < offset + 8; ++index) {
+                value = (value << 8) | std::to_integer<unsigned>(response[index]);
+            }
+            return value;
+        };
+        revision = get(0);
+        active = get(8);
+    };
+    for (int mode = 0; mode < 3; ++mode) {
+        const auto world = service.world_snapshot(1);
+        m1tmc::WorldPickBinding binding{static_cast<std::uint64_t>(mode + 1), world->session, 47, world->protocol_generation,
+            world->world_name, world->dimension_sequence, world->loss_epoch};
+        binding.persistent_input = true;
+        binding.entity = mode == 1;
+        binding.region = mode == 2;
+        require(service.arm_world_pick(1, binding).has_value(), "Explicit selection may wait for late input readiness.");
+        require(report(3 + mode, 127), "Fresh complete hook capabilities must publish.");
+        heartbeat();
+        heartbeat();
+        require(service.world_input_status(1).readiness == WorldInputReadiness::Ready && service.world_pick_snapshot().client_input,
+            "Only authenticated context and exact control acknowledgements may activate capture.");
+        context.restart();
+        context.run_for(m1tmc::AGENT_INPUT_LEASE + milliseconds(1));
+        const auto expired = service.world_pick_snapshot();
+        require(expired.phase == m1tmc::WorldPickPhase::Waiting && !expired.client_input,
+            "Lease expiry must stop capture while preserving armed intent for all selection modes.");
+        heartbeat();
+        require(service.world_pick_snapshot().client_input, "Fresh authenticated input must recover without another arm command.");
+        service.cancel_world_pick(binding.request, "Stopped");
+        heartbeat();
+        heartbeat();
+        require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Cancelled,
+            "Stop must receive the current disarm acknowledgement.");
+    }
+    require(report(6, 3, 2) && service.world_input_status(1).readiness == WorldInputReadiness::HookUnavailable,
+        "Failed hooks must be reported distinctly from a preparing agent.");
+    require(report(7, 127) && service.world_input_status(1).readiness == WorldInputReadiness::Ready,
+        "A newer successful initialization must replace an earlier failure automatically.");
+    service.stop_proxy();
+    std::filesystem::remove_all(directory);
+}
 
 void test_chunk_loading_does_not_overflow_workflow_events() {
     const auto fixture = m1tmc::test::world::fixture(772);
@@ -372,6 +538,7 @@ void test_server_display_endpoints() {
 int main(int argc, char** argv) {
     test_server_display_endpoints();
     test_script_results_survive_stop();
+    test_late_input_readiness();
     test_chunk_loading_does_not_overflow_workflow_events();
     if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {
         return 0;

@@ -152,9 +152,33 @@ void test_client_confirmed_targets() {
     require(!m1tmc::decode_agent_input(message), "Unknown target variants must remain unsupported.");
 }
 
+void test_input_status() {
+    std::array<byte, m1tmc::AGENT_INPUT_STATUS_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'S'}, byte{'1'}};
+    message[75] = byte{1};
+    message[83] = byte{127};
+    const std::string release = "1.8.9";
+    std::copy(release.begin(), release.end(), reinterpret_cast<char*>(message.data() + 92));
+    const auto decoded = m1tmc::decode_agent_input_status(message);
+    require(decoded && decoded->sequence == 1 && decoded->flags == 127 && decoded->failure == 0 && decoded->release == release,
+        "Diagnostic capability reports must have a separate bounded format without changing M1I2/M1I3.");
+    require(!m1tmc::decode_agent_input(message), "Diagnostics must never decode as selectable input.");
+    for (size_t size = 0; size < message.size(); ++size) {
+        require(!m1tmc::decode_agent_input_status(std::span(message).first(size)), "Partial diagnostic reports must fail closed.");
+    }
+    message[83] = byte{128};
+    require(!m1tmc::decode_agent_input_status(message), "Unknown capability bits must not imply readiness.");
+    message[83] = byte{127};
+    message[91] = byte{4};
+    require(!m1tmc::decode_agent_input_status(message), "Unknown diagnostic failures must be rejected.");
+    message[91] = byte{0};
+    message[75] = byte{0};
+    require(!m1tmc::decode_agent_input_status(message), "Diagnostic reports need a positive monotonic sequence.");
+}
+
 }
 
 int main() {
+    test_input_status();
     test_registration_vector();
     test_invalid_registration_lengths_and_magic();
     test_pid_boundaries();

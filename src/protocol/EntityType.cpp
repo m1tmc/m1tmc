@@ -4,7 +4,6 @@
 
 #include "EntityTypeData.hpp"
 #include "LocalGeometry.hpp"
-#include "BlockState.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -63,30 +62,57 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 }
 
 const GeometryDatasetVersion* builtin_entity_geometry_version(std::int32_t protocol, std::string_view release) {
-    const auto geometry = available_local_geometry(protocol, release);
-    if (!geometry) {
-        return nullptr;
-    }
     static const auto versions = [] {
         std::map<std::pair<std::int32_t, std::string>, GeometryDatasetVersion> result;
-        if (const auto mapping = builtin_block_states()) {
-            for (const auto& [key, states] : mapping->releases) {
-                result.emplace(key, GeometryDatasetVersion{key.first, key.second});
-            }
+        const auto& data = entity_data();
+        const auto references = data.find("reference_geometry");
+        if (references == data.end()) {
+            return result;
+        }
+        for (const auto& [release, reference] : references->at("releases").items()) {
+            const auto protocol = reference.at("protocol").get<std::int32_t>();
+            result.emplace(std::pair{protocol, release}, GeometryDatasetVersion{protocol, release});
         }
         return result;
     }();
     const auto found = versions.find({protocol, std::string(release)});
-    return geometry && found != versions.end() ? &found->second : nullptr;
+    return found != versions.end() ? &found->second : nullptr;
 }
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
-    const auto geometry = available_local_geometry(protocol, release);
-    if (!geometry || !geometry->blocks->version.matches(protocol, release)) {
+    if (!get_protocol_definition(protocol)) {
         return {};
     }
-    const auto found = geometry->entities.find(type);
-    return found == geometry->entities.end() ? optional<std::array<double, 2>>{} : found->second;
+    if (!release.empty()) {
+        if (const auto geometry = available_local_geometry(protocol, release)) {
+            const auto found = geometry->entities.find(type);
+            if (found != geometry->entities.end()) {
+                return found->second;
+            }
+        }
+    }
+    const auto& data = entity_data();
+    const auto references = data.find("reference_geometry");
+    if (references == data.end()) {
+        return {};
+    }
+    optional<std::array<double, 2>> result;
+    for (const auto& [version, reference] : references->at("releases").items()) {
+        if (reference.at("protocol") != protocol || (!release.empty() && version != release)) {
+            continue;
+        }
+        const auto& dimensions = references->at("tables").at(reference.at("table").get_ref<const string&>());
+        const auto found = dimensions.find(string(type));
+        if (found == dimensions.end()) {
+            return {};
+        }
+        const auto value = found->get<std::array<double, 2>>();
+        if (result && *result != value) {
+            return {};
+        }
+        result = value;
+    }
+    return result;
 }
 
 optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn, optional<int32_t> object_data) {

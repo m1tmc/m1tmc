@@ -136,7 +136,9 @@ public final class ClientInputTests {
                 while (running.get()) {
                     try (SocketChannel channel = server.accept()) {
                         ByteBuffer message = ByteBuffer.allocate(196);
-                        while (message.hasRemaining() && channel.read(message) >= 0) {}
+                        if (!TestSockets.readInput(channel, message)) {
+                            continue;
+                        }
                         require(!message.hasRemaining(), "Input messages must be complete.");
                         byte[] data = message.array();
                         require(Arrays.equals(Arrays.copyOfRange(data, 4, 36), fingerprint), "Input must retain its exact login fingerprint.");
@@ -184,8 +186,10 @@ public final class ClientInputTests {
             }, "The real agent worker must contact the local channel.");
             revision.set(1);
             enabled.set(true);
-            await(() -> acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7,
-                "Capture must confirm the explicit arm revision before suppressing gameplay.");
+            await(() -> {
+                mouse.turn(0);
+                return acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7;
+            }, "Capture must confirm the explicit arm revision after late hook installation and gameplay context discovery.");
             mouse.press(42, 0, 1, 0);
             mouse.press(42, 1, 1, 0);
             await(() -> events.size() == 2, "Repeated actual instrumented method calls must emit distinct click observations without rearming.");

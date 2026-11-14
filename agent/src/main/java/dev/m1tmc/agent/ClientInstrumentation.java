@@ -24,6 +24,7 @@ final class ClientInstrumentation {
 
     static void start(Instrumentation instrumentation, ClientMappingProvisioner provisioner) throws Exception {
         if (!instrumentation.isRetransformClassesSupported()) {
+            ClientInputCapture.hookFailed();
             System.err.println("[m1tmc-agent] Mouse capture unavailable: this JVM cannot retransform loaded client classes.");
             return;
         }
@@ -67,7 +68,8 @@ final class ClientInstrumentation {
                     }
                     if (resolved == null) {
                         if (loader.getResource("net/minecraft/client/main/Main.class") != null) {
-                            System.err.println("[m1tmc-agent] Mouse capture unavailable: client has no exact release identity; legacy LWJGL2 input is unsupported.");
+                            ClientInputCapture.mappingFailed();
+                            System.err.println("[m1tmc-agent] Mouse capture unavailable: client has no exact release identity.");
                         }
                         continue;
                     }
@@ -76,7 +78,7 @@ final class ClientInstrumentation {
                     return;
                 }
             } catch (Throwable failure) {
-                ClientInputCapture.hookFailed();
+                ClientInputCapture.mappingFailed();
                 instrumentation.removeTransformer(discovery);
                 while (failure instanceof java.lang.reflect.InvocationTargetException && failure.getCause() != null) {
                     failure = failure.getCause();

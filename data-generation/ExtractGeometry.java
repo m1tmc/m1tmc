@@ -660,7 +660,49 @@ public class ExtractGeometry {
         return entities;
     }
 
+    private static Map<String, Object> registryEntities(JsonObject request) throws Exception {
+        Map<String, Object> entities = new LinkedHashMap<>();
+        Iterable<?> entityTypes;
+        boolean ownedRegistry = legacy != null && legacy.getAsJsonObject("fields").has("entity_registry");
+        if (ownedRegistry) {
+            entityTypes = (Iterable<?>) legacyField("entity_registry").get(null);
+        } else try {
+            entityTypes = (Iterable<?>) field("net.minecraft.core.registries.BuiltInRegistries", "ENTITY_TYPE").get(null);
+        } catch (ClassNotFoundException | NoSuchFieldException error) {
+            entityTypes = (Iterable<?>) field("net.minecraft.core.Registry", "ENTITY_TYPE").get(null);
+        }
+        for (Object type : entityTypes) {
+            String name = (ownedRegistry ? legacyMethod("entity_key").invoke(null, type)
+                : method("net.minecraft.core.Registry", "getKey", "java.lang.Object").invoke(entityTypes, type)).toString();
+            if (!name.startsWith("minecraft:")) {
+                throw new IllegalArgumentException("Unexpected non-vanilla entity identity");
+            }
+            name = name.substring("minecraft:".length());
+            if (legacy != null) {
+                int id = ((Number) legacyMethod("entity_id").invoke(entityTypes, type)).intValue();
+                var expected = request.getAsJsonObject("entities").get(Integer.toString(id));
+                if (expected == null || !expected.getAsString().equals(name)) {
+                    throw new IllegalArgumentException("Historical entity registry identity mismatch: " + id);
+                }
+                try {
+                    Object entity = legacyMethod("entity_create").invoke(type, new Object[]{null});
+                    if (entity != null) {
+                        entities.put(name, Arrays.asList(legacyField("width").getFloat(entity), legacyField("height").getFloat(entity)));
+                    }
+                } catch (java.lang.reflect.InvocationTargetException error) {}
+            } else {
+                Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
+                entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
+            }
+        }
+        return entities;
+    }
+
     public static void main(String[] args) throws Exception {
+        boolean entitiesOnly = args.length > 0 && args[args.length - 1].equals("--entities");
+        if (entitiesOnly) {
+            args = Arrays.copyOf(args, args.length - 1);
+        }
         if (args.length != 5 && args.length != 6) {
             throw new IllegalArgumentException("Expected release, protocol, official mappings, provenance JSON and output path");
         }
@@ -671,6 +713,11 @@ public class ExtractGeometry {
         if (args.length == 6) {
             request = historicalAdapter(args, provenance);
             if (!legacy.has("flattened") || !legacy.get("flattened").getAsBoolean()) {
+                if (entitiesOnly) {
+                    bootstrap();
+                    writeEntityReport(release, protocol, provenance, legacyEntities(request), Path.of(args[4]), legacyClass("entity"));
+                    return;
+                }
                 extractLegacy(args, request, provenance);
                 return;
             }
@@ -686,7 +733,7 @@ public class ExtractGeometry {
         if (!classes.isEmpty() && !classes.containsKey(stateOwner)) {
             stateOwner = "net.minecraft.world.level.block.state.BlockState";
         }
-        if (legacy == null) {
+        if (legacy == null && !entitiesOnly) {
             try (var input = ExtractGeometry.class.getClassLoader().getResourceAsStream("version.json")) {
                 if (input == null) {
                     throw new IllegalArgumentException("Runtime has no authoritative version identity");
@@ -698,6 +745,10 @@ public class ExtractGeometry {
             }
         }
         bootstrap();
+        if (entitiesOnly) {
+            writeEntityReport(release, protocol, provenance, registryEntities(request), Path.of(args[4]), type("net.minecraft.world.level.block.Block"));
+            return;
+        }
         Class<?> stateType = type(stateOwner);
         Class<?> positionType = type(POSITION);
         Class<?> getterType = type(GETTER);
@@ -790,36 +841,7 @@ public class ExtractGeometry {
             blocks.add(Arrays.asList(ids.get(0), ids.get(1), occlusion, flags, opaque, hasOffset ? offset : new double[0], fluidKind, fluidHeight, shapeOffsets));
             identities.add(state.toString());
         }
-        Map<String, Object> entities = new LinkedHashMap<>();
-        Iterable<?> entityTypes;
-        try {
-            entityTypes = (Iterable<?>) field("net.minecraft.core.registries.BuiltInRegistries", "ENTITY_TYPE").get(null);
-        } catch (ClassNotFoundException | NoSuchFieldException error) {
-            entityTypes = (Iterable<?>) field("net.minecraft.core.Registry", "ENTITY_TYPE").get(null);
-        }
-        for (Object type : entityTypes) {
-            String name = method("net.minecraft.core.Registry", "getKey", "java.lang.Object").invoke(entityTypes, type).toString();
-            if (!name.startsWith("minecraft:")) {
-                throw new IllegalArgumentException("Unexpected non-vanilla entity identity");
-            }
-            name = name.substring("minecraft:".length());
-            if (legacy != null) {
-                int id = ((Number) legacyMethod("entity_id").invoke(entityTypes, type)).intValue();
-                var expected = request.getAsJsonObject("entities").get(Integer.toString(id));
-                if (expected == null || !expected.getAsString().equals(name)) {
-                    throw new IllegalArgumentException("Historical entity registry identity mismatch: " + id);
-                }
-                try {
-                    Object entity = legacyMethod("entity_create").invoke(type, new Object[]{null});
-                    if (entity != null) {
-                        entities.put(name, Arrays.asList(legacyField("width").getFloat(entity), legacyField("height").getFloat(entity)));
-                    }
-                } catch (java.lang.reflect.InvocationTargetException error) {}
-            } else {
-                Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
-                entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
-            }
-        }
+        Map<String, Object> entities = registryEntities(request);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("format", 3);
         result.put("shapes", shapes);
@@ -830,6 +852,20 @@ public class ExtractGeometry {
 
     private static void write(String release, int protocol, Map<?, ?> provenance, Map<String, Object> result,
             Map<String, Object> entities, Path destination, Class<?> blockType) throws Exception {
+        String runtimeDigest = verifiedRuntime(provenance, blockType);
+        result.put("runtime_sha256", runtimeDigest);
+        result.put("release", release);
+        result.put("protocol", protocol);
+        result.put("provenance", provenance);
+        result.put("context", "vanilla empty collision context; neighbor-reading shapes are flagged");
+        writeEntityReport(release, protocol, provenance, entities, destination.resolveSibling("EntityGeometry.json"), blockType);
+        try (GZIPOutputStream output = new GZIPOutputStream(Files.newOutputStream(destination))) {
+            output.write(json.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        System.err.println(((List<?>) result.get("states")).size() + " block states, " + shapes.size() + " unique shapes, " + entities.size() + " entity types");
+    }
+
+    private static String verifiedRuntime(Map<?, ?> provenance, Class<?> blockType) throws Exception {
         Path runtime = Path.of(blockType.getProtectionDomain().getCodeSource().getLocation().toURI());
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(runtime)) {
@@ -843,22 +879,18 @@ public class ExtractGeometry {
         if (!runtimeDigest.equals(provenance.get("runtime_sha256"))) {
             throw new IllegalArgumentException("Runtime provenance mismatch");
         }
-        result.put("runtime_sha256", runtimeDigest);
-        result.put("release", release);
-        result.put("protocol", protocol);
-        result.put("provenance", provenance);
-        result.put("context", "vanilla empty collision context; neighbor-reading shapes are flagged");
+        return runtimeDigest;
+    }
+
+    private static void writeEntityReport(String release, int protocol, Map<?, ?> provenance,
+            Map<String, Object> entities, Path destination, Class<?> runtimeClass) throws Exception {
         Map<String, Object> entityReport = new LinkedHashMap<>();
         entityReport.put("format", provenance.containsKey("client_sha1") ? 3 : 2);
         entityReport.put("release", release);
         entityReport.put("protocol", protocol);
-        entityReport.put("runtime_sha256", result.get("runtime_sha256"));
+        entityReport.put("runtime_sha256", verifiedRuntime(provenance, runtimeClass));
         entityReport.put("provenance", provenance);
         entityReport.put("dimensions", entities);
-        Files.writeString(destination.resolveSibling("EntityGeometry.json"), json.toJson(entityReport));
-        try (GZIPOutputStream output = new GZIPOutputStream(Files.newOutputStream(destination))) {
-            output.write(json.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        }
-        System.err.println(((List<?>) result.get("states")).size() + " block states, " + shapes.size() + " unique shapes, " + entities.size() + " entity types");
+        Files.writeString(destination, json.toJson(entityReport));
     }
 }

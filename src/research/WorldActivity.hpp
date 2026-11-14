@@ -110,6 +110,13 @@ struct WorldPickInput {
     std::shared_ptr<const WorldTargetResult> target;
 };
 
+enum class WorldInputReadiness { WaitingForAgent, Preparing, HookUnavailable, CommunicationUnavailable, ContextUnavailable, Ready };
+
+struct WorldInputStatus {
+    WorldInputReadiness readiness = WorldInputReadiness::WaitingForAgent;
+    std::string diagnostic;
+};
+
 struct WorldPickSnapshot {
     WorldPickBinding binding;
     WorldPickPhase phase = WorldPickPhase::Idle;
@@ -123,6 +130,7 @@ struct WorldPickSnapshot {
     std::shared_ptr<const WorldTargetResult> client_target = {};
     std::deque<WorldPickRegion> completed_regions = {};
     std::deque<WorldPickInput> client_inputs = {};
+    WorldInputStatus input_status = {};
 };
 
 class WorldActivity {
@@ -133,6 +141,7 @@ public:
     std::expected<void, std::string> arm_pick(WorldPickBinding binding);
     void cancel_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot pick_snapshot() const;
+    void set_input_status(std::uint64_t request, WorldInputStatus status);
     void set_client_input(std::uint64_t request, bool available, bool pending = false, std::uint64_t dropped = 0);
     void disarm_client_input(std::uint64_t request, const std::string& reason);
     void acknowledge_selections(std::uint64_t request, std::uint64_t through_sequence);

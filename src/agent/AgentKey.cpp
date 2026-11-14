@@ -30,6 +30,38 @@ constexpr size_t SHARED_SECRET_OFFSET = FINGERPRINT_OFFSET + AgentKeyFingerprint
 
 }
 
+optional<AgentInputStatus> decode_agent_input_status(span<const byte> message) {
+    if (message.size() != AGENT_INPUT_STATUS_BYTE_COUNT || message[0] != byte{'M'} || message[1] != byte{'1'} ||
+            message[2] != byte{'S'} || message[3] != byte{'1'}) {
+        return nullopt;
+    }
+    AgentInputStatus status;
+    std::copy_n(message.begin() + 4, 32, status.fingerprint.begin());
+    std::copy_n(message.begin() + 36, 32, status.token.begin());
+    size_t offset = 68;
+    for (auto* field : {&status.sequence, &status.flags, &status.failure}) {
+        for (size_t index = 0; index < 8; ++index) {
+            *field = (*field << 8) | to_integer<uint64_t>(message[offset++]);
+        }
+    }
+    if (!status.sequence || status.sequence > numeric_limits<int64_t>::max() || status.flags > 127 || status.failure > 3) {
+        return nullopt;
+    }
+    bool terminated = false;
+    for (; offset < message.size(); ++offset) {
+        const auto value = to_integer<unsigned char>(message[offset]);
+        if (value == 0) {
+            terminated = true;
+        } else if (terminated || !((value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+                (value >= '0' && value <= '9') || value == '.' || value == '_' || value == '+' || value == '-')) {
+            return nullopt;
+        } else {
+            status.release += static_cast<char>(value);
+        }
+    }
+    return terminated ? optional{std::move(status)} : nullopt;
+}
+
 optional<AgentInput> decode_agent_input(span<const byte> message) {
     const bool extended = message.size() == AGENT_TARGET_INPUT_BYTE_COUNT;
     if ((!extended && message.size() != AGENT_INPUT_BYTE_COUNT) || message[0] != byte{'M'} || message[1] != byte{'1'} ||

@@ -72,6 +72,13 @@ WorldPickSnapshot WorldActivity::pick_snapshot() const {
     return pick;
 }
 
+void WorldActivity::set_input_status(uint64_t request, WorldInputStatus status) {
+    lock_guard lock(mutex);
+    if (pick.binding.request == request) {
+        pick.input_status = std::move(status);
+    }
+}
+
 void WorldActivity::set_client_input(uint64_t request, bool available, bool pending, uint64_t dropped) {
     lock_guard lock(mutex);
     if (pick.binding.request == request && pick.binding.persistent_input &&

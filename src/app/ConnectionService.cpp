@@ -143,6 +143,9 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
     if (!observations || !observations->running()) {
         return unexpected("Start an inspectable Minecraft connection before picking");
     }
+    if (binding.persistent_input && world_input_status(number).readiness == WorldInputReadiness::HookUnavailable) {
+        return unexpected("Required Minecraft input hook unavailable; see connection diagnostics");
+    }
     if (world_pick_snapshot().phase == WorldPickPhase::Disarming) {
         return unexpected("Wait for Minecraft input capture to stop before starting another selection");
     }
@@ -241,6 +244,13 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() {
         return retained_pick;
     }
     auto current = observations->activity().pick_snapshot();
+    current.input_status = world_input_status(pick_session);
+    observations->activity().set_input_status(current.binding.request, current.input_status);
+    if (current.binding.persistent_input && current.input_status.readiness == WorldInputReadiness::HookUnavailable &&
+            (current.phase == WorldPickPhase::Waiting || current.phase == WorldPickPhase::Observed)) {
+        cancel_world_pick(current.binding.request, "Required Minecraft input hook unavailable; see connection diagnostics");
+        return observations->activity().pick_snapshot();
+    }
     if (!current.binding.request && retained_pick.binding.request) {
         return retained_pick;
     }
@@ -260,10 +270,6 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() {
     const auto world = world_snapshot(pick_session);
     const auto& binding = current.binding;
     if ((current.client_input || current.capture_pending) && now >= input_lease_until) {
-        if (binding.region || binding.entity) {
-            cancel_world_pick(binding.request, "Minecraft selection stopped: input capture lease expired; enable the mode again");
-            return observations->activity().pick_snapshot();
-        }
         observations->activity().set_client_input(binding.request, false, false, current.dropped_input);
     }
     const auto sessions = session_snapshots();
@@ -446,6 +452,7 @@ void ConnectionService::start_agent() {
     if (!options.agent_socket) {
         return;
     }
+    input_status.clear();
     keys = make_shared<AgentKeyStore>();
     agent_key_deadline = make_shared<steady_timer>(context);
     try {
@@ -462,6 +469,7 @@ void ConnectionService::start_agent() {
             return accepted;
         });
         agent->set_input_handler([this](const AgentInput& input) { return handle_agent_input(input); });
+        agent->set_input_status_handler([this](const AgentInputStatus& status) { return handle_agent_input_status(status); });
         agent->start();
     } catch (const system_error& failure) {
         string message = "Java-agent socket '" + options.agent_socket->string() + "': " + failure.code().message() + '.';
@@ -472,6 +480,72 @@ void ConnectionService::start_agent() {
     }
 }
 
+bool ConnectionService::handle_agent_input_status(const AgentInputStatus& report) {
+    if (!keys) {
+        return false;
+    }
+    const auto owner = keys->selection_session(report.fingerprint, report.token);
+    const auto sessions = session_snapshots();
+    const auto found = std::find_if(sessions.begin(), sessions.end(), [&](const auto& session) {
+        return owner && session.identity == *owner;
+    });
+    if (found == sessions.end()) {
+        return false;
+    }
+    if (!report.release.empty() && found->protocol) {
+        const auto* definition = get_protocol_definition(*found->protocol);
+        if (!definition || std::ranges::find(definition->minecraft_releases, report.release) == definition->minecraft_releases.end()) {
+            return false;
+        }
+    }
+    std::erase_if(input_status, [&](const auto& item) {
+        return std::ranges::none_of(sessions, [&](const auto& session) { return session.identity == item.first; });
+    });
+    auto& state = input_status[*owner];
+    if (report.sequence <= state.report.sequence) {
+        return false;
+    }
+    state.report = report;
+    state.report.token = {};
+    state.report.fingerprint = {};
+    state.contact = std::chrono::steady_clock::now();
+    return true;
+}
+
+WorldInputStatus ConnectionService::world_input_status(uint64_t number) const {
+    const auto sessions = session_snapshots();
+    const auto session = std::ranges::find_if(sessions, [number](const auto& item) { return item.number == number; });
+    if (session == sessions.end()) {
+        return {};
+    }
+    const auto found = input_status.find(session->identity);
+    if (found == input_status.end()) {
+        return {};
+    }
+    const auto& state = found->second;
+    const auto& report = state.report;
+    const auto now = std::chrono::steady_clock::now();
+    const auto detail = "Agent input: release " + report.release + " | capabilities " + to_string(report.flags) + " | failure " +
+        to_string(report.failure) + " | status sequence " + to_string(report.sequence);
+    if (report.failure) {
+        return {WorldInputReadiness::HookUnavailable, detail};
+    }
+    if (now - state.contact >= AGENT_INPUT_LEASE) {
+        return {WorldInputReadiness::CommunicationUnavailable, detail};
+    }
+    const bool confirmed = now - state.confirmed < AGENT_INPUT_LEASE && state.protocol_generation == session->protocol_generation &&
+        state.world_sequence == session->world_sequence;
+    constexpr auto hooks = AgentInputConfigured | AgentInputMouseHook | AgentInputDisconnectHook | AgentInputTargetHook | AgentInputAccess;
+    constexpr auto context = AgentInputContext | AgentInputTargetFrame;
+    if (report.sequence && (report.flags & hooks) != hooks) {
+        return {WorldInputReadiness::Preparing, detail};
+    }
+    if (!confirmed || (report.sequence && (report.flags & context) != context)) {
+        return {WorldInputReadiness::ContextUnavailable, detail};
+    }
+    return {WorldInputReadiness::Ready, detail};
+}
+
 AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input) {
     if (!keys || !observations) {
         return {};
@@ -479,6 +553,30 @@ AgentInputControl ConnectionService::handle_agent_input(const AgentInput& input)
     const auto owner = keys->selection_session(input.fingerprint, input.token);
     if (!owner) {
         return {};
+    }
+    const auto sessions = session_snapshots();
+    const auto owner_session = std::ranges::find_if(sessions, [&](const auto& session) { return session.identity == *owner; });
+    if (owner_session == sessions.end()) {
+        return {};
+    }
+    std::erase_if(input_status, [&](const auto& item) {
+        return std::ranges::none_of(sessions, [&](const auto& session) { return session.identity == item.first; });
+    });
+    auto& presence = input_status[*owner];
+    presence.contact = std::chrono::steady_clock::now();
+    const auto owner_world = world_snapshot(owner_session->number);
+    const auto owner_view = input.target ? entity_snapshot(owner_session->number, "id:" + to_string(input.target->player_id), false, 0) : EntitySnapshot{};
+    if (owner_world && input.target && owner_view.local_player && owner_view.local_player->state == EntityState::Spawned &&
+            !owner_view.local_player->observation_gaps.contains("lifetime") && owner_view.session == owner_world->session &&
+            owner_view.world_sequence == owner_world->dimension_sequence && owner_view.local_player->id == input.target->player_id &&
+            client_target_dimension_matches(*input.target, *owner_world) &&
+            owner_session->protocol_generation == owner_world->protocol_generation) {
+        const auto* definition = get_protocol_definition(owner_world->protocol);
+        if (definition && std::ranges::find(definition->minecraft_releases, input.release) != definition->minecraft_releases.end()) {
+            presence.confirmed = presence.contact;
+            presence.world_sequence = owner_world->dimension_sequence;
+            presence.protocol_generation = owner_world->protocol_generation;
+        }
     }
     const auto pending = world_pick_snapshot();
     const auto& binding = pending.binding;
@@ -718,6 +816,12 @@ vector<string> ConnectionService::status_lines() const {
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
     }
     const auto progress = observations ? observations->progress() : PlayPacketDispatchProgress{};
+    for (const auto& session : session_snapshots()) {
+        const auto status = world_input_status(session.number);
+        if (!status.diagnostic.empty()) {
+            lines.push_back("Connection " + session.identity + " | " + status.diagnostic);
+        }
+    }
     lines.push_back("World observation: accepted " + to_string(progress.accepted) + " | completed " + to_string(progress.completed) +
         " | last sequence " + to_string(progress.last_sequence) + " | queued " + to_string(progress.queued_events) +
         " / " + to_string(progress.queued_bytes) + " bytes");

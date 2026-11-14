@@ -84,8 +84,9 @@ void verify(const std::filesystem::path& directory) {
     const auto* version = m1tmc::builtin_entity_geometry_version();
     require(retained && version && retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both tables.");
     for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
-        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
-            "Geometry cannot cross release boundaries even when protocols match.");
+        require(!m1tmc::builtin_block_geometry(772, release) && (m1tmc::get_entity_type_dimensions(772, "player", release).has_value() ==
+                (m1tmc::builtin_entity_geometry_version(772, release) != nullptr)),
+            "Detailed models stay release-owned while each registered release retains its own bundled entity references.");
     }
     const auto reject_blocks = [&](json invalid) {
         save(block_path, gzip(invalid.dump()));
@@ -184,7 +185,7 @@ void verify_multiple_releases(const std::filesystem::path& directory) {
         require(loaded && loaded->blocks->version.release == release && m1tmc::get_entity_type_dimensions(protocol, "player", release),
             "Block and entity lookups must select the exact dataset.");
         require(m1tmc::reload_local_geometry(protocol, release).has_value(), "Versioned cache entries must reload independently.");
-        require(!m1tmc::local_geometry(protocol, "") && !m1tmc::get_entity_type_dimensions(protocol, "player"),
+        require(!m1tmc::local_geometry(protocol, "") && !m1tmc::get_entity_type_dimensions(protocol, "invented_entity"),
             "Protocol-only requests must not choose a geometry release.");
         entities["provenance"]["runtime_sha256"] = std::string(64, 'e');
         save(directory / "EntityGeometry.json", entities.dump());

@@ -43,6 +43,21 @@ struct AgentInput {
     std::uint64_t dropped_observations = 0;
     std::optional<ClientTarget> target;
 };
+inline constexpr std::size_t AGENT_INPUT_STATUS_BYTE_COUNT = 4 + 64 + 3 * sizeof(std::uint64_t) + AGENT_INPUT_RELEASE_BYTES;
+enum AgentInputCapability : std::uint64_t {
+    AgentInputConfigured = 1, AgentInputMouseHook = 2, AgentInputDisconnectHook = 4, AgentInputTargetHook = 8,
+    AgentInputAccess = 16, AgentInputContext = 32, AgentInputTargetFrame = 64
+};
+struct AgentInputStatus {
+    AgentKeyFingerprint fingerprint{};
+    Sha256Digest token{};
+    std::uint64_t sequence = 0;
+    std::uint64_t flags = 0;
+    std::uint64_t failure = 0;
+    std::string release;
+};
+std::optional<AgentInputStatus> decode_agent_input_status(std::span<const std::byte> message);
+
 struct AgentInputControl {
     std::uint64_t revision = 0;
     std::uint64_t request = 0;

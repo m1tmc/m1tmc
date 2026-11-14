@@ -57,6 +57,7 @@ public final class M1tmcAgent {
         try {
             ClientInstrumentation.start(instrumentation, provisioner == null ? ClientMappingProvisioner.system() : provisioner);
         } catch (Throwable failure) {
+            ClientInputCapture.mappingFailed();
             System.err.println("[m1tmc-agent] Automatic mouse capture unavailable: " + failure.getMessage());
         }
         System.err.println("[m1tmc-agent] Installed M1K2 login correlation.");
