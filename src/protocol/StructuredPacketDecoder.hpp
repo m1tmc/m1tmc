@@ -5,6 +5,7 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 
+#include <expected>
 #include <map>
 #include <optional>
 #include <span>
@@ -68,6 +69,7 @@ StructuredPacket decode_nbt_structure(std::span<const std::byte> bytes, Structur
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits = {});
 std::string describe_packet_structure(const StructuredPacket& decoded, std::size_t payload_size);
 std::string packet_field_path(std::string_view prefix, std::string_view name);
+std::expected<const PacketField*, std::string> find_packet_field(std::span<const PacketField> fields, std::string_view path);
 bool same_packet_field_layout(const std::vector<PacketField>& before, const std::vector<PacketField>& after);
 
 }

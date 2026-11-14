@@ -78,19 +78,6 @@ string_view trim(string_view text) {
     return text;
 }
 
-void locate_field(const vector<PacketField>& fields, string_view requested, const string& prefix, const PacketField*& found, bool& ambiguous) {
-    for (const auto& field : fields) {
-        const string path = packet_field_path(prefix, field.name);
-        if (path == requested) {
-            if (found) {
-                ambiguous = true;
-            }
-            found = &field;
-        }
-        locate_field(field.children, requested, path, found, ambiguous);
-    }
-}
-
 expected<uint64_t, string> parse_integer_bits(string_view text, size_t bits, bool signed_value) {
     if (text.empty() || bits == 0 || bits > 64) {
         return unexpected("Expected an integer.");
@@ -395,12 +382,11 @@ expected<vector<byte>, string> edit_packet_fields(
             !assigned.insert(assignment.field).second) {
             return unexpected("Structured assignments require distinct supported field paths.");
         }
-        const PacketField* field = nullptr;
-        bool ambiguous = false;
-        locate_field(decoded.fields, assignment.field, {}, field, ambiguous);
-        if (ambiguous || !field || !field->encoding) {
+        const auto found = find_packet_field(decoded.fields, assignment.field);
+        if (!found || !(*found)->encoding) {
             return unexpected("Structured assignment requires an existing unambiguous writable field.");
         }
+        const auto* field = *found;
         const auto& encoding = *field->encoding;
         const auto type = packet_field_value_type(encoding);
         const auto& value = assignment.value;
@@ -501,15 +487,11 @@ expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, 
     if (decoded.status != StructuredDecodeStatus::Complete) {
         return unexpected("Typed editing requires a fully decoded layout; this packet is partial, unknown, or malformed.");
     }
-    const PacketField* field = nullptr;
-    bool ambiguous = false;
-    locate_field(decoded.fields, path, {}, field, ambiguous);
-    if (ambiguous) {
-        return unexpected("Field path is ambiguous.");
+    const auto found = find_packet_field(decoded.fields, path);
+    if (!found) {
+        return unexpected(found.error());
     }
-    if (!field) {
-        return unexpected("Field path does not exist; use the exact path shown in inspection.");
-    }
+    const auto* field = *found;
     if (!field->encoding) {
         return unexpected("This field is structural or opaque and cannot be edited directly.");
     }

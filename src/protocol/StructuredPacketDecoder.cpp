@@ -1060,6 +1060,19 @@ private:
     unordered_map<size_t, string> enum_values;
 };
 
+void locate_field(span<const PacketField> fields, string_view requested, const string& prefix, const PacketField*& found, bool& ambiguous) {
+    for (const auto& field : fields) {
+        const string path = packet_field_path(prefix, field.name);
+        if (path == requested) {
+            if (found) {
+                ambiguous = true;
+            }
+            found = &field;
+        }
+        locate_field(field.children, requested, path, found, ambiguous);
+    }
+}
+
 void format_fields(ostringstream& text, const vector<PacketField>& fields, size_t depth, const string& prefix = {}) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
@@ -1217,6 +1230,19 @@ string packet_field_path(string_view prefix, string_view name) {
     }
     path += name;
     return path;
+}
+
+std::expected<const PacketField*, string> find_packet_field(span<const PacketField> fields, string_view path) {
+    const PacketField* field = nullptr;
+    bool ambiguous = false;
+    locate_field(fields, path, {}, field, ambiguous);
+    if (ambiguous) {
+        return std::unexpected("Field path is ambiguous.");
+    }
+    if (!field) {
+        return std::unexpected("Field path does not exist; use the exact path shown in inspection.");
+    }
+    return field;
 }
 
 bool same_packet_field_layout(const vector<PacketField>& before, const vector<PacketField>& after) {

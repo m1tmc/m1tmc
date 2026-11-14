@@ -73,17 +73,6 @@ bool is_nbt_tag(const PacketField& field) {
     return field.type.contains("NBT anonymous tag") || field.type.contains("NBT named tag");
 }
 
-void locate_field(const vector<PacketField>& fields, string_view requested, const string& prefix, const PacketField*& found) {
-    for (const auto& field : fields) {
-        const string path = packet_field_path(prefix, field.name);
-        if (path == requested) {
-            check(!found, "Field path is ambiguous.");
-            found = &field;
-        }
-        locate_field(field.children, requested, path, found);
-    }
-}
-
 void collect_document_paths(const vector<PacketField>& fields, const string& prefix, vector<string>& paths) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
@@ -99,10 +88,11 @@ void collect_document_paths(const vector<PacketField>& fields, const string& pre
 const PacketField& select_field(const StructuredPacket& decoded, string_view path) {
     check(decoded.status == StructuredDecodeStatus::Complete, "Document editing requires a fully decoded packet layout.");
     check(!path.empty() && path.size() <= MAXIMUM_FIELD_PATH_CHARACTERS, "Use the exact field path shown in inspection.");
-    const PacketField* field = nullptr;
-    locate_field(decoded.fields, path, {}, field);
-    check(field, "Field path does not exist.");
-    return *field;
+    const auto found = find_packet_field(decoded.fields, path);
+    if (!found) {
+        throw std::runtime_error(found.error());
+    }
+    return **found;
 }
 
 uint64_t read_fixed_bytes(const vector<byte>& bytes, size_t offset, size_t count) {

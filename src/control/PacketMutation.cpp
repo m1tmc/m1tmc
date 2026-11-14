@@ -68,19 +68,6 @@ bool parse_unsigned_number(string_view text, uint64_t& value) {
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
-void locate_field(const vector<PacketField>& fields, string_view requested, const string& prefix, const PacketField*& found, bool& ambiguous) {
-    for (const auto& field : fields) {
-        const string path = packet_field_path(prefix, field.name);
-        if (path == requested) {
-            if (found) {
-                ambiguous = true;
-            }
-            found = &field;
-        }
-        locate_field(field.children, requested, path, found, ambiguous);
-    }
-}
-
 template <class Number> string floating_text(Number value) {
     std::array<char, 64> buffer{};
     const auto encoded =
@@ -311,12 +298,11 @@ expected<void, string> generate_field_cases(PacketMutationBatch& batch, const St
     if (layout.status != StructuredDecodeStatus::Complete) {
         return unexpected("Field mutations require a fully decoded source layout. Byte previews also support opaque packets.");
     }
-    const PacketField* field = nullptr;
-    bool ambiguous = false;
-    locate_field(layout.fields, recipe.field, {}, field, ambiguous);
-    if (!field || ambiguous || !field->encoding) {
+    const auto found = find_packet_field(layout.fields, recipe.field);
+    if (!found || !(*found)->encoding) {
         return unexpected("Select an exact, editable field path from packet inspection.");
     }
+    const auto* field = *found;
     vector<string> values;
     if (recipe.mode == PacketMutationMode::FieldBoundaries) {
         if (!recipe.values.empty()) {

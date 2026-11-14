@@ -22,9 +22,11 @@ keeps its existing terms.
   `src/protocol/versions/v772/PacketDefinitions.hpp` also derive from that data.
   See the adjacent `src/protocol/data/LICENSE`, `src/protocol/versions/LICENSE`
   and `third_party/minecraft-data/LICENSE` for scope and the MIT terms.
-- `data-generation/ExtractGeometry.java` and `GeometrySetup.java`: original
-  MPL-2.0 code for optional local generation from official Minecraft server runtimes and version mappings. Minecraft runtimes and extracted geometry
-  are not included in source or binary distributions.
+- `data-generation/ExtractGeometry.java`, `GeometrySetup.java` and
+  `GenerateEntityReferences.py`: original MPL-2.0 tools for generation from
+  official Minecraft runtimes and version mappings. Minecraft runtimes and
+  locally generated block geometry are not included in source or binary
+  distributions. Extracted entity reference measurements stay local.
 - `tests/fixtures/world/*.json.gz`: synthetic protocol fixtures produced by
   the original `generate.py`, except the re-encoded published registry and
   Join Game fixtures (`*-registry.json.gz` and `*-join.json.gz`). These

@@ -199,19 +199,6 @@ private:
     size_t nodes = 0;
 };
 
-void locate_field(const std::vector<PacketField>& fields, string_view path, const string& prefix, const PacketField*& result, bool& ambiguous) {
-    for (const auto& field : fields) {
-        const string current = packet_field_path(prefix, field.name);
-        if (current == path) {
-            if (result) {
-                ambiguous = true;
-            }
-            result = &field;
-        }
-        locate_field(field.children, path, current, result, ambiguous);
-    }
-}
-
 expected<double, string> capture_fixed_number(const MinecraftPacket& packet, const PacketFieldEncoding& encoding) {
     size_t width = 8;
     if (encoding.kind == "f32") {
@@ -1145,12 +1132,11 @@ expected<double, string> capture_experiment_value(const MinecraftPacket& packet,
     if (decoded.status != StructuredDecodeStatus::Complete) {
         return unexpected("Capture requires a fully decoded packet.");
     }
-    const PacketField* field = nullptr;
-    bool ambiguous = false;
-    locate_field(decoded.fields, path, {}, field, ambiguous);
-    if (!field || ambiguous || !field->encoding) {
+    const auto found = find_packet_field(decoded.fields, path);
+    if (!found || !(*found)->encoding) {
         return unexpected("Capture requires an unambiguous numeric field path.");
     }
+    const auto* field = *found;
     const auto value = experiment_packet_field_value(packet, *field);
     if (!value || !value->is_number()) {
         return unexpected(value ? "Capture supports numeric fields only." : value.error());

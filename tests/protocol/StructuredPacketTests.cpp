@@ -56,6 +56,28 @@ void ranges(const vector<PacketField>& fields, size_t size) {
     }
 }
 
+void test_field_paths() {
+    vector<PacketField> fields(2);
+    fields[0].name = "players";
+    fields[0].children.resize(1);
+    auto& entry = fields[0].children.front();
+    entry.name = "[0]";
+    entry.children.resize(1);
+    entry.children.front().name = "id";
+    fields[1].name = "id";
+
+    require(m1tmc::find_packet_field(fields, "players[0].id") == &entry.children.front(),
+        "Field lookup must resolve exact paths through arrays and nested fields.");
+    require(m1tmc::find_packet_field(fields, "id") == &fields[1], "A top-level field must remain distinct from a nested field with the same name.");
+    require(!m1tmc::find_packet_field(fields, "players.id") && !m1tmc::find_packet_field(fields, "players[1].id"),
+        "Field lookup must reject missing paths without guessing array entries.");
+
+    fields[1].name = "players[0].id";
+    const auto ambiguous = m1tmc::find_packet_field(fields, "players[0].id");
+    require(!ambiguous && ambiguous.error() == "Field path is ambiguous.",
+        "A path shared by distinct fields must be rejected even after an exact match is found.");
+}
+
 void test_movement() {
     vector<byte> payload;
     number(payload, 100.0);
@@ -410,6 +432,7 @@ void test_versioned_entity_metadata() {
 }
 
 int main() {
+    test_field_paths();
     test_movement();
     test_packed_velocity();
     test_other_layouts();

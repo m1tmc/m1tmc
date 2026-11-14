@@ -134,14 +134,14 @@ jobs:
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
           foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
             $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
-            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
+            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'bin/geometry/LegacyGeometryMappings.json', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
               throw "Unexpected bundle file: $relative"
             }
             if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
               throw "Unexpected bundle reparse point: $relative"
             }
           }
-          foreach ($resource in @('bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java')) {
+          foreach ($resource in @('bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'bin/geometry/LegacyGeometryMappings.json')) {
             if (!(Test-Path "$bundle/$resource") -or (Get-Item "$bundle/$resource").Length -eq 0) { throw "Missing or empty runtime resource: $resource" }
           }
           Push-Location $bundle
@@ -150,6 +150,7 @@ jobs:
             if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0) { throw "Missing or empty notice: $notice" }
           }
           if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/LICENSE").Hash) { throw 'Community license differs from source' }
+          if ((Get-FileHash bin/geometry/LegacyGeometryMappings.json).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json").Hash) { throw 'Geometry mappings differ from source' }
           $sourceNotice = Get-Content SOURCE.txt
           $version = & ./bin/m1tmc.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

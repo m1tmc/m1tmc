@@ -114,6 +114,8 @@ jobs:
           test -x bin/m1tmc-geometry
           test -s bin/geometry/GeometrySetup.java
           test -s bin/geometry/ExtractGeometry.java
+          test -s bin/geometry/LegacyGeometryMappings.json
+          cmp bin/geometry/LegacyGeometryMappings.json "$GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json"
           test -s README.md
           test -s LICENSE
           test -s THIRD_PARTY_NOTICES.md
@@ -125,7 +127,7 @@ jobs:
           grep -Fx "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" SOURCE.txt
           while IFS= read -r -d '' file; do
             case "$file" in
-              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./bin/m1tmc-geometry|./bin/geometry/GeometrySetup.java|./bin/geometry/ExtractGeometry.java|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
+              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./bin/m1tmc-geometry|./bin/geometry/GeometrySetup.java|./bin/geometry/ExtractGeometry.java|./bin/geometry/LegacyGeometryMappings.json|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
               *) printf 'Unexpected bundle file: %s\n' "$file"; exit 1 ;;
             esac
             if [[ -L "$file" ]]; then
