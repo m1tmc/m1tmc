@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "research/WorldTracker.hpp"
+#include "research/EntityTracker.hpp"
 
 #include "codec/PacketReader.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -467,13 +468,14 @@ shared_ptr<const WorldSnapshot> WorldTracker::snapshot(const string& session) co
         unavailable->protocol = found->second->protocol;
         unavailable->protocol_generation = found->second->protocol_generation;
         unavailable->loss_epoch = loss_epoch.load();
-        unavailable->message = "Observation loss: terrain invalidated; reconnect to recover dimension and chunk data";
+        unavailable->message = "Observation loss: terrain invalidated; waiting for confirmed continuity and fresh chunk data";
         return unavailable;
     }
     return found->second;
 }
 
 void WorldTracker::reset(State& state, const string& message, bool registry) {
+    state.interrupted_dimension.reset();
     state.chunks.clear();
     state.chunks_changed = true;
     state.dirty.clear();
@@ -1005,7 +1007,17 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     const auto epoch = loss_epoch.load();
     if (epoch != applied_loss) {
         for (auto& [session, state] : states) {
-            reset(state, "Observation loss: reconnect to recover dimension and chunk data", true);
+            const auto dimension = state.interrupted_dimension.value_or(state.view.dimension);
+            const auto name = state.view.world_name;
+            const auto sequence = state.view.dimension_sequence;
+            const auto world = state.view.world;
+            reset(state, "Observation loss: terrain cleared; waiting for confirmed world continuity and fresh chunks", false);
+            if (dimension.available && sequence) {
+                state.interrupted_dimension = dimension;
+                state.view.world_name = name;
+                state.view.dimension_sequence = sequence;
+                state.view.world = world;
+            }
             applied_loss = epoch;
             publish(state);
         }
@@ -1016,6 +1028,22 @@ void WorldTracker::record(const PlayPacketEvent& event) {
         event.session_id.empty() || (packet.context.state != ProtocolState::Configuration && packet.context.state != ProtocolState::Play) ||
         limits.sessions == 0) {
         return;
+    }
+    const auto packet_name = get_play_packet_name(packet.identifier, packet.context);
+    const auto retained = states.find(event.session_id);
+    if (retained != states.end() && retained->second.interrupted_dimension) {
+        auto& state = retained->second;
+        if (event.protocol_generation != state.view.protocol_generation || packet.context.state == ProtocolState::Configuration ||
+                (packet_name && (*packet_name == "login" || *packet_name == "respawn" || *packet_name == "start_configuration"))) {
+            reset(state, "Observation continuity changed; waiting for fresh world identity", true);
+            publish(state);
+        } else if (event.entities && event.entities->world_sequence == state.view.dimension_sequence &&
+                event.entities->dimension == state.view.world_name) {
+            state.view.dimension = *state.interrupted_dimension;
+            state.interrupted_dimension.reset();
+            state.view.message = "Observation continuity confirmed; waiting for fresh chunks";
+            publish(state);
+        }
     }
     const auto definition = get_protocol_definition(packet.context.protocol_version);
     if (!definition) {
@@ -1218,7 +1246,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     publish(state);
     if (observer && packet.context.state == ProtocolState::Play) {
         if (!observed.changes.empty()) {
-            observed.mapping = builtin_block_states();
+            observed.mapping = available_block_states();
         }
         observed.session = state.view.session;
         observed.protocol = state.view.protocol;

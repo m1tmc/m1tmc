@@ -18,6 +18,7 @@ struct LocalGeometry {
 
 std::filesystem::path local_geometry_directory();
 std::expected<std::shared_ptr<const LocalGeometry>, std::string> read_local_geometry(const std::filesystem::path& directory);
+std::shared_ptr<const LocalGeometry> available_local_geometry(std::int32_t protocol, std::string_view release);
 std::shared_ptr<const LocalGeometry> local_geometry();
 std::shared_ptr<const LocalGeometry> local_geometry(std::int32_t protocol, std::string_view release);
 std::string local_geometry_status();

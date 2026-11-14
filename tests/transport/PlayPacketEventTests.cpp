@@ -613,17 +613,22 @@ void test_byte_limit_and_sink_failure_isolation() {
     require(small.dropped_events() == 1, "Oversized event must be counted as lost.");
 
     int received = 0;
+    int losses = 0;
     PlayPacketEventDispatcher failing([&received](const PlayPacketEvent&) {
         if (++received == 1) {
             throw runtime_error("Sink failure fixture");
         }
-    });
+    }, PlayPacketEventDispatcher::OutputPoll{}, {}, [&](bool) { ++losses; });
 
     require(failing.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "First event should enqueue.");
     require(failing.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "Later event should enqueue.");
 
     failing.close();
 
+    const auto progress = failing.progress();
+    require(progress.accepted == 2 && progress.completed == 2 && progress.queued_events == 0 && progress.queued_bytes == 0,
+        "Progress must account for failed work and subsequent successful work without retaining queued data.");
+    require(losses == 1, "Failed observations must invalidate potentially incomplete evidence without terminating later work.");
     require(received == 2 && failing.sink_failures() == 1, "Sink exceptions must not terminate the worker or affect packet processing.");
 }
 

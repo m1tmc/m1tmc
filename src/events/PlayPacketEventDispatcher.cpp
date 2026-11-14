@@ -93,6 +93,7 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
         const bool chunk = event.original.context.state == ProtocolState::Play && event.original.context.direction == PacketDirection::ServerToClient &&
             event.original.name && *event.original.name == "map_chunk";
         queue.push_back(QueuedEvent{move(event), bytes, chunk});
+        ++accepted_count;
         queued_chunks += chunk;
         queued_bytes += bytes;
         pending_drops = 0;
@@ -152,6 +153,11 @@ uint64_t PlayPacketEventDispatcher::sink_failures() const {
     return failure_count.load();
 }
 
+PlayPacketDispatchProgress PlayPacketEventDispatcher::progress() const {
+    const lock_guard lock(queue_mutex);
+    return {accepted_count.load(), completed_count.load(), last_sequence.load(), queue.size(), queued_bytes};
+}
+
 void PlayPacketEventDispatcher::run() {
     auto next_poll = std::chrono::steady_clock::now() + poll_interval;
     while (true) {
@@ -178,6 +184,11 @@ void PlayPacketEventDispatcher::run() {
             }
         } catch (...) {
             ++failure_count;
+            report_loss(false);
+        }
+        if (item) {
+            last_sequence = item->event.sequence;
+            ++completed_count;
         }
         if (item && item->chunk) {
             --queued_chunks;

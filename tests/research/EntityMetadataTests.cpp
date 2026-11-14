@@ -2,6 +2,7 @@
 
 #include "TestSupport.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/BlockState.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
@@ -235,6 +236,11 @@ void test_villagers_and_enum_boundaries() {
 void test_block_and_target_references() {
     EntityTracker enderman;
     enderman.record(spawn(1, 772, "enderman"));
+    require(!m1tmc::available_block_states(), "Cold entity metadata must not initialize the entire material catalog on the packet thread.");
+    enderman.record(metadata(2, 772, "enderman", "carry_state", "optional_block_state", {byte{2}}));
+    require(meaning(enderman, "carry_state") == "Unknown block state #1" && !m1tmc::available_block_states(),
+        "While names load, carried blocks must preserve raw numeric identity without blocking observation.");
+    require(m1tmc::builtin_block_states() != nullptr, "The application resource worker must be able to prepare verified block identities.");
     enderman.record(metadata(2, 772, "enderman", "carry_state", "optional_block_state", {byte{0}}));
     require(meaning(enderman, "carry_state") == "Not set (observed)", "An explicitly empty carried block must remain distinct from missing metadata.");
     enderman.record(metadata(3, 772, "enderman", "carry_state", "optional_block_state", {byte{2}}));

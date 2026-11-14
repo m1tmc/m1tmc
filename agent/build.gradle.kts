@@ -38,6 +38,7 @@ val compatibilityTest = sourceSets.create("compatibilityTest") {
         "dev/m1tmc/agent/ClientMappingTests.java", "dev/m1tmc/agent/TestSockets.java",
         "dev/m1tmc/agent/TransportFailureTests.java",
         "dev/m1tmc/agent/LegacyMappingTests.java", "dev/m1tmc/agent/LegacyInputTests.java",
+        "dev/m1tmc/agent/ClientLibraryCompatibilityTests.java", "dev/m1tmc/agent/NativeMouseInputTests.java",
         "dev/m1tmc/agent/EarlyGlfwMappingTests.java",
         "dev/m1tmc/agent/ClientInputBytecodeTests.java",
         "dev/m1tmc/agent/LegacyProvisioningTests.java", "dev/m1tmc/agent/FabricLoaderTests.java", "dev/m1tmc/agent/FabricCatalogTests.java",
@@ -327,3 +328,26 @@ val fabricCatalogTests = tasks.register<JavaExec>("fabricCatalogTests") {
 }
 
 tasks.test { dependsOn(fabricCatalogTests) }
+
+for ((taskName, main) in listOf("clientLibraryCompatibilityTests" to "ClientLibraryCompatibilityTests",
+        "nativeMouseInputTests" to "NativeMouseInputTests")) {
+    tasks.register<Exec>(taskName) {
+        dependsOn(tasks.jar, clientArtifactTestAgent)
+        doFirst {
+            val libraries = providers.gradleProperty("clientLibraries").get().split(File.pathSeparator)
+            val command = mutableListOf(providers.gradleProperty("compatibilityJava").get())
+            if (taskName == "nativeMouseInputTests") {
+                command += "-Djava.library.path=${providers.gradleProperty("nativeLibraries").get()}"
+                command += "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=lwjgl18"
+            }
+            command += listOf("-cp", files(libraries, clientArtifactTestAgent.get().archiveFile, tasks.jar.get().archiveFile).asPath,
+                "dev.m1tmc.agent.$main")
+            if (taskName == "nativeMouseInputTests") {
+                command += providers.gradleProperty("nativeIpcTest").get()
+            } else {
+                command += listOf(providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
+            }
+            commandLine(command)
+        }
+    }
+}

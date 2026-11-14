@@ -37,6 +37,7 @@ public:
     std::uint64_t dropped_events() const;
     std::uint64_t sink_failures() const;
     std::size_t pending_chunks() const;
+    PlayPacketDispatchProgress progress() const;
 
 private:
     struct Delivery;
@@ -44,6 +45,7 @@ private:
     std::shared_ptr<WorldActivity> retained;
     std::shared_ptr<WorldTracker> world;
     std::shared_ptr<PlayPacketEventDispatcher> events;
+    PlayPacketDispatchProgress stopped_progress;
     std::uint64_t stopped_drops = 0;
     std::uint64_t stopped_failures = 0;
 };

@@ -168,6 +168,7 @@ private:
     using Coordinate = std::pair<std::int32_t, std::int32_t>;
     struct State {
         WorldSnapshot view;
+        std::optional<WorldDimension> interrupted_dimension;
         bool chunks_changed = true;
         std::vector<WorldDimension> dimensions;
         std::vector<std::byte> inline_dimension;

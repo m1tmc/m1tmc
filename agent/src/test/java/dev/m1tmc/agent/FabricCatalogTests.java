@@ -18,7 +18,7 @@ public final class FabricCatalogTests {
             if (input == null) {
                 throw new AssertionError("Packaged selection mappings are unavailable");
             }
-            return JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8))
+            return new JsonParser().parse(new InputStreamReader(input, StandardCharsets.UTF_8))
                 .getAsJsonObject().getAsJsonObject("releases");
         }
     }

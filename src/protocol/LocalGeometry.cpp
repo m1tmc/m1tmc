@@ -92,6 +92,7 @@ struct GeometryEntry {
 
 struct GeometryStore {
     std::mutex mutex;
+    std::mutex loading;
     std::map<std::string, GeometryEntry> releases;
 };
 
@@ -108,8 +109,8 @@ bool compatible_release(std::int32_t protocol, std::string_view release) {
     if (release.empty() || release.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-") != std::string_view::npos) {
         return false;
     }
-    const auto mapping = builtin_block_states();
-    return mapping && mapping->states(protocol, release);
+    const auto* definition = get_protocol_definition(protocol);
+    return definition && std::ranges::find(definition->minecraft_releases, release) != definition->minecraft_releases.end();
 }
 
 std::expected<void, std::string> load(GeometryEntry& value, std::int32_t protocol, std::string_view release) {
@@ -163,6 +164,14 @@ std::expected<std::shared_ptr<const LocalGeometry>, std::string> read_local_geom
     }
 }
 
+std::shared_ptr<const LocalGeometry> available_local_geometry(std::int32_t protocol, std::string_view release) {
+    auto& value = store();
+    const std::lock_guard lock(value.mutex);
+    const auto found = value.releases.find(std::string(release));
+    return found != value.releases.end() && found->second.geometry && found->second.geometry->blocks->version.matches(protocol, release)
+        ? found->second.geometry : nullptr;
+}
+
 std::shared_ptr<const LocalGeometry> local_geometry() {
     return local_geometry(772, "1.21.8");
 }
@@ -172,12 +181,15 @@ std::shared_ptr<const LocalGeometry> local_geometry(std::int32_t protocol, std::
         return {};
     }
     auto& value = store();
-    const std::lock_guard lock(value.mutex);
-    auto& entry = value.releases[std::string(release)];
-    if (!entry.initialized) {
-        static_cast<void>(load(entry, protocol, release));
+    {
+        const std::lock_guard lock(value.mutex);
+        const auto found = value.releases.find(std::string(release));
+        if (found != value.releases.end() && found->second.initialized) {
+            return found->second.geometry;
+        }
     }
-    return entry.geometry && entry.geometry->blocks->version.matches(protocol, release) ? entry.geometry : nullptr;
+    static_cast<void>(reload_local_geometry(protocol, release));
+    return available_local_geometry(protocol, release);
 }
 
 std::string local_geometry_status() {
@@ -196,8 +208,18 @@ std::expected<void, std::string> reload_local_geometry(std::int32_t protocol, st
         return std::unexpected("An exact supported Minecraft release and protocol are required.");
     }
     auto& value = store();
-    const std::lock_guard lock(value.mutex);
-    return load(value.releases[std::string(release)], protocol, release);
+    const std::lock_guard loading(value.loading);
+    GeometryEntry next;
+    {
+        const std::lock_guard lock(value.mutex);
+        next = value.releases[std::string(release)];
+    }
+    const auto result = load(next, protocol, release);
+    {
+        const std::lock_guard lock(value.mutex);
+        value.releases[std::string(release)] = std::move(next);
+    }
+    return result;
 }
 
 std::expected<void, std::string> import_local_geometry(const path& directory) {
@@ -236,11 +258,12 @@ std::expected<void, std::string> import_local_geometry(const path& directory) {
             }
         }
         auto& value = store();
-        const std::lock_guard lock(value.mutex);
+        const std::lock_guard loading(value.loading);
         const auto published = atomic_save(root / "current", generation);
         if (!published) {
             throw std::runtime_error(published.error());
         }
+        const std::lock_guard lock(value.mutex);
         auto& entry = value.releases[version.release];
         entry.geometry = validated;
         entry.initialized = true;

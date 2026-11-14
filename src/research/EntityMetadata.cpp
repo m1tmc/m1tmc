@@ -167,7 +167,7 @@ optional<EntityObservationMeaning> interpret_entity_metadata(int32_t protocol, s
         if (absent) {
             result = "Not set (observed)";
         } else if (id >= 0 && id <= std::numeric_limits<std::uint16_t>::max()) {
-            const auto mapping = builtin_block_states();
+            const auto mapping = available_block_states();
             const auto* identity = mapping ? mapping->find(protocol, static_cast<std::uint16_t>(id)) : nullptr;
             if (identity) {
                 result = identifier_label(identity->name);

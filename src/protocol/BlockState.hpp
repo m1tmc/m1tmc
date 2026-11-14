@@ -28,5 +28,6 @@ struct BlockStateMapping {
 
 std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::string_view text);
 std::shared_ptr<const BlockStateMapping> builtin_block_states();
+std::shared_ptr<const BlockStateMapping> available_block_states();
 
 }

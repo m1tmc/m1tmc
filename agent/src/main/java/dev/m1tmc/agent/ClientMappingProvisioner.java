@@ -344,7 +344,7 @@ final class ClientMappingProvisioner {
     }
 
     private static JsonObject json(byte[] bytes) {
-        return JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+        return new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
     }
 
     private static byte[] readFile(Path path, int limit) throws IOException {

@@ -16,6 +16,14 @@
 
 namespace m1tmc {
 
+struct PlayPacketDispatchProgress {
+    std::uint64_t accepted = 0;
+    std::uint64_t completed = 0;
+    std::uint64_t last_sequence = 0;
+    std::size_t queued_events = 0;
+    std::size_t queued_bytes = 0;
+};
+
 class PlayPacketEventDispatcher {
 public:
     using Sink = std::function<void(const PlayPacketEvent&)>;
@@ -33,6 +41,7 @@ public:
     void close();
     std::uint64_t dropped_events() const;
     std::uint64_t sink_failures() const;
+    PlayPacketDispatchProgress progress() const;
     std::size_t pending_chunks() const { return queued_chunks.load(); }
 
 private:
@@ -57,8 +66,11 @@ private:
     std::atomic<std::uint64_t> dropped_count{0};
     std::atomic<std::size_t> queued_chunks{0};
     std::atomic<std::uint64_t> failure_count{0};
+    std::atomic<std::uint64_t> accepted_count{0};
+    std::atomic<std::uint64_t> completed_count{0};
+    std::atomic<std::uint64_t> last_sequence{0};
     bool stopping = false;
-    std::mutex queue_mutex;
+    mutable std::mutex queue_mutex;
     std::mutex close_mutex;
     std::condition_variable ready;
     std::deque<QueuedEvent> queue;

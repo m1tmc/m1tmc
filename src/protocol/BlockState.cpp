@@ -9,9 +9,20 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 
 namespace m1tmc {
+
+namespace {
+
+std::atomic<std::shared_ptr<const BlockStateMapping>> published_mapping;
+
+}
+
+std::shared_ptr<const BlockStateMapping> available_block_states() {
+    return published_mapping.load();
+}
 
 const BlockStateMapping::States* BlockStateMapping::states(std::int32_t protocol, std::string_view release) const {
     if (!release.empty()) {
@@ -178,6 +189,7 @@ std::shared_ptr<const BlockStateMapping> builtin_block_states() {
         auto decoded = decode_block_state_reports(text);
         return decoded ? std::make_shared<const BlockStateMapping>(std::move(*decoded)) : nullptr;
     }();
+    published_mapping.store(mapping);
     return mapping;
 }
 

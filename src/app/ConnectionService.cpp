@@ -717,6 +717,10 @@ vector<string> ConnectionService::status_lines() const {
         lines.push_back(move(identifiers));
         lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
     }
+    const auto progress = observations ? observations->progress() : PlayPacketDispatchProgress{};
+    lines.push_back("World observation: accepted " + to_string(progress.accepted) + " | completed " + to_string(progress.completed) +
+        " | last sequence " + to_string(progress.last_sequence) + " | queued " + to_string(progress.queued_events) +
+        " / " + to_string(progress.queued_bytes) + " bytes");
     lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) +
         " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
     if (proxy) {

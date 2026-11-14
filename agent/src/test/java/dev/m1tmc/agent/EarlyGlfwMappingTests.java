@@ -201,7 +201,7 @@ public final class EarlyGlfwMappingTests {
     }
 
     private static JsonObject resolve(String jar, JsonObject seed) throws Exception {
-        JsonObject result = seed.deepCopy();
+        JsonObject result = new JsonParser().parse(seed.toString()).getAsJsonObject();
         JsonObject classes = result.getAsJsonObject("classes");
         ClientMappings mappings = ClientMappings.legacy(seed);
         Map<String, Type> index = index(jar);
@@ -291,7 +291,7 @@ public final class EarlyGlfwMappingTests {
     static void verify(String jar, String release, ClientMappings runtime) throws Exception {
         JsonObject selection;
         try (java.io.InputStream input = EarlyGlfwMappingTests.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
-            selection = JsonParser.parseString(new String(AgentRuntime.read(input, 8 * 1024 * 1024), StandardCharsets.UTF_8))
+            selection = new JsonParser().parse(new String(AgentRuntime.read(input, 8 * 1024 * 1024), StandardCharsets.UTF_8))
                 .getAsJsonObject().getAsJsonObject("releases").getAsJsonObject(release).getAsJsonObject("selection");
         }
         if (runtime != null) {
@@ -334,7 +334,7 @@ public final class EarlyGlfwMappingTests {
     }
 
     public static void main(String[] arguments) throws Exception {
-        JsonObject seed = JsonParser.parseString(new String(Files.readAllBytes(Paths.get(arguments[1])), StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject seed = new JsonParser().parse(new String(Files.readAllBytes(Paths.get(arguments[1])), StandardCharsets.UTF_8)).getAsJsonObject();
         Files.write(Paths.get(arguments[2]), resolve(arguments[0], seed).toString().getBytes(StandardCharsets.UTF_8));
     }
 }

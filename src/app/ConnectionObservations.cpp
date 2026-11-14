@@ -117,6 +117,7 @@ void ConnectionObservations::stop() {
     }
     events->close();
     world->stop();
+    stopped_progress = events->progress();
     stopped_drops = events->dropped_events();
     stopped_failures = events->sink_failures();
     events.reset();
@@ -142,6 +143,10 @@ std::uint64_t ConnectionObservations::dropped_events() const {
 
 std::uint64_t ConnectionObservations::sink_failures() const {
     return events ? events->sink_failures() : stopped_failures;
+}
+
+PlayPacketDispatchProgress ConnectionObservations::progress() const {
+    return events ? events->progress() : stopped_progress;
 }
 
 std::size_t ConnectionObservations::pending_chunks() const {

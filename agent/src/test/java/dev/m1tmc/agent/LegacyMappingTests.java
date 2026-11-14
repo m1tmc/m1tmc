@@ -27,7 +27,7 @@ public final class LegacyMappingTests {
     static void verify(ClientMappings mappings, String jar, String release) throws Exception {
         JsonObject selection;
         try (InputStream input = LegacyMappingTests.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
-            selection = JsonParser.parseString(new String(AgentRuntime.read(input, 8 * 1024 * 1024), java.nio.charset.StandardCharsets.UTF_8))
+            selection = new JsonParser().parse(new String(AgentRuntime.read(input, 8 * 1024 * 1024), java.nio.charset.StandardCharsets.UTF_8))
                 .getAsJsonObject().getAsJsonObject("releases").getAsJsonObject(release).getAsJsonObject("selection");
         }
         try (ClassFileLocator locator = new ClassFileLocator.Compound(new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(jar)),

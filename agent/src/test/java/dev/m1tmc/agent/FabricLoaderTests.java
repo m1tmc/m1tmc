@@ -59,7 +59,7 @@ public final class FabricLoaderTests {
         if (legacyFabric) {
             runtime.verifyConfiguration(loader, configuration);
             for (String kind : new String[] {"loader", "intermediary"}) {
-                JsonObject modified = configuration.deepCopy();
+                JsonObject modified = new com.google.gson.JsonParser().parse(configuration.toString()).getAsJsonObject();
                 modified.getAsJsonObject(kind).addProperty("source_sha256", "0000000000000000000000000000000000000000000000000000000000000000");
                 try {
                     runtime.verifyConfiguration(loader, modified);

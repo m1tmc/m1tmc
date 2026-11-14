@@ -399,12 +399,13 @@ void check_actual_client_camera() {
     input.client_camera = m1tmc::ClientCamera{{0.5, 1.62, 0.5}, {1, 0, 0}};
     input.observed.player.reset();
     input.observed.orientation = {};
+    const auto geometry = m1tmc::builtin_block_geometry(source->protocol, source->release);
     auto result = target_observed_world(input);
     require(result.client_camera && result.origin == input.client_camera->origin && result.intersections.front().block == WorldBlockPosition{301, 1, 0},
         "A captured rendered camera must target beyond gameplay reach without substituting a stale packet viewpoint.");
     require(result.selectable == result.intersections.front().shape_verified,
         "Captured clicks must distinguish matching verified shapes from unavailable outline geometry.");
-    if (m1tmc::builtin_block_geometry(source->protocol, source->release)) {
+    if (geometry) {
         require(result.selectable, "A matching local geometry dataset must enable a 300-block client-camera selection.");
         const auto mapping = m1tmc::builtin_block_states();
         const auto* states = mapping->states(source->protocol, source->release);

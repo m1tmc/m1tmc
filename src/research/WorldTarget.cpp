@@ -279,7 +279,7 @@ WorldTargetResult target_observed_world(
             next[axis] = ((step[axis] > 0 ? cell[axis] + 1.0 : cell[axis]) - result.origin[axis]) / result.direction[axis];
         }
     }
-    const auto geometry = builtin_block_geometry(input.source->protocol, input.source->release);
+    const auto geometry = available_block_geometry(input.source->protocol, input.source->release);
     double distance = 0;
     std::optional<WorldRayHit> block_hit;
     const std::size_t maximum_cells = static_cast<std::size_t>(std::ceil(maximum_distance * 3)) + 4;

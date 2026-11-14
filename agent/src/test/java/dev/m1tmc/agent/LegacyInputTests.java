@@ -383,8 +383,8 @@ public final class LegacyInputTests {
 
     private static void binding(JsonObject members, String key, String name, String descriptor) {
         JsonArray value = new JsonArray();
-        value.add(name);
-        value.add(descriptor);
+        value.add(new com.google.gson.JsonPrimitive(name));
+        value.add(new com.google.gson.JsonPrimitive(descriptor));
         members.add(key, value);
     }
 

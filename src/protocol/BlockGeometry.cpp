@@ -224,6 +224,11 @@ std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view
     }
 }
 
+std::shared_ptr<const BlockGeometryTable> available_block_geometry(std::int32_t protocol, std::string_view release) {
+    const auto geometry = available_local_geometry(protocol, release);
+    return geometry ? geometry->blocks : nullptr;
+}
+
 std::shared_ptr<const BlockGeometryTable> builtin_block_geometry() {
     const auto geometry = local_geometry();
     return geometry ? geometry->blocks : nullptr;
