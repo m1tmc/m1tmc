@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "research/EntityTracker.hpp"
-#include "protocol/ProtocolVersion.hpp"
 
+#include "codec/PacketReader.hpp"
+#include "protocol/ChunkPacketDecoder.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
@@ -99,23 +101,9 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
     if (field->offset > payload.size() || field->length > payload.size() - field->offset) {
         return {};
     }
-    size_t length = 0;
-    for (size_t prefix = 0; prefix < std::min(field->length, size_t{5}); ++prefix) {
-        const auto part = to_integer<unsigned int>(payload[field->offset + prefix]);
-        length |= static_cast<size_t>(part & 0x7f) << (prefix * 7);
-        if (part & 0x80) {
-            continue;
-        }
-        if (length == 0 || length > maximum || length != field->length - prefix - 1) {
-            return {};
-        }
-        string result;
-        for (size_t index = 0; index < length; ++index) {
-            result += static_cast<char>(payload[field->offset + prefix + 1 + index]);
-        }
-        return result;
-    }
-    return {};
+    PacketReader input{std::span(payload).subspan(field->offset, field->length)};
+    const auto name = input.read_string(maximum);
+    return name && !name->empty() && !input.has_remaining_data() ? optional<string>{*name} : std::nullopt;
 }
 
 optional<EntitySkin> read_skin(const vector<PacketField>& fields, const vector<byte>& payload, uint64_t sequence) {
@@ -740,20 +728,8 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
     }
     reset_world(event, packet_name);
     world_sequence = event.sequence;
-    const auto* world_state = find_field(packet.fields, "worldState");
-    const auto* world_name = world_state ? find_field(world_state->children, "name") : nullptr;
-    if (!world_name && event.original.context.protocol_version >= 735 && event.original.context.protocol_version <= 765) {
-        world_name = find_field(packet.fields, "worldName");
-    }
-    dimension = read_profile_name(world_name, event.original.payload, 512).value_or("");
     const auto* definition = get_protocol_definition(event.original.context.protocol_version);
-    if (event.original.context.protocol_version <= 578 && definition && definition->chunks &&
-        definition->chunks->numeric_dimension) {
-        const auto* numeric = find_field(packet.fields, "dimension");
-        if (numeric && numeric->integer && *numeric->integer >= -1 && *numeric->integer <= 1) {
-            dimension = "Dimension " + to_string(*numeric->integer);
-        }
-    }
+    dimension = definition && definition->chunks ? decode_world_name(packet, event.original.payload, *definition->chunks, 512).value_or("") : "";
     if (!id) {
         return;
     }

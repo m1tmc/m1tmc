@@ -14,6 +14,8 @@
 
 namespace m1tmc {
 
+struct StructuredPacket;
+
 struct WorldDimension {
     std::string name;
     std::int32_t min_y = 0;
@@ -66,6 +68,8 @@ struct WorldBlockUpdate {
     std::uint16_t state;
 };
 
+std::optional<std::string> decode_world_name(const StructuredPacket& packet, std::span<const std::byte> payload,
+    const ChunkPacketLayout& layout, std::size_t maximum_bytes = 256);
 std::expected<WorldRegistryData, std::string> decode_world_registry_codec(std::span<const std::byte> payload, bool named = false, bool fixed_height = false,
     bool sparse_biomes = false, std::span<const std::uint16_t> fixed_biome_ids = {});
 std::expected<WorldDimension, std::string> decode_world_inline_dimension(std::span<const std::byte> payload, bool fixed_height = false);

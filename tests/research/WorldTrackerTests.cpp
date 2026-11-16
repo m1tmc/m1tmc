@@ -9,6 +9,7 @@
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "research/EntityTracker.hpp"
 #include "research/WorldGeometry.hpp"
 #include "research/WorldTracker.hpp"
 
@@ -124,6 +125,75 @@ vector<byte> respawn(const nlohmann::json& source, int dimension, const std::str
     result.insert(result.end(), reader.remaining().begin(), reader.remaining().end());
     result.push_back(byte{0});
     return result;
+}
+
+void check_world_identity_agreement() {
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const auto source = fixture(definition.version);
+        const auto& layout = *definition.chunks;
+        const auto label = std::to_string(definition.version);
+        WorldTracker terrain;
+        seed(terrain, source);
+        m1tmc::EntityTracker entities;
+        const auto login = event(definition.version, "login", 2, payload(source, "login"));
+        entities.record(login);
+        const auto initial = entities.snapshot();
+        const auto name = layout.numeric_dimension ? "Dimension 0" : "minecraft:overworld";
+        require(initial.local_player && initial.dimension == name && terrain.snapshot(login.session_id)->world_name == name,
+            "Entity and terrain Join Game identity must agree for protocol " + label);
+
+        const auto same_world = layout.numeric_dimension ? payload(source, "respawn_overworld") : respawn(source, 0, "minecraft:overworld");
+        const auto same = event(definition.version, "respawn", 4, same_world);
+        const auto old_terrain = terrain.snapshot(login.session_id);
+        terrain.record(same);
+        entities.record(same);
+        const auto after = entities.snapshot();
+        require(after.local_player && after.local_player->generation != initial.local_player->generation && after.world_sequence == 4 &&
+                after.dimension == name && terrain.snapshot(login.session_id)->world == old_terrain->world &&
+                terrain.snapshot(login.session_id)->dimension_sequence == 4,
+            "Same-World Respawn must replace entity lifetimes while retaining compatible terrain ownership for protocol " + label);
+
+        const auto nether = layout.numeric_dimension ? payload(source, "respawn_nether") : respawn(source, 1, "minecraft:the_nether");
+        terrain.record(event(definition.version, "respawn", 5, nether));
+        entities.record(event(definition.version, "respawn", 5, nether));
+        const auto nether_name = layout.numeric_dimension ? "Dimension -1" : "minecraft:the_nether";
+        require(entities.snapshot().dimension == nether_name && terrain.snapshot(login.session_id)->world_name == nether_name &&
+                terrain.snapshot(login.session_id)->world > old_terrain->world,
+            "Dimension travel must establish matching World identities for protocol " + label);
+        terrain.record(event(definition.version, "respawn", 6, same_world));
+        entities.record(event(definition.version, "respawn", 6, same_world));
+        require(entities.snapshot().dimension == name && terrain.snapshot(login.session_id)->world_name == name &&
+                entities.history(initial.local_player->id, initial.local_player->generation).lifetimes.front().state == m1tmc::EntityState::WorldReset,
+            "Repeated dimension changes must retain closed entity lifetimes for protocol " + label);
+    }
+}
+
+void check_missing_world_identity() {
+    for (int protocol : {4, 108, 735, 751, 759, 764, 766, 772, 777}) {
+        const auto source = fixture(protocol);
+        const auto& layout = *m1tmc::get_protocol_definition(protocol)->chunks;
+        const auto login = event(protocol, "login", 2, payload(source, "login"));
+        auto decoded = m1tmc::decode_packet_structure({login.original.identifier, login.original.payload}, login.original.context,
+            {131072, 32, 65536, 2 * 1024 * 1024});
+        require(m1tmc::decode_world_name(decoded, login.original.payload, layout).has_value(),
+            "A complete fixture must expose its World identity.");
+        decoded.status = m1tmc::StructuredDecodeStatus::Partial;
+        require(!m1tmc::decode_world_name(decoded, login.original.payload, layout),
+            "Partial packet fields must not establish a World identity.");
+        decoded.status = m1tmc::StructuredDecodeStatus::Complete;
+        if (layout.numeric_dimension) {
+            const auto dimension = std::find_if(decoded.fields.begin(), decoded.fields.end(), [](const auto& field) { return field.name == "dimension"; });
+            dimension->integer = 2;
+            require(!m1tmc::decode_world_name(decoded, login.original.payload, layout),
+                "Unknown historical dimensions must remain unknown rather than borrow a vanilla identity.");
+        } else {
+            require(!m1tmc::decode_world_name(decoded, {}, layout) && !m1tmc::decode_world_name(decoded, login.original.payload, layout, 1),
+                "World names must require available payload bytes within the caller's observation limit.");
+        }
+        decoded.fields.clear();
+        require(!m1tmc::decode_world_name(decoded, login.original.payload, layout),
+            "Missing dimension data must not invent a World identity.");
+    }
 }
 
 void check_publication_storage() {
@@ -2267,6 +2337,8 @@ int main(int argc, char** argv) {
             check_large_view_coverage();
             return 0;
         }
+        check_world_identity_agreement();
+        check_missing_world_identity();
         for (int protocol : {757, 759, 763}) {
             check_full_column_decode_validation(protocol);
             check_framed_column_observations_and_lifecycle(protocol);

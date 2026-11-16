@@ -651,25 +651,22 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     const bool named = layout.registry_codec;
     const auto* spawn = field(decoded.fields, "worldState");
     const PacketField* type = nullptr;
-    std::optional<string> name;
+    const auto name = decode_world_name(decoded, event.original.payload, layout);
     if (named) {
         type = field(decoded.fields, login && layout.fixed_biome_ids.empty() ? "worldType" : "dimension");
-        name = field_text(field(decoded.fields, "worldName"), event.original.payload);
     } else if (spawn) {
         type = field(spawn->children, "dimension");
-        name = field_text(field(spawn->children, "name"), event.original.payload);
     }
     std::optional<WorldDimension> selected;
-    if (layout.numeric_dimension && decoded.status == StructuredDecodeStatus::Complete) {
+    if (layout.numeric_dimension) {
         type = field(decoded.fields, "dimension");
-        if (type && type->integer && *type->integer >= -1 && *type->integer <= 1) {
-            selected = WorldDimension{"", 0, 256, true, true, *type->integer == 0};
-            name = "Dimension " + std::to_string(*type->integer);
+        if (type && name) {
+            selected = WorldDimension{"", 0, 256, true, true, type->integer == 0};
         }
     }
     const auto inline_bytes = layout.inline_dimension ? bytes(field(decoded.fields, "dimension")) : std::nullopt;
     bool inline_changed = false;
-    if (layout.inline_dimension && decoded.status == StructuredDecodeStatus::Complete && inline_bytes && name &&
+    if (layout.inline_dimension && inline_bytes && name &&
         !state.dimensions.empty() && state.biome_count) {
         const auto dimension = decode_world_inline_dimension(*inline_bytes, layout.fixed_dimension_height);
         if (dimension) {
@@ -677,7 +674,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
             inline_changed = !std::ranges::equal(state.inline_dimension, *inline_bytes);
         }
     }
-    if (!layout.inline_dimension && !layout.numeric_dimension && decoded.status == StructuredDecodeStatus::Complete && type && name) {
+    if (!layout.inline_dimension && !layout.numeric_dimension && type && name) {
         if (named) {
             const auto identity = field_text(type, event.original.payload);
             const auto found = std::find_if(state.dimensions.begin(), state.dimensions.end(), [&](const auto& value) { return identity && value.name == *identity; });
@@ -701,7 +698,7 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
     if (changed) {
         reset(state, "Waiting for observed chunks", false);
     }
-    if (inline_bytes && selected) {
+    if (inline_bytes) {
         state.inline_dimension.assign(inline_bytes->begin(), inline_bytes->end());
     }
     state.view.world_name = *name;

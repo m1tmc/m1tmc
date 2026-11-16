@@ -490,6 +490,31 @@ bool world_air(uint16_t state, const ChunkPacketLayout& layout) {
     return state == 0 || state == layout.void_air || state == layout.cave_air;
 }
 
+std::optional<string> decode_world_name(const StructuredPacket& packet, span<const byte> payload,
+    const ChunkPacketLayout& layout, size_t maximum_bytes) {
+    if (packet.status != StructuredDecodeStatus::Complete) {
+        return {};
+    }
+    const auto identity = find_packet_field(packet.fields,
+        layout.numeric_dimension ? "dimension" : layout.registry_codec ? "worldName" : "worldState.name");
+    if (!identity) {
+        return {};
+    }
+    const auto& field = **identity;
+    if (layout.numeric_dimension) {
+        if (!field.integer || *field.integer < -1 || *field.integer > 1) {
+            return {};
+        }
+        return "Dimension " + std::to_string(*field.integer);
+    }
+    if (!field.encoding || field.encoding->kind != "string" || field.offset > payload.size() || field.length > payload.size() - field.offset) {
+        return {};
+    }
+    PacketReader input{payload.subspan(field.offset, field.length)};
+    const auto name = input.read_string(maximum_bytes);
+    return name && !input.has_remaining_data() ? std::optional<string>{*name} : std::nullopt;
+}
+
 std::expected<WorldRegistryData, string> decode_world_registry_codec(span<const byte> payload, bool named, bool fixed_height, bool sparse_biomes,
     span<const uint16_t> fixed_biome_ids) {
     try {
