@@ -12,7 +12,6 @@
 namespace m1tmc {
 
 struct ConnectionObservations::Delivery {
-    std::atomic<bool> active{true};
     std::atomic<bool> enabled{false};
     std::atomic<std::uint64_t> observer_revision{0};
     std::atomic<std::size_t> pending{0};
@@ -26,7 +25,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
     world = std::make_shared<WorldTracker>(WorldTrackerLimits{}, [state = delivery, retained = retained, &context](WorldBlockObservation observed) {
         retained->record(observed);
         const auto observer_revision = state->observer_revision.load();
-        if (!state->active || !state->enabled) {
+        if (!state->enabled) {
             return;
         }
         if (observed.changes.empty() && !observed.action && (observed.packet_name == "map_chunk" || observed.packet_name == "update_view_position")) {
@@ -39,7 +38,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
         }
         boost::asio::post(context, [state, observer_revision, observed = std::move(observed)] {
             --state->pending;
-            if (!state->active || state->observer_revision != observer_revision) {
+            if (state->observer_revision != observer_revision) {
                 return;
             }
             if (state->lost.exchange(false)) {
@@ -112,9 +111,10 @@ void ConnectionObservations::set_block_observer(std::function<void(const WorldBl
 }
 
 void ConnectionObservations::stop() {
-    if (!delivery->active.exchange(false)) {
+    if (!events) {
         return;
     }
+    set_block_observer({});
     events->close();
     world->stop();
     stopped_progress = events->progress();
@@ -122,11 +122,10 @@ void ConnectionObservations::stop() {
     stopped_failures = events->sink_failures();
     events.reset();
     world.reset();
-    delivery->observer = {};
 }
 
 bool ConnectionObservations::running() const {
-    return delivery->active;
+    return static_cast<bool>(events);
 }
 
 std::shared_ptr<const WorldSnapshot> ConnectionObservations::world_snapshot(const std::string& session) const {

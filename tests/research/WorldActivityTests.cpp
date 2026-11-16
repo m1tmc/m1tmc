@@ -255,7 +255,7 @@ void check_observation_delivery_lifetime() {
         }
         completion_ready.notify_one();
     };
-    auto observations = std::make_unique<m1tmc::ConnectionObservations>(context, std::move(outputs));
+    auto observations = std::make_unique<m1tmc::ConnectionObservations>(context, outputs);
     const auto publish = [&](m1tmc::PlayPacketEvent input) {
         const auto sequence = input.sequence;
         require(observations->dispatcher()->publish(std::move(input)), "Fixture observations must fit the dispatcher.");
@@ -294,13 +294,40 @@ void check_observation_delivery_lifetime() {
     require(delivered == 2, "A current callback must be able to unregister itself safely.");
     observations->set_block_observer([&](const auto&) { ++delivered; });
     publish(block_change(772, 8, 5));
+    const auto old_dispatcher = observations->dispatcher();
     observations->stop();
-    require(!observations->world_snapshot("world-connection") && observations->activity_snapshot("world-connection", 5)->entries.size() == 5,
+    require(!observations->running() && !observations->dispatcher() && !observations->world_snapshot("world-connection") &&
+            observations->activity_snapshot("world-connection", 5)->entries.size() == 5,
         "Stopping must release terrain while retaining recorded activity.");
+    context.restart();
+    context.poll();
+    require(delivered == 2, "Stopping must invalidate queued callbacks while the observation pipeline remains alive.");
+    observations->set_block_observer([&](const auto&) { ++delivered; });
+    observations->stop();
+    context.restart();
+    context.poll();
+    require(delivered == 2, "Stopped observation delivery must remain invalid after observer registration and repeated stop.");
+
+    {
+        std::lock_guard lock(completion_mutex);
+        completed = 0;
+    }
+    observations = std::make_unique<m1tmc::ConnectionObservations>(context, outputs);
+    require(observations->running() && !old_dispatcher->publish(block_change(772, 9, 6)),
+        "A replacement pipeline must start independently while old dispatchers reject new observations.");
+    publish(registry(772, payload(source, "registry")));
+    publish(event(772, "login", 2, payload(source, "login")));
+    publish(event(772, "map_chunk", 3, payload(source, "chunk")));
+    observations->set_block_observer([&](const auto&) { ++delivered; });
+    publish(block_change(772, 10, 6));
+    context.restart();
+    context.poll();
+    require(delivered == 3, "A replacement pipeline must deliver its own current block observations.");
+    publish(block_change(772, 11, 7));
     observations.reset();
     context.restart();
     context.poll();
-    require(delivered == 2, "Queued callbacks must be invalidated before their owning observation pipeline is destroyed.");
+    require(delivered == 3, "Queued callbacks must be invalidated before their owning observation pipeline is destroyed.");
 }
 
 void check_shutdown_drain() {
