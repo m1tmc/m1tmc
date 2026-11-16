@@ -18,25 +18,6 @@ using std::move;
 using std::span;
 using std::unexpected;
 
-expected<StatusPacketType, StatusPacketDecodeError> decode_status_packet_type(span<const byte> packet_data) {
-    PacketReader packet_reader(packet_data);
-    const auto packet_identifier = packet_reader.read_varint();
-
-    if (!packet_identifier) {
-        return unexpected(StatusPacketDecodeError::InvalidPacketData);
-    }
-
-    if (*packet_identifier == STATUS_INFORMATION_PACKET_IDENTIFIER) {
-        return StatusPacketType::StatusInformation;
-    }
-
-    if (*packet_identifier == STATUS_PING_PACKET_IDENTIFIER) {
-        return StatusPacketType::Ping;
-    }
-
-    return unexpected(StatusPacketDecodeError::UnexpectedPacketIdentifier);
-}
-
 expected<void, StatusPacketDecodeError> decode_status_request_packet(span<const byte> packet_data) {
     PacketReader packet_reader(packet_data);
     const auto packet_identifier = packet_reader.read_varint();
