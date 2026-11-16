@@ -7,8 +7,6 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.CodeSource;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -37,7 +35,6 @@ final class ClientMappings {
         "com.mojang.blaze3d.platform.InputConstants");
     private final Map<String, String> classes = new HashMap<>();
     private final Map<String, String> members = new ConcurrentHashMap<>();
-    private final Map<String, String> declarations = new HashMap<>();
     private final Map<String, String> descriptors = new HashMap<>();
     private boolean legacy;
     private boolean clientTargets;
@@ -149,12 +146,9 @@ final class ClientMappings {
         throw new IllegalArgumentException("Client mappings lack a supported " + owner + " member: " + String.join(", ", names));
     }
 
-    static ClientMappings read(Path path) throws IOException {
-        return read(new String(Files.readAllBytes(path), java.nio.charset.StandardCharsets.UTF_8));
-    }
-
     static ClientMappings read(String content) {
         ClientMappings mappings = new ClientMappings();
+        Map<String, String> declarations = new HashMap<>();
         String owner = null;
         for (String line : content.split("\\R")) {
             if (AgentRuntime.isBlank(line) || line.startsWith("#")) {
@@ -175,8 +169,11 @@ final class ClientMappings {
                 String name = declaration.substring(declaration.indexOf(' ') + 1);
                 String key = owner + ":" + name;
                 mappings.members.put(key, parts[1]);
-                mappings.declarations.put(key, declaration);
+                declarations.put(key, declaration);
             }
+        }
+        for (Map.Entry<String, String> entry : declarations.entrySet()) {
+            mappings.descriptors.put(entry.getKey(), mappings.declarationDescriptor(entry.getValue()));
         }
         return mappings;
     }
@@ -224,14 +221,15 @@ final class ClientMappings {
     String descriptor(String owner, String name) {
         String key = owner + ":" + name;
         String resolved = descriptors.get(key);
-        if (resolved != null) {
-            return resolved;
-        }
-        String declaration = declarations.get(key);
-        if (declaration == null) {
+        if (resolved == null) {
             throw new IllegalArgumentException("Client mappings lack descriptor for " + key);
         }
+        return resolved;
+    }
+
+    private String declarationDescriptor(String declaration) {
         String result = declaration.substring(0, declaration.indexOf(' '));
+        String name = declaration.substring(declaration.indexOf(' ') + 1);
         int start = name.indexOf('(');
         if (start < 0) {
             return descriptorType(result);
@@ -271,7 +269,6 @@ final class ClientMappings {
         mapped.fabricLoader = loader;
         mapped.fabricRuntime = runtime;
         mapped.official = this;
-        mapped.declarations.putAll(declarations);
         for (Map.Entry<String, String> entry : classes.entrySet()) {
             mapped.classes.put(entry.getKey(), runtime.type(entry.getValue()));
         }

@@ -13,6 +13,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.CodeSource;
@@ -36,6 +38,10 @@ import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.pool.TypePool;
 
 public final class ClientMappingTests {
+    private static ClientMappings readMappings(String path) throws Exception {
+        return ClientMappings.read(new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8));
+    }
+
     private static URLClassLoader artifactLoader(String jar, String mouse, boolean transformed) throws Exception {
         URL source = Paths.get(jar).toUri().toURL();
         return new URLClassLoader(new URL[] {source}, ClientMappingTests.class.getClassLoader()) {
@@ -215,7 +221,7 @@ public final class ClientMappingTests {
                 System.out.println("Automatically resolved exact-release client names for " + resolved.release());
             }
         } else if (arguments.length == 5 && arguments[0].equals("--fabric")) {
-            mappings = ClientMappings.read(Paths.get(arguments[1]));
+            mappings = readMappings(arguments[1]);
             clientJar = arguments[2];
             try (URLClassLoader fabricLoader = new URLClassLoader(new URL[] {
                     Paths.get(arguments[3]).toUri().toURL(), Paths.get(arguments[4]).toUri().toURL()}, ClassLoader.getSystemClassLoader().getParent())) {
@@ -242,7 +248,7 @@ public final class ClientMappingTests {
                 System.out.println("Resolved real Fabric mapping metadata with the installed Loader's MappingResolver (" + runtime.namespace + ").");
             }
         } else if (arguments.length == 2) {
-            mappings = ClientMappings.read(Paths.get(arguments[0]));
+            mappings = readMappings(arguments[0]);
             clientJar = arguments[1];
         } else {
             throw new IllegalArgumentException("Expected mappings client-JAR, --automatic client-JAR cache-directory, or --fabric mappings runtime-client-JAR loader-JAR intermediary-mappings-JAR");

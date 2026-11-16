@@ -194,7 +194,38 @@ public final class FabricRuntimeTests {
         }
     }
 
+    private static void testDeclarationDescriptors() throws Exception {
+        ClientMappings mappings = ClientMappings.read("""
+            net.minecraft.client.MouseHandler -> abc:
+                net.minecraft.world.phys.Vec3[][] positions -> b
+                12:14:void onPress(boolean,byte,char,short,int,long,float,double) -> a
+                15:16:net.minecraft.world.phys.Vec3[] onPress(int[][],java.lang.String[]) -> a
+                void turnPlayer() -> c
+            net.minecraft.world.phys.Vec3 -> def:
+            """);
+        Map<String, String> expected = Map.of(
+            "positions", "[[Ldef;",
+            "onPress(boolean,byte,char,short,int,long,float,double)", "(ZBCSIJFD)V",
+            "onPress(int[][],java.lang.String[])", "([[I[Ljava/lang/String;)[Ldef;",
+            "turnPlayer()", "()V");
+        ClientMappings remapped = mappings.remap(new FabricRuntime(new IdentityResolver(), Resolver.class),
+            FabricRuntimeTests.class.getClassLoader());
+        for (ClientMappings resolved : List.of(mappings, remapped)) {
+            for (Map.Entry<String, String> entry : expected.entrySet()) {
+                require(resolved.descriptor(ClientHooks.MOUSE, entry.getKey()).equals(entry.getValue()),
+                    "Descriptors must preserve overloads, arrays, primitives and classes declared after their use: " + entry.getKey());
+            }
+            try {
+                resolved.descriptor(ClientHooks.MOUSE, "missing()");
+                throw new AssertionError("Missing descriptors must not be inferred from a member name");
+            } catch (IllegalArgumentException expectedFailure) {
+                require(expectedFailure.getMessage().contains("missing()"), "Missing descriptor diagnostics must identify the member");
+            }
+        }
+    }
+
     public static void main(String[] arguments) throws Exception {
+        testDeclarationDescriptors();
         ClientMappings mappings = ClientMappings.read("""
             net.minecraft.client.MouseHandler -> abc:
                 net.minecraft.network.DisconnectionDetails minecraft -> b
