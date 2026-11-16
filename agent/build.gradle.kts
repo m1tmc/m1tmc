@@ -221,7 +221,7 @@ val agentDistributionTests = tasks.register<JavaExec>("agentDistributionTests") 
     dependsOn(tasks.testClasses, tasks.jar)
     classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.AgentDistributionTests")
-    args(tasks.jar.get().archiveFile.get().asFile.absolutePath)
+    args(tasks.jar.get().archiveFile.get().asFile.absolutePath, rootProject.file("..").absolutePath)
 }
 
 tasks.test { dependsOn(agentDistributionTests) }

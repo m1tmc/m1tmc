@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "protocol/LocalGeometry.hpp"
 #include "platform/Files.hpp"
 #include "protocol/BlockState.hpp"

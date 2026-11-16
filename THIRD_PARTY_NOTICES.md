@@ -16,14 +16,14 @@ keeps its existing terms.
   header. Gradle itself is a build dependency, not part of the binary bundles.
 - `src/protocol/versions/v*/PlayPacketSchema.json` and
   `src/protocol/data/{EntityTypes.json,BlockStates.json.gz}`: imported or derived
-  PrismarineJS minecraft-data, declared MIT upstream. Embedded source URLs,
-  hashes, attribution and provenance caveats are preserved. The packet-name
+  PrismarineJS minecraft-data, declared MIT upstream. Embedded
+  source URLs, hashes, attribution and provenance caveats are preserved. The packet-name
   tables in `src/protocol/versions/ProtocolCatalog.hpp.in` and
   `src/protocol/versions/v772/PacketDefinitions.hpp` also derive from that data.
   See the adjacent `src/protocol/data/LICENSE`, `src/protocol/versions/LICENSE`
   and `third_party/minecraft-data/LICENSE` for scope and the MIT terms.
-- `data-generation/ExtractGeometry.java`, `GeometrySetup.java` and
-  `GenerateEntityReferences.py`: original MPL-2.0 tools for generation from
+- `data-generation/ExtractGeometry.java`, `GeometrySetup.java`,
+  `GenerateLegacyMappings.py` and `GenerateEntityReferences.py`: original MPL-2.0 tools for generation from
   official Minecraft runtimes and version mappings. Minecraft runtimes and
   locally generated block geometry are not included in source or binary
   distributions. Extracted entity reference measurements stay local.
@@ -40,9 +40,10 @@ keeps its existing terms.
 
 ## Binary bundle dependencies
 
-`data-generation/LegacyGeometryMappings.json` contains a small reflection adapter
-derived from Legacy Fabric Yarn and intermediary mappings (CC0-1.0). It retains
-the exact source URLs, revisions, checksums and attribution for each release.
+`data-generation/LegacyGeometryMappings.json` contains reflection adapters
+derived from Legacy Fabric Yarn and Fabric intermediary mappings (CC0-1.0).
+The registry retains source URLs, revisions, checksums and attribution for each
+release, including pins for official client mappings under their own terms.
 The generator checks these pins against the mapping archives; no Minecraft
 bytecode or game assets are distributed with the adapter. Its legacy selection
 bindings are also packaged in the agent at
@@ -72,14 +73,17 @@ The existing Windows and Linux bundle jobs preserve dependency notices under
 | nlohmann/json | MIT; package copyright notices |
 | OpenSSL 3 | Apache-2.0 and included third-party notices; package copyright notices |
 | Zlib | Zlib license; package copyright notices |
-| Byte Buddy 1.18.14 | Apache-2.0; unmodified JAR `META-INF/LICENSE` and `META-INF/NOTICE` |
+| Byte Buddy 1.18.14 | Apache-2.0; retained `META-INF/LICENSE`, `META-INF/NOTICE` and bundled ASM's BSD notice at `META-INF/licenses/ASM` in the agent JAR |
 | Gson 2.11.0 | Apache-2.0; `META-INF/m1tmc/gson/LICENSE` and the original Maven metadata in the agent JAR |
 | junixsocket 2.11.1 (common and native-common) | Apache-2.0; upstream `LICENSE`, `NOTICE` and pinned source/artifact identities in `META-INF/m1tmc/junixsocket/` in the agent JAR |
 | GCC runtime (Linux) | GPL-3.0 with GCC Runtime Library Exception and other terms recorded in `gcc-14-base/copyright` |
 
-Linux runtime libraries are resolved from the recipient's system; Windows
-bundles statically link the selected dependencies and C++ runtime. Preserve
-the notices for the actual versions and components shipped. The agent JAR
+Community's native Linux executables resolve runtime libraries from the
+recipient's system; Community's Windows executables statically link the selected
+dependencies and C++ runtime. The agent JAR bundles junixsocket native libraries
+for multiple platforms, extracted locally when needed. Pro's Windows bundle also
+ships Qt and other runtime DLLs with their package notices under `licenses/`.
+Preserve the notices for the actual versions and components shipped. The agent JAR
 keeps Byte Buddy's notices and includes Community's MPL in
 `META-INF/m1tmc/LICENSE`. Bundle `SOURCE.txt` identifies the corresponding
 Community source revision and download location.
@@ -99,6 +103,8 @@ No release JARs, bytecode or official mapping files are redistributed.
 
 `BlockStates.json.gz` also records Minecraft server-report hashes. Some
 upstream URLs use a moving branch; content hashes are recorded in the data.
+
+### Local geometry caches
 
 Optional locally generated geometry contains Minecraft-derived reference boxes,
 flags, identifiers and entity dimensions. It is stored in the user's application

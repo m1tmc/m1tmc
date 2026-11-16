@@ -3,6 +3,10 @@
 package dev.m1tmc.agent;
 
 import java.io.DataInputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.jar.JarFile;
 
 public final class AgentDistributionTests {
@@ -16,9 +20,22 @@ public final class AgentDistributionTests {
             if (jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json") == null) {
                 throw new AssertionError("The single agent JAR must include its exact legacy client identities and mapping provenance");
             }
-            for (String name : new String[] {"LICENSE", "NOTICE", "UPSTREAM"}) {
-                if (jar.getJarEntry("META-INF/m1tmc/junixsocket/" + name) == null) {
-                    throw new AssertionError("Missing bundled transport notice: " + name);
+            for (String name : new String[] {"META-INF/m1tmc/LICENSE", "META-INF/LICENSE", "META-INF/NOTICE",
+                    "META-INF/licenses/ASM", "META-INF/m1tmc/gson/LICENSE", "META-INF/m1tmc/junixsocket/LICENSE",
+                    "META-INF/m1tmc/junixsocket/NOTICE", "META-INF/m1tmc/junixsocket/UPSTREAM"}) {
+                var entry = jar.getJarEntry(name);
+                if (entry == null || entry.getSize() == 0) {
+                    throw new AssertionError("Missing or empty bundled license notice: " + name);
+                }
+            }
+            Path source = Path.of(arguments[1]);
+            var resources = Map.of("META-INF/m1tmc/LICENSE", "LICENSE",
+                "META-INF/m1tmc/LegacyGeometryMappings.json", "data-generation/LegacyGeometryMappings.json");
+            for (var resource : resources.entrySet()) {
+                try (var input = jar.getInputStream(jar.getJarEntry(resource.getKey()))) {
+                    if (!Arrays.equals(input.readAllBytes(), Files.readAllBytes(source.resolve(resource.getValue())))) {
+                        throw new AssertionError("Bundled Community resource differs from source: " + resource.getKey());
+                    }
                 }
             }
             if (jar.getJarEntry("lib/amd64-Linux-clang/jni/libjunixsocket-native-2.11.1.so") == null ||
@@ -42,6 +59,6 @@ public final class AgentDistributionTests {
                 }
             }
         }
-        System.out.println("Packaged agent entry points and Java 8 base classes/dependencies verified.");
+        System.out.println("Packaged agent notices, resources, entry points and Java 8 base classes/dependencies verified.");
     }
 }
