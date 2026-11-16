@@ -1827,7 +1827,7 @@ void check_region_cancellation_discards_partial_counts() {
         "Cancellation at final publication must also discard populated state counts.");
 }
 
-void check_search_bounds_and_samples_cover_observed_column() {
+void check_complete_search_positions_and_bounds() {
     using m1tmc::WorldBlockRegion;
     using m1tmc::WorldChunk;
     auto source = region_snapshot();
@@ -1841,17 +1841,15 @@ void check_search_bounds_and_samples_cover_observed_column() {
     source->chunks = {solid};
     query.state = 1;
     const auto matches = m1tmc::search_world_blocks(source, {}, query);
-    require(matches.chunks[0]->count == 98304 && matches.chunks[0]->positions.size() == 256 &&
+    require(matches.source == source && matches.chunks[0]->count == 98304 && matches.chunks[0]->positions.size() == 98304 &&
             matches.chunks[0]->bounds == WorldBlockRegion{{-16, -64, -16}, {-1, 319, -1}},
-        "Full match bounds must cover every selected match, including those beyond the display limit.");
-    int lowest_sample = 320;
-    int highest_sample = -65;
-    for (const auto& point : matches.chunks[0]->positions) {
-        lowest_sample = std::min(lowest_sample, point[1]);
-        highest_sample = std::max(highest_sample, point[1]);
-        require(source->block(point[0], point[1], point[2]) == 1, "Distributed samples must retain exact block coordinates and values.");
+        "Complete results must retain their source and every matching position with full bounds.");
+    const auto& positions = matches.chunks[0]->positions;
+    for (std::size_t index = 0; index < positions.size(); ++index) {
+        const m1tmc::WorldBlockPosition expected{-16 + static_cast<int32_t>(index % 16), -64 + static_cast<int32_t>(index / 256),
+            -16 + static_cast<int32_t>(index / 16 % 16)};
+        require(positions[index] == expected, "Enumeration must include every exact coordinate once, ordered by Y, Z and X for progressive consumers.");
     }
-    require(lowest_sample < 0 && highest_sample > 250, "Common-query samples must span the full observed column instead of its first layer.");
 }
 
 void check_live_block_search(int protocol) {
@@ -2041,6 +2039,8 @@ void check_block_search_updates_filters_and_cancellation() {
     snapshot->world = 3;
     snapshot->world_name = "minecraft:overworld";
     snapshot->dimension = {"minecraft:overworld", -64, 384, true};
+    require(m1tmc::search_world_blocks({}, {}, {}).chunks.empty() && m1tmc::search_world_blocks(snapshot, {}, {}).chunks.empty(),
+        "Missing and empty observations must return no fabricated results.");
     auto left = std::make_shared<WorldChunk>();
     left->x = -1;
     left->z = -1;
@@ -2056,6 +2056,16 @@ void check_block_search_updates_filters_and_cancellation() {
     right->x = 0;
     right->blocks[240] = 9;
     snapshot->chunks = {left, right};
+    auto partial = std::make_shared<WorldChunk>(*left);
+    partial->blocks.pop_back();
+    auto unavailable = std::make_shared<WorldSnapshot>(*snapshot);
+    unavailable->chunks = {partial};
+    require(m1tmc::search_world_blocks(unavailable, mapping, {}).chunks.empty(),
+        "Incomplete chunk arrays must not be searched as complete observations.");
+    partial->status = WorldChunkStatus::ResourceLimited;
+    partial->blocks = left->blocks;
+    require(m1tmc::search_world_blocks(unavailable, mapping, {}).chunks.empty(),
+        "Unavailable retained data must not contribute matching positions.");
     WorldBlockQuery query;
     query.name = "diamond_ore";
     auto result = m1tmc::search_world_blocks(snapshot, mapping, query);
@@ -2067,7 +2077,7 @@ void check_block_search_updates_filters_and_cancellation() {
     unchanged->revision++;
     result = m1tmc::search_world_blocks(unchanged, mapping, query, cached);
     require(result.scanned == 0 && result.chunks[0] == cached->chunks[0],
-        "Mesh-only snapshots must reuse bounded per-chunk results without scanning block arrays.");
+        "Mesh-only snapshots must reuse complete per-chunk results without scanning block arrays.");
     auto changed = std::make_shared<WorldChunk>(*left);
     changed->blocks[255] = 1;
     changed->sequence++;
@@ -2103,7 +2113,7 @@ void check_block_search_updates_filters_and_cancellation() {
     unchanged->chunks = {changed};
     result = m1tmc::search_world_blocks(unchanged, mapping, query);
     require(
-        result.chunks[0]->count == 384 * 256 && result.chunks[0]->positions.size() == 256, "Counts must be complete while retained positions remain bounded.");
+        result.chunks[0]->count == 384 * 256 && result.chunks[0]->positions.size() == 384 * 256, "Counts and positions must enumerate all observed matches.");
     auto unloaded = std::make_shared<WorldChunk>(*changed);
     unloaded->status = WorldChunkStatus::Unloaded;
     unchanged->chunks = {unloaded};
@@ -2144,8 +2154,12 @@ void check_block_search_updates_filters_and_cancellation() {
     const auto started = std::chrono::steady_clock::now();
     result = m1tmc::search_world_blocks(snapshot, {}, query);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-    require(result.chunks.size() == 300 && result.chunks.back()->positions.size() == 256 && result.scanned == 300 * 384 * 256,
-        "Hundreds of columns must produce complete counts and bounded transient result storage.");
+    require(result.chunks.size() == 300 && result.scanned == 300 * 384 * 256,
+        "Hundreds of columns must be scanned directly without manufacturing smaller terrain chunks.");
+    for (const auto& matches : result.chunks) {
+        require(matches->count == 384 * 256 && matches->positions.size() == matches->count,
+            "Every chunk must enumerate all matches, including those beyond the former sample limit.");
+    }
     std::cout << "Synthetic 300-column search: " << result.scanned << " states in " << elapsed << " ms\n";
     std::stop_source running;
     auto pending =
@@ -2156,6 +2170,50 @@ void check_block_search_updates_filters_and_cancellation() {
     require(pending.get().cancelled, "Stopping a running large search must reject its partial result.");
     std::cout << "Cancellation response: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stopped).count()
               << " ms\n";
+}
+
+void check_search_during_world_observation() {
+    const auto fixture_data = fixture(769);
+    const auto raw = payload(fixture_data, "chunk");
+    WorldTracker tracker;
+    seed(tracker, fixture_data);
+    for (int x = 0; x < 300; ++x) {
+        tracker.record(event(769, "map_chunk", 3 + x, column(raw, x, 5)));
+    }
+    tracker.record(event(769, "block_change", 400, update(4, 80, 88, 9)));
+    const auto source = tracker.snapshot("world-connection");
+    m1tmc::WorldBlockQuery query;
+    std::promise<void> started;
+    auto ready = started.get_future();
+    auto searching = std::async(std::launch::async, [source, query, signal = std::move(started)]() mutable {
+        signal.set_value();
+        return m1tmc::search_world_blocks(source, {}, query);
+    });
+    ready.wait();
+    tracker.record(event(769, "block_change", 401, update(4, 80, 88, 0)));
+    tracker.record(event(769, "map_chunk", 402, column(raw, 1, 5)));
+    unload(tracker, 769, 2, 5);
+    const auto current = tracker.snapshot("world-connection");
+    require(current->block(4, 80, 88) == 0 && current->chunk(1, 5)->sequence == 402 &&
+            current->chunk(1, 5)->loaded_sequence == source->chunk(1, 5)->loaded_sequence && !current->block(36, 80, 88),
+        "Observation must publish block changes, replacements and removals while an immutable World search runs independently.");
+    const auto previous = std::make_shared<const m1tmc::WorldBlockSearch>(searching.get());
+    require(!previous->cancelled && previous->source == source && previous->source->block(4, 80, 88) == 9 && previous->chunks.size() == 300,
+        "Concurrent updates must leave a complete search bound to its original observation snapshot.");
+    const auto& positions = previous->chunks.front()->positions;
+    require(std::find(positions.begin(), positions.end(), m1tmc::WorldBlockPosition{4, 80, 88}) != positions.end(),
+        "An earlier search must enumerate the old observed state rather than mixing in newer updates.");
+    const auto refreshed = m1tmc::search_world_blocks(current, {}, query, previous);
+    require(refreshed.chunks.size() == 299 && refreshed.scanned == 2 * 384 * 256 && refreshed.chunks[0] != previous->chunks[0] &&
+            refreshed.chunks[1] != previous->chunks[1] && refreshed.chunks[2] == previous->chunks[3],
+        "Refreshing must rescan changed and replaced columns, omit removals and reuse all unaffected results.");
+    for (const auto& matches : refreshed.chunks) {
+        require(matches->positions.size() == matches->count, "Refresh after concurrent observation must preserve complete enumeration.");
+    }
+    tracker.record_loss();
+    const auto lost = tracker.snapshot("world-connection");
+    require(!m1tmc::same_world_source(*source, *lost) && m1tmc::search_world_blocks(lost, {}, query, previous).chunks.empty(),
+        "Observation loss must invalidate old search ownership without restoring retained chunks.");
 }
 
 void check_chunk_snapshot_storage() {
@@ -2244,10 +2302,11 @@ int main(int argc, char** argv) {
         check_region_bounds_known_air_and_unload();
         check_sparse_region_volume_and_overflow();
         check_region_cancellation_discards_partial_counts();
-        check_search_bounds_and_samples_cover_observed_column();
+        check_complete_search_positions_and_bounds();
         check_builtin_block_catalog();
         check_block_catalog_import_validation();
         check_block_search_updates_filters_and_cancellation();
+        check_search_during_world_observation();
         check_full_column_decode_validation(769);
         check_framed_column_observations_and_lifecycle(769);
         check_full_column_decode_validation(770);

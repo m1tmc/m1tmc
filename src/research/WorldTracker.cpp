@@ -294,23 +294,27 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         return result;
     }
     const auto& layout = *protocol->chunks;
-    std::vector<bool> accepted(static_cast<size_t>(layout.maximum_state) + 1, false);
-    const auto* identities = result.mapping ? result.mapping->states(result.source->protocol, result.source->release) : nullptr;
-    for (size_t state = 0; state < accepted.size(); ++state) {
-        if ((state & 255) == 0 && stop.stop_requested()) {
-            result.cancelled = true;
-            return result;
+    std::vector<bool> accepted;
+    const auto prepare_filter = [&] {
+        accepted.resize(static_cast<size_t>(layout.maximum_state) + 1, false);
+        const auto* identities = result.mapping ? result.mapping->states(result.source->protocol, result.source->release) : nullptr;
+        for (size_t state = 0; state < accepted.size(); ++state) {
+            if ((state & 255) == 0 && stop.stop_requested()) {
+                result.cancelled = true;
+                return false;
+            }
+            const auto* identity = identities && state < identities->size() ? &(*identities)[state] : nullptr;
+            bool match = !query.state || state == *query.state;
+            if (!query.name.empty()) {
+                match = match && identity && identity->name.find(query.name) != string::npos;
+            }
+            for (const auto& [name, value] : query.properties) {
+                match = match && identity && identity->properties.contains(name) && identity->properties.at(name) == value;
+            }
+            accepted[state] = match && !world_air(static_cast<uint16_t>(state), layout);
         }
-        const auto* identity = identities && state < identities->size() ? &(*identities)[state] : nullptr;
-        bool match = !query.state || state == *query.state;
-        if (!query.name.empty()) {
-            match = match && identity && identity->name.find(query.name) != string::npos;
-        }
-        for (const auto& [name, value] : query.properties) {
-            match = match && identity && identity->properties.contains(name) && identity->properties.at(name) == value;
-        }
-        accepted[state] = match && !world_air(static_cast<uint16_t>(state), layout);
-    }
+        return true;
+    };
     std::map<std::pair<int32_t, int32_t>, shared_ptr<const WorldChunkMatches>> reusable;
     if (previous && previous->source && previous->mapping == result.mapping && previous->query == query &&
         same_world_source(*previous->source, *result.source)) {
@@ -334,6 +338,9 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
             result.chunks.push_back(cached->second);
             continue;
         }
+        if (accepted.empty() && !prepare_filter()) {
+            return result;
+        }
         auto matches = make_shared<WorldChunkMatches>(WorldChunkMatches{chunk->x, chunk->z, chunk->sequence, chunk->loaded_sequence, 0, {}, {}});
         size_t first = 0;
         size_t last = chunk->blocks.size();
@@ -351,19 +358,6 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         int maximum_z = -1;
         size_t first_match = 0;
         size_t last_match = 0;
-        std::array<std::uint32_t, 256> sample_indices;
-        std::array<std::uint32_t, 256> sample_scores;
-        sample_indices.fill(UINT32_MAX);
-        sample_scores.fill(UINT32_MAX);
-        const auto sample = [&](size_t index) {
-            const auto y = index / 256;
-            const auto bucket = y * 16 / chunk->height * 16 + index / 16 % 16 / 4 * 4 + index % 16 / 4;
-            const auto score = static_cast<std::uint32_t>(index) * 2654435761u;
-            if (score < sample_scores[bucket]) {
-                sample_scores[bucket] = score;
-                sample_indices[bucket] = static_cast<std::uint32_t>(index);
-            }
-        };
         for (size_t index = first; index < last; ++index) {
             if ((index & 4095) == 0 && stop.stop_requested()) {
                 result.cancelled = true;
@@ -391,25 +385,7 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
                 if (z > maximum_z) {
                     maximum_z = z;
                 }
-                if (matches->count <= 256) {
-                    matches->positions.push_back({chunk->x * 16 + x, chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + z});
-                } else {
-                    if (matches->count == 257) {
-                        for (const auto& position : matches->positions) {
-                            sample(static_cast<size_t>(position[1] - chunk->min_y) * 256 + (position[2] - chunk->z * 16) * 16 + position[0] - chunk->x * 16);
-                        }
-                        matches->positions.clear();
-                    }
-                    sample(index);
-                }
-            }
-        }
-        if (matches->count > 256) {
-            for (const auto index : sample_indices) {
-                if (index != UINT32_MAX) {
-                    matches->positions.push_back({chunk->x * 16 + static_cast<int32_t>(index % 16), chunk->min_y + static_cast<int32_t>(index / 256),
-                        chunk->z * 16 + static_cast<int32_t>(index / 16 % 16)});
-                }
+                matches->positions.push_back({chunk->x * 16 + x, chunk->min_y + static_cast<int32_t>(index / 256), chunk->z * 16 + z});
             }
         }
         if (matches->count) {
@@ -418,6 +394,7 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         }
         result.chunks.push_back(std::move(matches));
     }
+    result.cancelled = stop.stop_requested();
     return result;
 }
 
