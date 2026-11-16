@@ -16,6 +16,7 @@
 #include <bit>
 #include <boost/asio/write.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -68,6 +69,30 @@ ProxySettings relay_settings(io_context& context, unsigned short target) {
     settings.mode = "relay";
     return settings;
 }
+
+struct Directory {
+    path root = m1tmc::test::temporary_directory("m1tmc-startup-");
+
+    ~Directory() {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    }
+};
+
+class LifecycleServiceHarness : public ConnectionService {
+public:
+    using ConnectionService::ConnectionService;
+    using ConnectionService::prepare_listener;
+
+    bool resources_stopped() const {
+        return !proxy && !agent && !agent_key_deadline && !keys && !capture && !javascript &&
+            (!observations || !observations->running());
+    }
+
+    m1tmc::PacketHistorySnapshot history(std::uint64_t session) const {
+        return proxy ? proxy->history_snapshot(session, {}) : m1tmc::PacketHistorySnapshot{};
+    }
+};
 
 class ScriptServiceHarness : public ConnectionService {
 public:
@@ -400,7 +425,7 @@ void test_errors_and_cancelled_startup() {
 }
 
 void test_live_observer() {
-    ConnectionService service;
+    LifecycleServiceHarness service;
     auto& context = service.io_context();
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     auto settings = relay_settings(context, upstream.local_endpoint().port());
@@ -456,6 +481,88 @@ void test_live_observer() {
 
     require(observed.size() == 4 && service.session_snapshots().size() == 1,
         "An observer must be able to unregister itself without disrupting forwarding or session lifetime.");
+    const auto history = service.history(1);
+    require(std::ranges::any_of(history.entries, [](const auto& entry) {
+        return entry.packet.identifier == 32766 && entry.packet.payload == std::vector{std::byte{0x42}};
+    }), "Asynchronous startup must retain packet history without a terminal UI or a registered external observer.");
+    service.stop_proxy();
+    require(service.resources_stopped(), "Stopping an observed connection must release listener, agent and output resources.");
+}
+
+void test_partial_start_cleanup_and_recovery() {
+    Directory directory;
+    LifecycleServiceHarness service;
+    auto& context = service.io_context();
+    tcp::acceptor occupied(context, {address_v4::loopback(), 0});
+    auto settings = relay_settings(context, 25565);
+    settings.capture_enabled = true;
+    settings.capture_path = (directory.root / "missing" / "capture.jsonl").string();
+
+    require(service.begin_start(settings).has_value(), "An unavailable capture destination must be reported asynchronously.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(service.snapshot().message.contains("Could not open Play packet capture file") && service.resources_stopped(),
+        "Capture initialization failure must retain its error and leave no active startup resources.");
+
+    const auto failed_capture = directory.root / "failed.jsonl";
+    const auto socket = directory.root / "agent.sock";
+    settings.capture_path = failed_capture.string();
+    settings.mode = "agent-intercept";
+    settings.agent_socket = socket.string();
+    const auto available_port = settings.listen_port;
+    settings.listen_port = to_string(occupied.local_endpoint().port());
+
+    require(service.begin_start(settings).has_value(), "Startup must be retryable after capture initialization fails.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(service.snapshot().message.contains("already in use") && service.resources_stopped() && !std::filesystem::exists(socket),
+        "Bind failure after capture, agent and observation initialization must close every resource and remove the owned agent socket.");
+    require(std::filesystem::is_regular_file(failed_capture), "Failed startup must preserve the capture it created.");
+    service.stop_proxy();
+    service.stop_proxy();
+    require(service.resources_stopped(), "Repeated cleanup after partial initialization must remain safe.");
+
+    const auto capture = directory.root / "restarted.jsonl";
+    settings.listen_port = available_port;
+    settings.capture_path = capture.string();
+    require(service.begin_start(settings).has_value(), "A fresh capture destination must allow restarting after bind failure.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(service.snapshot().state == ProxyConnectionState::Listening && std::filesystem::exists(capture) && std::filesystem::exists(socket),
+        "Recovery must recreate the capture, agent registration endpoint and listener.");
+    service.stop_proxy();
+    service.stop_proxy();
+    require(service.resources_stopped() && !std::filesystem::exists(socket) && std::filesystem::exists(capture) &&
+            std::filesystem::exists(failed_capture),
+        "Normal and repeated stop must release the recovered resources while retaining both capture files.");
+}
+
+void test_listener_preparation_capture_policy() {
+    Directory directory;
+    const auto file = directory.root / "capture.jsonl";
+    {
+        std::ofstream output(file);
+        output << "keep this capture";
+    }
+    m1tmc::ProxyOptions options;
+    options.listen = {address_v4::loopback(), 0};
+    options.capture_path = file;
+    LifecycleServiceHarness service(options);
+    const m1tmc::UpstreamTarget target{"127.0.0.1", 25565, {address_v4::loopback(), 25565}};
+    bool rejected = false;
+    try {
+        service.prepare_listener(target, true);
+    } catch (const std::runtime_error& error) {
+        rejected = string(error.what()).contains("Could not open Play packet capture file");
+    }
+    std::ifstream input(file);
+    const string contents{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    input.close();
+    require(rejected && contents == "keep this capture" && service.resources_stopped(),
+        "Exclusive listener preparation must reject an existing capture before allocating agent or observation resources.");
+
+    service.prepare_listener(target, false);
+    require(std::filesystem::file_size(file) == 0 && !service.fingerprint_snapshot().enabled,
+        "CLI listener preparation must permit capture truncation and leave headless history initialization to its caller.");
+    service.stop_proxy();
+    require(service.resources_stopped(), "A prepared listener must support cleanup before its accept loop starts.");
 }
 
 void test_agent_socket_error_context() {
@@ -491,16 +598,8 @@ void test_agent_socket_error_context() {
 void test_capture_cannot_be_overwritten() {
     ConnectionService service;
     auto settings = relay_settings(service.io_context(), 25565);
-    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-service-" + to_string(steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directory(directory);
-    struct Cleanup {
-        path directory;
-        ~Cleanup() {
-            std::error_code error;
-            std::filesystem::remove_all(directory, error);
-        }
-    } cleanup{directory};
-    const auto file = directory / "capture.jsonl";
+    Directory directory;
+    const auto file = directory.root / "capture.jsonl";
     settings.capture_enabled = true;
     settings.capture_path = file.string();
 
@@ -547,5 +646,7 @@ int main(int argc, char** argv) {
     test_errors_and_cancelled_startup();
     test_capture_cannot_be_overwritten();
     test_live_observer();
+    test_partial_start_cleanup_and_recovery();
+    test_listener_preparation_capture_policy();
     test_agent_socket_error_context();
 }

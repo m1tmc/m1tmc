@@ -71,7 +71,7 @@ public:
 protected:
     virtual void on_started() {}
     virtual void on_stopped() {}
-    void start_capture(bool exclusive = false);
+    void prepare_listener(const UpstreamTarget& target, bool exclusive_capture);
     void start_agent();
     void start_events();
     void start_experiments();
@@ -102,7 +102,7 @@ private:
     bool campaign_replay_source = true;
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
-    void finish_start(const UpstreamTarget& target);
+    void start_capture(bool exclusive);
     void cancel_startup();
     void start_javascript();
     void stop_javascript();

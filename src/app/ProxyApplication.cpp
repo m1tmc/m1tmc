@@ -17,7 +17,6 @@ using std::expected;
 using std::int32_t;
 using std::make_unique;
 using std::move;
-using std::optional;
 using std::osyncstream;
 using std::runtime_error;
 using std::size_t;
@@ -30,6 +29,11 @@ using std::vector;
 using std::filesystem::path;
 
 ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(move(options)), signals(context, SIGINT, SIGTERM) {
+    signals.async_wait([this](const error_code& error, int) {
+        if (!error) {
+            context.stop();
+        }
+    });
 }
 
 ProxyApplication::~ProxyApplication() {
@@ -51,18 +55,10 @@ void ProxyApplication::run() {
         throw runtime_error("TUI requires an interactive terminal with TERM set (not dumb).");
     }
     const auto target = resolve_target();
-    start_capture();
-    start_agent();
-    start_events();
-    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
+    prepare_listener(target, false);
     if (options.tui) {
         start_ui();
     }
-    signals.async_wait([this](const error_code& error, int) {
-        if (!error) {
-            context.stop();
-        }
-    });
     proxy->start();
     context.run();
     shutdown();

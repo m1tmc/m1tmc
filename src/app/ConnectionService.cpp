@@ -5,7 +5,6 @@
 #include "research/WorldTarget.hpp"
 
 #include <boost/asio/error.hpp>
-#include <boost/asio/post.hpp>
 #include <boost/system/system_error.hpp>
 
 #include <algorithm>
@@ -867,9 +866,7 @@ void ConnectionService::stop_proxy() {
     if (proxy) {
         proxy->stop();
     }
-    if (agent) {
-        agent->stop();
-    }
+    agent.reset();
     if (agent_key_deadline) {
         cancel_agent_key_deadline(*agent_key_deadline);
     }
@@ -903,7 +900,6 @@ void ConnectionService::stop_proxy() {
         osyncstream(cout) << "[INFO] [Listener] Local listener stopped.\n";
     }
     proxy.reset();
-    agent.reset();
     agent_key_deadline.reset();
     keys.reset();
     capture.reset();
@@ -983,7 +979,18 @@ void ConnectionService::handle_resolved_target(const error_code& error, const tc
     cancel_startup();
     try {
         const UpstreamTarget target{options.target_host, options.target_port, targets.begin()->endpoint()};
-        finish_start(target);
+        try {
+            prepare_listener(target, true);
+        } catch (const system_error& error) {
+            if (error.code() == address_in_use) {
+                throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Choose another Local port in Settings.");
+            }
+            throw;
+        }
+        proxy->enable_history();
+        start_experiments();
+        on_started();
+        proxy->start();
         const auto endpoint = proxy->listen_endpoint();
         const auto address = endpoint.address().to_string();
         connection_status.listen = (endpoint.address().is_v6() ? '[' + address + ']' : address) + ':' + to_string(endpoint.port());
@@ -996,22 +1003,11 @@ void ConnectionService::handle_resolved_target(const error_code& error, const tc
     }
 }
 
-void ConnectionService::finish_start(const UpstreamTarget& target) {
-    start_capture(true);
+void ConnectionService::prepare_listener(const UpstreamTarget& target, bool exclusive_capture) {
+    start_capture(exclusive_capture);
     start_agent();
     start_events();
-    try {
-        proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
-    } catch (const system_error& error) {
-        if (error.code() == address_in_use) {
-            throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Choose another Local port in Settings.");
-        }
-        throw;
-    }
-    proxy->enable_history();
-    start_experiments();
-    on_started();
-    proxy->start();
+    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
 }
 
 void ConnectionService::cancel_startup() {

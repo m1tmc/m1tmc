@@ -8,7 +8,6 @@
 
 namespace m1tmc {
 
-using boost::system::error_code;
 using std::move;
 using std::runtime_error;
 using std::string;
@@ -45,11 +44,6 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
         return save_proxy_settings(settings_file, settings);
     };
     start_ui(move(connection));
-    signals.async_wait([this](const error_code& error, int) {
-        if (!error) {
-            context.stop();
-        }
-    });
     context.run();
     shutdown();
 }
