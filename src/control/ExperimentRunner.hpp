@@ -3,6 +3,7 @@
 #pragma once
 
 #include "control/ExperimentScript.hpp"
+#include "control/ExperimentTrace.hpp"
 #include "control/ExperimentValue.hpp"
 #include "control/PacketReplacement.hpp"
 #include "control/SessionSnapshot.hpp"
@@ -69,29 +70,6 @@ struct ExperimentEventInvocation {
     std::optional<ExperimentSpatialInvocation> spatial = {};
     std::optional<ExperimentBlockInvocation> block = {};
     bool eligible_session(const SessionSnapshot& session) const;
-};
-
-struct ExperimentTraceEntry {
-    std::size_t line = 0;
-    std::size_t step = 0;
-    std::string kind;
-    std::string path;
-    std::string type;
-    nlohmann::json value;
-    nlohmann::json loops;
-    bool truncated = false;
-    std::string error;
-    std::size_t value_size = 0;
-};
-
-using ExperimentShownValues = std::map<std::size_t, std::shared_ptr<const ExperimentTraceEntry>>;
-
-struct ExperimentTrace {
-    std::vector<ExperimentTraceEntry> entries;
-    std::size_t bytes = 0;
-    std::size_t omitted = 0;
-    std::size_t failure_line = 0;
-    std::string failure_path;
 };
 
 struct ExperimentSnapshot {

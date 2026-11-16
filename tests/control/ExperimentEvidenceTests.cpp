@@ -269,7 +269,8 @@ void test_recorded_values() {
     }
     const auto bounded = "protocol 772\nbudget 1024\nevent-packet packet\nstore text string " + json(large).dump() +
         "\nstore total number 0\nforeach items number 128 " + json(std::vector<int>(128, 1)).dump() + "\nstore total number " + increment.dump() + "\nendfor\n";
-    require(runner.run_recorded(bounded, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(),
+    require(runner.run_recorded(bounded + "show-any number {\"state\":\"total\",\"type\":\"number\"}\n", record,
+                std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(),
         "A larger algorithm must remain valid under existing execution budgets.");
     context.restart();
     context.run();
@@ -277,6 +278,8 @@ void test_recorded_values() {
     require(limited.phase == ExperimentPhase::Completed && limited.result_values->at("state:total").at("value") == 128 &&
             limited.trace->entries.size() <= 256 && limited.trace->bytes <= 64 * 1024 && limited.trace->omitted > 0,
         "Trace limits must truncate diagnostics without truncating workflow execution.");
+    require(limited.shown_values && limited.shown_values->begin()->second->value == 128,
+        "Exhausting trace retention must not suppress the final displayed value.");
     const auto text =
         std::find_if(limited.trace->entries.begin(), limited.trace->entries.end(), [](const auto& entry) { return entry.kind == "assigned text"; });
     require(text != limited.trace->entries.end() && text->truncated && text->value.is_string() && text->value.get<std::string>().size() <= 128 &&
@@ -365,6 +368,19 @@ void test_show_any() {
             type == "bytes") {
             require(observed.shown_values->at(3)->truncated, "Large values must explicitly identify incomplete previews.");
         }
+        require(!observed.trace && runner.run_recorded(program, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(),
+            "The same observation must support optional tracing without retaining an earlier trace.");
+        context.restart();
+        context.run();
+        const auto traced = runner.snapshot();
+        const auto& shown = *observed.shown_values->at(3);
+        const auto found = std::find_if(traced.trace->entries.begin(), traced.trace->entries.end(), [](const auto& entry) { return entry.kind == "show_any"; });
+        require(found != traced.trace->entries.end() && found->line == shown.line && found->step == shown.step && found->path == shown.path &&
+                found->type == shown.type && found->value == shown.value && found->loops == shown.loops && found->truncated == shown.truncated &&
+                found->error == shown.error && found->value_size == shown.value_size,
+            "Tracing must retain exactly the displayed preview, including type, provenance, original size and truncation.");
+        require(traced.shown_values->at(3)->value == shown.value && traced.shown_values->at(3)->truncated == shown.truncated,
+            "Optional tracing must leave the displayed preview unchanged.");
     }
     const std::string ordinary = "protocol 772\nlet counter = 0\nrepeat 3\nlet counter = counter + 1\nendrepeat\nshow-any number {\"variable\":\"counter\"}\n";
     require(runner.run(7, 772, ordinary).starts_with("Script started"), "Ordinary workflows must support terminal value observation.");
@@ -385,6 +401,17 @@ void test_show_any() {
     context.run();
     require(runner.snapshot().phase == ExperimentPhase::Completed && !runner.snapshot().shown_values->at(2)->error.empty(),
         "Observer failures must explain unavailable values without changing workflow results.");
+    const std::string recorded_unavailable = "protocol 772\nevent-packet packet\nshow-any number {\"operation\":\"divide\",\"inputs\":[1,0]}\n";
+    require(runner.run_recorded(recorded_unavailable, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(),
+        "Unavailable observations must also support optional tracing.");
+    context.restart();
+    context.run();
+    const auto failed_observation = runner.snapshot();
+    const auto& shown_error = *failed_observation.shown_values->at(3);
+    const auto& traced_error = failed_observation.trace->entries.back();
+    require(failed_observation.phase == ExperimentPhase::Completed && traced_error.kind == "show_any" && !shown_error.error.empty() &&
+            traced_error.error == shown_error.error && traced_error.value == shown_error.value && traced_error.truncated == shown_error.truncated,
+        "An unavailable observation must retain the same diagnostic in its display and trace without failing execution.");
     std::string too_many;
     for (unsigned index = 0; index < 33; ++index) {
         too_many += "show-any number 1\n";

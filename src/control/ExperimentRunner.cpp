@@ -38,50 +38,6 @@ namespace {
 
 constexpr uint64_t JAVASCRIPT_POLL_INTERVAL_MS = 5;
 
-string trace_text(std::string_view text, size_t maximum) {
-    size_t end = std::min(text.size(), maximum);
-    while (end < text.size() && end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) {
-        --end;
-    }
-    return string(text.substr(0, end));
-}
-
-nlohmann::json trace_preview(const nlohmann::json& value, size_t& remaining, unsigned depth, bool& truncated) {
-    if (!remaining || depth > 3) {
-        truncated = true;
-        if (value.is_array()) {
-            return nlohmann::json::array();
-        }
-        if (value.is_object()) {
-            return nlohmann::json::object();
-        }
-        return nlohmann::json{};
-    }
-    --remaining;
-    if (value.is_string()) {
-        const auto& text = value.get_ref<const string&>();
-        truncated = truncated || text.size() > 128;
-        return trace_text(text, 128);
-    }
-    if (!value.is_structured()) {
-        return value;
-    }
-    auto result = value.is_array() ? nlohmann::json::array() : nlohmann::json::object();
-    for (auto entry = value.begin(); entry != value.end(); ++entry) {
-        if (!remaining || (value.is_object() && entry.key().size() > 128)) {
-            truncated = true;
-            break;
-        }
-        auto preview = trace_preview(*entry, remaining, depth + 1, truncated);
-        if (value.is_array()) {
-            result.push_back(std::move(preview));
-        } else {
-            result[entry.key()] = std::move(preview);
-        }
-    }
-    return result;
-}
-
 }
 
 bool ExperimentEventInvocation::eligible_session(const SessionSnapshot& session) const {
@@ -111,29 +67,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     bool active() const { return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement; }
 
     ExperimentTraceEntry preview_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
-        ExperimentTraceEntry entry;
+        auto entry = ExperimentTraceEntry::preview(value, type, error);
         entry.line = current_line;
         entry.step = executed_steps;
         entry.kind = kind;
         entry.path = path;
-        entry.type = type;
-        entry.error = trace_text(error, 512);
-        entry.truncated = error.size() > entry.error.size();
-        size_t remaining = 32;
-        entry.value = trace_preview(value, remaining, 0, entry.truncated);
-        entry.value_size = value.is_structured() || value.is_string() ? value.size() : 0;
-        if (value.is_string()) {
-            entry.value_size = value.get_ref<const string&>().size();
-        }
-        if (type == "object" && value.contains("payloadSize") && value.contains("protocolVersion") && value.contains("id")) {
-            for (const auto* key :
-                {"id", "name", "direction", "state", "protocolVersion", "sessionId", "sequence", "protocolGeneration", "payloadSize", "origin"}) {
-                if (value.contains(key)) {
-                    size_t budget = 2;
-                    entry.value[key] = trace_preview(value.at(key), budget, 0, entry.truncated);
-                }
-            }
-        }
         entry.loops = nlohmann::json::array();
         for (const auto& loop : loops) {
             nlohmann::json context{{"line", script.steps[loop.start].line}};
@@ -144,25 +82,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void record_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
-        if (!trace) {
-            return;
+        if (trace) {
+            trace->append(preview_value(kind, value, type, path, error));
         }
-        if (kind == "expression" && !error.empty() && !trace->failure_line) {
-            trace->failure_line = current_line;
-            trace->failure_path = path;
-        }
-        if (trace->entries.size() == 256 || trace->bytes >= 64 * 1024) {
-            ++trace->omitted;
-            return;
-        }
-        auto entry = preview_value(kind, value, type, path, error);
-        const auto bytes = entry.value.dump().size() + entry.loops.dump().size() + kind.size() + path.size() + type.size() + entry.error.size() + 256;
-        if (bytes > 64 * 1024 - trace->bytes) {
-            ++trace->omitted;
-            return;
-        }
-        trace->bytes += bytes;
-        trace->entries.push_back(std::move(entry));
     }
 
     void record_expression(const string& path, const nlohmann::json& expression, const expected<nlohmann::json, string>& value) {
@@ -661,8 +583,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                                                           : string{};
             const nlohmann::json unavailable;
             const auto& preview = value && error.empty() ? *value : unavailable;
-            (*values)[line] = std::make_shared<const ExperimentTraceEntry>(preview_value("show_any", preview, type, {}, error));
-            record_value("show_any", preview, type, {}, error);
+            auto entry = preview_value("show_any", preview, type, {}, error);
+            if (trace) {
+                trace->append(entry);
+            }
+            (*values)[line] = std::make_shared<const ExperimentTraceEntry>(std::move(entry));
         }
         current_line = previous_line;
         shown_values = std::move(values);

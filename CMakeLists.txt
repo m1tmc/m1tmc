@@ -197,6 +197,7 @@ add_library(m1tmc_workbench STATIC
     src/control/ExperimentFlow.cpp
     src/control/ExperimentRunner.cpp
     src/control/ExperimentScript.cpp
+    src/control/ExperimentTrace.cpp
     src/control/ExperimentValue.cpp
     src/control/FingerprintFiles.cpp
     src/control/FingerprintInspection.cpp
