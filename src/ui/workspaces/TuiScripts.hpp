@@ -60,8 +60,6 @@ private:
     void insert(unsigned char value);
     void edit_key(unsigned char value);
     void name_key(unsigned char value);
-    void move_cursor_up();
-    void move_cursor_down();
     void render_buffer(TuiPage& page, std::size_t columns);
     ScriptWorkspaceAccess access;
     std::optional<std::uint64_t> session;

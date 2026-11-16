@@ -7,7 +7,6 @@
 #include "ui/components/TuiLayout.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <charconv>
 #include <expected>
 #include <fstream>
@@ -69,14 +68,6 @@ size_t diagnostic_line(string_view message) {
     size_t line = 0;
     const auto parsed = std::from_chars(message.data() + 5, message.data() + message.size(), line);
     return parsed.ec == std::errc{} ? line : 0;
-}
-
-size_t line_start(string_view text, size_t cursor) {
-    if (cursor == 0) {
-        return 0;
-    }
-    const auto newline = text.rfind('\n', cursor - 1);
-    return newline == string_view::npos ? 0 : newline + 1;
 }
 
 }
@@ -444,7 +435,7 @@ void TuiScripts::edit_key(unsigned char value) {
             }
             return;
         }
-        const auto begin = line_start(text, cursor);
+        const auto begin = tui_line_start(text, cursor);
         size_t end = begin;
         while (end < cursor && (text[end] == ' ' || text[end] == '\t')) {
             ++end;
@@ -614,31 +605,6 @@ void TuiScripts::key(unsigned char value) {
     }
 }
 
-void TuiScripts::move_cursor_up() {
-    const size_t begin = line_start(text, cursor);
-    if (begin == 0) {
-        return;
-    }
-    const auto previous = begin < 2 ? string::npos : text.rfind('\n', begin - 2);
-    const size_t previous_start = previous == string::npos ? 0 : previous + 1;
-    const size_t previous_length = begin - 1 - previous_start;
-    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
-    cursor = previous_start + tui_character_at_column(string_view(text).substr(previous_start, previous_length), column);
-}
-
-void TuiScripts::move_cursor_down() {
-    const auto end = text.find('\n', cursor);
-    if (end == string::npos) {
-        return;
-    }
-    const auto next = text.find('\n', end + 1);
-    const size_t next_end = next == string::npos ? text.size() : next;
-    const size_t next_length = next_end - end - 1;
-    const size_t begin = line_start(text, cursor);
-    const size_t column = tui_character_column(string_view(text).substr(begin), cursor - begin);
-    cursor = end + 1 + tui_character_at_column(string_view(text).substr(end + 1, next_length), column);
-}
-
 void TuiScripts::navigate(int amount) {
     if (input_active()) {
         return;
@@ -651,62 +617,30 @@ void TuiScripts::navigate(int amount) {
         const size_t count = access.trace ? access.trace().size() : 0;
         trace_offset = static_cast<size_t>(std::clamp(static_cast<long long>(trace_offset) - amount, 0LL, static_cast<long long>(count)));
     } else {
-        while (amount < 0) {
-            move_cursor_up();
-            ++amount;
-        }
-        while (amount > 0) {
-            move_cursor_down();
-            --amount;
-        }
+        cursor = tui_move_text_lines(text, cursor, amount);
     }
 }
 
 void TuiScripts::escape(string_view sequence) {
     if (naming) {
-        tui_edit_line(input, name_cursor, sequence);
+        tui_edit_text(input, name_cursor, sequence);
         return;
     }
     if (discarding || removing) {
         return;
     }
-    const bool up = sequence == "\x1b[A" || sequence == "\x1bOA";
-    const bool down = sequence == "\x1b[B" || sequence == "\x1bOB";
-    const bool page_up = sequence == "\x1b[5~";
-    const bool page_down = sequence == "\x1b[6~";
     if (!editing) {
-        if (up) {
-            navigate(-1);
-        } else if (down) {
-            navigate(1);
-        } else if (page_up) {
-            navigate(-TERMINAL_PAGE_STEP);
-        } else if (page_down) {
-            navigate(TERMINAL_PAGE_STEP);
+        if (const auto amount = terminal_vertical_step(sequence)) {
+            navigate(*amount);
         }
         return;
     }
-    if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-        cursor = tui_previous_character(text, cursor);
-    } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-        cursor = tui_next_character(text, cursor);
-    } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
-        cursor = line_start(text, cursor);
-    } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-        const auto end = text.find('\n', cursor);
-        cursor = end == string::npos ? text.size() : end;
-    } else if (sequence == "\x1b[3~") {
-        if (cursor < text.size()) {
-            text.erase(cursor, tui_next_character(text, cursor) - cursor);
-        }
-    } else if (up || page_up) {
-        for (int step = 0; step < (page_up ? TERMINAL_PAGE_STEP : 1); ++step) {
-            move_cursor_up();
-        }
-    } else if (down || page_down) {
-        for (int step = 0; step < (page_down ? TERMINAL_PAGE_STEP : 1); ++step) {
-            move_cursor_down();
-        }
+    if (sequence == "\x1b[5~") {
+        cursor = tui_move_text_lines(text, cursor, -TERMINAL_PAGE_STEP);
+    } else if (sequence == "\x1b[6~") {
+        cursor = tui_move_text_lines(text, cursor, TERMINAL_PAGE_STEP);
+    } else {
+        tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
     }
 }
 

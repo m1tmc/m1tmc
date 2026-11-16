@@ -319,7 +319,7 @@ bool TuiCaptureFiles::key(unsigned char value) {
 }
 
 void TuiCaptureFiles::escape(string_view sequence) {
-    if (choosing && editing && !busy() && tui_edit_line(input, path_cursor, sequence)) {
+    if (choosing && editing && !busy() && tui_edit_text(input, path_cursor, sequence)) {
         return;
     }
     if (choosing || busy() || !message.empty()) {

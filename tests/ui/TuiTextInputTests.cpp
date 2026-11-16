@@ -540,17 +540,178 @@ void test_settings_unicode_and_guards() {
 void test_single_line_cursor_editing() {
     string text = "é狐😀";
     size_t cursor = text.size();
-    require(m1tmc::tui_edit_line(text, cursor, "\x1b[D") && cursor == string("é狐").size(),
+    require(m1tmc::tui_edit_text(text, cursor, "\x1b[D") && cursor == string("é狐").size(),
         "Left must move across a complete UTF-8 character in a single-line field.");
-    require(m1tmc::tui_edit_line(text, cursor, "\x1b[3~") && text == "é狐",
+    require(m1tmc::tui_edit_text(text, cursor, "\x1b[3~") && text == "é狐",
         "Delete must remove the complete character at the field cursor.");
-    m1tmc::tui_edit_line(text, cursor, "\x1b[H");
+    m1tmc::tui_edit_text(text, cursor, "\x1b[H");
     require(cursor == 0, "Home must move to the start of the field.");
-    m1tmc::tui_edit_line(text, cursor, "\x1b[C");
+    m1tmc::tui_edit_text(text, cursor, "\x1b[C");
     require(cursor == string("é").size(), "Right must preserve multibyte character boundaries.");
-    m1tmc::tui_edit_line(text, cursor, "\x1b[F");
-    require(cursor == text.size() && !m1tmc::tui_edit_line(text, cursor, "\x1b[B"),
+    m1tmc::tui_edit_text(text, cursor, "\x1b[F");
+    require(cursor == text.size() && !m1tmc::tui_edit_text(text, cursor, "\x1b[B"),
         "End must move to the end; unrelated navigation must remain available to the workspace.");
+}
+
+void test_multiline_cursor_keys() {
+    const string source = "abc\n\né\t狐😀\n";
+    for (const string_view sequence : {"\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC", "\x1b[A", "\x1bOA", "\x1b[B", "\x1bOB",
+             "\x1b[H", "\x1b[1~", "\x1bOH", "\x1b[F", "\x1b[4~", "\x1bOF", "\x1b[3~"}) {
+        string text;
+        size_t cursor = 0;
+        require(m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) && text.empty() && cursor == 0,
+            "Every supported cursor key must be safe in an empty multiline buffer.");
+    }
+
+    for (const string_view sequence : {"\x1b[H", "\x1b[1~", "\x1bOH"}) {
+        string text = source;
+        size_t cursor = text.size() - 1;
+        m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+        require(cursor == 5 && text == source, "All Home encodings must move to the current line start without editing text.");
+    }
+    for (const string_view sequence : {"\x1b[F", "\x1b[4~", "\x1bOF"}) {
+        string text = source;
+        size_t cursor = 5;
+        m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+        require(cursor == text.size() - 1 && text == source, "All End encodings must stop before the current line's newline.");
+    }
+
+    string text = source;
+    size_t cursor = 5;
+    require(!m1tmc::tui_edit_text(text, cursor, "\x1b[5~", TuiTextLines::Multiple) && cursor == 5 && text == source,
+        "Page navigation must remain owned by the workspace.");
+    for (const string_view sequence : {"\x1b[1;2D", "\x1b[1;2C", "\x1b[1;2A", "\x1b[1;2B"}) {
+        require(!m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) && cursor == 5 && text == source,
+            "Shift-arrow sequences must retain their existing unhandled behavior without creating an editor selection.");
+    }
+    require(m1tmc::tui_move_text_lines(source, 3, 20) == source.size() && m1tmc::tui_move_text_lines(source, source.size(), -20) == 0,
+        "Moving beyond either end must stop at the boundary, including consecutive empty and trailing lines.");
+    require(m1tmc::tui_move_text_lines("abcdef\nx\nabcdef", 5, 2) == 10,
+        "A multi-line move must use each reached column, preserving the existing loss of column on short lines.");
+}
+
+template <typename Editor>
+void check_multiline_editing(Editor& editor) {
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 0}, "Clearing an editor must reset its caret.");
+    for (const unsigned char value : string("abcdef\nx\nabcdef\n\né\t狐😀\n")) {
+        editor.paste(value);
+    }
+    editor.place_cursor(0, 5);
+    editor.escape("\x1bOB");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 1}, "Down must clamp to a shorter line.");
+    editor.escape("\x1b[B");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 1}, "Down must use the reached column after a short line.");
+    editor.escape("\x1bOA");
+    editor.escape("\x1b[A");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 1}, "Up must preserve a column that fits every line.");
+
+    editor.place_cursor(4, 6);
+    editor.escape("\x1b[A");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{3, 0}, "Up must land on an empty line.");
+    editor.escape("\x1b[A");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 0}, "Leaving an empty line must retain column zero.");
+    editor.place_cursor(5, 0);
+    editor.escape("\x1b[A");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 0}, "Up must leave a trailing empty line.");
+    editor.escape("\x1b[B");
+    editor.escape("\x1b[B");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{5, 0}, "Down at the final empty line must stop.");
+
+    editor.place_cursor(4, 6);
+    editor.escape("\x1bOD");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 4}, "Left must cross a complete wide character after a tab.");
+    editor.escape("\x1bOC");
+    editor.escape("\x1b[3~");
+    require(editor.render(24, 80).primary.lines[4] == "é   狐", "Delete must remove a complete supplementary character.");
+    editor.escape("\x1b[H");
+    editor.escape("\x1b[C");
+    editor.escape("\x1b[C");
+    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
+    require(editor.render(24, 80).primary.lines[4] == "é狐", "Backspace must remove a tab without damaging adjacent UTF-8.");
+
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+    for (const unsigned char value : string("ab\ncd")) {
+        editor.paste(value);
+    }
+    editor.place_cursor(0, 2);
+    editor.escape("\x1b[C");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 0}, "Right must cross a newline.");
+    editor.escape("\x1b[D");
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 2}, "Left must cross back to the preceding line end.");
+    editor.escape("\x1b[3~");
+    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Delete at a line end must join the lines.");
+    editor.paste('\n');
+    require(editor.render(24, 80).primary.lines == vector<string>{"ab", "cd"}, "Inserting a newline must split the line at the caret.");
+    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
+    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Backspace at a line start must join the lines.");
+
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+    for (size_t row = 0; row < 30; ++row) {
+        for (const unsigned char value : string(100, 'a') + "é狐😀\n") {
+            editor.paste(value);
+        }
+    }
+    editor.place_cursor(29, 105);
+    auto page = editor.render(24, 79);
+    m1tmc::TuiPageAreas areas;
+    const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
+    require(page.primary.caret && page.primary.caret->column < 79 && page.primary.first_column > 0 && areas.primary.first_row > 0,
+        "A narrow editor must scroll horizontally and vertically to reveal the caret.");
+    require(areas.primary.row_at(areas.primary.box.x_min, areas.primary.box.y_max) == 29 &&
+            screen[areas.primary.box.y_max].contains("é狐😀"),
+        "The selected Unicode line must remain visible after scrolling in a narrow terminal.");
+    editor.place_cursor(0, 0);
+    page = editor.render(24, 79);
+    m1tmc::render_tui_page(page, 79, 24, &areas);
+    require(page.primary.first_column == 0 && areas.primary.first_row == 0, "Returning to the first position must reveal the start of the buffer.");
+}
+
+void test_shared_multiline_editing() {
+    const PacketContext context{772, ProtocolState::Play, PacketDirection::ClientToServer};
+    const vector<byte> bytes{byte{0}, byte{5}};
+    TuiDocumentEditor document;
+    document.open({1, 7, context, {0x34, bytes}, bytes});
+    check_multiline_editing(document);
+
+    Directory directory;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory.root;
+    TuiScripts scripts(access);
+    scripts.open(1);
+    scripts.key('n');
+    check_multiline_editing(scripts);
+
+    document.key(m1tmc::TERMINAL_KEY_CLEAR);
+    scripts.key(m1tmc::TERMINAL_KEY_CLEAR);
+    for (size_t row = 0; row < 25; ++row) {
+        document.paste('x');
+        document.paste('\n');
+        scripts.paste('x');
+        scripts.paste('\n');
+    }
+    document.place_cursor(0, 0);
+    scripts.place_cursor(0, 0);
+    document.escape("\x1b[6~");
+    scripts.escape("\x1b[6~");
+    require(document.render(24, 80).primary.caret == TuiTextCursor{25, 0} &&
+            scripts.render(24, 80).primary.caret == TuiTextCursor{m1tmc::TERMINAL_PAGE_STEP, 0},
+        "Document Page Down must jump to the end while script Page Down moves a fixed number of lines.");
+    document.escape("\x1b[5~");
+    scripts.escape("\x1b[5~");
+    require(document.render(24, 80).primary.caret == TuiTextCursor{0, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{0, 0},
+        "Page Up must use each editor's existing navigation policy.");
+
+    document.key(m1tmc::TERMINAL_KEY_CLEAR);
+    scripts.key(m1tmc::TERMINAL_KEY_CLEAR);
+    for (const unsigned char value : string("\tfoo")) {
+        document.paste(value);
+        scripts.paste(value);
+    }
+    document.key('\n');
+    scripts.key('\n');
+    require(document.render(24, 80).primary.caret == TuiTextCursor{1, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{1, 4},
+        "Typed Enter must retain script auto-indentation and plain document newline insertion.");
 }
 
 void test_unicode_paths_and_live_filters() {
@@ -618,5 +779,7 @@ int main() {
     test_script_unicode_persistence_and_overflow();
     test_settings_unicode_and_guards();
     test_single_line_cursor_editing();
+    test_multiline_cursor_keys();
+    test_shared_multiline_editing();
     test_unicode_paths_and_live_filters();
 }

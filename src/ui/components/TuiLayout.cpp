@@ -691,8 +691,7 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
 TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor, size_t columns, size_t& first_column, bool show_caret) {
     cursor = min(cursor, text.size());
     const auto row = static_cast<size_t>(std::count(text.begin(), text.begin() + cursor, '\n'));
-    const auto newline = cursor ? text.rfind('\n', cursor - 1) : string_view::npos;
-    const auto begin = newline == string_view::npos ? 0 : newline + 1;
+    const auto begin = tui_line_start(text, cursor);
     const auto column = tui_character_column(text.substr(begin), cursor - begin);
     columns = std::max(size_t{1}, columns);
     if (column < first_column) {

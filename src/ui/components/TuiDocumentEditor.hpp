@@ -29,8 +29,6 @@ private:
     TuiTextInput text_input;
     void insert(unsigned char value);
     void load();
-    void move_cursor_up();
-    void move_cursor_down();
     void render_editor(TuiPage& page, std::size_t width) const;
     std::vector<std::string> paths;
     std::vector<std::string> details;

@@ -177,22 +177,62 @@ void TuiTextInput::reject_overflow() {
     overflow = true;
 }
 
-bool tui_edit_line(std::string& text, std::size_t& cursor, std::string_view sequence) {
+bool tui_edit_text(string& text, size_t& cursor, string_view sequence, TuiTextLines lines) {
     cursor = std::min(cursor, text.size());
     if (sequence == "\x1b[D" || sequence == "\x1bOD") {
         cursor = tui_previous_character(text, cursor);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
         cursor = tui_next_character(text, cursor);
     } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
-        cursor = 0;
+        cursor = lines == TuiTextLines::Multiple ? tui_line_start(text, cursor) : 0;
     } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-        cursor = text.size();
+        const auto end = lines == TuiTextLines::Multiple ? text.find('\n', cursor) : string::npos;
+        cursor = end == string::npos ? text.size() : end;
     } else if (sequence == "\x1b[3~") {
         text.erase(cursor, tui_next_character(text, cursor) - cursor);
+    } else if (lines == TuiTextLines::Multiple && (sequence == "\x1b[A" || sequence == "\x1bOA")) {
+        cursor = tui_move_text_lines(text, cursor, -1);
+    } else if (lines == TuiTextLines::Multiple && (sequence == "\x1b[B" || sequence == "\x1bOB")) {
+        cursor = tui_move_text_lines(text, cursor, 1);
     } else {
         return false;
     }
     return true;
+}
+
+size_t tui_line_start(string_view text, size_t cursor) {
+    cursor = min(cursor, text.size());
+    const auto newline = cursor ? text.rfind('\n', cursor - 1) : string_view::npos;
+    return newline == string_view::npos ? 0 : newline + 1;
+}
+
+size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
+    cursor = min(cursor, text.size());
+    while (amount != 0) {
+        const size_t begin = tui_line_start(text, cursor);
+        const size_t column = tui_character_column(text.substr(begin), cursor - begin);
+        size_t target_begin;
+        size_t target_end;
+        if (amount < 0) {
+            if (begin == 0) {
+                break;
+            }
+            target_end = begin - 1;
+            target_begin = tui_line_start(text, target_end);
+            ++amount;
+        } else {
+            const auto end = text.find('\n', cursor);
+            if (end == string_view::npos) {
+                break;
+            }
+            target_begin = end + 1;
+            const auto next = text.find('\n', target_begin);
+            target_end = next == string_view::npos ? text.size() : next;
+            --amount;
+        }
+        cursor = target_begin + tui_character_at_column(text.substr(target_begin, target_end - target_begin), column);
+    }
+    return cursor;
 }
 
 size_t tui_previous_character(string_view text, size_t cursor) {

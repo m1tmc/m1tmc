@@ -730,7 +730,7 @@ void TuiMutations::navigate(int offset) {
 
 void TuiMutations::escape(string_view sequence) {
     if (editing == Input::Control) {
-        tui_edit_line(input, input_cursor, sequence);
+        tui_edit_text(input, input_cursor, sequence);
         return;
     }
     if (form != Form::None && editing == Input::None) {
