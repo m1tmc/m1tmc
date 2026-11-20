@@ -299,6 +299,11 @@ path bootstrap_java(const path& installed, const path& geometry) {
         }
     }
     for (const auto& candidate : candidates) {
+#ifdef __APPLE__
+        if (candidate == "/usr/bin/java") {
+            continue;
+        }
+#endif
         if (candidate.is_absolute() && std::filesystem::is_regular_file(candidate)) {
             return candidate;
         }
@@ -313,7 +318,8 @@ path bootstrap_java(const path& installed, const path& geometry) {
 #elif defined(__APPLE__)
         static_cast<void>(launcher_data);
         const auto data = home / "Library/Application Support";
-        roots = {data / "PrismLauncher/java", data / "minecraft/runtime"};
+        roots = {data / "PrismLauncher/java", data / "minecraft/runtime",
+            data.parent_path() / "Java/JavaVirtualMachines", "/Library/Java/JavaVirtualMachines"};
 #else
         const auto data = launcher_data ? path(launcher_data) : home / ".local/share";
         roots = {data / "PrismLauncher/java", home / ".local/share/PrismLauncher/java", home / ".minecraft/runtime",

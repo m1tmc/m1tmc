@@ -245,7 +245,12 @@ public final class EntityReferenceSetup {
             byte[] bytes = Files.isRegularFile(cached) && Files.size(cached) <= MAPPING_BYTES
                 ? ClientMappingProvisioner.readFile(cached, MAPPING_BYTES) : new byte[0];
             if (!hash.equals(sha(bytes, "SHA-256"))) {
-                bytes = ClientMappingProvisioner.download(URI.create(url), MAPPING_BYTES);
+                try {
+                    bytes = ClientMappingProvisioner.download(URI.create(url), MAPPING_BYTES);
+                } catch (IOException unavailable) {
+                    throw new IOException("Could not acquire pinned mapping " + version + "/" + filename + ": " +
+                        unavailable.getMessage(), unavailable);
+                }
                 if (!hash.equals(sha(bytes, "SHA-256"))) {
                     throw new IOException("Pinned historical mapping source checksum mismatch: " + version + "/" + filename);
                 }
@@ -260,10 +265,59 @@ public final class EntityReferenceSetup {
         }
     }
 
+    private Path bridgePython() throws IOException, InterruptedException {
+        List<Path> candidates = new ArrayList<>();
+        candidates.add(installed.resolve(WINDOWS ? "geometry/python/python.exe" : "geometry/python/bin/python3"));
+        for (String directory : System.getenv().getOrDefault("PATH", "").split(File.pathSeparator)) {
+            if (directory.isEmpty()) {
+                continue;
+            }
+            Path bin = Paths.get(directory);
+            // The Windows Store aliases and macOS developer-tools stub can prompt for installation.
+            if (!bin.isAbsolute() || (WINDOWS && bin.endsWith(Paths.get("Microsoft", "WindowsApps"))) ||
+                    (MAC && bin.equals(Paths.get("/usr/bin")))) {
+                continue;
+            }
+            if (WINDOWS) {
+                candidates.add(bin.resolve("python3.exe"));
+                candidates.add(bin.resolve("python.exe"));
+            } else {
+                candidates.add(bin.resolve("python3"));
+            }
+        }
+        if (MAC) {
+            candidates.add(Paths.get("/opt/homebrew/bin/python3"));
+            candidates.add(Paths.get("/usr/local/bin/python3"));
+        }
+        for (Path candidate : candidates) {
+            if (!Files.isRegularFile(candidate)) {
+                continue;
+            }
+            List<String> probe = Arrays.asList(candidate.toString(), "-I", "-B", "-c",
+                "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)");
+            Process process;
+            try {
+                process = new ProcessBuilder(probe).directory(workspace.toFile()).inheritIO().start();
+            } catch (IOException unsupported) {
+                continue;
+            }
+            if (process.waitFor(3, TimeUnit.SECONDS)) {
+                if (process.exitValue() == 0) {
+                    return candidate;
+                }
+            } else {
+                process.destroyForcibly().waitFor();
+            }
+        }
+        throw new IOException("The historical mapping bridge for Minecraft " + release + " requires Python 3.8 or newer. " +
+            "No compatible interpreter is available in the application or environment.");
+    }
+
     private Path mapping(JsonObject metadata, Path metadataFile, JsonObject definitions, int protocol) throws Exception {
         Path result = workspace.resolve("mappings");
         JsonObject entry = definitions.getAsJsonObject(release);
         if ((protocol < 477 && !entry.has("classes")) || entry.has("official_selection_bridge")) {
+            Path python = bridgePython();
             Path artifacts = Files.createDirectory(workspace.resolve("bridge-sources"));
             bridgeSources(definitions, release, artifacts, new LinkedHashSet<>());
             if (protocol < 477 && !entry.has("selection_bridge")) {
@@ -272,7 +326,7 @@ public final class EntityReferenceSetup {
             Path adapter = resource(workspace.resolve("LegacyGeometryMappings.json"), "LegacyGeometryMappings.json");
             Path generator = resource(workspace.resolve("GenerateEntityReferences.py"), "GenerateEntityReferences.py");
             resource(workspace.resolve("GenerateLegacyMappings.py"), "GenerateLegacyMappings.py");
-            run(Arrays.asList(WINDOWS ? "python" : "python3", "-B", generator.toString(), "--resolve-bridge", result.toString(),
+            run(Arrays.asList(python.toString(), "-E", "-s", "-B", "-X", "utf8", generator.toString(), "--resolve-bridge", result.toString(),
                 "--legacy-pins", adapter.toString(), "--version-metadata", metadataFile.toString(), "--artifacts", artifacts.toString(), release),
                 "Historical mapping bridge", 45);
         } else if (protocol < 477) {
@@ -338,6 +392,16 @@ public final class EntityReferenceSetup {
                     try (Stream<Path> paths = Files.find(runtimes, 6, (path, attributes) ->
                             attributes.isRegularFile() && path.getFileName().toString().equals("release"))) {
                         paths.limit(64).map(Path::getParent).forEach(candidates::add);
+                    }
+                }
+            }
+        }
+        if (MAC) {
+            for (Path directory : Arrays.asList(Paths.get("/Library/Java/JavaVirtualMachines"),
+                    Paths.get(System.getProperty("user.home"), "Library/Java/JavaVirtualMachines"))) {
+                if (Files.isDirectory(directory)) {
+                    try (Stream<Path> jdks = Files.list(directory)) {
+                        jdks.limit(64).forEach(candidates::add);
                     }
                 }
             }

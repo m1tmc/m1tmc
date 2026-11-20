@@ -94,17 +94,29 @@ optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, str
         }
         if (const auto reference = local_entity_reference(protocol, release)) {
             const auto found = reference->entities.find(type);
-            if (found != reference->entities.end()) {
-                return found->second;
-            }
+            return found != reference->entities.end() ? optional{found->second} : std::nullopt;
         }
     }
     const auto& data = entity_data();
     const auto references = data.find("reference_geometry");
-    if (references == data.end()) {
-        return {};
-    }
     optional<std::array<double, 2>> result;
+    if (references == data.end()) {
+        if (!release.empty()) {
+            return {};
+        }
+        for (const auto& version : definition->minecraft_releases) {
+            const auto reference = local_entity_reference(protocol, version);
+            if (!reference) {
+                return {};
+            }
+            const auto found = reference->entities.find(type);
+            if (found == reference->entities.end() || (result && *result != found->second)) {
+                return {};
+            }
+            result = found->second;
+        }
+        return result;
+    }
     for (const auto& [version, reference] : references->at("releases").items()) {
         if (reference.at("protocol") != protocol || (!release.empty() && version != release)) {
             continue;

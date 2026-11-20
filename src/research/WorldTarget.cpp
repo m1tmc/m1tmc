@@ -2,7 +2,6 @@
 
 #include "research/WorldTarget.hpp"
 #include "protocol/BlockGeometry.hpp"
-#include "protocol/EntityType.hpp"
 #include "protocol/LocalEntityReference.hpp"
 
 #include <algorithm>
@@ -369,9 +368,7 @@ WorldTargetResult target_observed_world(
     std::optional<WorldRayHit> entity_hit;
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
-    const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
-    const bool detailed_entities = geometry && geometry->version.matches(input.source->protocol, input.source->release) &&
-        entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
+    const bool detailed_entities = geometry && geometry->version.matches(input.source->protocol, input.source->release);
     const auto& release = input.observed.reference_release;
     const bool exact_reference = !release.empty() && (input.source->release.empty() || release == input.source->release) &&
         local_entity_reference(input.source->protocol, release);

@@ -33,9 +33,9 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
     if (!dimensions) {
         return {};
     }
-    const auto* version = builtin_entity_geometry_version(entity.protocol, release);
     ObservedEntityGeometry result{(*dimensions)[0], (*dimensions)[1], false,
-        (version ? "Vanilla " + version->release : "Verified dimensions shared by supported protocol " + std::to_string(entity.protocol) + " releases") +
+        (release.empty() ? "Verified dimensions shared by supported protocol " + std::to_string(entity.protocol) + " releases" :
+            "Vanilla " + std::string(release)) +
         " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
     if (entity.observation_gaps.contains("metadata")) {
         result.targetable = false;
