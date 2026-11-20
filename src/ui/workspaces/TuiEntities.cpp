@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiEntities.hpp"
 
+#include "research/EntityGeometry.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -929,6 +931,15 @@ vector<string> TuiEntities::details() const {
         }
         if (entity->name || technical_details) {
             lines.push_back("Name: " + entity->name.value_or("Not observed"));
+        }
+        const auto release = session && access.reference_release ? access.reference_release(*session) : std::string{};
+        if (const auto geometry = release.empty() ? std::nullopt : observed_entity_geometry(*entity, release)) {
+            ostringstream dimensions;
+            dimensions << "Bounds: " << geometry->width << " × " << geometry->height << " blocks";
+            lines.push_back(dimensions.str());
+            if (technical_details) {
+                lines.push_back(geometry->evidence);
+            }
         }
         if (!technical_details) {
             if (entity->type_name && is_dropped_item_type(entity->protocol, *entity->type_name) && !entity->observations.contains("Metadata: item")) {

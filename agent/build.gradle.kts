@@ -69,9 +69,18 @@ val compileBootstrap = tasks.register<JavaCompile>("compileBootstrap") {
     options.release.set(8)
 }
 
+val compileGeometryExtractor = tasks.register<JavaCompile>("compileGeometryExtractor") {
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    source("../data-generation/ExtractGeometry.java")
+    classpath = configurations.compileClasspath.get()
+    destinationDirectory.set(layout.buildDirectory.dir("classes/java/geometry"))
+    options.release.set(17)
+}
+
 tasks.jar {
-    dependsOn(compileBootstrap)
+    dependsOn(compileBootstrap, compileGeometryExtractor)
     from(compileBootstrap.flatMap { it.destinationDirectory })
+    from(compileGeometryExtractor.flatMap { it.destinationDirectory })
     archiveFileName.set("m1tmc-agent.jar")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
@@ -98,7 +107,8 @@ tasks.jar {
     from("third_party/junixsocket") {
         into("META-INF/m1tmc/junixsocket")
     }
-    from("../data-generation/LegacyGeometryMappings.json") {
+    from("../data-generation") {
+        include("LegacyGeometryMappings.json", "ExtractGeometry.java", "GenerateEntityReferences.py", "GenerateLegacyMappings.py")
         into("META-INF/m1tmc")
     }
 

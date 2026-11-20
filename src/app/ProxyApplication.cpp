@@ -29,6 +29,7 @@ using std::vector;
 using std::filesystem::path;
 
 ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(move(options)), signals(context, SIGINT, SIGTERM) {
+    enable_entity_reference_preparation();
     signals.async_wait([this](const error_code& error, int) {
         if (!error) {
             context.stop();
@@ -147,6 +148,7 @@ InterceptionWorkspaceAccess ProxyApplication::interception_workspace() {
 void ProxyApplication::configure_research_workspaces(const path& script_directory) {
     EntityWorkspaceAccess entities;
     entities.aliases_file = default_entity_aliases_path();
+    entities.reference_release = [this](uint64_t number) { return entity_reference_release(number); };
     entities.server = [this](uint64_t number) {
         return proxy ? proxy->entity_alias_server(number) : std::nullopt;
     };

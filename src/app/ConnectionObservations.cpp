@@ -22,8 +22,12 @@ struct ConnectionObservations::Delivery {
 
 ConnectionObservations::ConnectionObservations(boost::asio::io_context& context, Outputs outputs)
     : delivery(std::make_shared<Delivery>()), retained(std::make_shared<WorldActivity>()) {
-    world = std::make_shared<WorldTracker>(WorldTrackerLimits{}, [state = delivery, retained = retained, &context](WorldBlockObservation observed) {
+    world = std::make_shared<WorldTracker>(WorldTrackerLimits{},
+        [state = delivery, retained = retained, release = std::move(outputs.entity_release), &context](WorldBlockObservation observed) {
         retained->record(observed);
+        if (release && observed.packet_name == "login") {
+            boost::asio::post(context, [release, identity = observed] { release(identity); });
+        }
         const auto observer_revision = state->observer_revision.load();
         if (!state->enabled) {
             return;

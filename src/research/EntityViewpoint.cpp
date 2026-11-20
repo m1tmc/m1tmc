@@ -314,6 +314,7 @@ EntityTargetSnapshot EntityTracker::targeting_snapshot(std::string_view release)
     result.dimension = dimension;
     result.orientation = orientation;
     result.entities.reserve(current.size());
+    result.reference_release = release;
     for (const auto& [id, lifetime] : current) {
         const auto& entity = entities.at(lifetime);
         if (entity.state != EntityState::Spawned || entity.world != world) {

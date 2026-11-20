@@ -313,9 +313,24 @@ if __name__ == '__main__':
     parser.add_argument('--java', default='java', help='JDK 17+ or the JDK version required by this release')
     parser.add_argument('--reports', type=Path, help='Export reports for offline reference generation')
     parser.add_argument('--install', type=Path, metavar='M1TMC-GEOMETRY', help='Publish into the per-user entity reference cache')
+    parser.add_argument('--resolve-bridge', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--legacy-pins', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--version-metadata', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--bundle', action='store_true', help='Validate and embed complete exact-release reports')
     parser.add_argument('releases', nargs='*')
     args = parser.parse_args()
+    if args.resolve_bridge:
+        if not args.artifacts or not args.legacy_pins or not args.version_metadata or len(args.releases) != 1:
+            parser.error('bridge resolution requires exact release metadata and mapping inputs')
+        artifacts = args.artifacts
+        release = args.releases[0]
+        definitions = json.loads(args.legacy_pins.read_text(encoding='utf-8'))
+        metadata = json.loads(args.version_metadata.read_text(encoding='utf-8'))
+        entry = definitions['releases'][release]
+        mapping = (official(definitions, release) if 'official_selection_bridge' in entry
+                   else json.dumps(historical(definitions, release, metadata)))
+        args.resolve_bridge.write_bytes(mapping.encode())
+        raise SystemExit(0)
     if args.install and (not args.artifacts or not args.releases or args.bundle or args.reports):
         parser.error('--install requires --artifacts and explicit releases')
     if not args.install and not args.reports:

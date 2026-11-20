@@ -17,7 +17,9 @@
 #include <boost/asio/write.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -132,7 +134,34 @@ public:
 };
 
 void test_late_input_readiness() {
+    Directory reference_cache;
+#ifdef _WIN32
+    constexpr auto data_environment = "LOCALAPPDATA";
+    const auto set_directory = [](const std::string& value) { _putenv_s(data_environment, value.c_str()); };
+#else
+    constexpr auto data_environment = "XDG_DATA_HOME";
+    const auto set_directory = [](const std::string& value) {
+        if (value.empty()) {
+            unsetenv(data_environment);
+        } else {
+            setenv(data_environment, value.c_str(), 1);
+        }
+    };
+#endif
+    const auto* previous = std::getenv(data_environment);
+    struct RestoreDirectory {
+        decltype(set_directory) set;
+        std::string previous;
+        ~RestoreDirectory() { set(previous); }
+    } restore{set_directory, previous ? previous : ""};
+    set_directory(reference_cache.root.string());
+    std::atomic<int> preparation_requests = 0;
     InputServiceHarness service;
+    service.enable_entity_reference_preparation([&](const m1tmc::GeometryDatasetVersion& version, std::stop_token) {
+        require(version.matches(47, "1.8.9"), "Historical preparation must use the authenticated exact release.");
+        ++preparation_requests;
+        return std::expected<void, std::string>(std::unexpected("Fixture acquisition unavailable"));
+    });
     auto& context = service.io_context();
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     auto settings = relay_settings(context, upstream.local_endpoint().port());
@@ -204,11 +233,15 @@ void test_late_input_readiness() {
         return exchange(std::move(message), 1, bad_auth).front() == std::byte{1};
     };
     using m1tmc::WorldInputReadiness;
+    require(service.entity_reference_release(1).empty() && preparation_requests == 0,
+        "Play on a shared protocol must leave the release unresolved until exact evidence arrives.");
     require(service.world_input_status(1).readiness == WorldInputReadiness::WaitingForAgent, "World readiness must not imply agent readiness.");
     require(!report(1, 127, 0, true) && service.world_input_status(1).readiness == WorldInputReadiness::WaitingForAgent,
         "Unauthenticated diagnostic claims must never establish agent presence or capability.");
     require(report(1, 1) && service.world_input_status(1).readiness == WorldInputReadiness::Preparing,
         "Partial hook installation must remain preparing.");
+    require(service.entity_reference_release(1) == "1.8.9", "The authenticated configured agent must resolve the exact historical release.");
+    wait_until(service, [&] { return preparation_requests == 1; });
     require(!report(1, 127), "Replayed diagnostic status must not change readiness.");
     require(report(2, 31) && service.world_input_status(1).readiness == WorldInputReadiness::ContextUnavailable,
         "Installed hooks must still require a fresh validated gameplay context.");
@@ -272,6 +305,7 @@ void test_late_input_readiness() {
         "Failed hooks must be reported distinctly from a preparing agent.");
     require(report(7, 127) && service.world_input_status(1).readiness == WorldInputReadiness::Ready,
         "A newer successful initialization must replace an earlier failure automatically.");
+    require(preparation_requests == 1, "Agent heartbeat and capability changes must not repeat extraction.");
     service.stop_proxy();
     std::filesystem::remove_all(directory);
 }

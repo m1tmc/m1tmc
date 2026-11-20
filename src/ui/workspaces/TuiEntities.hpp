@@ -18,6 +18,7 @@ struct EntityWorkspaceAccess {
     std::function<EntityHistorySnapshot(std::uint64_t, std::int32_t, std::uint64_t)> history = {};
     std::function<std::expected<PacketHistoryEntry, std::string>(std::uint64_t, std::uint64_t)> packet = {};
     std::function<std::optional<EntityAliasServer>(std::uint64_t)> server = {};
+    std::function<std::string(std::uint64_t)> reference_release = {};
     std::filesystem::path aliases_file = {};
     std::function<EntitySnapshot(std::uint64_t, std::string_view, bool, std::span<const std::string>)> named_snapshot = {};
 };

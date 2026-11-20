@@ -58,10 +58,15 @@ final class ClientMappingProvisioner {
     }
 
     static ClientMappingProvisioner system() {
+        return new ClientMappingProvisioner(cacheDirectory(), ClientMappingProvisioner::download);
+    }
+
+    static Path cacheDirectory() {
         String base = System.getProperty("os.name", "").startsWith("Windows")
             ? System.getenv("LOCALAPPDATA") : System.getenv("XDG_CACHE_HOME");
-        Path root = base == null || AgentRuntime.isBlank(base) ? Paths.get(System.getProperty("user.home"), ".cache") : Paths.get(base);
-        return new ClientMappingProvisioner(root.resolve("m1tmc/agent/client-mappings"), ClientMappingProvisioner::download);
+        Path configured = base == null || AgentRuntime.isBlank(base) ? null : Paths.get(base);
+        Path root = configured != null && configured.isAbsolute() ? configured : Paths.get(System.getProperty("user.home"), ".cache");
+        return root.resolve("m1tmc/agent/client-mappings");
     }
 
     static String detectRelease(ClassLoader loader) throws IOException {
@@ -312,7 +317,7 @@ final class ClientMappingProvisioner {
         }
     }
 
-    private byte[] acquire(JsonObject artifact, String extension, int limit, boolean exact) throws Exception {
+    byte[] acquire(JsonObject artifact, String extension, int limit, boolean exact) throws Exception {
         String sha1 = artifact.get("sha1").getAsString();
         URI uri = URI.create(artifact.get("url").getAsString());
         long declaredSize = exact ? artifact.get("size").getAsLong() : limit;
@@ -343,11 +348,11 @@ final class ClientMappingProvisioner {
         return AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes));
     }
 
-    private static JsonObject json(byte[] bytes) {
+    static JsonObject json(byte[] bytes) {
         return new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
     }
 
-    private static byte[] readFile(Path path, int limit) throws IOException {
+    static byte[] readFile(Path path, int limit) throws IOException {
         if (Files.size(path) > limit) {
             throw new IOException("Cached Minecraft artifact exceeds its size limit");
         }
@@ -403,7 +408,7 @@ final class ClientMappingProvisioner {
         throw new IOException("Too many Minecraft artifact redirects");
     }
 
-    private static void privateDirectory(Path path) throws IOException {
+    static void privateDirectory(Path path) throws IOException {
         if (Files.isSymbolicLink(path)) {
             throw new IOException("Minecraft mapping cache must not be a symbolic link");
         }
@@ -430,7 +435,7 @@ final class ClientMappingProvisioner {
         }
     }
 
-    private static void atomicWrite(Path target, byte[] bytes) throws IOException {
+    static void atomicWrite(Path target, byte[] bytes) throws IOException {
         Path temporary = Files.createTempFile(target.getParent(), "artifact-", ".tmp");
         try {
             Files.write(temporary, bytes);

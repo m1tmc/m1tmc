@@ -3,6 +3,7 @@
 #include "research/WorldTarget.hpp"
 #include "protocol/BlockGeometry.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/LocalEntityReference.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -154,6 +155,7 @@ WorldTargetResult target_observed_world(
     }
     WorldTargetResult result;
     result.source = input.source;
+    result.reference_release = input.observed.reference_release;
     result.client_camera = input.client_camera.has_value();
     result.player = input.observed.player;
     result.orientation = input.observed.orientation;
@@ -368,8 +370,12 @@ WorldTargetResult target_observed_world(
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
     const auto* entity_geometry = builtin_entity_geometry_version(input.source->protocol, input.source->release);
-    const bool reference_geometry = geometry && geometry->version.matches(input.source->protocol, input.source->release) &&
+    const bool detailed_entities = geometry && geometry->version.matches(input.source->protocol, input.source->release) &&
         entity_geometry && entity_geometry->matches(input.source->protocol, input.source->release);
+    const auto& release = input.observed.reference_release;
+    const bool exact_reference = !release.empty() && (input.source->release.empty() || release == input.source->release) &&
+        local_entity_reference(input.source->protocol, release);
+    const bool reference_geometry = detailed_entities || exact_reference;
     for (const auto& entity : input.observed.entities) {
         if (input.client_camera && !input.entities_only) {
             break;
@@ -451,7 +457,8 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
     if (!issue.empty()) {
         return issue;
     }
-    if (!result.source || !current.source || !same_world_source(*result.source, *current.source) || result.source->loss_epoch != current.source->loss_epoch ||
+    if (!result.source || !current.source || result.reference_release != current.observed.reference_release ||
+        !same_world_source(*result.source, *current.source) || result.source->loss_epoch != current.source->loss_epoch ||
         (!result.client_camera && (!result.player || !current.observed.player || result.player->lifetime != current.observed.player->lifetime ||
             result.player->world != current.observed.player->world))) {
         return "Target calculation belongs to an earlier connection, world or player lifetime";

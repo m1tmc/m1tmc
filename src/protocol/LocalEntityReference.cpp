@@ -7,6 +7,7 @@
 #include "crypto/Crypto.hpp"
 #include "platform/Files.hpp"
 #include "protocol/LocalGeometry.hpp"
+#include "protocol/EntityType.hpp"
 
 #include <algorithm>
 #include <mutex>
@@ -115,6 +116,21 @@ Snapshot read_reference(const path& file, std::int32_t protocol, std::string_vie
 
 }
 
+std::expected<void, std::string> write_entity_reference_request(const path& file, std::int32_t protocol, std::string_view release) {
+    try {
+        static_cast<void>(reference_file(protocol, release));
+        json entities = json::object();
+        for (const auto& [id, name] : get_entity_type_registry(protocol)) {
+            entities[std::to_string(id)] = name;
+        }
+        const auto request = json{{"release", release}, {"protocol", protocol}, {"entities", std::move(entities)},
+            {"pin", source_pins().at(release)}, {"java_source_sha256", protocol_data::ENTITY_REFERENCE_JAVA_SHA256}};
+        return atomic_save(file, request.dump());
+    } catch (const std::exception& error) {
+        return std::unexpected(error.what());
+    }
+}
+
 std::shared_ptr<const LocalEntityReference> local_entity_reference(std::int32_t protocol, std::string_view release) {
     try {
         const auto file = reference_file(protocol, release);
@@ -145,7 +161,10 @@ std::expected<std::shared_ptr<const LocalEntityReference>, std::string> reload_l
     }
 }
 
-std::expected<void, std::string> publish_local_entity_reference(const path& generated_report, std::string_view extractor_sha256) {
+namespace {
+
+std::expected<void, std::string> publish_reference(const path& generated_report, std::string_view extractor_sha256,
+        const GeometryDatasetVersion* expected) {
     try {
         const auto report = geometry_data::parse_entities(geometry_data::read_file(generated_report, MAXIMUM_ENTITY_GEOMETRY_BYTES));
         const auto release = report.at("release").get<std::string>();
@@ -154,6 +173,9 @@ std::expected<void, std::string> publish_local_entity_reference(const path& gene
             throw std::runtime_error("An exact supported Minecraft release and protocol are required.");
         }
         const auto protocol = protocol_id.get<std::int32_t>();
+        if (expected && !expected->matches(protocol, release)) {
+            throw std::runtime_error("The extractor returned a different Minecraft release.");
+        }
         const auto file = reference_file(protocol, release);
         const auto validated = decode_report(report, protocol, release, extractor_sha256);
         const auto document = json{{"format", 1}, {"extractor_sha256", extractor_sha256},
@@ -176,6 +198,17 @@ std::expected<void, std::string> publish_local_entity_reference(const path& gene
     } catch (const std::exception& error) {
         return std::unexpected(error.what());
     }
+}
+
+}
+
+std::expected<void, std::string> publish_local_entity_reference(const path& report, std::string_view extractor_sha256) {
+    return publish_reference(report, extractor_sha256, nullptr);
+}
+
+std::expected<void, std::string> publish_prepared_entity_reference(const path& report, std::int32_t protocol, std::string_view release) {
+    const GeometryDatasetVersion expected{protocol, std::string(release)};
+    return publish_reference(report, protocol_data::ENTITY_REFERENCE_EXTRACTOR_SHA256, &expected);
 }
 
 }

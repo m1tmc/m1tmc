@@ -45,6 +45,7 @@ m1tmc_add_test(fingerprint_analysis_tests research/FingerprintAnalysisTests.cpp 
 m1tmc_add_test(local_geometry_tests research/LocalGeometryTests.cpp m1tmc_research)
 target_include_directories(m1tmc_local_geometry_tests PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(m1tmc_local_geometry_tests PRIVATE ZLIB::ZLIB)
+m1tmc_add_test(entity_reference_preparation_tests research/EntityReferencePreparationTests.cpp m1tmc_connection)
 m1tmc_add_test(block_geometry_tests research/BlockGeometryTests.cpp m1tmc_research)
 m1tmc_add_test(world_tracker_tests research/WorldTrackerTests.cpp m1tmc_research)
 target_link_libraries(m1tmc_world_tracker_tests PRIVATE ZLIB::ZLIB)

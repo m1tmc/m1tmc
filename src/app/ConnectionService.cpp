@@ -289,9 +289,54 @@ WorldPickSnapshot ConnectionService::world_pick_snapshot() {
     return observations->activity().pick_snapshot();
 }
 
-EntityTargetSnapshot ConnectionService::targeting_snapshot(uint64_t number) const {
+void ConnectionService::enable_entity_reference_preparation(EntityReferencePreparation::Generate generate) {
+    if (!entity_references) {
+        entity_references = make_unique<EntityReferencePreparation>(context, move(generate));
+    }
+}
+
+std::string ConnectionService::entity_reference_release(uint64_t number) const {
     const auto source = world_snapshot(number);
-    return proxy ? proxy->targeting_snapshot(number, source ? source->release : std::string_view{}) : EntityTargetSnapshot{};
+    if (!source) {
+        return {};
+    }
+    const auto* definition = get_protocol_definition(source->protocol);
+    if (!definition) {
+        return {};
+    }
+    const auto supports = [&](std::string_view release) {
+        return std::ranges::find(definition->minecraft_releases, release) != definition->minecraft_releases.end();
+    };
+    if (!source->release.empty()) {
+        return supports(source->release) ? source->release : std::string{};
+    }
+    const auto agent_release = input_status.find(source->session);
+    if (agent_release != input_status.end() && agent_release->second.release_generation == source->protocol_generation &&
+        (agent_release->second.report.flags & AgentInputConfigured) && supports(agent_release->second.report.release)) {
+        return agent_release->second.report.release;
+    }
+    if (definition->minecraft_releases.size() == 1) {
+        return std::string(definition->minecraft_releases.front());
+    }
+    return {};
+}
+
+std::string ConnectionService::entity_reference_status(uint64_t number) const {
+    const auto source = world_snapshot(number);
+    return entity_references && source ? entity_references->status(source->protocol, entity_reference_release(number)) : std::string{};
+}
+
+void ConnectionService::prepare_entity_references(const WorldBlockObservation& observed) {
+    for (const auto& session : session_snapshots()) {
+        if (session.identity == observed.session && session.protocol_generation == observed.protocol_generation && session.can_observe_entities()) {
+            entity_references->request(observed.protocol, entity_reference_release(session.number));
+            break;
+        }
+    }
+}
+
+EntityTargetSnapshot ConnectionService::targeting_snapshot(uint64_t number) const {
+    return proxy ? proxy->targeting_snapshot(number, entity_reference_release(number)) : EntityTargetSnapshot{};
 }
 
 EntitySnapshot ConnectionService::entity_snapshot(uint64_t number, std::string_view filter, bool include_removed, std::size_t maximum_entries) const {
@@ -504,10 +549,16 @@ bool ConnectionService::handle_agent_input_status(const AgentInputStatus& report
     if (report.sequence <= state.report.sequence) {
         return false;
     }
+    const bool new_release = state.release_generation != found->protocol_generation || state.report.release != report.release ||
+        !(state.report.flags & AgentInputConfigured);
     state.report = report;
+    state.release_generation = found->protocol_generation;
     state.report.token = {};
     state.report.fingerprint = {};
     state.contact = std::chrono::steady_clock::now();
+    if (entity_references && new_release && found->protocol && (report.flags & AgentInputConfigured)) {
+        entity_references->request(*found->protocol, entity_reference_release(found->number));
+    }
     return true;
 }
 
@@ -672,9 +723,12 @@ void ConnectionService::start_events() {
     if (observations) {
         retained_pick = world_pick_snapshot();
     }
-    observations = make_unique<ConnectionObservations>(context,
-        ConnectionObservations::Outputs{
-            options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter});
+    ConnectionObservations::Outputs outputs{
+        options.play_log, capture, move(javascript_sink), move(javascript_sessions), move(javascript_loss), javascript_reporter};
+    if (entity_references) {
+        outputs.entity_release = [this](const WorldBlockObservation& observed) { prepare_entity_references(observed); };
+    }
+    observations = make_unique<ConnectionObservations>(context, move(outputs));
     configure_block_observer();
 }
 
@@ -819,6 +873,9 @@ vector<string> ConnectionService::status_lines() const {
         const auto status = world_input_status(session.number);
         if (!status.diagnostic.empty()) {
             lines.push_back("Connection " + session.identity + " | " + status.diagnostic);
+        }
+        if (auto reference = entity_reference_status(session.number); !reference.empty()) {
+            lines.push_back(move(reference));
         }
     }
     lines.push_back("World observation: accepted " + to_string(progress.accepted) + " | completed " + to_string(progress.completed) +

@@ -4,6 +4,7 @@
 
 #include "agent/AgentKeyReceiver.hpp"
 #include "app/ConnectionObservations.hpp"
+#include "app/EntityReferencePreparation.hpp"
 #include "app/ProxySettings.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "control/ExperimentRunner.hpp"
@@ -43,6 +44,9 @@ public:
     WorldPickSnapshot world_pick_snapshot();
     WorldInputStatus world_input_status(std::uint64_t session) const;
     std::size_t pending_world_chunks() const;
+    void enable_entity_reference_preparation(EntityReferencePreparation::Generate generate = {});
+    std::string entity_reference_release(std::uint64_t session) const;
+    std::string entity_reference_status(std::uint64_t session) const;
     EntityTargetSnapshot targeting_snapshot(std::uint64_t session) const;
     EntityViewpoint viewpoint_snapshot(std::uint64_t session, std::int32_t id, std::uint64_t lifetime) const;
     EntitySnapshot entity_snapshot(std::uint64_t session, std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50) const;
@@ -112,6 +116,8 @@ private:
     std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;
     std::unique_ptr<boost::asio::steady_timer> startup_deadline;
     std::uint64_t startup_generation = 0;
+    std::unique_ptr<EntityReferencePreparation> entity_references;
+    void prepare_entity_references(const WorldBlockObservation& observed);
     std::uint64_t pick_dispatcher_drops = 0;
     std::uint64_t pick_session = 0;
     AgentInputControl input_control;
@@ -123,6 +129,7 @@ private:
         std::chrono::steady_clock::time_point confirmed{};
         std::uint64_t protocol_generation = 0;
         std::uint64_t world_sequence = 0;
+        std::uint64_t release_generation = 0;
     };
     std::map<std::string, InputStatusObservation> input_status;
     bool handle_agent_input_status(const AgentInputStatus& status);

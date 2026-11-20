@@ -147,6 +147,7 @@ struct EntityTargetSnapshot {
     std::optional<TargetEntity> player;
     PlayerOrientation orientation;
     std::vector<TargetEntity> entities;
+    std::string reference_release = {};
 };
 
 struct PlayerLatency {

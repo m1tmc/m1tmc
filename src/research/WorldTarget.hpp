@@ -54,6 +54,7 @@ struct WorldTargetResult {
     std::size_t entities_tested = 0;
     std::size_t entities_unavailable = 0;
     std::uint64_t microseconds = 0;
+    std::string reference_release = {};
 };
 
 std::array<double, 3> player_look_direction(double yaw, double pitch);

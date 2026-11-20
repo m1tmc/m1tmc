@@ -105,6 +105,7 @@ foreach(source IN ITEMS ExtractGeometry.java GenerateEntityReferences.py Generat
     string(APPEND M1TMC_ENTITY_REFERENCE_INPUT_HASHES "${hash}")
 endforeach()
 string(SHA256 M1TMC_ENTITY_REFERENCE_EXTRACTOR_SHA256 "${M1TMC_ENTITY_REFERENCE_INPUT_HASHES}")
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/data-generation/ExtractGeometry.java" M1TMC_ENTITY_REFERENCE_JAVA_SHA256)
 configure_file("src/protocol/data/EntityReferenceSources.hpp.in" "generated/EntityReferenceSources.hpp" @ONLY)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz")
@@ -263,12 +264,17 @@ add_library(m1tmc_connection STATIC
     src/app/ConnectionService.cpp
     src/app/ConnectionCampaigns.cpp
     src/app/ConnectionObservations.cpp
+    src/app/EntityReferencePreparation.cpp
     src/app/ConnectionJavaScript.cpp
     src/app/PacketLogging.cpp
     src/app/ProxyOptions.cpp
     src/app/ProxySettings.cpp
 )
 target_link_libraries(m1tmc_connection PUBLIC m1tmc_transport)
+target_compile_definitions(m1tmc_connection PRIVATE
+    M1TMC_GEOMETRY_DEV_DIRECTORY="${CMAKE_BINARY_DIR}/geometry"
+    M1TMC_GEOMETRY_DEV_AGENT="${CMAKE_CURRENT_SOURCE_DIR}/agent/build/libs/m1tmc-agent.jar"
+)
 set_property(TARGET m1tmc_connection PROPERTY M1TMC_ENGINE_API_VERSION "${M1TMC_ENGINE_API_VERSION}")
 if(TARGET m1tmc_javascript)
     target_link_libraries(m1tmc_connection PUBLIC m1tmc_javascript)
