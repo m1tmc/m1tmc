@@ -108,7 +108,7 @@ tasks.jar {
         into("META-INF/m1tmc/junixsocket")
     }
     from("../data-generation") {
-        include("LegacyGeometryMappings.json", "ExtractGeometry.java", "GenerateEntityReferences.py", "GenerateLegacyMappings.py")
+        include("LegacyGeometryMappings.json", "ExtractGeometry.java")
         into("META-INF/m1tmc")
     }
 
@@ -158,6 +158,14 @@ val clientProvisioningTests = tasks.register<JavaExec>("clientProvisioningTests"
 tasks.test {
     dependsOn(clientInputTests, clientProvisioningTests)
 }
+
+val entityMappingBridgeTests = tasks.register<JavaExec>("entityMappingBridgeTests") {
+    dependsOn(tasks.testClasses, tasks.jar)
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    mainClass.set("dev.m1tmc.agent.EntityMappingBridgeTests")
+}
+
+tasks.test { dependsOn(entityMappingBridgeTests) }
 
 val fabricRuntimeTests = tasks.register<JavaExec>("fabricRuntimeTests") {
     dependsOn(tasks.testClasses, tasks.jar)

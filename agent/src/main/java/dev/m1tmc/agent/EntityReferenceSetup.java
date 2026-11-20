@@ -220,16 +220,6 @@ public final class EntityReferenceSetup {
         return result;
     }
 
-    private static Path resource(Path destination, String name) throws IOException {
-        try (InputStream source = EntityReferenceSetup.class.getResourceAsStream(RESOURCES + name)) {
-            if (source == null) {
-                throw new IOException("Missing packaged entity reference resource " + name);
-            }
-            Files.copy(source, destination);
-        }
-        return destination;
-    }
-
     private void bridgeSources(JsonObject definitions, String version, Path root, LinkedHashSet<String> visited) throws Exception {
         if (!visited.add(version)) {
             return;
@@ -265,70 +255,16 @@ public final class EntityReferenceSetup {
         }
     }
 
-    private Path bridgePython() throws IOException, InterruptedException {
-        List<Path> candidates = new ArrayList<>();
-        candidates.add(installed.resolve(WINDOWS ? "geometry/python/python.exe" : "geometry/python/bin/python3"));
-        for (String directory : System.getenv().getOrDefault("PATH", "").split(File.pathSeparator)) {
-            if (directory.isEmpty()) {
-                continue;
-            }
-            Path bin = Paths.get(directory);
-            // The Windows Store aliases and macOS developer-tools stub can prompt for installation.
-            if (!bin.isAbsolute() || (WINDOWS && bin.endsWith(Paths.get("Microsoft", "WindowsApps"))) ||
-                    (MAC && bin.equals(Paths.get("/usr/bin")))) {
-                continue;
-            }
-            if (WINDOWS) {
-                candidates.add(bin.resolve("python3.exe"));
-                candidates.add(bin.resolve("python.exe"));
-            } else {
-                candidates.add(bin.resolve("python3"));
-            }
-        }
-        if (MAC) {
-            candidates.add(Paths.get("/opt/homebrew/bin/python3"));
-            candidates.add(Paths.get("/usr/local/bin/python3"));
-        }
-        for (Path candidate : candidates) {
-            if (!Files.isRegularFile(candidate)) {
-                continue;
-            }
-            List<String> probe = Arrays.asList(candidate.toString(), "-I", "-B", "-c",
-                "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)");
-            Process process;
-            try {
-                process = new ProcessBuilder(probe).directory(workspace.toFile()).inheritIO().start();
-            } catch (IOException unsupported) {
-                continue;
-            }
-            if (process.waitFor(3, TimeUnit.SECONDS)) {
-                if (process.exitValue() == 0) {
-                    return candidate;
-                }
-            } else {
-                process.destroyForcibly().waitFor();
-            }
-        }
-        throw new IOException("The historical mapping bridge for Minecraft " + release + " requires Python 3.8 or newer. " +
-            "No compatible interpreter is available in the application or environment.");
-    }
-
-    private Path mapping(JsonObject metadata, Path metadataFile, JsonObject definitions, int protocol) throws Exception {
+    private Path mapping(JsonObject metadata, JsonObject definitions, int protocol) throws Exception {
         Path result = workspace.resolve("mappings");
         JsonObject entry = definitions.getAsJsonObject(release);
         if ((protocol < 477 && !entry.has("classes")) || entry.has("official_selection_bridge")) {
-            Path python = bridgePython();
             Path artifacts = Files.createDirectory(workspace.resolve("bridge-sources"));
-            bridgeSources(definitions, release, artifacts, new LinkedHashSet<>());
-            if (protocol < 477 && !entry.has("selection_bridge")) {
-                bridgeSources(definitions, protocol < 47 ? "1.7.10" : "1.8.9", artifacts, new LinkedHashSet<>());
-            }
-            Path adapter = resource(workspace.resolve("LegacyGeometryMappings.json"), "LegacyGeometryMappings.json");
-            Path generator = resource(workspace.resolve("GenerateEntityReferences.py"), "GenerateEntityReferences.py");
-            resource(workspace.resolve("GenerateLegacyMappings.py"), "GenerateLegacyMappings.py");
-            run(Arrays.asList(python.toString(), "-E", "-s", "-B", "-X", "utf8", generator.toString(), "--resolve-bridge", result.toString(),
-                "--legacy-pins", adapter.toString(), "--version-metadata", metadataFile.toString(), "--artifacts", artifacts.toString(), release),
-                "Historical mapping bridge", 45);
+            LinkedHashSet<String> acquired = new LinkedHashSet<>();
+            bridgeSources(definitions, release, artifacts, acquired);
+            bridgeSources(definitions, EntityMappingBridge.baseline(entry), artifacts, acquired);
+            byte[] generated = EntityMappingBridge.generate(artifacts, definitions, release, pin.get("server_sha1").getAsString(), MAPPING_BYTES);
+            Files.write(result, generated);
         } else if (protocol < 477) {
             byte[] adapter;
             try (InputStream input = EntityReferenceSetup.class.getResourceAsStream(RESOURCES + "LegacyGeometryMappings.json")) {
@@ -463,8 +399,6 @@ public final class EntityReferenceSetup {
                 !pin.get("server_sha1").equals(downloads.getAsJsonObject("server").get("sha1"))) {
             throw new IOException("Exact release metadata and runtime identities disagree");
         }
-        Path metadataFile = workspace.resolve("metadata.json");
-        Files.write(metadataFile, metadataBytes);
         int protocol = request.get("protocol").getAsInt();
         JsonObject requirement = metadata.getAsJsonObject("javaVersion");
         Path java = java(Math.max(17, requirement == null ? 8 : requirement.get("majorVersion").getAsInt()));
@@ -475,7 +409,7 @@ public final class EntityReferenceSetup {
         }
         try (InputStream resource = EntityReferenceSetup.class.getResourceAsStream(RESOURCES + "LegacyGeometryMappings.json")) {
             JsonObject definitions = ClientMappingProvisioner.json(AgentRuntime.read(resource, JSON_BYTES)).getAsJsonObject("releases");
-            Path mapping = mapping(metadata, metadataFile, definitions, protocol);
+            Path mapping = mapping(metadata, definitions, protocol);
             Path client = client(artifact);
             List<Path> classpath = new ArrayList<>();
             Path staged = Files.copy(client, workspace.resolve("client.jar"));

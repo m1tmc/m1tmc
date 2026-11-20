@@ -173,7 +173,7 @@ final class ClientMappings {
             }
         }
         for (Map.Entry<String, String> entry : declarations.entrySet()) {
-            mappings.descriptors.put(entry.getKey(), mappings.declarationDescriptor(entry.getValue()));
+            mappings.descriptors.put(entry.getKey(), declarationDescriptor(entry.getValue(), mappings.classes));
         }
         return mappings;
     }
@@ -227,26 +227,26 @@ final class ClientMappings {
         return resolved;
     }
 
-    private String declarationDescriptor(String declaration) {
+    static String declarationDescriptor(String declaration, Map<String, String> classes) {
         String result = declaration.substring(0, declaration.indexOf(' '));
         String name = declaration.substring(declaration.indexOf(' ') + 1);
         int start = name.indexOf('(');
         if (start < 0) {
-            return descriptorType(result);
+            return descriptorType(result, classes);
         }
         StringBuilder descriptor = new StringBuilder("(");
         String arguments = name.substring(start + 1, name.indexOf(')'));
         if (!arguments.isEmpty()) {
             for (String argument : arguments.split(",")) {
-                descriptor.append(descriptorType(argument));
+                descriptor.append(descriptorType(argument, classes));
             }
         }
-        return descriptor.append(')').append(descriptorType(result)).toString();
+        return descriptor.append(')').append(descriptorType(result, classes)).toString();
     }
 
-    private String descriptorType(String name) {
+    static String descriptorType(String name, Map<String, String> classes) {
         if (name.endsWith("[]")) {
-            return "[" + descriptorType(name.substring(0, name.length() - 2));
+            return "[" + descriptorType(name.substring(0, name.length() - 2), classes);
         }
         switch (name) {
             case "void": return "V";

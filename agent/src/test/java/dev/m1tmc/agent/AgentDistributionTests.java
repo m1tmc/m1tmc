@@ -28,9 +28,17 @@ public final class AgentDistributionTests {
                     throw new AssertionError("Missing or empty bundled license notice: " + name);
                 }
             }
+            String extractor = "dev/m1tmc/geometry/ExtractGeometry.class";
+            for (String required : new String[] {extractor, "dev/m1tmc/agent/EntityReferenceSetup.class",
+                    "dev/m1tmc/agent/EntityMappingBridge.class"}) {
+                if (jar.getJarEntry(required) == null) {
+                    throw new AssertionError("Missing packaged entity extraction class: " + required);
+                }
+            }
             Path source = Path.of(arguments[1]);
             var resources = Map.of("META-INF/m1tmc/LICENSE", "LICENSE",
-                "META-INF/m1tmc/LegacyGeometryMappings.json", "data-generation/LegacyGeometryMappings.json");
+                "META-INF/m1tmc/LegacyGeometryMappings.json", "data-generation/LegacyGeometryMappings.json",
+                "META-INF/m1tmc/ExtractGeometry.java", "data-generation/ExtractGeometry.java");
             for (var resource : resources.entrySet()) {
                 try (var input = jar.getInputStream(jar.getJarEntry(resource.getKey()))) {
                     if (!Arrays.equals(input.readAllBytes(), Files.readAllBytes(source.resolve(resource.getValue())))) {
@@ -44,6 +52,9 @@ public final class AgentDistributionTests {
             }
             for (var entries = jar.entries(); entries.hasMoreElements();) {
                 var entry = entries.nextElement();
+                if (entry.getName().endsWith(".py")) {
+                    throw new AssertionError("Runtime bridge generation must use the packaged Java classes: " + entry.getName());
+                }
                 if (!entry.getName().endsWith(".class") || entry.getName().startsWith("META-INF/versions/")) {
                     continue;
                 }
@@ -53,7 +64,8 @@ public final class AgentDistributionTests {
                     }
                     input.readUnsignedShort();
                     int major = input.readUnsignedShort();
-                    if (major > 52) {
+                    int maximum = extractor.equals(entry.getName()) ? 61 : 52;
+                    if (major > maximum) {
                         throw new AssertionError("Class exceeds its supported JVM: " + entry.getName() + " (" + major + ")");
                     }
                 }
