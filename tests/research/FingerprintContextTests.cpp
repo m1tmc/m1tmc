@@ -591,9 +591,10 @@ void test_versioned_text_components() {
     const string component = R"({"text":"Claim created","hoverEvent":{"action":"show_text","contents":{"text":"vulcan"}}})";
     for (const auto& definition : m1tmc::supported_protocols()) {
         const int32_t protocol = definition.version;
+        const bool legacy_text_layout = protocol <= 5;
         const m1tmc::PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
         MinecraftPacket title{m1tmc::test::play_packet_identifier(protocol, context.direction, "open_window"), {byte{1}}};
-        if (protocol == 5 || protocol >= 477) {
+        if (legacy_text_layout || protocol >= 477) {
             title.payload.push_back(byte{0});
         } else {
             encode_string(title.payload, "minecraft:chest");
@@ -602,11 +603,11 @@ void test_versioned_text_components() {
             title.payload.push_back(byte{8});
             append_nbt_string(title.payload, "Inventory!");
         } else {
-            encode_string(title.payload, protocol == 5 ? "Inventory!" : R"({"text":"Inventory","extra":[{"text":"!"}]})");
+            encode_string(title.payload, legacy_text_layout ? "Inventory!" : R"({"text":"Inventory","extra":[{"text":"!"}]})");
         }
         if (protocol < 477) {
             title.payload.push_back(byte{9});
-            if (protocol == 5) {
+            if (legacy_text_layout) {
                 title.payload.push_back(byte{1});
             }
         }
@@ -621,7 +622,7 @@ void test_versioned_text_components() {
         } else {
             encode_string(chat.payload, component);
         }
-        if (protocol != 5) {
+        if (!legacy_text_layout) {
             chat.payload.push_back(protocol < 759 ? byte{1} : byte{0});
         }
         if (protocol >= 735 && protocol < 759) {
@@ -632,16 +633,16 @@ void test_versioned_text_components() {
         collector.record(chat.payload, {1, context, chat.identifier, 2, 2000});
         const auto snapshot = collector.snapshot();
 
-        require(snapshot.entries.size() == (protocol == 5 ? 1 : 2) && snapshot.entries.front().value == "Inventory!",
+        require(snapshot.entries.size() == (legacy_text_layout ? 1 : 2) && snapshot.entries.front().value == "Inventory!",
             "Chat without an explicit system position must not become system-message evidence.");
 
-        if (protocol != 5) {
+        if (!legacy_text_layout) {
             require(snapshot.entries.back().value == "Claim created", "JSON hover metadata must remain outside the visible text observation.");
         }
 
         require(make_fingerprint_archive(snapshot).has_value(), "Text observations must be rederived correctly during archive validation.");
 
-        if (protocol > 5 && protocol < 759) {
+        if (!legacy_text_layout && protocol < 759) {
             const size_t position = chat.payload.size() - (protocol >= 735 ? 17 : 1);
             for (const byte other : {byte{0}, byte{2}}) {
                 chat.payload[position] = other;
