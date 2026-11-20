@@ -53,7 +53,7 @@ m1tmc::WorldTargetInput target(const m1tmc::EntityRecord& record, std::string re
     return input;
 }
 
-void verify(const std::filesystem::path& directory, bool without_bundled) {
+void verify(const std::filesystem::path& directory) {
     using namespace m1tmc;
     boost::asio::io_context context;
     std::atomic<int> generated = 0;
@@ -64,9 +64,8 @@ void verify(const std::filesystem::path& directory, bool without_bundled) {
     observed.id = 43;
     observed.generation = 7;
     const auto initial = observed_entity_geometry(observed, "1.21.8");
-    require(!local_entity_reference(772, "1.21.8") &&
-        (without_bundled ? !initial && !builtin_entity_geometry_version() : initial && initial->width != 1.25),
-        "Cold observations must reflect whether the transitional measurements are present.");
+    require(!local_entity_reference(772, "1.21.8") && !initial,
+        "A cold observation must have no entity bounds before a verified source is published.");
     const auto before = target_observed_world(target(observed, "1.21.8"), 16);
     require(!before.selectable && before.entities_unavailable == 1, "Without exact reference geometry the camera must withhold the hit.");
 
@@ -92,8 +91,9 @@ void verify(const std::filesystem::path& directory, bool without_bundled) {
     allow_publication = true;
     await(context, [&] { return local_entity_reference(772, "1.21.8") && generated == 2 &&
         preparation.status(772, "1.21.7").contains("acquisition failed"); });
-    require(!local_entity_reference(772, "1.21.7") && observed_entity_geometry(observed, "1.21.8")->width == 1.25,
-        "Only the published exact release may refresh an existing observed entity.");
+    const auto published = observed_entity_geometry(observed, "1.21.8");
+    require(published && published->width == 1.25 && !observed_entity_geometry(observed, "1.21.7") &&
+        !local_entity_reference(772, "1.21.7"), "Generation failure must leave that release unavailable while the matching observation refreshes.");
     const auto after = target_observed_world(target(observed, "1.21.8"), 16);
     require(after.selectable && after.entities_tested == 1 && after.intersections.front().entity->lifetime == observed.generation &&
         after.intersections.front().geometry.starts_with("Vanilla 1.21.8"),
@@ -119,10 +119,10 @@ void verify(const std::filesystem::path& directory, bool without_bundled) {
     await(context, [&] { return local_entity_reference(772, "1.21.7") && recovered.status(772, "1.21.7").empty(); });
     require(generated == 3 && reload_local_entity_reference(772, "1.21.7").has_value(),
         "A later application lifecycle must recover and publish a complete, reopenable cache.");
-    if (without_bundled) {
-        require(get_entity_type_dimensions(772, "player") == std::array{1.25, 2.0},
-            "Matching independent measurements for every release can establish protocol-wide dimensions.");
-    }
+    require(get_entity_type_dimensions(772, "player") == std::array{1.25, 2.0},
+        "Matching independent measurements for every release can establish protocol-wide dimensions.");
+    require(m1tmc::test::publish_entity_reference_fixture(directory, {772, "1.21.7"}, {2.0, 2.0}).has_value() &&
+        !get_entity_type_dimensions(772, "player"), "Conflicting local tables must withhold protocol-wide dimensions.");
 
     std::atomic<bool> cancelled = false;
     {
@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
     setenv("XDG_DATA_HOME", temporary.c_str(), 1);
 #endif
     try {
-        verify(temporary, argc == 2 && std::string_view(argv[1]) == "--without-bundled");
+        verify(temporary);
         std::filesystem::remove_all(temporary);
     } catch (...) {
         std::filesystem::remove_all(temporary);

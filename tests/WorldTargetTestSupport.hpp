@@ -91,7 +91,8 @@ inline PlayPacketEvent teleport_confirmation(int protocol, int id = 7) {
 }
 
 inline WorldTargetInput input(const pick::Service& service) {
-    return {service.terrain(), service.session->targeting_snapshot()};
+    const auto terrain = service.terrain();
+    return {terrain, service.session->targeting_snapshot(terrain ? terrain->release : std::string_view{})};
 }
 
 inline WorldBlockPosition look_down(pick::Service& service) {

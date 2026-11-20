@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "WorldTargetTestSupport.hpp"
+#include "EntityReferenceTestSupport.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/BlockGeometry.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 
 namespace {
 
@@ -177,7 +179,7 @@ void check_partial_shapes() {
         "An offset bamboo outline extending beyond its voxel must remain targetable from the neighboring observed cell.");
 }
 
-void check_coverage_and_entities() {
+void check_coverage_and_entities(const std::filesystem::path& directory) {
     auto source = air_world(0, 20);
     block(*source, {301, 1, 0});
     {
@@ -199,43 +201,39 @@ void check_coverage_and_entities() {
     player.lifetime = 2;
     player.position->x = 10;
     input.observed.entities = {player};
-    auto front = target_observed_world(input, 32);
+    const auto cold = target_observed_world(input, 32);
+    require(cold.selectable && cold.intersections.size() == 1 && cold.intersections.front().block == WorldBlockPosition{20, 1, 0} &&
+        cold.entities_unavailable == 1, "Observed terrain must remain targetable while entity bounds are unavailable.");
+
+    require(m1tmc::test::publish_entity_reference_fixture(directory, {772, "1.21.8"}).has_value(), "Publish synthetic exact-release entity bounds.");
+    terrain->release = "1.21.8";
+    input.observed.reference_release = terrain->release;
+    player.dimensions = m1tmc::get_entity_type_dimensions(772, "player", terrain->release);
+    player.geometry = "Verified reference dimensions for this fixture";
+    player.geometry_supported = true;
+    input.observed.entities = {player};
+    const auto front = target_observed_world(input, 32);
     require(front.selectable && front.intersections.size() == 2 && front.intersections.front().entity->lifetime == 2 &&
-            front.intersections.front().geometry.find("Approximate") != std::string::npos,
-        "Entities in front of terrain must use explicit approximate boxes and exact lifetime identity.");
+        front.intersections.front().geometry == player.geometry, "Published bounds must enable targeting for the retained entity lifetime.");
     player.position->x = 30;
     input.observed.entities = {player};
     require(target_observed_world(input, 32).intersections.front().block.has_value(), "Entities behind known non-air terrain must not be selected.");
-    player.type = "zombie";
     player.position->x = 10;
-    player.position->y = 1;
     input.observed.entities = {player};
-    const auto generic = target_observed_world(input, 32);
-    require(generic.intersections.front().entity && generic.intersections.front().geometry.find("not its hitbox") != std::string::npos,
-        "An entity without dimensions must be labelled as a position proxy, never a known hitbox.");
-    player.dimensions = std::array<double, 2>{0.6, 1.95};
-    player.geometry = "Reference dataset dimensions";
-    input.observed.entities = {player};
-    terrain->release = "1.21.8";
-    if (m1tmc::builtin_block_geometry(terrain->protocol, terrain->release)) {
-        require(target_observed_world(input, 32).intersections.front().geometry == player.geometry,
-            "A matching local dataset must retain the reference entity dimensions during targeting.");
-    } else {
-        require(target_observed_world(input, 32).intersections.front().geometry.find("not its hitbox") != std::string::npos,
-            "Absent local data must use the position proxy even if supplied dimensions claim reference provenance.");
-    }
     terrain->release = "1.21.7";
-    require(target_observed_world(input, 32).intersections.front().geometry.find("not its hitbox") != std::string::npos,
-        "A different release sharing the protocol must use the explicit position proxy instead of unverified reference dimensions.");
-    player.dimensions.reset();
-    player.geometry.clear();
-    terrain->release.clear();
+    const auto mismatch = target_observed_world(input, 32);
+    require(mismatch.intersections.front().block.has_value() && mismatch.entities_unavailable == 1,
+        "A different release sharing the protocol must reject incompatible entity bounds.");
+    terrain->release = "1.21.8";
+    input.observed.entities.front().geometry_supported = false;
+    require(target_observed_world(input, 32).intersections.front().block.has_value(),
+        "Incomplete observation evidence must withhold entity targeting even with matching reference dimensions.");
     input.observed.entities = {player};
     auto duplicate = player;
     duplicate.id = 44;
     duplicate.lifetime = 3;
     input.observed.entities.push_back(duplicate);
-    require(!target_observed_world(input, 32).selectable, "Ambiguous nearby entity proxies must withhold selection.");
+    require(!target_observed_world(input, 32).selectable, "Ambiguous nearby verified entity bounds must withhold selection.");
     input.observed.entities = {player};
     const auto selected = target_observed_world(input, 32);
     input.observed.entities[0].lifetime = 4;
@@ -368,13 +366,19 @@ void check_performance() {
     }
     source->chunks = std::move(chunks);
     block(*source, {8000, 1, 0});
+    source->release = "1.21.8";
     auto input = ray(source);
+    input.observed.reference_release = source->release;
+    const auto bounds = m1tmc::get_entity_type_dimensions(772, "player", source->release);
+    require(bounds.has_value(), "Performance fixture must have synthetic reference bounds.");
     for (int id = 0; id < 4095; ++id) {
         auto entity = *input.observed.player;
         entity.id = 100 + id;
         entity.lifetime = 100 + id;
         entity.position->x = id;
         entity.position->z = 50;
+        entity.dimensions = bounds;
+        entity.geometry_supported = true;
         input.observed.entities.push_back(std::move(entity));
     }
     std::uint64_t maximum = 0;
@@ -436,13 +440,19 @@ void check_actual_client_camera() {
 }
 
 int main() {
+    const auto temporary = m1tmc::test::temporary_directory("m1tmc-world-target-");
+#ifdef _WIN32
+    _putenv_s("LOCALAPPDATA", temporary.string().c_str());
+#else
+    setenv("XDG_DATA_HOME", temporary.c_str(), 1);
+#endif
     try {
         check_client_confirmed_legacy_targets();
         check_actual_client_camera();
         check_partial_shapes();
         check_direction();
         check_voxels();
-        check_coverage_and_entities();
+        check_coverage_and_entities(temporary);
         for (const int protocol : {769, 770, 771, 772}) {
             check_native(protocol);
         }
@@ -450,8 +460,10 @@ int main() {
         check_native_distance(772);
         check_reconnect();
         check_performance();
+        std::filesystem::remove_all(temporary);
         return 0;
     } catch (const std::exception& error) {
+        std::filesystem::remove_all(temporary);
         std::fprintf(stderr, "%s\n", error.what());
         return 1;
     }

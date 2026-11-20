@@ -106,6 +106,7 @@ void verify_reference_targeting() {
     auto input = m1tmc::test::target::ray(world);
     input.client_camera = m1tmc::ClientCamera{{0.5, 1.25, 0.5}, {1, 0, 0}};
     input.entities_only = true;
+    input.observed.reference_release = "1.21.8";
     auto entity = *input.observed.player;
     entity.id = 43;
     entity.lifetime = 2;
@@ -114,8 +115,36 @@ void verify_reference_targeting() {
     entity.dimensions = std::array<double, 2>{crouching->width, crouching->height};
     input.observed.entities.push_back(entity);
     const auto result = m1tmc::target_observed_world(input, 16);
-    require(!result.selectable && result.entities_tested == 0 && result.entities_unavailable == 1,
-        "Standalone entity reference measurements must preserve World targeting's detailed terrain eligibility requirement.");
+    require(result.selectable && result.entities_tested == 1 && result.intersections.front().shape_verified,
+        "Standalone entity reference measurements must enable targeting with observed air and no detailed terrain geometry.");
+
+    record.observations["Scale"].value = "2";
+    const auto scaled = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(scaled && scaled->width == 2.25 && scaled->height == 3 && scaled->scale == 2,
+        "Observed scale must apply to verified pose-adjusted bounds.");
+    record.observations["Scale"].stale = true;
+    const auto stale = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(stale && stale->height == 1.5 && !stale->targetable, "Stale scale must not establish a targetable hitbox.");
+
+    record.pose.reset();
+    record.observations.clear();
+    record.type_name = "slime";
+    record.observations["Metadata: size"].value = "4";
+    record.observations["Scale"].value = "2";
+    const auto slime = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(slime && slime->width == 9 && slime->height == 14 && slime->adjusted,
+        "Slime size and scale must adjust the verified synthetic bounds.");
+    record.type_name = "armor_stand";
+    record.observations["Metadata: client_flags"].value = "16";
+    const auto marker = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(marker && marker->width == 0 && marker->height == 0, "Marker armor stands must keep their zero-sized bounds.");
+    record.type_name = "interaction";
+    record.observations.clear();
+    record.observations["Metadata: width"].value = "2.25";
+    record.observations["Metadata: height"].value = "0.75";
+    const auto interaction = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(interaction && interaction->width == 2.25 && interaction->height == 0.75,
+        "Interaction bounds must use observed dimensions with a compatible reference.");
 }
 
 void verify_independent_references(const std::filesystem::path& directory) {
@@ -126,9 +155,8 @@ void verify_independent_references(const std::filesystem::path& directory) {
     const auto cache_file = data_directory() / "entity-references" / "1.21.8.json";
     require(!local_entity_reference(772, release) && !reload_local_entity_reference(772, release),
         "A missing reference cache must remain unavailable.");
-    const auto bundled = get_entity_type_dimensions(772, "player", release);
-    const auto bundled_item = get_entity_type_dimensions(772, "item");
-    require(bundled && bundled_item, "A missing cache must retain the transitional fallback.");
+    require(!get_entity_type_dimensions(772, "player", release) && !get_entity_type_dimensions(772, "item"),
+        "Missing geometry must remain unavailable for exact and unspecified releases.");
     const std::optional<std::array<double, 2>> measurement = std::array{1.125, 1.75};
     auto report = synthetic_reference(772, release);
     const auto text = report.dump();
@@ -143,7 +171,7 @@ void verify_independent_references(const std::filesystem::path& directory) {
         !get_entity_type_dimensions(771, "player", release) && get_entity_type_dimensions(772, "player", "1.21.7") != measurement,
         "Protocols and releases sharing a protocol must retain exact identity.");
     require(!get_entity_type_dimensions(772, "item") && !get_entity_type_dimensions(772, "player"),
-        "One local release must neither establish cross-release agreement nor hide a conflict with bundled consensus.");
+        "One local release must not establish cross-release agreement.");
     verify_reference_targeting();
 
     const auto reject = [&](std::string_view invalid, std::string_view producer) {
@@ -195,8 +223,8 @@ void verify_independent_references(const std::filesystem::path& directory) {
     auto corrupted = json::parse(published);
     corrupted["report"]["dimensions"]["player"] = {2, 2};
     save(cache_file, corrupted.dump());
-    require(!reload_local_entity_reference(772, release) && get_entity_type_dimensions(772, "player", release) == bundled,
-        "A corrupted cache must fall back after reload.");
+    require(!reload_local_entity_reference(772, release) && !get_entity_type_dimensions(772, "player", release),
+        "A corrupted cache must leave dimensions unavailable after reload.");
     save(cache_file, published.substr(0, published.size() / 2));
     require(!reload_local_entity_reference(772, release), "A truncated published file must be rejected.");
     corrupted = json::parse(published);
@@ -215,6 +243,13 @@ void verify_independent_references(const std::filesystem::path& directory) {
         get_entity_type_dimensions(47, "Creeper", "1.8.9") == measurement &&
         !get_entity_type_dimensions(47, "EntityHorse", "1.8.9"),
         "Historical measurements must retain case-sensitive names and documented gaps.");
+    m1tmc::EntityRecord rabbit;
+    rabbit.protocol = 47;
+    rabbit.type_name = "Rabbit";
+    rabbit.observations["Metadata: baby"].value = "true";
+    const auto baby = observed_entity_geometry(rabbit, "1.8.9");
+    require(baby && baby->adjusted && std::abs(baby->width - 1.125 * 0.4) < 1e-6,
+        "Historical baby size must adjust the matching local reference.");
     historical["dimensions"].erase("Creeper");
     save(file, historical.dump());
     require(!publish_local_entity_reference(file, extractor), "A smaller historical subset must be rejected.");
@@ -235,13 +270,18 @@ void verify(const std::filesystem::path& directory) {
     const auto retained = m1tmc::local_geometry();
     require(m1tmc::get_entity_type_dimensions(772, "player", "1.21.8") == std::array{1.0, 1.0},
         "Matching detailed geometry must take priority over the standalone cache.");
-    const auto* version = m1tmc::builtin_entity_geometry_version();
-    require(retained && version && retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both tables.");
+    require(retained && retained->blocks->version.matches(772, "1.21.8") &&
+        retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both exact-release tables.");
     for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
-        require(!m1tmc::builtin_block_geometry(772, release) && (m1tmc::get_entity_type_dimensions(772, "player", release).has_value() ==
-                (m1tmc::builtin_entity_geometry_version(772, release) != nullptr)),
-            "Detailed models stay release-owned while each registered release retains its own bundled entity references.");
+        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
+            "Detailed shapes and entity dimensions must stay with their exact release.");
     }
+    const auto reference = directory / "reference.json";
+    save(reference, synthetic_reference(772, "1.21.7").dump());
+    require(m1tmc::publish_local_entity_reference(reference, m1tmc::protocol_data::ENTITY_REFERENCE_EXTRACTOR_SHA256).has_value() &&
+        m1tmc::get_entity_type_dimensions(772, "player", "1.21.7") == std::array{1.125, 1.75} &&
+        !m1tmc::get_entity_type_dimensions(772, "player"),
+        "Matching standalone tables must not hide a different authoritative detailed measurement for one release.");
     const auto reject_blocks = [&](json invalid) {
         save(block_path, gzip(invalid.dump()));
         require(!m1tmc::import_local_geometry(directory), "Invalid block geometry must be rejected before publication.");
@@ -307,7 +347,7 @@ void verify(const std::filesystem::path& directory) {
     for (auto& reader : readers) {
         reader.get();
     }
-    require(version->release == "1.21.8" && retained->blocks->states.size() == blocks["states"].size(), "Retained API handles must outlive reloads.");
+    require(retained->blocks->version.matches(772, "1.21.8") && retained->blocks->states.size() == blocks["states"].size(), "Retained API handles must outlive reloads.");
     const auto current = m1tmc::local_geometry();
     save(m1tmc::local_geometry_directory() / "current", "../elsewhere");
     require(m1tmc::local_geometry() == current, "Ordinary reads must not reparse changed files.");

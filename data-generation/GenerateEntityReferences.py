@@ -4,7 +4,6 @@ import argparse
 import copy
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -278,33 +277,6 @@ def extract(release, destination):
     return report_file
 
 
-def bundle(reports):
-    references = {'format': 1, 'source': 'Exact client runtime registries extracted by data-generation/ExtractGeometry.java', 'notice': 'Reference measurements only; runtime poses, scale, age and specialized placement may differ.', 'generator_sha256': hashlib.sha256((root / 'data-generation/ExtractGeometry.java').read_bytes()).hexdigest(), 'releases': {}, 'tables': {}}
-    for release, pin in registry.items():
-        path = reports / release / 'EntityGeometry.json'
-        report = json.loads(path.read_text())
-        if report['release'] != release or report['protocol'] != pin['protocol'] or report['runtime_sha256'] != pin['client_sha256']:
-            raise ValueError('Entity report identity mismatch: ' + release)
-        provenance = report['provenance']
-        if provenance.get('client_sha1') != pin['client_sha1'] or provenance['runtime_sha256'] != pin['client_sha256']:
-            raise ValueError('Entity report provenance mismatch: ' + release)
-        if pin.get('metadata_sha1') and provenance['metadata_sha1'] != pin['metadata_sha1']:
-            raise ValueError('Entity report metadata mismatch: ' + release)
-        names = entities['registries'][entities['protocols'][str(pin['protocol'])]]
-        valid = set(names['entities'].values()) | set(names['objects'].values()) | {'player'}
-        dimensions = report['dimensions']
-        if not dimensions:
-            raise ValueError('Empty entity report: ' + release)
-        for name, value in dimensions.items():
-            if name not in valid or len(value) != 2 or any((not math.isfinite(v) or v < 0 or v > 128 for v in value)):
-                raise ValueError('Invalid entity reference: ' + release + '/' + name)
-        table = hashlib.sha256(json.dumps(dimensions, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-        references['tables'][table] = dimensions
-        references['releases'][release] = {'protocol': pin['protocol'], 'table': table, 'report_sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'provenance': provenance}
-    entities['reference_geometry'] = references
-    (root / 'src/protocol/data/EntityTypes.json').write_text(json.dumps(entities, indent=2) + '\n')
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Generate exact-release entity references from already acquired artifacts.')
     parser.add_argument('--artifacts', type=Path, help='Existing per-release client.jar, version.json and pinned mapping sources')
@@ -316,7 +288,6 @@ if __name__ == '__main__':
     parser.add_argument('--resolve-bridge', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--legacy-pins', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--version-metadata', type=Path, help=argparse.SUPPRESS)
-    parser.add_argument('--bundle', action='store_true', help='Validate and embed complete exact-release reports')
     parser.add_argument('releases', nargs='*')
     args = parser.parse_args()
     if args.resolve_bridge:
@@ -331,7 +302,7 @@ if __name__ == '__main__':
                    else json.dumps(historical(definitions, release, metadata)))
         args.resolve_bridge.write_bytes(mapping.encode())
         raise SystemExit(0)
-    if args.install and (not args.artifacts or not args.releases or args.bundle or args.reports):
+    if args.install and (not args.artifacts or not args.releases or args.reports):
         parser.error('--install requires --artifacts and explicit releases')
     if not args.install and not args.reports:
         parser.error('choose --install or --reports')
@@ -367,5 +338,3 @@ if __name__ == '__main__':
                         print(destination, flush=True)
             except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
                 parser.exit(1, f'{release}: {error}\n')
-    if args.bundle:
-        bundle(args.reports)

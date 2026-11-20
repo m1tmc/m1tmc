@@ -3,6 +3,7 @@
 #include "research/WorldTarget.hpp"
 #include "protocol/BlockGeometry.hpp"
 #include "protocol/LocalEntityReference.hpp"
+#include "protocol/LocalGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -99,33 +100,6 @@ std::optional<double> box_intersection(const Point& origin, const Point& directi
         }
     }
     return enter;
-}
-
-std::optional<Point> approximate_dimensions(const TargetEntity& entity, bool reference_geometry) {
-    if (reference_geometry && entity.dimensions) {
-        return Point{(*entity.dimensions)[0], (*entity.dimensions)[1], (*entity.dimensions)[0]};
-    }
-    if (entity.type == "player") {
-        double height = 1.8;
-        if (entity.pose && !entity.pose->stale) {
-            switch (entity.pose->value) {
-                case 0:
-                    break;
-                case 5:
-                    height = 1.5;
-                    break;
-                case 1:
-                case 3:
-                case 4:
-                    height = 0.6;
-                    break;
-                default:
-                    return {};
-            }
-        }
-        return Point{0.6, height, 0.6};
-    }
-    return entity.type.empty() ? std::nullopt : std::optional<Point>{Point{1, 1, 1}};
 }
 
 Point ray_point(const Point& origin, const Point& direction, double distance) {
@@ -368,11 +342,10 @@ WorldTargetResult target_observed_world(
     std::optional<WorldRayHit> entity_hit;
     bool ambiguous = false;
     const double entity_limit = block_hit ? block_hit->distance : maximum_distance;
-    const bool detailed_entities = geometry && geometry->version.matches(input.source->protocol, input.source->release);
-    const auto& release = input.observed.reference_release;
-    const bool exact_reference = !release.empty() && (input.source->release.empty() || release == input.source->release) &&
-        local_entity_reference(input.source->protocol, release);
-    const bool reference_geometry = detailed_entities || exact_reference;
+    const auto& release = input.observed.reference_release.empty() ? input.source->release : input.observed.reference_release;
+    const bool compatible_release = !release.empty() && (input.source->release.empty() || release == input.source->release);
+    const bool verified_bounds = compatible_release && (available_local_geometry(input.source->protocol, release) ||
+        local_entity_reference(input.source->protocol, release));
     for (const auto& entity : input.observed.entities) {
         if (input.client_camera && !input.entities_only) {
             break;
@@ -385,19 +358,18 @@ WorldTargetResult target_observed_world(
             ++result.entities_unavailable;
             continue;
         }
-        if (input.client_camera && (!reference_geometry || !entity.geometry_supported || !entity.dimensions || !entity.lifetime)) {
+        if (!verified_bounds || !entity.geometry_supported || !entity.dimensions || !entity.lifetime) {
             ++result.entities_unavailable;
             continue;
         }
-        const auto dimensions = approximate_dimensions(entity, reference_geometry);
-        if (!dimensions || !std::isfinite((*dimensions)[0]) || !std::isfinite((*dimensions)[1]) ||
-            (*dimensions)[0] <= 0 || (*dimensions)[1] <= 0 || (*dimensions)[0] > 512 || (*dimensions)[1] > 512) {
+        const auto [width, height] = *entity.dimensions;
+        if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 || width > 512 || height > 512) {
             ++result.entities_unavailable;
             continue;
         }
         const auto feet = position(*entity.position);
-        const Point minimum{feet[0] - (*dimensions)[0] / 2, feet[1], feet[2] - (*dimensions)[2] / 2};
-        const Point maximum{feet[0] + (*dimensions)[0] / 2, feet[1] + (*dimensions)[1], feet[2] + (*dimensions)[2] / 2};
+        const Point minimum{feet[0] - width / 2, feet[1], feet[2] - width / 2};
+        const Point maximum{feet[0] + width / 2, feet[1] + height, feet[2] + width / 2};
         ++result.entities_tested;
         const auto intersection = box_intersection(result.origin, result.direction, minimum, maximum, entity_limit);
         if (!intersection || (block_hit && *intersection >= block_hit->distance - 1e-6)) {
@@ -410,10 +382,7 @@ WorldTargetResult target_observed_world(
         }
         if (!entity_hit || *intersection < entity_hit->distance) {
             entity_hit = WorldRayHit{*intersection, ray_point(result.origin, result.direction, *intersection), {}, {}, 0, entity,
-                reference_geometry && !entity.geometry.empty() ? entity.geometry : entity.type == "player"
-                    ? "Approximate player box (0.6 wide; pose-based height). No exact hitbox, scale or interpolation evidence; last observed position only."
-                    : "Approximate 1 × 1 × 1 position proxy above the observed entity base, not its hitbox. Actual dimensions, pose, scale and interpolation unavailable.",
-                reference_geometry && entity.geometry_supported};
+                entity.geometry.empty() ? "Reference dimensions; last observed position" : entity.geometry, true};
         }
     }
     if (entity_hit) {
@@ -423,7 +392,9 @@ WorldTargetResult target_observed_world(
         result.intersections.push_back(*block_hit);
     }
     if (result.intersections.empty()) {
-        result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain" : "No intersection within the configured distance";
+        result.message = result.first_unknown ? "No reliable target: the ray crosses unavailable terrain"
+            : result.entities_unavailable && input.entities_only ? "Entity target unavailable: matching entity bounds are unavailable"
+                                                               : "No intersection within the configured distance";
     } else if (result.first_unknown && *result.first_unknown <= result.intersections.front().distance) {
         result.message = "Candidate beyond unavailable terrain: a nearer obstruction cannot be excluded; selection withheld";
     } else if (input.client_camera && block_hit && !block_hit->shape_verified && (!entity_hit || block_hit->distance <= entity_hit->distance)) {
@@ -432,7 +403,7 @@ WorldTargetResult target_observed_world(
         result.message = "Entity target unavailable: no supported observed hitbox before terrain occlusion";
     } else if (entity_hit && ambiguous) {
         result.message = input.client_camera ? "Entity target unavailable: overlapping hitboxes meet the ray at the same distance"
-                                             : "Ambiguous approximate entity target: multiple entity proxies meet the ray at nearly the same distance";
+                                             : "Ambiguous approximate entity target: multiple entity bounds meet the ray at nearly the same distance";
     } else {
         result.selectable = true;
         result.message = input.client_camera && entity_hit ? "Entity selected from Minecraft mouse input and actual camera · observed dimensions; last received position"

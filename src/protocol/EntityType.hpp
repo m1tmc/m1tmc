@@ -14,7 +14,6 @@
 
 namespace m1tmc {
 
-const GeometryDatasetVersion* builtin_entity_geometry_version(std::int32_t protocol = 772, std::string_view release = "1.21.8");
 std::optional<std::array<double, 2>> get_entity_type_dimensions(std::int32_t protocol, std::string_view type, std::string_view release = {});
 std::optional<std::string_view> get_entity_type_name(std::int32_t protocol, std::int32_t identifier, bool object_spawn = false, std::optional<std::int32_t> object_data = {});
 std::vector<std::string_view> get_entity_type_names(std::int32_t protocol);

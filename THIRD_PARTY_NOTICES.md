@@ -16,17 +16,19 @@ keeps its existing terms.
   header. Gradle itself is a build dependency, not part of the binary bundles.
 - `src/protocol/versions/v*/PlayPacketSchema.json` and
   `src/protocol/data/{EntityTypes.json,BlockStates.json.gz}`: imported or derived
-  PrismarineJS minecraft-data, declared MIT upstream. Embedded
-  source URLs, hashes, attribution and provenance caveats are preserved. The packet-name
+  PrismarineJS minecraft-data, declared MIT upstream. Embedded source URLs,
+  hashes, attribution and provenance caveats are preserved. The packet-name
   tables in `src/protocol/versions/ProtocolCatalog.hpp.in` and
   `src/protocol/versions/v772/PacketDefinitions.hpp` also derive from that data.
   See the adjacent `src/protocol/data/LICENSE`, `src/protocol/versions/LICENSE`
   and `third_party/minecraft-data/LICENSE` for scope and the MIT terms.
 - `data-generation/ExtractGeometry.java`, `GeometrySetup.java`,
   `GenerateLegacyMappings.py` and `GenerateEntityReferences.py`: original MPL-2.0 tools for generation from
-  official Minecraft runtimes and version mappings. Minecraft runtimes and
-  locally generated block geometry are not included in source or binary
-  distributions. Extracted entity reference measurements stay local.
+  official Minecraft runtimes and version mappings. Community and Pro generate
+  block geometry and entity reference measurements locally from verified runtime
+  artifacts. The source and binary distributions include generation code and
+  provenance pins. Minecraft runtime files and generated geometry and entity
+  measurements stay in the user's local directories.
 - `tests/fixtures/world/*.json.gz`: synthetic protocol fixtures produced by
   the original `generate.py`, except the re-encoded published registry and
   Join Game fixtures (`*-registry.json.gz` and `*-join.json.gz`). These
@@ -106,8 +108,9 @@ upstream URLs use a moving branch; content hashes are recorded in the data.
 
 ### Local geometry caches
 
-Optional locally generated geometry contains Minecraft-derived reference boxes,
-flags, identifiers and entity dimensions. It is stored in the user's application
-data directory and is not redistributed by m1tmc. No MPL grant or ownership of
-Minecraft content is asserted. Local extraction does not establish redistribution
-permission or guarantee legal compliance.
+Standalone entity references contain locally extracted dimensions. The separate
+detailed geometry cache contains Minecraft-derived reference boxes, flags,
+identifiers and entity dimensions. Both caches stay in the user's application
+data directory. No MPL grant or ownership of Minecraft content is asserted.
+Local extraction does not establish redistribution permission or guarantee legal
+compliance.

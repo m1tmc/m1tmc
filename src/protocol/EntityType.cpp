@@ -62,85 +62,34 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 
 }
 
-const GeometryDatasetVersion* builtin_entity_geometry_version(std::int32_t protocol, std::string_view release) {
-    static const auto versions = [] {
-        std::map<std::pair<std::int32_t, std::string>, GeometryDatasetVersion> result;
-        const auto& data = entity_data();
-        const auto references = data.find("reference_geometry");
-        if (references == data.end()) {
-            return result;
-        }
-        for (const auto& [release, reference] : references->at("releases").items()) {
-            const auto protocol = reference.at("protocol").get<std::int32_t>();
-            result.emplace(std::pair{protocol, release}, GeometryDatasetVersion{protocol, release});
-        }
-        return result;
-    }();
-    const auto found = versions.find({protocol, std::string(release)});
-    return found != versions.end() ? &found->second : nullptr;
-}
-
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
     const auto* definition = get_protocol_definition(protocol);
     if (!definition) {
         return {};
     }
-    if (!release.empty()) {
-        if (const auto geometry = available_local_geometry(protocol, release)) {
+    const auto dimensions_for = [&](string_view version) -> optional<std::array<double, 2>> {
+        if (const auto geometry = available_local_geometry(protocol, version)) {
             const auto found = geometry->entities.find(type);
             if (found != geometry->entities.end()) {
                 return found->second;
             }
         }
-        if (const auto reference = local_entity_reference(protocol, release)) {
+        if (const auto reference = local_entity_reference(protocol, version)) {
             const auto found = reference->entities.find(type);
             return found != reference->entities.end() ? optional{found->second} : std::nullopt;
         }
+        return {};
+    };
+    if (!release.empty()) {
+        return dimensions_for(release);
     }
-    const auto& data = entity_data();
-    const auto references = data.find("reference_geometry");
     optional<std::array<double, 2>> result;
-    if (references == data.end()) {
-        if (!release.empty()) {
+    for (const auto version : definition->minecraft_releases) {
+        const auto dimensions = dimensions_for(version);
+        if (!dimensions || (result && *result != *dimensions)) {
             return {};
         }
-        for (const auto& version : definition->minecraft_releases) {
-            const auto reference = local_entity_reference(protocol, version);
-            if (!reference) {
-                return {};
-            }
-            const auto found = reference->entities.find(type);
-            if (found == reference->entities.end() || (result && *result != found->second)) {
-                return {};
-            }
-            result = found->second;
-        }
-        return result;
-    }
-    for (const auto& [version, reference] : references->at("releases").items()) {
-        if (reference.at("protocol") != protocol || (!release.empty() && version != release)) {
-            continue;
-        }
-        const auto& dimensions = references->at("tables").at(reference.at("table").get_ref<const string&>());
-        const auto found = dimensions.find(string(type));
-        if (found == dimensions.end()) {
-            return {};
-        }
-        const auto value = found->get<std::array<double, 2>>();
-        if (result && *result != value) {
-            return {};
-        }
-        result = value;
-    }
-    if (release.empty() && result) {
-        for (const auto& version : definition->minecraft_releases) {
-            if (const auto reference = local_entity_reference(protocol, version)) {
-                const auto found = reference->entities.find(type);
-                if (found == reference->entities.end() || found->second != *result) {
-                    return {};
-                }
-            }
-        }
+        result = dimensions;
     }
     return result;
 }

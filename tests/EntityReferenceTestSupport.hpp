@@ -6,11 +6,14 @@
 #include "protocol/EntityType.hpp"
 #include "protocol/LocalEntityReference.hpp"
 
+#include <algorithm>
+#include <initializer_list>
 #include <nlohmann/json.hpp>
 
 namespace m1tmc::test {
 
-inline std::expected<void, std::string> publish_entity_reference_fixture(const std::filesystem::path& directory, const GeometryDatasetVersion& version) {
+inline std::expected<void, std::string> publish_entity_reference_fixture(const std::filesystem::path& directory, const GeometryDatasetVersion& version,
+    std::array<double, 2> dimensions = {1.25, 2.0}, std::initializer_list<std::string_view> omitted = {}) {
     using nlohmann::json;
     const auto request = directory / "request.json";
     if (const auto written = write_entity_reference_request(request, version.protocol, version.release); !written) {
@@ -23,7 +26,9 @@ inline std::expected<void, std::string> publish_entity_reference_fixture(const s
     json report{{"format", 3}, {"release", version.release}, {"protocol", version.protocol},
         {"provenance", provenance}, {"runtime_sha256", provenance["runtime_sha256"]}, {"dimensions", json::object()}};
     for (const auto name : get_entity_type_names(version.protocol)) {
-        report["dimensions"][name] = {1.25, 2.0};
+        if (std::ranges::find(omitted, name) == omitted.end()) {
+            report["dimensions"][name] = dimensions;
+        }
     }
     const auto file = directory / "report.json";
     if (const auto written = atomic_save(file, report.dump()); !written) {

@@ -6,8 +6,6 @@
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 #include "research/EntityTracker.hpp"
-#include "research/EntityGeometry.hpp"
-#include "protocol/LocalGeometry.hpp"
 
 #include <cmath>
 
@@ -429,45 +427,18 @@ void test_registry_retention_and_generation_boundaries() {
         "A skipped generation boundary must not promote registry names into an unrelated Play context.");
 }
 
-void test_bundled_entity_references() {
+void test_entity_registry_coverage() {
     std::size_t releases = 0;
     for (const auto& definition : m1tmc::supported_protocols()) {
         const auto names = m1tmc::get_entity_type_names(definition.version);
         const auto item = std::ranges::find_if(names, [](auto name) { return name == "item" || name == "Item"; });
-        require(item != names.end(), "Every supported registry must identify dropped items.");
-        for (const auto release : definition.minecraft_releases) {
-            ++releases;
-            const auto* version = m1tmc::builtin_entity_geometry_version(definition.version, release);
-            require(version && version->matches(definition.version, release), "Every exact release must have its own verified entity reference source.");
-            const auto dimensions = m1tmc::get_entity_type_dimensions(definition.version, *item, release);
-            require(dimensions && (*dimensions)[0] > 0 && (*dimensions)[0] <= 1 && (*dimensions)[1] > 0 && (*dimensions)[1] <= 1,
-                "Historical and modern registry names must resolve trustworthy reference dimensions without detailed block models.");
-            require(!m1tmc::available_local_geometry(definition.version, release), "Reference tests must not depend on optional geometry preparation.");
-            require(!m1tmc::get_entity_type_dimensions(definition.version, "invented_entity", release), "Unknown identities must never receive invented dimensions.");
-        }
-        require(m1tmc::get_entity_type_dimensions(definition.version, *item).has_value(),
-            "A dimension common to all exact releases may be used before exact-release detection completes.");
+        require(item != names.end() && m1tmc::is_dropped_item_type(definition.version, *item),
+            "Every supported registry must identify dropped items independently of geometry.");
+        releases += definition.minecraft_releases.size();
     }
     require(releases == 84 && m1tmc::supported_protocols().size() == 52, "The complete maintained exact-release catalog must be checked.");
-    require(!m1tmc::get_entity_type_dimensions(47, "Creeper", "1.21.8") && !m1tmc::get_entity_type_dimensions(772, "creeper", "unknown"),
-        "Reference dimensions must never cross protocol or unknown-release ownership.");
-    m1tmc::EntityRecord rabbit;
-    rabbit.protocol = 47;
-    rabbit.type_name = "Rabbit";
-    const auto adult = m1tmc::observed_entity_geometry(rabbit, "1.8.9");
-    rabbit.observations["Metadata: baby"].value = "true";
-    const auto baby = m1tmc::observed_entity_geometry(rabbit, "1.8.9");
-    require(adult && baby && baby->adjusted && std::abs(baby->width - adult->width * 0.4) < 1e-6,
-        "Observed historical age adjustments must remain distinct from the verified reference default.");
-    m1tmc::EntityRecord slime;
-    slime.protocol = 772;
-    slime.type_name = "slime";
-    const auto base = m1tmc::observed_entity_geometry(slime, "1.21.8");
-    slime.observations["Metadata: size"].value = "4";
-    slime.observations["Scale"].value = "2";
-    const auto large = m1tmc::observed_entity_geometry(slime, "1.21.8");
-    require(base && large && large->adjusted && large->scale == 2 && std::abs(large->width - base->width * 8) < 1e-6,
-        "Observed size and supported scale must adjust the same reference used by the inspector and viewport.");
+    require(m1tmc::get_entity_type_name(47, 50) == "Creeper",
+        "Historical registry identities must preserve their original case.");
 }
 
 void test_modern_metadata_layouts() {
@@ -509,7 +480,7 @@ void test_modern_metadata_layouts() {
 
 int main() {
     try {
-        test_bundled_entity_references();
+        test_entity_registry_coverage();
         test_family_flags_and_packed_appearance();
         test_villagers_and_enum_boundaries();
         test_block_and_target_references();
