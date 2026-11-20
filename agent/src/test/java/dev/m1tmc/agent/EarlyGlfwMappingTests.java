@@ -284,34 +284,29 @@ public final class EarlyGlfwMappingTests {
         return result;
     }
 
-    static void verify(String jar, String release) throws Exception {
-        verify(jar, release, null);
-    }
-
-    static void verify(String jar, String release, ClientMappings runtime) throws Exception {
-        JsonObject selection;
-        try (java.io.InputStream input = EarlyGlfwMappingTests.class.getResourceAsStream("/META-INF/m1tmc/LegacyGeometryMappings.json")) {
-            selection = new JsonParser().parse(new String(AgentRuntime.read(input, 8 * 1024 * 1024), StandardCharsets.UTF_8))
-                .getAsJsonObject().getAsJsonObject("releases").getAsJsonObject(release).getAsJsonObject("selection");
+    static Set<String> verify(String jar, String release, JsonObject definition, ClientMappings mappings) throws Exception {
+        if (definition.has("official_selection_bridge")) {
+            if (mappings.legacy() || mappings.preCamera() || !mappings.clientTargets()) {
+                throw new AssertionError("Locally bridged GLFW bindings must provide camera and client targets for " + release);
+            }
+            return ClientMappingTests.verifyModernBindings(jar, mappings);
         }
-        if (runtime != null) {
-            for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
-                entry.setValue(new com.google.gson.JsonPrimitive(runtime.type(entry.getKey()).replace('.', '/')));
-            }
-            for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("members").entrySet()) {
-                int separator = entry.getKey().indexOf(':');
-                String owner = entry.getKey().substring(0, separator);
-                String name = entry.getKey().substring(separator + 1);
-                JsonArray value = new JsonArray();
-                value.add(runtime.member(owner, name));
-                value.add(runtime.descriptor(owner, name));
-                entry.setValue(value);
-            }
+        JsonObject selection = definition.getAsJsonObject("selection");
+        for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("classes").entrySet()) {
+            entry.setValue(new com.google.gson.JsonPrimitive(mappings.type(entry.getKey()).replace('.', '/')));
+        }
+        for (Map.Entry<String, JsonElement> entry : selection.getAsJsonObject("members").entrySet()) {
+            int separator = entry.getKey().indexOf(':');
+            String owner = entry.getKey().substring(0, separator);
+            String name = entry.getKey().substring(separator + 1);
+            JsonArray value = new JsonArray();
+            value.add(mappings.member(owner, name));
+            value.add(mappings.descriptor(owner, name));
+            entry.setValue(value);
         }
         if (!resolve(jar, selection).equals(selection)) {
             throw new AssertionError("Early GLFW bindings differ from exact-client structural evidence");
         }
-        ClientMappings mappings = runtime == null ? ClientMappings.legacy(selection) : runtime;
         ClientHooks hooks = new ClientHooks(mappings);
         try (ClassFileLocator locator = new ClassFileLocator.Compound(new ClassFileLocator.ForJarFile(new JarFile(jar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
@@ -331,6 +326,7 @@ public final class EarlyGlfwMappingTests {
                 .visit(Advice.to(MouseInputAdvice.Disconnect.class).on(disconnect)).make();
         }
         System.out.println("Exact " + release + " GLFW callback, render-thread targeting semantics, mapped ownership and three transformations passed (static only).");
+        return ClientInputBytecodeTests.verifyEncryption(jar);
     }
 
     public static void main(String[] arguments) throws Exception {

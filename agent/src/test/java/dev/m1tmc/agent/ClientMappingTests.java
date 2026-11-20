@@ -2,6 +2,7 @@
 
 package dev.m1tmc.agent;
 
+import com.google.gson.JsonObject;
 import static net.bytebuddy.matcher.ElementMatchers.hasDescriptor;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 
@@ -29,6 +30,7 @@ import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
+import net.bytebuddy.dynamic.scaffold.InstrumentedType;
 import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
@@ -214,8 +216,10 @@ public final class ClientMappingTests {
                     LegacyMappingTests.verify(mappings, clientJar, resolved.release());
                     return;
                 }
-                if (mappings.preCamera()) {
-                    EarlyGlfwMappingTests.verify(clientJar, resolved.release());
+                JsonObject definition = FabricCatalogTests.releases().getAsJsonObject(resolved.release());
+                if (definition != null && (mappings.preCamera() || definition.has("official_selection_bridge"))) {
+                    ClientMappingProvisioner.verifyExpectedClient(loader, resolved.release());
+                    EarlyGlfwMappingTests.verify(clientJar, resolved.release(), definition, mappings);
                     return;
                 }
                 System.out.println("Automatically resolved exact-release client names for " + resolved.release());
@@ -253,11 +257,16 @@ public final class ClientMappingTests {
         } else {
             throw new IllegalArgumentException("Expected mappings client-JAR, --automatic client-JAR cache-directory, or --fabric mappings runtime-client-JAR loader-JAR intermediary-mappings-JAR");
         }
+        verifyModernBindings(clientJar, mappings);
+    }
+
+    static Set<String> verifyModernBindings(String clientJar, ClientMappings mappings) throws Exception {
         try (ClassFileLocator locator = new ClassFileLocator.Compound(
                 new ClassFileLocator.ForJarFile(new java.util.jar.JarFile(clientJar)),
                 ClassFileLocator.ForClassLoader.ofSystemLoader())) {
             TypePool pool = TypePool.Default.of(locator);
             ClientHooks hooks = new ClientHooks(mappings);
+            ByteBuddy byteBuddy = new ByteBuddy().with(InstrumentedType.Factory.Default.FROZEN);
             String mouse = ClientHooks.MOUSE;
             TypeDescription type = pool.describe(mappings.type(mouse)).resolve();
             ElementMatcher.Junction<MethodDescription> presses = named(mappings.member(mouse, hooks.press)).and(hasDescriptor(mappings.descriptor(mouse, hooks.press)));
@@ -265,7 +274,7 @@ public final class ClientMappingTests {
             if (type.getDeclaredMethods().filter(presses).size() != 1 || type.getDeclaredMethods().filter(frames).size() != 1) {
                 throw new AssertionError("Client does not implement the mapped mouse API");
             }
-            new ByteBuddy().redefine(type, locator)
+            byteBuddy.redefine(type, locator)
                 .visit(Advice.to(hooks.buttonInfo ? MouseInputAdvice.ButtonInfo.class : MouseInputAdvice.class).on(presses))
                 .visit(Advice.to(MouseInputAdvice.Frame.class).on(frames))
                 .make();
@@ -364,10 +373,11 @@ public final class ClientMappingTests {
             if (listenerType.getDeclaredMethods().filter(disconnects).size() != 1) {
                 throw new AssertionError("Concrete client listener must implement the mapped PacketListener disconnect callback");
             }
-            new ByteBuddy().redefine(listenerType, locator)
+            byteBuddy.redefine(listenerType, locator)
                 .visit(Advice.to(MouseInputAdvice.Disconnect.class).on(disconnects)).make();
         }
-        ClientInputBytecodeTests.verify(mappings, clientJar);
+        Set<String> encryptionOwners = ClientInputBytecodeTests.verify(mappings, clientJar);
         System.out.println("Real client JAR mapping and mouse bytecode transformation passed; no live mouse input was exercised.");
+        return encryptionOwners;
     }
 }

@@ -97,9 +97,8 @@ public final class FabricLoaderTests {
         if (mappings.legacy()) {
             LegacyMappingTests.verify(mappings, remapped.toString(), release);
             encryptionOwners = ClientInputBytecodeTests.verifyEncryption(remapped.toString());
-        } else if (mappings.preCamera()) {
-            EarlyGlfwMappingTests.verify(remapped.toString(), release, mappings);
-            encryptionOwners = ClientInputBytecodeTests.verifyEncryption(remapped.toString());
+        } else if (mappings.preCamera() || definition.has("official_selection_bridge")) {
+            encryptionOwners = EarlyGlfwMappingTests.verify(remapped.toString(), release, definition, mappings);
         } else {
             encryptionOwners = ClientInputBytecodeTests.verify(mappings, remapped.toString());
         }
