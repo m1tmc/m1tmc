@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import re
 import os
 import subprocess
 import tempfile
@@ -83,71 +82,6 @@ def selection_mappings(mappings, definitions, release):
     return result
 
 
-def glfw_selection(mappings, definitions, release):
-    baseline = definitions["releases"][release]["official_selection_bridge"]
-    verify_mapping_sources(mappings, baseline, definitions["releases"][baseline])
-    classes = {}
-    declarations = {}
-    owner = None
-    for line in (mappings / baseline / "client.txt").read_text().splitlines():
-        if line.startswith("#") or " -> " not in line:
-            continue
-        declaration, official = line.strip().split(" -> ")
-        if not line.startswith(" "):
-            owner = declaration
-            classes[owner] = official.rstrip(":")
-        else:
-            declaration = re.sub(r"^(?:\d+:\d+:)+", "", declaration)
-            result, name = declaration.split(" ", 1)
-            declarations[owner, name] = (result, official)
-
-    def descriptor(name):
-        if name.endswith("[]"):
-            return "[" + descriptor(name[:-2])
-        primitive = {"void": "V", "boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I", "long": "J", "float": "F", "double": "D"}
-        return primitive.get(name) or "L" + classes.get(name, name).replace(".", "/") + ";"
-
-    selected = {
-        "net.minecraft.client.Minecraft": ["level", "player", "gameRenderer", "screen", "overlay", "window", "hitResult", "getConnection()", "isWindowActive()"],
-        "net.minecraft.client.MouseHandler": ["minecraft", "onPress(long,int,int,int)", "turnPlayer()", "isMouseGrabbed()"],
-        "net.minecraft.client.Camera": ["level", "getPosition()", "getLookVector()"],
-        "net.minecraft.client.renderer.GameRenderer": ["getMainCamera()"],
-        "com.mojang.blaze3d.platform.Window": ["getWindow()"],
-        "net.minecraft.network.PacketListener": ["onDisconnect(net.minecraft.network.chat.Component)"],
-        "net.minecraft.client.multiplayer.ClientPacketListener": [],
-        "net.minecraft.world.phys.Vec3": ["x", "y", "z"],
-        "net.minecraft.world.phys.HitResult": ["getType()", "getLocation()"],
-        "net.minecraft.world.phys.BlockHitResult": ["getBlockPos()"],
-        "net.minecraft.world.phys.EntityHitResult": ["getEntity()"],
-        "net.minecraft.core.Vec3i": ["getX()", "getY()", "getZ()"],
-        "net.minecraft.world.entity.Entity": ["level", "dimension", "getId()"],
-        "net.minecraft.world.level.Level": ["getEntity(int)"],
-        "net.minecraft.world.level.dimension.DimensionType": ["getId()"],
-    }
-    bridge = read_tiny(mappings / baseline / "intermediary.jar")
-    target = read_tiny(mappings / release / "intermediary.jar")
-    by_official = {value["name"]: key for key, value in bridge.items()}
-    selection = {"input": "glfw", "client_targets": True, "classes": {}, "members": {}}
-    for owner, members in selected.items():
-        identity = by_official[classes[owner]]
-        selection["classes"][owner] = target[identity]["name"]
-        for name in members:
-            result, official = declarations[owner, name]
-            kind = "m" if "(" in name else "f"
-            signature = descriptor(result)
-            if kind == "m":
-                arguments = name.split("(", 1)[1][:-1]
-                signature = "(" + "".join(descriptor(argument) for argument in arguments.split(",") if argument) + ")" + signature
-            shared = [value for value in bridge[identity]["members"] if value[:3] == [kind, signature, official]]
-            if len(shared) != 1:
-                raise ValueError((baseline, owner, name, shared))
-            resolved = [value for value in target[identity]["members"] if value[0] == kind and value[3] == shared[0][3]]
-            if len(resolved) != 1:
-                raise ValueError((release, owner, name, resolved))
-            selection["members"][owner + ":" + name] = [resolved[0][2], resolved[0][1]]
-    return selection
-
-
 def early_glfw_selection(assets, mappings, definitions, release):
     classes = selection_mappings(mappings, definitions, release)
     aliases = {"net.minecraft.client.Minecraft": 1600, "net.minecraft.world.entity.Entity": 864,
@@ -193,7 +127,7 @@ def early_glfw_selection(assets, mappings, definitions, release):
 
 def generate(assets, mappings, releases=None):
     definitions = json.loads((Path(__file__).parent.parent / "src/protocol/data/EntityTypes.json").read_text())
-    result = {"format": 1, "license": "CC0-1.0", "attribution": "Legacy Fabric Yarn and intermediary contributors", "releases": {}}
+    result = {"format": 1, "provenance": "mixed", "attribution": "Legacy Fabric Yarn and intermediary contributors", "releases": {}}
     for protocol, release in [(4, "1.7.2"), (5, "1.7.10"), (47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2"), (404, "1.13.2")]:
         if releases and release not in releases:
             continue
@@ -381,9 +315,6 @@ def add_selection(assets, mappings, definitions, releases):
                 raise ValueError("Official metadata has a different exact client identity: " + release)
         if entry.get("structural_glfw"):
             entry["selection"] = early_glfw_selection(assets, mappings, definitions, release)
-            continue
-        if "official_selection_bridge" in entry:
-            entry["selection"] = glfw_selection(mappings, definitions, release)
             continue
         if entry.get("client_targets"):
             continue

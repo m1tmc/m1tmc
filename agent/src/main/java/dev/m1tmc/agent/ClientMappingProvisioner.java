@@ -2,6 +2,7 @@
 
 package dev.m1tmc.agent;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.ByteArrayOutputStream;
@@ -180,7 +181,9 @@ final class ClientMappingProvisioner {
         if (vanilla && pinned != null && (pinned.has("selection") || pinned.has("client_targets"))) {
             verifyExpectedClient(loader, release);
         }
-        if (pinned != null && pinned.has("selection") && !downloads.has("client_mappings")) {
+        if (pinned != null && pinned.has("official_selection_bridge")) {
+            resolved = bridgedSelection(release, pinned);
+        } else if (pinned != null && pinned.has("selection") && !downloads.has("client_mappings")) {
             resolved = ClientMappings.legacy(pinned.getAsJsonObject("selection"));
         } else if (downloads.has("client_mappings")) {
             JsonObject artifact = downloads.getAsJsonObject("client_mappings");
@@ -219,12 +222,95 @@ final class ClientMappingProvisioner {
         if (definition == null) {
             return null;
         }
+        String release = definition.get("id").getAsString();
+        if (definition.has("official_selection_bridge")) {
+            privateDirectory(cache);
+            ClientMappings mappings = bridgedSelection(release, definition);
+            mappings.verifySources(loader);
+            return new Resolved(release, mappings);
+        }
         if (!definition.has("selection")) {
             String reason = definition.has("selection_unavailable") ? definition.get("selection_unavailable").getAsString()
                 : "No verified selection adapter";
-            throw new UnsupportedOperationException(reason + " (Minecraft " + definition.get("id").getAsString() + ")");
+            throw new UnsupportedOperationException(reason + " (Minecraft " + release + ")");
         }
-        return new Resolved(definition.get("id").getAsString(), ClientMappings.legacy(definition.getAsJsonObject("selection")));
+        return new Resolved(release, ClientMappings.legacy(definition.getAsJsonObject("selection")));
+    }
+
+    private ClientMappings bridgedSelection(String release, JsonObject definition) throws Exception {
+        String expected = definition.get("selection_sha256").getAsString();
+        Path output = cache.resolve("glfw-selection-" + release + "-" + expected + ".json");
+        byte[] cached = readVerified(output, JSON_LIMIT, expected, "SHA-256");
+        if (cached != null) {
+            return ClientMappings.legacy(json(cached));
+        }
+        String baselineRelease = EntityMappingBridge.baseline(definition);
+        JsonObject baseline = bundledDefinition(baselineRelease);
+        byte[] official = bridgeSource(baselineRelease, baseline, "client.txt");
+        byte[] canonical = bridgeSource(baselineRelease, baseline, "intermediary.jar");
+        byte[] target = bridgeSource(release, definition, "intermediary.jar");
+        byte[] generated = EntityMappingBridge.generateGlfwSelection(release, official, canonical, target, MAPPINGS_LIMIT);
+        if (!expected.equals(digest(generated, "SHA-256"))) {
+            throw new IOException("Generated GLFW selection checksum mismatch for Minecraft " + release);
+        }
+        atomicWrite(output, generated);
+        return ClientMappings.legacy(json(generated));
+    }
+
+    private byte[] bridgeSource(String release, JsonObject definition, String filename) throws Exception {
+        for (JsonElement value : definition.getAsJsonArray("sources")) {
+            JsonObject source = value.getAsJsonObject();
+            if (filename.equals(mappingFilename(source))) {
+                return acquirePinnedMapping(source, release + "/" + filename);
+            }
+        }
+        throw new IOException("Missing pinned mapping source: " + release + "/" + filename);
+    }
+
+    static String mappingFilename(JsonObject source) {
+        if (source.has("file")) {
+            return source.get("file").getAsString();
+        }
+        return source.get("source").getAsString().contains("/yarn/") ? "yarn.jar" : "intermediary.jar";
+    }
+
+    byte[] acquirePinnedMapping(JsonObject source, String label) throws Exception {
+        String sha256 = source.get("source_sha256").getAsString();
+        if (!sha256.matches("[a-f0-9]{64}")) {
+            throw new IOException("Invalid pinned historical mapping SHA-256: " + label);
+        }
+        Path path = cache.resolve(sha256 + ".mapping");
+        byte[] bytes = readVerified(path, MAPPINGS_LIMIT, sha256, "SHA-256");
+        boolean downloaded = bytes == null;
+        if (downloaded) {
+            try {
+                bytes = fetcher.fetch(URI.create(source.get("source").getAsString()), MAPPINGS_LIMIT);
+            } catch (IOException failure) {
+                throw new IOException("Could not acquire pinned mapping " + label + ": " + failure.getMessage(), failure);
+            }
+        }
+        if (bytes.length > MAPPINGS_LIMIT || (downloaded && !sha256.equals(digest(bytes, "SHA-256"))) ||
+                (source.has("source_sha1") && !source.get("source_sha1").getAsString().equals(digest(bytes)))) {
+            throw new IOException("Pinned historical mapping source checksum mismatch: " + label);
+        }
+        if (downloaded) {
+            atomicWrite(path, bytes);
+        }
+        return bytes;
+    }
+
+    private static byte[] readVerified(Path path, int limit, String expected, String algorithm) throws Exception {
+        if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                byte[] bytes = readFile(path, limit);
+                if (expected.equals(digest(bytes, algorithm))) {
+                    return bytes;
+                }
+            } catch (IOException failure) {
+                return null;
+            }
+        }
+        return null;
     }
 
     static void verifyExpectedClient(ClassLoader loader, String release) throws Exception {
@@ -345,7 +431,11 @@ final class ClientMappingProvisioner {
     }
 
     private static String digest(byte[] bytes) throws Exception {
-        return AgentRuntime.hex(MessageDigest.getInstance("SHA-1").digest(bytes));
+        return digest(bytes, "SHA-1");
+    }
+
+    private static String digest(byte[] bytes, String algorithm) throws Exception {
+        return AgentRuntime.hex(MessageDigest.getInstance(algorithm).digest(bytes));
     }
 
     static JsonObject json(byte[] bytes) {

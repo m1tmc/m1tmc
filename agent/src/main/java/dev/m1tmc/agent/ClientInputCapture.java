@@ -484,7 +484,6 @@ public final class ClientInputCapture {
         try {
             transfer(login, message, 1);
         } catch (IOException unavailable) {
-            // Older receivers can keep using the unchanged M1I2/M1I3 selection exchange.
         }
     }
 

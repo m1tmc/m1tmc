@@ -7115,6 +7115,7 @@
         }
       ],
       "official_selection_bridge": "1.14.4",
+      "selection_sha256": "968341d6ca6613025b0531e430ac3e6c0ee19f17398991b727615b5efbf92abd",
       "fabric_selection": {
         "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14/0.15.11",
         "metadata_sha256": "c4d4ca1380c3e071fa7dd34c56f6eea3fac2aec08c67ab1d6d66605c109c0327",
@@ -7158,6 +7159,7 @@
         }
       ],
       "official_selection_bridge": "1.14.4",
+      "selection_sha256": "15460571ea8fce80b4023b2865810e282e60cc47bcbe6edb0dbe0dd5a37eb696",
       "fabric_selection": {
         "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.1/0.15.11",
         "metadata_sha256": "468fc08aad99750c4b3837450a5e768bd2d7113a0672299448283f733a181c8f",
@@ -7201,6 +7203,7 @@
         }
       ],
       "official_selection_bridge": "1.14.4",
+      "selection_sha256": "259d9755528db699ca27737e23e507669010942ef4c10280b90e13a984e708cc",
       "fabric_selection": {
         "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.3/0.15.11",
         "metadata_sha256": "890c34eb70fc246e631c57504363ed5d8e767dd1748bb3b99a0c6a89ac242344",
@@ -8352,6 +8355,7 @@
         }
       ],
       "official_selection_bridge": "1.14.4",
+      "selection_sha256": "15460571ea8fce80b4023b2865810e282e60cc47bcbe6edb0dbe0dd5a37eb696",
       "fabric_selection": {
         "metadata_source": "https://meta.fabricmc.net/v2/versions/loader/1.14.2/0.15.11",
         "metadata_sha256": "bafcbfbcb0c3ecf23a95438d4af94a25b1e44c05549b86ac13e3cde768e09e54",

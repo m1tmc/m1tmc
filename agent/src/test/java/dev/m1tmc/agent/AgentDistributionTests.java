@@ -2,6 +2,7 @@
 
 package dev.m1tmc.agent;
 
+import com.google.gson.JsonObject;
 import java.io.DataInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +44,19 @@ public final class AgentDistributionTests {
                 try (var input = jar.getInputStream(jar.getJarEntry(resource.getKey()))) {
                     if (!Arrays.equals(input.readAllBytes(), Files.readAllBytes(source.resolve(resource.getValue())))) {
                         throw new AssertionError("Bundled Community resource differs from source: " + resource.getKey());
+                    }
+                }
+            }
+            try (var input = jar.getInputStream(jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json"))) {
+                JsonObject registry = ClientMappingProvisioner.json(input.readAllBytes());
+                if (registry.has("license") || !"mixed".equals(registry.get("provenance").getAsString())) {
+                    throw new AssertionError("The historical registry must declare provenance per source");
+                }
+                for (var release : registry.getAsJsonObject("releases").entrySet()) {
+                    JsonObject definition = release.getValue().getAsJsonObject();
+                    if (definition.has("official_selection_bridge") && (definition.has("selection") ||
+                            !definition.has("selection_sha256") || !definition.get("selection_sha256").getAsString().matches("[a-f0-9]{64}"))) {
+                        throw new AssertionError("Officially bridged selections must be generated locally: " + release.getKey());
                     }
                 }
             }

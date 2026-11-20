@@ -8,6 +8,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
@@ -20,11 +21,34 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 final class EntityMappingBridge {
     private static final String REGISTRY = "net.minecraft.core.Registry";
     private static final Pattern SOURCE_LINES = Pattern.compile("^(?:\\d+:\\d+:)+|:\\d+(?::\\d+)?$");
+    private static final String[][] GLFW_SELECTION = {
+        {"net.minecraft.client.Minecraft", "level", "player", "gameRenderer", "screen", "overlay", "window",
+            "hitResult", "getConnection()", "isWindowActive()"},
+        {"net.minecraft.client.MouseHandler", "minecraft", "onPress(long,int,int,int)", "turnPlayer()", "isMouseGrabbed()"},
+        {"net.minecraft.client.Camera", "level", "getPosition()", "getLookVector()"},
+        {"net.minecraft.client.renderer.GameRenderer", "getMainCamera()"},
+        {"com.mojang.blaze3d.platform.Window", "getWindow()"},
+        {"net.minecraft.network.PacketListener", "onDisconnect(net.minecraft.network.chat.Component)"},
+        {"net.minecraft.client.multiplayer.ClientPacketListener"},
+        {"net.minecraft.world.phys.Vec3", "x", "y", "z"},
+        {"net.minecraft.world.phys.HitResult", "getType()", "getLocation()"},
+        {"net.minecraft.world.phys.BlockHitResult", "getBlockPos()"},
+        {"net.minecraft.world.phys.EntityHitResult", "getEntity()"},
+        {"net.minecraft.core.Vec3i", "getX()", "getY()", "getZ()"},
+        {"net.minecraft.world.entity.Entity", "level", "dimension", "getId()"},
+        {"net.minecraft.world.level.Level", "getEntity(int)"},
+        {"net.minecraft.world.level.dimension.DimensionType", "getId()"}
+    };
+
+    private static final class OfficialNames {
+        final Map<String, String> classes = new LinkedHashMap<>();
+        final Map<String, List<String[]>> declarations = new LinkedHashMap<>();
+    }
 
     private static final class Member {
         final String kind;
@@ -91,18 +115,12 @@ final class EntityMappingBridge {
     private final Map<String, String> baselineIdentity = new LinkedHashMap<>();
     private final String release;
 
-    private EntityMappingBridge(Path root, String release, String baselineRelease, JsonObject entry, int limit) throws IOException {
+    private EntityMappingBridge(String release, Map<String, MappingClass> canonical,
+            Map<String, MappingClass> target) throws IOException {
         this.release = release;
-        Map<String, MappingClass> canonical = readTiny(root.resolve(baselineRelease).resolve("intermediary.jar"), limit);
         baseline = byOfficialName(canonical);
         canonical.forEach((identity, entryClass) -> baselineIdentity.put(entryClass.name, identity));
-        Path folder = root.resolve(release);
-        if (!entry.has("selection_bridge")) {
-            target = readTiny(folder.resolve("intermediary.jar"), limit);
-        } else {
-            target = alignNamespaces(canonical, readTiny(folder.resolve("bridge.tiny"), limit),
-                readTiny(folder.resolve("intermediary.tiny"), limit));
-        }
+        this.target = target;
     }
 
     static String baseline(JsonObject entry) {
@@ -117,29 +135,42 @@ final class EntityMappingBridge {
     static byte[] generate(Path root, JsonObject definitions, String release, String serverHash, int limit) throws IOException {
         JsonObject entry = definitions.getAsJsonObject(release);
         String baselineRelease = baseline(entry);
-        EntityMappingBridge bridge = new EntityMappingBridge(root, release, baselineRelease, entry, limit);
+        Path folder = root.resolve(release);
+        Path baselineFolder = root.resolve(baselineRelease);
+        Map<String, MappingClass> canonical = readTiny(baselineFolder.resolve("intermediary.jar"), limit);
+        Map<String, MappingClass> target = entry.has("selection_bridge")
+            ? alignNamespaces(canonical, readTiny(folder.resolve("bridge.tiny"), limit), readTiny(folder.resolve("intermediary.tiny"), limit))
+            : readTiny(folder.resolve("intermediary.jar"), limit);
+        EntityMappingBridge bridge = new EntityMappingBridge(release, canonical, target);
         String output;
         if (entry.has("official_selection_bridge")) {
-            output = bridge.official(root.resolve(baselineRelease).resolve("client.txt"), limit);
+            output = bridge.official(readOfficial(ClientMappingProvisioner.readFile(baselineFolder.resolve("client.txt"), limit)));
         } else {
-            output = bridge.adapter(root.resolve(release), definitions.getAsJsonObject(baselineRelease), entry, serverHash, limit);
+            output = bridge.adapter(folder, definitions.getAsJsonObject(baselineRelease), entry, serverHash, limit);
         }
         return output.getBytes(StandardCharsets.UTF_8);
     }
 
+    static byte[] generateGlfwSelection(String release, byte[] official, byte[] canonical, byte[] target, int limit) throws IOException {
+        EntityMappingBridge bridge = new EntityMappingBridge(release, readTinyJar(canonical, limit), readTinyJar(target, limit));
+        return bridge.glfwSelection(readOfficial(official)).toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     private static Map<String, MappingClass> readTiny(Path path, int limit) throws IOException {
-        if (!path.getFileName().toString().endsWith(".jar")) {
-            return parseTiny(new String(ClientMappingProvisioner.readFile(path, limit), StandardCharsets.UTF_8));
-        }
-        try (ZipFile jar = new ZipFile(path.toFile())) {
-            ZipEntry entry = jar.getEntry("mappings/mappings.tiny");
-            if (entry == null || entry.getSize() > limit) {
-                throw new IOException("Intermediary JAR lacks bounded Tiny mappings: " + path.getFileName());
+        byte[] bytes = ClientMappingProvisioner.readFile(path, limit);
+        return path.getFileName().toString().endsWith(".jar")
+            ? readTinyJar(bytes, limit) : parseTiny(new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private static Map<String, MappingClass> readTinyJar(byte[] bytes, int limit) throws IOException {
+        try (ZipInputStream jar = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for (ZipEntry entry; (entry = jar.getNextEntry()) != null;) {
+                if ("mappings/mappings.tiny".equals(entry.getName()) && entry.getSize() <= limit) {
+                    return parseTiny(new String(AgentRuntime.read(jar, limit), StandardCharsets.UTF_8));
+                }
             }
-            try (java.io.InputStream input = jar.getInputStream(entry)) {
-                return parseTiny(new String(AgentRuntime.read(input, limit), StandardCharsets.UTF_8));
-            }
         }
+        throw new IOException("Intermediary JAR lacks bounded Tiny mappings");
     }
 
     private static Map<String, MappingClass> parseTiny(String text) throws IOException {
@@ -151,7 +182,6 @@ final class EntityMappingBridge {
                 throw new IOException("Unsupported Tiny intermediary mapping header");
             }
             if (v1) {
-                // Tiny v1 members reference the runtime owner directly and can precede its class record.
                 Map<String, MappingClass> owners = new LinkedHashMap<>();
                 for (String line; (line = reader.readLine()) != null;) {
                     String[] fields = line.split("\t", -1);
@@ -358,11 +388,10 @@ final class EntityMappingBridge {
         methods.add("entity_id", new Resolved(registry.name, index).declaration());
     }
 
-    private String official(Path file, int limit) throws IOException {
-        Map<String, String> classes = new LinkedHashMap<>();
-        Map<String, List<String[]>> declarations = new LinkedHashMap<>();
+    private static OfficialNames readOfficial(byte[] bytes) throws IOException {
+        OfficialNames names = new OfficialNames();
         String owner = null;
-        String content = new String(ClientMappingProvisioner.readFile(file, limit), StandardCharsets.UTF_8);
+        String content = new String(bytes, StandardCharsets.UTF_8);
         try (BufferedReader reader = new BufferedReader(new StringReader(content))) {
             for (String line; (line = reader.readLine()) != null;) {
                 if (line.startsWith("#") || !line.contains(" -> ")) {
@@ -374,29 +403,65 @@ final class EntityMappingBridge {
                 }
                 if (!line.startsWith(" ")) {
                     owner = parts[0];
-                    if (!parts[1].endsWith(":") || classes.putIfAbsent(owner, parts[1].substring(0, parts[1].length() - 1)) != null) {
+                    if (!parts[1].endsWith(":") || names.classes.putIfAbsent(owner, parts[1].substring(0, parts[1].length() - 1)) != null) {
                         throw new IOException("Invalid or duplicate official baseline owner: " + owner);
                     }
                 } else {
                     parts[0] = SOURCE_LINES.matcher(parts[0]).replaceAll("");
-                    declarations.computeIfAbsent(owner, key -> new ArrayList<>()).add(parts);
+                    names.declarations.computeIfAbsent(owner, key -> new ArrayList<>()).add(parts);
                 }
             }
         }
+        return names;
+    }
+
+    private JsonObject glfwSelection(OfficialNames names) throws IOException {
+        JsonObject selection = new JsonObject();
+        selection.addProperty("input", "glfw");
+        selection.addProperty("client_targets", true);
+        JsonObject classes = new JsonObject();
+        JsonObject members = new JsonObject();
+        for (String[] bindings : GLFW_SELECTION) {
+            String owner = bindings[0];
+            String official = names.classes.get(owner);
+            MappingClass destination = targetOwner(official);
+            if (destination == null) {
+                throw new IOException("Unresolved bridge class for " + release + ": " + owner);
+            }
+            classes.addProperty(owner, destination.name);
+            for (int index = 1; index < bindings.length; ++index) {
+                String name = bindings[index];
+                String kind = name.contains("(") ? "m" : "f";
+                String[] declaration = names.declarations.getOrDefault(owner, java.util.Collections.emptyList()).stream()
+                    .filter(value -> value[0].endsWith(" " + name)).reduce((first, last) -> last)
+                    .orElseThrow(() -> new IOException("Missing official bridge declaration for " + release + ": " + owner + "/" + name));
+                Resolved result = required(official, kind, declaration[1], ClientMappings.declarationDescriptor(declaration[0], names.classes));
+                JsonArray binding = new JsonArray();
+                binding.add(result.member.name);
+                binding.add(result.member.descriptor);
+                members.add(owner + ":" + name, binding);
+            }
+        }
+        selection.add("classes", classes);
+        selection.add("members", members);
+        return selection;
+    }
+
+    private String official(OfficialNames names) throws IOException {
         StringBuilder output = new StringBuilder();
-        for (Map.Entry<String, String> item : classes.entrySet()) {
+        for (Map.Entry<String, String> item : names.classes.entrySet()) {
             MappingClass destination = targetOwner(item.getValue());
             if (destination == null) {
                 continue;
             }
             output.append(item.getKey()).append(" -> ").append(destination.name).append(":\n");
-            List<String[]> entries = declarations.get(item.getKey());
+            List<String[]> entries = names.declarations.get(item.getKey());
             if (entries == null) {
                 continue;
             }
             for (String[] entry : entries) {
                 String kind = entry[0].indexOf('(') >= 0 ? "m" : "f";
-                String descriptor = ClientMappings.declarationDescriptor(entry[0], classes);
+                String descriptor = ClientMappings.declarationDescriptor(entry[0], names.classes);
                 Resolved member = resolve(item.getValue(), kind, entry[1], descriptor);
                 if (member != null) {
                     output.append("    ").append(entry[0]).append(" -> ").append(member.member.name).append('\n');
@@ -406,7 +471,6 @@ final class EntityMappingBridge {
         return output.toString();
     }
 
-    // The historical adapter pin includes the spacing and ASCII escaping of the original JSON serialization.
     private static void appendAdapterJson(JsonElement value, StringBuilder output) {
         if (value.isJsonObject()) {
             output.append('{');

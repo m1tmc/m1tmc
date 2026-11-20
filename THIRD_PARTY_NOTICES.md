@@ -40,28 +40,28 @@ keeps its existing terms.
   mixed imported catalog covered by its adjacent notice. Embedded external
   data retains its terms.
 
-## Binary bundle dependencies
+## Historical mapping provenance
 
-`data-generation/LegacyGeometryMappings.json` contains reflection adapters
-derived from Legacy Fabric Yarn and Fabric intermediary mappings (CC0-1.0).
-The registry retains source URLs, revisions, checksums and attribution for each
-release, including pins for official client mappings under their own terms.
-The generator checks these pins against the mapping archives; no Minecraft
-bytecode or game assets are distributed with the adapter. Its legacy selection
-bindings are also packaged in the agent at
-`META-INF/m1tmc/LegacyGeometryMappings.json`, retaining these pins and attribution.
-The four GLFW selections derived through the official 1.14.4 mapping bridge
-are omitted from this snapshot. The registry retains exact-release Fabric
-intermediary (CC0-1.0) and official source hashes and attribution. Official
-client mappings are acquired under
-the Microsoft/Mojang terms included in those mapping files; their exact source
-URLs, SHA-1 and SHA-256 pins are retained. Complete official mappings and game
-bytecode are not bundled in the agent.
+`data-generation/LegacyGeometryMappings.json` combines m1tmc compatibility
+metadata, historical reflection bindings and exact-source pins. The bundled
+historical bindings use Legacy Fabric Yarn and intermediary mappings, whose
+upstreams declare CC0-1.0. Each source record carries its applicable terms and
+attribution. Additional Legacy Fabric intermediary sources retain their CC0-1.0
+attribution and pins, including the v2 namespace bridges at revision
+`04d5556a2ef685b4c8ac94e291f42174890745b0`.
+
+The agent and geometry tools ship this registry with the source URLs, revisions,
+checksums and attribution for the official client mappings. The Microsoft/Mojang
+terms appear in the acquired mapping files. For 1.14 through 1.14.3 the agent
+locally joins the verified 1.14.4 official client mappings with the exact Fabric
+intermediary archives and caches the resulting GLFW bindings per user. The
+registry records the bridge release and output checksum. Entity reference
+generation also uses the verified bridge locally. The Java integration includes
+symbolic class and member references needed for reflection and instrumentation.
 Official unobfuscated clients use names and input constants verified directly
 against the checksum-identified client artifact, without an obfuscation mapping file.
-Additional exact-release intermediary bindings use the upstream CC0-1.0 v2 tree
-at revision `04d5556a2ef685b4c8ac94e291f42174890745b0`. Their individual source
-URLs and SHA-256 hashes, including namespace bridge files, remain in that registry.
+
+## Binary bundle dependencies
 
 The existing Windows and Linux bundle jobs preserve dependency notices under
 `share/licenses/m1tmc/`:
@@ -101,7 +101,8 @@ states MIT, with this caveat, also retained in the data:
 `EntityTypes.json` and the corrected historical metadata schemas record official
 Minecraft release JAR and mapping hashes for static verification of shared
 metadata indices, player/zombie inheritance, serializers, poses and flags.
-No release JARs, bytecode or official mapping files are redistributed.
+Their verification notes include class and member names used to identify the
+inspected code. Release JARs, game bytecode and official mapping files stay local.
 
 `BlockStates.json.gz` also records Minecraft server-report hashes. Some
 upstream URLs use a moving branch; content hashes are recorded in the data.

@@ -8,7 +8,6 @@ import com.google.gson.JsonObject;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -226,27 +225,11 @@ public final class EntityReferenceSetup {
         }
         JsonObject entry = definitions.getAsJsonObject(version);
         Path folder = Files.createDirectories(root.resolve(version));
+        ClientMappingProvisioner provisioner = new ClientMappingProvisioner(artifactCache, ClientMappingProvisioner::download);
         for (JsonElement value : entry.getAsJsonArray("sources")) {
             JsonObject source = value.getAsJsonObject();
-            String url = source.get("source").getAsString();
-            String filename = source.has("file") ? source.get("file").getAsString() : url.contains("/yarn/") ? "yarn.jar" : "intermediary.jar";
-            String hash = source.get("source_sha256").getAsString();
-            Path cached = artifactCache.resolve(hash + ".mapping");
-            byte[] bytes = Files.isRegularFile(cached) && Files.size(cached) <= MAPPING_BYTES
-                ? ClientMappingProvisioner.readFile(cached, MAPPING_BYTES) : new byte[0];
-            if (!hash.equals(sha(bytes, "SHA-256"))) {
-                try {
-                    bytes = ClientMappingProvisioner.download(URI.create(url), MAPPING_BYTES);
-                } catch (IOException unavailable) {
-                    throw new IOException("Could not acquire pinned mapping " + version + "/" + filename + ": " +
-                        unavailable.getMessage(), unavailable);
-                }
-                if (!hash.equals(sha(bytes, "SHA-256"))) {
-                    throw new IOException("Pinned historical mapping source checksum mismatch: " + version + "/" + filename);
-                }
-                ClientMappingProvisioner.atomicWrite(cached, bytes);
-            }
-            Files.write(folder.resolve(filename), bytes);
+            String filename = ClientMappingProvisioner.mappingFilename(source);
+            Files.write(folder.resolve(filename), provisioner.acquirePinnedMapping(source, version + "/" + filename));
         }
         for (String bridge : Arrays.asList("selection_bridge", "official_selection_bridge")) {
             if (entry.has(bridge)) {
