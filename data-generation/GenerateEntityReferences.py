@@ -7,7 +7,9 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 import GenerateLegacyMappings as legacy
 root = Path(__file__).resolve().parent.parent
@@ -132,58 +134,148 @@ def official(definitions, release):
     return '\n'.join(lines) + '\n'
 
 
-def extract(release):
-    p = registry[release]
-    protocol = p['protocol']
-    dest = output / release
-    dest.mkdir(exist_ok=True)
-    artifact_folder = artifacts / release
-    client = artifact_folder / 'client.jar'
-    data = client.read_bytes()
-    if hashlib.sha1(data).hexdigest() != p['client_sha1'] or hashlib.sha256(data).hexdigest() != p['client_sha256']:
-        raise ValueError('Client integrity mismatch')
-    entry = cache / (release + '.json')
-    if entry.exists():
-        e = json.loads(entry.read_text())
-        meta = cache / (e['sha1'] + '.json')
-        if hashlib.sha1(meta.read_bytes()).hexdigest() != e['sha1']:
-            raise ValueError('Metadata integrity mismatch')
+def bounded_bytes(path, limit):
+    if not path.is_file():
+        raise ValueError(f'Missing artifact: {path}')
+    with path.open('rb') as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f'Artifact exceeds its size limit: {path}')
+    return data
+
+
+def release_metadata(release, pin):
+    candidates = [folder(release) / 'version.json']
+    if cache:
+        candidates.extend(cache / (sha + '.json') for sha in pin['metadata_sha1'])
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        raw = bounded_bytes(candidate, 2 * 1024 * 1024)
+        sha = hashlib.sha1(raw).hexdigest()
+        if sha not in pin['metadata_sha1']:
+            continue
+        metadata = json.loads(raw)
+        if (metadata['id'] != release or metadata['downloads']['client']['sha1'] != pin['client_sha1']
+                or metadata['downloads']['server']['sha1'] != pin['server_sha1']):
+            raise ValueError(f'Metadata identity mismatch for {release}')
+        return metadata, sha
+    raise ValueError(f'No pinned local version metadata for {release}')
+
+
+def mapping_bytes(release, pin, metadata):
+    definitions = {'releases': registry}
+    entry = registry[release]
+    if pin['protocol'] < 477:
+        if 'classes' in entry:
+            return (root / 'data-generation/LegacyGeometryMappings.json').read_bytes().replace(b'\r\n', b'\n')
+        adapter = historical(definitions, release, metadata)
+        return json.dumps(adapter).encode()
+    if 'official_selection_bridge' in entry:
+        return official(definitions, release).encode()
+    official_mapping = metadata['downloads'].get('client_mappings')
+    if official_mapping is None:
+        return b''
+    if official_mapping['sha1'] != pin['mappings_sha1']:
+        raise ValueError(f'Official mappings identity mismatch for {release}')
+    expected_sha256 = next(source['source_sha256'] for source in entry['sources'] if source.get('file') == 'client.txt')
+    candidates = [folder(release) / 'client.txt']
+    if cache:
+        candidates.append(cache / (official_mapping['sha1'] + '.txt'))
+    for candidate in candidates:
+        if candidate.is_file():
+            raw = bounded_bytes(candidate, 32 * 1024 * 1024)
+            if len(raw) == official_mapping['size'] and hashlib.sha256(raw).hexdigest() == expected_sha256:
+                return raw
+    raise ValueError(f'No pinned local client mappings for {release}')
+
+
+def stage_jar(source, destination, size, sha1, sha256=None):
+    if not source.is_file() or not 0 < size <= 128 * 1024 * 1024:
+        raise ValueError(f'Missing or oversized runtime artifact: {source}')
+    digest1 = hashlib.sha1()
+    digest256 = hashlib.sha256()
+    remaining = size
+    with source.open('rb') as input_file, destination.open('xb') as output_file:
+        while remaining and (chunk := input_file.read(min(remaining, 65536))):
+            digest1.update(chunk)
+            digest256.update(chunk)
+            output_file.write(chunk)
+            remaining -= len(chunk)
+        if remaining or input_file.read(1) or digest1.hexdigest() != sha1 or (
+                sha256 is not None and digest256.hexdigest() != sha256):
+            raise ValueError(f'Runtime artifact checksum mismatch: {source}')
+    return destination
+
+
+def stage_libraries(release, metadata, destination):
+    dependencies = {}
+    for library in metadata['libraries']:
+        artifact = library.get('downloads', {}).get('artifact')
+        if artifact and '-natives-' not in artifact['path']:
+            dependencies[Path(artifact['path']).name] = artifact
+    classpath = []
+    if libraries:
+        for artifact in dependencies.values():
+            source = libraries / artifact['path']
+            if source.is_file():
+                classpath.append((source, artifact))
     else:
-        meta = artifact_folder / 'version.json'
-    metadata = json.loads(meta.read_text())
-    downloads = metadata['downloads']
-    if p.get('metadata_sha1') and hashlib.sha1(meta.read_bytes()).hexdigest() != p['metadata_sha1']:
-        raise ValueError('Pinned metadata mismatch')
-    if downloads['client']['sha1'] != p['client_sha1']:
-        raise ValueError('Metadata client mismatch')
-    request = {'release': release, 'protocol': protocol, 'entities': entities['registries'][entities['protocols'][str(protocol)]]['entities']}
-    (dest / 'request.json').write_text(json.dumps(request))
-    is_historical = protocol < 477
-    mapping = root / 'data-generation/LegacyGeometryMappings.json' if is_historical else cache / (downloads.get('client_mappings', {}).get('sha1', '') + '.txt')
-    if is_historical and 'classes' not in p:
-        mapping = dest / 'bridged-geometry.json'
-        mapping.write_text(json.dumps(historical({'releases': registry}, release, metadata)))
-    if 'official_selection_bridge' in p:
-        mapping = dest / 'client-bridge.txt'
-        mapping.write_text(official({'releases': registry}, release))
-    mapping_sha = hashlib.sha1(mapping.read_bytes()).hexdigest() if mapping.exists() else hashlib.sha1(b'').hexdigest()
-    if not is_historical and 'official_selection_bridge' not in p and ('client_mappings' in downloads) and (mapping_sha != downloads['client_mappings']['sha1']):
-        raise ValueError('Mappings integrity mismatch')
-    if not mapping.exists():
-        mapping = dest / 'empty-mappings.txt'
-        mapping.write_text('')
-    provenance = {'release': release, 'protocol': protocol, 'server_sha1': downloads['server']['sha1'], 'mappings_sha1': mapping_sha, 'metadata_sha1': hashlib.sha1(meta.read_bytes()).hexdigest(), 'runtime_sha256': p['client_sha256'], 'client_sha1': p['client_sha1']}
-    (dest / 'provenance.json').write_text(json.dumps(provenance))
-    libraries = (artifact_folder / 'classpath.txt').read_text().strip()
-    cp = os.pathsep.join([str(client), libraries, str(root / 'agent/build/libs/m1tmc-agent.jar')])
-    args = [java, '-Djava.awt.headless=true', '-Xmx512m', '-cp', cp, str(root / 'data-generation/ExtractGeometry.java'), release, str(protocol), str(mapping), str(dest / 'provenance.json'), str(dest / 'EntityGeometry.json')]
-    if is_historical:
-        args += [str(dest / 'request.json')]
-    args += ['--entities']
-    run = subprocess.run(args, capture_output=True, text=True, timeout=90, cwd=dest)
-    if run.returncode:
-        raise ValueError(run.stdout + run.stderr)
-    return dest / 'EntityGeometry.json'
+        listing = folder(release) / 'classpath.txt'
+        if listing.is_file():
+            for entry in bounded_bytes(listing, 128 * 1024).decode().strip().split(os.pathsep):
+                if entry:
+                    source = folder(release) / entry
+                    artifact = dependencies.get(source.name)
+                    if not artifact:
+                        raise ValueError(f'Library is absent from pinned release metadata: {source}')
+                    classpath.append((source, artifact))
+    return [stage_jar(source, destination / f'library-{index}.jar', artifact['size'], artifact['sha1'])
+            for index, (source, artifact) in enumerate(classpath)]
+
+
+def extractor_sha256():
+    sources = root / 'data-generation'
+    names = ['ExtractGeometry.java', 'GenerateEntityReferences.py', 'GenerateLegacyMappings.py', 'LegacyGeometryMappings.json']
+    hashes = ''.join(hashlib.sha256((sources / name).read_bytes()).hexdigest() for name in names)
+    return hashlib.sha256(hashes.encode('ascii')).hexdigest()
+
+
+def extract(release, destination):
+    pin = pins[release]
+    protocol = pin['protocol']
+    metadata, metadata_sha = release_metadata(release, pin)
+    mapping = mapping_bytes(release, pin, metadata)
+    mapping_sha = hashlib.sha1(mapping).hexdigest()
+    if mapping_sha != pin['mappings_sha1']:
+        raise ValueError(f'Effective extractor mapping checksum mismatch for {release}')
+
+    client = stage_jar(folder(release) / 'client.jar', destination / 'client.jar', metadata['downloads']['client']['size'],
+                       pin['client_sha1'], pin['runtime_sha256'])
+    classpath = [client, *stage_libraries(release, metadata, destination)]
+    mapping_file = destination / 'mappings'
+    mapping_file.write_bytes(mapping)
+    provenance = {'release': release, 'protocol': protocol, 'server_sha1': pin['server_sha1'],
+                  'mappings_sha1': mapping_sha, 'metadata_sha1': metadata_sha,
+                  'runtime_sha256': pin['runtime_sha256'], 'client_sha1': pin['client_sha1']}
+    provenance_file = destination / 'provenance.json'
+    provenance_file.write_text(json.dumps(provenance), encoding='utf-8')
+    report_file = destination / 'EntityGeometry.json'
+    args = [java, '-Djava.awt.headless=true', '-Xmx512m', '-cp', os.pathsep.join(map(str, classpath)),
+            str(root / 'data-generation/ExtractGeometry.java'), release, str(protocol), str(mapping_file),
+            str(provenance_file), str(report_file)]
+    if protocol < 477:
+        identities = entities['registries'][entities['protocols'][str(protocol)]]['entities']
+        request = {'release': release, 'protocol': protocol, 'entities': identities}
+        request_file = destination / 'request.json'
+        request_file.write_text(json.dumps(request), encoding='utf-8')
+        args.append(str(request_file))
+    args.append('--entities')
+    environment = os.environ.copy()
+    for variable in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS'):
+        environment.pop(variable, None)
+    subprocess.run(args, check=True, timeout=90, cwd=destination, env=environment)
+    return report_file
 
 
 def bundle(reports):
@@ -214,22 +306,51 @@ def bundle(reports):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Extract and bundle verified exact-release entity reference dimensions using existing geometry adapters.')
-    parser.add_argument('--artifacts', type=Path, help='Verified per-release client.jar, version.json, classpath.txt and pinned mapping sources')
-    parser.add_argument('--cache', type=Path, help='Existing verified official metadata and mapping cache')
-    parser.add_argument('--java', default='java', help='JDK with source-launch support for ExtractGeometry.java')
-    parser.add_argument('--reports', required=True, type=Path)
+    parser = argparse.ArgumentParser(description='Generate exact-release entity references from already acquired artifacts.')
+    parser.add_argument('--artifacts', type=Path, help='Existing per-release client.jar, version.json and pinned mapping sources')
+    parser.add_argument('--cache', type=Path, help='Existing checksum-named official metadata and client mappings')
+    parser.add_argument('--libraries', type=Path, help='Existing library directory using the paths in release metadata')
+    parser.add_argument('--java', default='java', help='JDK 17+ or the JDK version required by this release')
+    parser.add_argument('--reports', type=Path, help='Export reports for offline reference generation')
+    parser.add_argument('--install', type=Path, metavar='M1TMC-GEOMETRY', help='Publish into the per-user entity reference cache')
     parser.add_argument('--bundle', action='store_true', help='Validate and embed complete exact-release reports')
     parser.add_argument('releases', nargs='*')
     args = parser.parse_args()
-    registry = json.loads((root / 'data-generation/LegacyGeometryMappings.json').read_text())['releases']
-    entities = json.loads((root / 'src/protocol/data/EntityTypes.json').read_text())
-    artifacts, cache, java, output = (args.artifacts, args.cache, args.java, args.reports)
-    if args.artifacts:
-        if not args.cache:
-            parser.error('--artifacts requires --cache')
-        output.mkdir(parents=True, exist_ok=True)
+    if args.install and (not args.artifacts or not args.releases or args.bundle or args.reports):
+        parser.error('--install requires --artifacts and explicit releases')
+    if not args.install and not args.reports:
+        parser.error('choose --install or --reports')
+    registry = json.loads((root / 'data-generation/LegacyGeometryMappings.json').read_text(encoding='utf-8'))['releases']
+    pins = json.loads((root / 'data-generation/EntityReferenceSources.json').read_text(encoding='utf-8'))['releases']
+    entities = json.loads((root / 'src/protocol/data/EntityTypes.json').read_text(encoding='utf-8'))
+    artifacts = args.artifacts.resolve() if args.artifacts else None
+    cache = args.cache.resolve() if args.cache else None
+    libraries = args.libraries.resolve() if args.libraries else None
+    java = str(Path(args.java).resolve()) if Path(args.java).is_file() else args.java
+    fingerprint = extractor_sha256()
+    if artifacts:
         for release in args.releases or registry:
-            print(extract(release), flush=True)
+            if release not in pins:
+                parser.error(f'unsupported exact release: {release}')
+            try:
+                if args.install:
+                    tool = str(args.install.resolve())
+                    status = subprocess.run([tool, 'entity-reference-status', str(pins[release]['protocol']), release],
+                                            capture_output=True, timeout=10, text=True)
+                    if status.returncode == 0 and status.stdout.strip() == fingerprint:
+                        print(f'Minecraft {release} entity references are already cached.', flush=True)
+                        continue
+                with tempfile.TemporaryDirectory(prefix='m1tmc-entity-reference-') as temporary:
+                    report = extract(release, Path(temporary))
+                    if args.install:
+                        subprocess.run([tool, 'publish-entity-reference', str(report), fingerprint], check=True, timeout=10)
+                        print(f'Minecraft {release} entity references generated and cached.', flush=True)
+                    else:
+                        destination = args.reports / release / report.name
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(report, destination)
+                        print(destination, flush=True)
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                parser.exit(1, f'{release}: {error}\n')
     if args.bundle:
         bundle(args.reports)

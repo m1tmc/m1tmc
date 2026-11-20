@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "EntityReferenceSources.hpp"
+#include "WorldTargetTestSupport.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/LocalGeometry.hpp"
+#include "protocol/LocalEntityReference.hpp"
+#include "research/EntityGeometry.hpp"
 
 #include <nlohmann/json.hpp>
 #include <zlib.h>
@@ -70,6 +74,152 @@ void save(const std::filesystem::path& path, std::string_view text) {
     require(result.has_value(), "Write synthetic test data.");
 }
 
+json synthetic_reference(int protocol, std::string_view release) {
+    const auto pins = json::parse(m1tmc::protocol_data::ENTITY_REFERENCE_SOURCES);
+    const auto& pin = pins.at("releases").at(release);
+    json report{{"format", 3}, {"release", release}, {"protocol", protocol}, {"runtime_sha256", pin.at("runtime_sha256")},
+        {"dimensions", json::object()}};
+    auto& provenance = report["provenance"];
+    for (const auto key : {"client_sha1", "runtime_sha256", "server_sha1", "mappings_sha1"}) {
+        provenance[key] = pin.at(key);
+    }
+    provenance["release"] = release;
+    provenance["protocol"] = protocol;
+    provenance["metadata_sha1"] = pin.at("metadata_sha1").front();
+    for (const auto name : m1tmc::get_entity_type_names(protocol)) {
+        report["dimensions"][name] = {1.125, 1.75};
+    }
+    return report;
+}
+
+void verify_reference_targeting() {
+    m1tmc::EntityRecord record;
+    record.protocol = 772;
+    record.type_name = "player";
+    record.pose = m1tmc::EntityPose{5, 12};
+    const auto crouching = m1tmc::observed_entity_geometry(record, "1.21.8");
+    require(crouching && crouching->width == 1.125 && crouching->height == 1.5 && crouching->adjusted &&
+        crouching->targetable && crouching->evidence.find("pose packet #12") != std::string::npos,
+        "Pose adjustment and evidence must use the independent reference width.");
+    auto world = m1tmc::test::target::air_world(0, 1);
+    world->release = "1.21.8";
+    auto input = m1tmc::test::target::ray(world);
+    input.client_camera = m1tmc::ClientCamera{{0.5, 1.25, 0.5}, {1, 0, 0}};
+    input.entities_only = true;
+    auto entity = *input.observed.player;
+    entity.id = 43;
+    entity.lifetime = 2;
+    entity.position->x = 5;
+    entity.geometry_supported = true;
+    entity.dimensions = std::array<double, 2>{crouching->width, crouching->height};
+    input.observed.entities.push_back(entity);
+    const auto result = m1tmc::target_observed_world(input, 16);
+    require(!result.selectable && result.entities_tested == 0 && result.entities_unavailable == 1,
+        "Standalone entity reference measurements must preserve World targeting's detailed terrain eligibility requirement.");
+}
+
+void verify_independent_references(const std::filesystem::path& directory) {
+    using namespace m1tmc;
+    const auto extractor = protocol_data::ENTITY_REFERENCE_EXTRACTOR_SHA256;
+    const auto release = "1.21.8";
+    const auto file = directory / "report.json";
+    const auto cache_file = data_directory() / "entity-references" / "1.21.8.json";
+    require(!local_entity_reference(772, release) && !reload_local_entity_reference(772, release),
+        "A missing reference cache must remain unavailable.");
+    const auto bundled = get_entity_type_dimensions(772, "player", release);
+    const auto bundled_item = get_entity_type_dimensions(772, "item");
+    require(bundled && bundled_item, "A missing cache must retain the transitional fallback.");
+    const std::optional<std::array<double, 2>> measurement = std::array{1.125, 1.75};
+    auto report = synthetic_reference(772, release);
+    const auto text = report.dump();
+    save(file, text);
+    require(publish_local_entity_reference(file, extractor).has_value(), "Publish independently of detailed geometry.");
+    const auto loaded = reload_local_entity_reference(772, release);
+    require(loaded && (*loaded)->version.matches(772, release) && (*loaded)->extractor_sha256 == extractor &&
+        local_entity_reference(772, release) == *loaded, "Load the published immutable snapshot and reuse it on subsequent reads.");
+    require(!available_local_geometry(772, release) && get_entity_type_dimensions(772, "player", release) == measurement,
+        "Standalone references must be used without blocks.");
+    require(!local_entity_reference(771, release) && !local_entity_reference(772, "1.21.7") &&
+        !get_entity_type_dimensions(771, "player", release) && get_entity_type_dimensions(772, "player", "1.21.7") != measurement,
+        "Protocols and releases sharing a protocol must retain exact identity.");
+    require(!get_entity_type_dimensions(772, "item") && !get_entity_type_dimensions(772, "player"),
+        "One local release must neither establish cross-release agreement nor hide a conflict with bundled consensus.");
+    verify_reference_targeting();
+
+    const auto reject = [&](std::string_view invalid, std::string_view producer) {
+        save(file, invalid);
+        require(!publish_local_entity_reference(file, producer) && local_entity_reference(772, release) == *loaded,
+            "An invalid report must leave the published snapshot intact.");
+    };
+    reject(text, "obsolete-extractor");
+    reject(text.substr(0, text.size() / 2), extractor);
+    reject(std::string(MAXIMUM_ENTITY_GEOMETRY_BYTES + 1, ' '), extractor);
+    auto duplicate = text;
+    duplicate.insert(duplicate.find("\"player\":"), "\"player\":[1,1],");
+    reject(duplicate, extractor);
+    for (const auto key : {"client_sha1", "runtime_sha256", "server_sha1", "metadata_sha1", "mappings_sha1"}) {
+        auto invalid = report;
+        invalid["provenance"][key] = std::string(invalid["provenance"][key].get<std::string>().size(), '0');
+        reject(invalid.dump(), extractor);
+    }
+    for (const auto& value : {json{1, 129}, json{-1, 1}, json{1, "NaN"}, json{1, nullptr}, json{true, 1}, json{1}}) {
+        auto invalid = report;
+        invalid["dimensions"]["player"] = value;
+        reject(invalid.dump(), extractor);
+    }
+    auto invalid = report;
+    invalid["dimensions"].erase("player");
+    reject(invalid.dump(), extractor);
+    invalid["dimensions"]["invented_entity"] = {1, 1};
+    reject(invalid.dump(), extractor);
+    invalid = report;
+    invalid["protocol"] = 771;
+    reject(invalid.dump(), extractor);
+    invalid = report;
+    invalid["release"] = "1.21.7";
+    reject(invalid.dump(), extractor);
+    invalid = report;
+    invalid["dimensions"]["player"] = json::parse("[[[[[[[[[[1]]]]]]]]]]");
+    reject(invalid.dump(), extractor);
+    save(file, text);
+    save(cache_file.string() + ".partial", "{");
+    auto reader = std::async(std::launch::async, [&] {
+        for (int check = 0; check < 50; ++check) {
+            require(get_entity_type_dimensions(772, "player", release) == measurement,
+                "Concurrent readers must see complete snapshots during publication.");
+        }
+    });
+    require(publish_local_entity_reference(file, extractor).has_value(), "Replace the published cache atomically.");
+    reader.get();
+    const auto published = geometry_data::read_file(cache_file, MAXIMUM_ENTITY_GEOMETRY_BYTES);
+    auto corrupted = json::parse(published);
+    corrupted["report"]["dimensions"]["player"] = {2, 2};
+    save(cache_file, corrupted.dump());
+    require(!reload_local_entity_reference(772, release) && get_entity_type_dimensions(772, "player", release) == bundled,
+        "A corrupted cache must fall back after reload.");
+    save(cache_file, published.substr(0, published.size() / 2));
+    require(!reload_local_entity_reference(772, release), "A truncated published file must be rejected.");
+    corrupted = json::parse(published);
+    corrupted["extractor_sha256"] = "stale";
+    save(cache_file, corrupted.dump());
+    require(!reload_local_entity_reference(772, release), "An obsolete extractor must invalidate the published cache.");
+    save(cache_file, published);
+    require(reload_local_entity_reference(772, release).has_value(), "A complete cache can be reopened after rejection.");
+
+    auto historical = synthetic_reference(47, "1.8.9");
+    for (const auto name : {"EntityHorse", "Fishing Float", "Mob", "Monster", "ThrownEgg"}) {
+        historical["dimensions"].erase(name);
+    }
+    save(file, historical.dump());
+    require(publish_local_entity_reference(file, extractor).has_value() &&
+        get_entity_type_dimensions(47, "Creeper", "1.8.9") == measurement &&
+        !get_entity_type_dimensions(47, "EntityHorse", "1.8.9"),
+        "Historical measurements must retain case-sensitive names and documented gaps.");
+    historical["dimensions"].erase("Creeper");
+    save(file, historical.dump());
+    require(!publish_local_entity_reference(file, extractor), "A smaller historical subset must be rejected.");
+}
+
 void verify(const std::filesystem::path& directory) {
     require(!m1tmc::local_geometry(), "No geometry must be loaded for a new user.");
     require(!m1tmc::read_local_geometry(directory), "Absent files must fail explicitly.");
@@ -83,6 +233,8 @@ void verify(const std::filesystem::path& directory) {
     require(m1tmc::read_local_geometry(directory).has_value(), "Complete bounded synthetic data must validate.");
     require(m1tmc::import_local_geometry(directory).has_value(), "Valid data must publish as a complete pair.");
     const auto retained = m1tmc::local_geometry();
+    require(m1tmc::get_entity_type_dimensions(772, "player", "1.21.8") == std::array{1.0, 1.0},
+        "Matching detailed geometry must take priority over the standalone cache.");
     const auto* version = m1tmc::builtin_entity_geometry_version();
     require(retained && version && retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both tables.");
     for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
@@ -321,6 +473,7 @@ int main() {
     setenv("XDG_DATA_HOME", temporary.c_str(), 1);
 #endif
     try {
+        verify_independent_references(temporary / "references");
         verify(temporary / "synthetic");
         verify_multiple_releases(temporary / "multiple");
         verify_legacy_geometry(temporary / "legacy");

@@ -4,6 +4,7 @@
 
 #include "EntityTypeData.hpp"
 #include "LocalGeometry.hpp"
+#include "LocalEntityReference.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
@@ -80,13 +81,20 @@ const GeometryDatasetVersion* builtin_entity_geometry_version(std::int32_t proto
 }
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
-    if (!get_protocol_definition(protocol)) {
+    const auto* definition = get_protocol_definition(protocol);
+    if (!definition) {
         return {};
     }
     if (!release.empty()) {
         if (const auto geometry = available_local_geometry(protocol, release)) {
             const auto found = geometry->entities.find(type);
             if (found != geometry->entities.end()) {
+                return found->second;
+            }
+        }
+        if (const auto reference = local_entity_reference(protocol, release)) {
+            const auto found = reference->entities.find(type);
+            if (found != reference->entities.end()) {
                 return found->second;
             }
         }
@@ -111,6 +119,16 @@ optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, str
             return {};
         }
         result = value;
+    }
+    if (release.empty() && result) {
+        for (const auto& version : definition->minecraft_releases) {
+            if (const auto reference = local_entity_reference(protocol, version)) {
+                const auto found = reference->entities.find(type);
+                if (found == reference->entities.end() || found->second != *result) {
+                    return {};
+                }
+            }
+        }
     }
     return result;
 }

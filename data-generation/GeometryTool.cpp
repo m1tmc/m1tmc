@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "protocol/LocalGeometry.hpp"
+#include "protocol/LocalEntityReference.hpp"
 #include "platform/Files.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/EntityType.hpp"
@@ -46,6 +47,24 @@ int main(int argc, char** argv) {
                 result["blocks"].push_back(state.name);
             }
             std::cout << result.dump() << '\n';
+            return 0;
+        }
+        if (argc == 4 && arguments[1] == "entity-reference-status") {
+            const auto protocol = std::stoi(arguments[2].string());
+            const auto result = m1tmc::reload_local_entity_reference(protocol, arguments[3].string());
+            if (!result) {
+                std::cerr << result.error() << '\n';
+                return 1;
+            }
+            std::cout << (*result)->extractor_sha256 << '\n';
+            return 0;
+        }
+        if (argc == 4 && arguments[1] == "publish-entity-reference") {
+            const auto result = m1tmc::publish_local_entity_reference(arguments[2], arguments[3].string());
+            if (!result) {
+                std::cerr << result.error() << '\n';
+                return 1;
+            }
             return 0;
         }
         if (argc == 3 && arguments[1] == "import") {

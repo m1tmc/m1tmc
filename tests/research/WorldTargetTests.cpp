@@ -3,7 +3,6 @@
 #include "WorldTargetTestSupport.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/BlockGeometry.hpp"
-#include "protocol/EntityType.hpp"
 
 #include <cstdio>
 
@@ -218,7 +217,7 @@ void check_coverage_and_entities() {
     player.geometry = "Reference dataset dimensions";
     input.observed.entities = {player};
     terrain->release = "1.21.8";
-    if (m1tmc::builtin_entity_geometry_version()) {
+    if (m1tmc::builtin_block_geometry(terrain->protocol, terrain->release)) {
         require(target_observed_world(input, 32).intersections.front().geometry == player.geometry,
             "A matching local dataset must retain the reference entity dimensions during targeting.");
     } else {

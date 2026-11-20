@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+namespace m1tmc::protocol_data {
+
+inline constexpr char ENTITY_REFERENCE_SOURCES[] = R"m1tmc_sources(@M1TMC_ENTITY_REFERENCE_SOURCES@)m1tmc_sources";
+inline constexpr char ENTITY_REFERENCE_EXTRACTOR_SHA256[] = "@M1TMC_ENTITY_REFERENCE_EXTRACTOR_SHA256@";
+
+}

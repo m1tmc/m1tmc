@@ -4,6 +4,7 @@
 
 #include "platform/Files.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/GeometryData.hpp"
 #include "protocol/BlockState.hpp"
 
 #include <nlohmann/json.hpp>
@@ -17,26 +18,80 @@
 
 namespace m1tmc {
 
-namespace {
-
 using std::filesystem::path;
 using nlohmann::json;
+
+namespace geometry_data {
 
 std::string read_file(const path& file, std::size_t limit) {
     if (!std::filesystem::is_regular_file(file)) {
         throw std::runtime_error("Local geometry file is missing: " + file.filename().string());
     }
-    const auto size = std::filesystem::file_size(file);
-    if (size == 0 || size > limit) {
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
+    const auto size = input.tellg();
+    if (size <= 0 || static_cast<std::size_t>(size) > limit) {
         throw std::runtime_error("Local geometry file exceeds its size limit or is empty.");
     }
-    std::ifstream input(file, std::ios::binary);
+    input.seekg(0);
     std::string text(size, '\0');
     if (!input.read(text.data(), text.size()) || input.peek() != std::char_traits<char>::eof()) {
         throw std::runtime_error("Could not read a complete local geometry file.");
     }
     return text;
 }
+
+json parse_entities(std::string_view text) {
+    std::vector<std::set<std::string>> object_keys;
+    return json::parse(text, [&](int depth, json::parse_event_t event, json& value) {
+        if (depth > 8) {
+            throw std::runtime_error("Entity geometry nesting exceeds the limit.");
+        }
+        switch (event) {
+            case json::parse_event_t::object_start:
+                object_keys.emplace_back();
+                break;
+            case json::parse_event_t::object_end:
+                object_keys.pop_back();
+                break;
+            case json::parse_event_t::key:
+                if (!object_keys.back().insert(value.get_ref<const std::string&>()).second) {
+                    throw std::runtime_error("Duplicate key in entity geometry.");
+                }
+                break;
+            default:
+                break;
+        }
+        return true;
+    });
+}
+
+EntityDimensions decode_dimensions(const json& dimensions, std::int32_t protocol, bool partial) {
+    EntityDimensions result;
+    const auto registry_names = get_entity_type_names(protocol);
+    const std::set<std::string_view> names(registry_names.begin(), registry_names.end());
+    if (!dimensions.is_object() || names.empty() || dimensions.size() > names.size() || (!partial && dimensions.size() != names.size())) {
+        throw std::runtime_error("Entity geometry does not match the entity registry.");
+    }
+    for (const auto& [name, value] : dimensions.items()) {
+        if (!names.contains(name) || !value.is_array() || value.size() != 2 || !value[0].is_number() || !value[1].is_number()) {
+            throw std::runtime_error("Invalid entity geometry identity or dimensions.");
+        }
+        const auto measurement = value.get<std::array<double, 2>>();
+        for (const auto dimension : measurement) {
+            if (!std::isfinite(dimension) || dimension < 0 || dimension > 128) {
+                throw std::runtime_error("Entity dimensions exceed the limit.");
+            }
+        }
+        result.emplace(name, measurement);
+    }
+    return result;
+}
+
+}
+
+namespace {
+
+using geometry_data::read_file;
 
 std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, std::string_view entities) {
     auto result = std::make_shared<LocalGeometry>();
@@ -45,12 +100,7 @@ std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, st
         throw std::runtime_error("Invalid block geometry: expected a supported format, exact release, runtime provenance and matching state identities.");
     }
     const auto& version = result->blocks->version;
-    const auto document = json::parse(entities, [](int depth, auto, auto&) {
-        if (depth > 8) {
-            throw std::runtime_error("Entity geometry nesting exceeds the limit.");
-        }
-        return true;
-    });
+    const auto document = geometry_data::parse_entities(entities);
     if (!document.at("format").is_number_integer() || !document.at("protocol").is_number_integer() ||
         (document.at("format") != 1 && document.at("format") != 2 && document.at("format") != 3) || document.at("release") != version.release || document.at("protocol") != version.protocol ||
         document.at("runtime_sha256").get<std::string>() != result->blocks->runtime_sha256 || !document.at("dimensions").is_object()) {
@@ -63,26 +113,7 @@ std::shared_ptr<const LocalGeometry> decode_geometry(std::string_view blocks, st
         (!result->blocks->provenance.empty() && document.at("provenance").dump() != result->blocks->provenance)) {
         throw std::runtime_error("Block and entity geometry must have identical runtime and asset provenance.");
     }
-    std::set<std::string> names;
-    const auto registry_names = get_entity_type_names(version.protocol);
-    for (const auto name : registry_names) {
-        names.emplace(name);
-    }
-    if (names.empty() || document.at("dimensions").size() > names.size() || (!partial && document.at("dimensions").size() != names.size())) {
-        throw std::runtime_error("Entity geometry does not match the entity registry.");
-    }
-    for (const auto& [name, value] : document.at("dimensions").items()) {
-        if (!names.contains(name) || !value.is_array() || value.size() != 2) {
-            throw std::runtime_error("Invalid entity geometry identity or dimensions.");
-        }
-        const auto dimensions = value.get<std::array<double, 2>>();
-        for (const auto dimension : dimensions) {
-            if (!std::isfinite(dimension) || dimension < 0 || dimension > 128) {
-                throw std::runtime_error("Entity dimensions exceed the limit.");
-            }
-        }
-        result->entities.emplace(name, dimensions);
-    }
+    result->entities = geometry_data::decode_dimensions(document.at("dimensions"), version.protocol, partial);
     return result;
 }
 

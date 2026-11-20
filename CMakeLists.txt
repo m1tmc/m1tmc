@@ -94,6 +94,18 @@ configure_file("${M1TMC_VERSION_DIRECTORY}/ProtocolCatalog.hpp.in" "generated/Pr
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json" M1TMC_ENTITY_TYPES)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/EntityTypes.json")
 configure_file("src/protocol/data/EntityTypeData.hpp.in" "generated/EntityTypeData.hpp" @ONLY)
+set(M1TMC_ENTITY_REFERENCE_PINS "${CMAKE_CURRENT_SOURCE_DIR}/data-generation/EntityReferenceSources.json")
+file(READ "${M1TMC_ENTITY_REFERENCE_PINS}" M1TMC_ENTITY_REFERENCE_SOURCES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${M1TMC_ENTITY_REFERENCE_PINS}")
+set(M1TMC_ENTITY_REFERENCE_INPUT_HASHES "")
+foreach(source IN ITEMS ExtractGeometry.java GenerateEntityReferences.py GenerateLegacyMappings.py LegacyGeometryMappings.json)
+    set(path "${CMAKE_CURRENT_SOURCE_DIR}/data-generation/${source}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(SHA256 "${path}" hash)
+    string(APPEND M1TMC_ENTITY_REFERENCE_INPUT_HASHES "${hash}")
+endforeach()
+string(SHA256 M1TMC_ENTITY_REFERENCE_EXTRACTOR_SHA256 "${M1TMC_ENTITY_REFERENCE_INPUT_HASHES}")
+configure_file("src/protocol/data/EntityReferenceSources.hpp.in" "generated/EntityReferenceSources.hpp" @ONLY)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz" M1TMC_BLOCK_STATES HEX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/protocol/data/BlockStates.json.gz")
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
@@ -108,6 +120,7 @@ add_library(m1tmc_core STATIC
     src/codec/PacketReader.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
+    src/protocol/LocalEntityReference.cpp
     src/protocol/LocalGeometry.cpp
     src/protocol/BlockGeometry.cpp
     src/protocol/BlockState.cpp

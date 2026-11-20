@@ -746,7 +746,9 @@ public class ExtractGeometry {
         }
         bootstrap();
         if (entitiesOnly) {
-            writeEntityReport(release, protocol, provenance, registryEntities(request), Path.of(args[4]), type("net.minecraft.world.level.block.Block"));
+            Class<?> runtimeClass = legacy == null ? type("net.minecraft.world.entity.EntityType")
+                : legacyMethod("entity_create").getDeclaringClass();
+            writeEntityReport(release, protocol, provenance, registryEntities(request), Path.of(args[4]), runtimeClass);
             return;
         }
         Class<?> stateType = type(stateOwner);
@@ -865,8 +867,8 @@ public class ExtractGeometry {
         System.err.println(((List<?>) result.get("states")).size() + " block states, " + shapes.size() + " unique shapes, " + entities.size() + " entity types");
     }
 
-    private static String verifiedRuntime(Map<?, ?> provenance, Class<?> blockType) throws Exception {
-        Path runtime = Path.of(blockType.getProtectionDomain().getCodeSource().getLocation().toURI());
+    private static String verifiedRuntime(Map<?, ?> provenance, Class<?> runtimeClass) throws Exception {
+        Path runtime = Path.of(runtimeClass.getProtectionDomain().getCodeSource().getLocation().toURI());
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(runtime)) {
             byte[] buffer = new byte[65536];

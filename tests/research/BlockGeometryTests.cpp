@@ -81,21 +81,23 @@ void dataset_versions() {
         "Geometry availability must identify the exact recorded dataset release.");
     require(m1tmc::builtin_block_geometry(772, "1.21.8") == blocks && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"),
         "Both geometry datasets must accept their recorded protocol and release.");
-    require(!m1tmc::builtin_block_geometry(772) && !m1tmc::get_entity_type_dimensions(772, "player"),
-        "An unknown release must not choose a dataset from a shared protocol number.");
-    for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
+    const auto reference = m1tmc::get_entity_type_dimensions(772, "player", "1.21.7");
+    require(!m1tmc::builtin_block_geometry(772) && reference && m1tmc::get_entity_type_dimensions(772, "player") == reference,
+        "An unspecified release may use shared entity dimensions while detailed blocks require an exact release.");
+    require(!m1tmc::builtin_block_geometry(772, "1.21.7"), "Detailed block geometry must stay with its exact release.");
+    for (const auto release : {"1.21.9", "unknown"}) {
         require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
-            "Sharing a protocol number must not grant geometry for a different or unverified release.");
+            "An incompatible or unknown release must not borrow geometry.");
     }
-    for (const auto protocol : {-1, 768, 769, 770, 771, 773, 999999}) {
+    for (const auto protocol : {-1, 999999}) {
         require(!m1tmc::builtin_block_geometry(protocol) && !m1tmc::get_entity_type_dimensions(protocol, "player"),
-            "Observation support must not imply that a matching geometry dataset exists.");
+            "An unsupported protocol must not resolve geometry.");
     }
     m1tmc::EntityRecord entity;
     entity.protocol = 772;
     entity.type_name = "player";
-    require(!m1tmc::observed_entity_geometry(entity, "1.21.7") && m1tmc::observed_entity_geometry(entity, "1.21.8"),
-        "Reference entity bounds must reject an explicitly different Minecraft release.");
+    require(m1tmc::observed_entity_geometry(entity, "1.21.7") && m1tmc::observed_entity_geometry(entity, "1.21.8"),
+        "Each supported release must resolve its own reference entity bounds.");
 }
 
 void entities() {
@@ -133,8 +135,8 @@ int main() {
         entity.protocol = 772;
         entity.type_name = "player";
         entity.observations["Scale"] = {"2", "entity_update_attributes", 1, 0, false};
-        require(!m1tmc::observed_entity_geometry(entity, "1.21.8") && m1tmc::observed_entity_scale(entity) == 2,
-            "Missing reference dimensions must not suppress independently observed scale.");
+        require(m1tmc::observed_entity_geometry(entity, "1.21.8") && m1tmc::observed_entity_scale(entity) == 2,
+            "Entity dimensions and observed scale must remain available without detailed block geometry.");
         std::puts("PASS: geometry-free fallback. Local-runtime shape integration checks require optional geometry setup.");
         return 0;
     }
