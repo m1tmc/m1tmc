@@ -40,20 +40,6 @@ namespace {
 constexpr size_t MAXIMUM_OBSERVATION_VALUE = 192;
 constexpr size_t MAXIMUM_OBSERVATION_SUMMARY = 384;
 
-const PacketField* field(const vector<PacketField>& fields, string_view name) {
-    for (const auto& value : fields) {
-        if (value.name == name) {
-            return &value;
-        }
-        if (value.name == "anonymous") {
-            if (const auto nested = field(value.children, name)) {
-                return nested;
-            }
-        }
-    }
-    return nullptr;
-}
-
 optional<int32_t> integer(const PacketField* value) {
     if (!value || !value->integer || *value->integer < 0 || *value->integer > numeric_limits<int32_t>::max()) {
         return {};
@@ -135,11 +121,11 @@ optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
     if (!item || (item->type.find("slot / ") == string::npos && item->type.find("Slot / ") == string::npos)) {
         return {};
     }
-    const auto present = field(item->children, "present");
-    const auto count = field(item->children, "itemCount");
-    auto id = field(item->children, "itemId");
+    const auto present = find_field_in_anonymous_groups(item->children, "present");
+    const auto count = find_field_in_anonymous_groups(item->children, "itemCount");
+    auto id = find_field_in_anonymous_groups(item->children, "itemId");
     if (!id) {
-        id = field(item->children, "blockId");
+        id = find_field_in_anonymous_groups(item->children, "blockId");
     }
     if ((present && present->integer == 0) || (id && id->integer == -1) || (count && count->integer == 0)) {
         return ObservedItem{"empty (observed)", "Empty (observed)"};
@@ -154,12 +140,12 @@ optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
     string display = name ? readable_name(*name) : "Unknown item #" + to_string(*identifier);
     result += " x" + to_string(*amount);
     display += " x" + to_string(*amount);
-    if (const auto damage = field(item->children, "itemDamage"); damage && damage->integer) {
+    if (const auto damage = find_field_in_anonymous_groups(item->children, "itemDamage"); damage && damage->integer) {
         result += " | damage/data " + to_string(*damage->integer);
         display += " | damage/data " + to_string(*damage->integer);
     }
     for (const string_view key : {"addedComponentCount", "removedComponentCount"}) {
-        if (const auto components = field(item->children, key); components && components->integer) {
+        if (const auto components = find_field_in_anonymous_groups(item->children, key); components && components->integer) {
             result += " | " + string(key == "addedComponentCount" ? "added components " : "removed components ") + to_string(*components->integer);
             if (*components->integer > 0) {
                 display += " | " + to_string(*components->integer) + (key == "addedComponentCount" ? " components (inspect packet)" : " removed components");
@@ -360,9 +346,9 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         entity.observations[move(key)] = {move(value), string(packet_name), event.sequence, event.elapsed_us, false, move(meaning)};
     };
     if (packet_name == "update_health") {
-        const auto health = number(field(packet.fields, "health"), event.original.payload);
-        const auto saturation = number(field(packet.fields, "foodSaturation"), event.original.payload);
-        const auto food = field(packet.fields, "food");
+        const auto health = number(find_field_in_anonymous_groups(packet.fields, "health"), event.original.payload);
+        const auto saturation = number(find_field_in_anonymous_groups(packet.fields, "foodSaturation"), event.original.payload);
+        const auto food = find_field_in_anonymous_groups(packet.fields, "food");
         if (!health || !saturation || !food || !food->integer) {
             invalidate_observations(event, packet_name, &packet);
             return "Unreadable vitals; prior observations retained as stale";
@@ -373,14 +359,14 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
     }
     if (entity.protocol <= 777) {
         if (packet_name == "entity_velocity" || packet_name == "spawn_entity" || packet_name == "spawn_entity_living") {
-            if (const auto* velocity = field(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
+            if (const auto* velocity = find_field_in_anonymous_groups(packet.fields, "velocity"); velocity && velocity->type == "lpVec3") {
                 save("Velocity", velocity->value,
                     EntityObservationMeaning{EntityObservationGroup::State, "Velocity", velocity->value + " blocks/tick (at receipt)"});
             } else if (velocity && velocity->type == "vec3i16 / container") {
                 string coordinates;
                 bool valid = true;
                 for (const auto axis : {"x", "y", "z"}) {
-                    const auto* component = field(velocity->children, axis);
+                    const auto* component = find_field_in_anonymous_groups(velocity->children, axis);
                     if (!component || !component->integer || !component->encoding || component->encoding->kind != "i16") {
                         valid = false;
                         break;
@@ -396,17 +382,17 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 }
             }
         }
-        if (const auto* ground = field(packet.fields, "onGround"); ground && ground->encoding && ground->encoding->kind == "bool" && ground->integer) {
+        if (const auto* ground = find_field_in_anonymous_groups(packet.fields, "onGround"); ground && ground->encoding && ground->encoding->kind == "bool" && ground->integer) {
             save("On ground", ground->value, EntityObservationMeaning{EntityObservationGroup::State, "On ground", *ground->integer ? "yes" : "no (observed)"});
         }
-        const auto primary = integer(field(packet.fields, "entityId"));
+        const auto primary = integer(find_field_in_anonymous_groups(packet.fields, "entityId"));
         if (primary == entity.id && packet_name == "entity_status") {
-            if (const auto* status = field(packet.fields, "entityStatus"); status && status->integer) {
+            if (const auto* status = find_field_in_anonymous_groups(packet.fields, "entityStatus"); status && status->integer) {
                 save("Entity status", to_string(*status->integer));
             }
         }
         if (primary == entity.id && packet_name == "set_passengers") {
-            if (const auto* passengers = field(packet.fields, "passengers")) {
+            if (const auto* passengers = find_field_in_anonymous_groups(packet.fields, "passengers")) {
                 string ids;
                 for (const auto& passenger : passengers->children) {
                     if (passenger.name.starts_with('[')) {
@@ -418,8 +404,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
         }
         if (primary == entity.id && packet_name == "attach_entity") {
-            if (const auto* holder = field(packet.fields, "vehicleId"); holder && holder->integer) {
-                const auto* leash = field(packet.fields, "leash");
+            if (const auto* holder = find_field_in_anonymous_groups(packet.fields, "vehicleId"); holder && holder->integer) {
+                const auto* leash = find_field_in_anonymous_groups(packet.fields, "leash");
                 const string relationship = entity.protocol <= 47 && leash && leash->integer == 0 ? "Vehicle" : "Leash holder";
                 save(relationship, to_string(*holder->integer), EntityObservationMeaning{EntityObservationGroup::Relationships, relationship,
                     *holder->integer == -1 ? "Detached (observed)" : "Entity #" + to_string(*holder->integer) + " (ID at receipt)"});
@@ -428,15 +414,15 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
 
     }
     if ((packet_name == "entity_update_attributes" || packet_name == "update_attributes") && dimension_layout) {
-        const auto properties = field(packet.fields, "properties");
+        const auto properties = find_field_in_anonymous_groups(packet.fields, "properties");
         if (properties) {
             for (const auto& property : properties->children) {
-                const auto* key = field(property.children, "key");
+                const auto* key = find_field_in_anonymous_groups(property.children, "key");
                 if (!key || key->integer != dimension_layout->scale_attribute) {
                     continue;
                 }
-                const auto base = number(field(property.children, "value"), event.original.payload, true);
-                const auto* modifiers = field(property.children, "modifiers");
+                const auto base = number(find_field_in_anonymous_groups(property.children, "value"), event.original.payload, true);
+                const auto* modifiers = find_field_in_anonymous_groups(property.children, "modifiers");
                 double added = 0;
                 double multiplied_base = 0;
                 double multiplied_total = 1;
@@ -446,8 +432,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                         if (!modifier.name.starts_with('[')) {
                             continue;
                         }
-                        const auto amount = number(field(modifier.children, "amount"), event.original.payload, true);
-                        const auto operation = integer(field(modifier.children, "operation"));
+                        const auto amount = number(find_field_in_anonymous_groups(modifier.children, "amount"), event.original.payload, true);
+                        const auto operation = integer(find_field_in_anonymous_groups(modifier.children, "operation"));
                         if (!amount || !operation || *operation > 2) {
                             valid = false;
                             break;
@@ -472,11 +458,11 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         }
     }
     if (entity.protocol <= 777 && (packet_name == "entity_update_attributes" || packet_name == "update_attributes")) {
-        if (const auto* properties = field(packet.fields, "properties")) {
+        if (const auto* properties = find_field_in_anonymous_groups(packet.fields, "properties")) {
             for (const auto& property : properties->children) {
-                const auto* key = field(property.children, "key");
+                const auto* key = find_field_in_anonymous_groups(property.children, "key");
                 if (!key) {
-                    key = field(property.children, "name");
+                    key = find_field_in_anonymous_groups(property.children, "name");
                 }
                 if (key) {
                     string raw;
@@ -486,20 +472,20 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             }
         }
     }
-    if (const auto metadata = field(packet.fields, "metadata")) {
+    if (const auto metadata = find_field_in_anonymous_groups(packet.fields, "metadata")) {
         for (const auto& entry : metadata->children) {
-            const auto index = integer(field(entry.children, "key"));
+            const auto index = integer(find_field_in_anonymous_groups(entry.children, "key"));
             const auto name = index && entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
             if (dimension_layout && name) {
                 const std::string_view expected = *name == "width" || *name == "height" || *name == "radius" ? "f32"
                     : *name == "baby" ? "bool" : *name == "client_flags" ? "i8" : *name == "size" ? "varint" : "";
-                const auto* value = field(entry.children, "value");
+                const auto* value = find_field_in_anonymous_groups(entry.children, "value");
                 if (!expected.empty() && (!value || !value->encoding || value->encoding->kind != expected)) {
                     invalidate_observations(event, packet_name, &packet);
                     return "Unexpected dimension metadata encoding; prior metadata retained as stale";
                 }
             }
-            if (name == "health" && !number(field(entry.children, "value"), event.original.payload)) {
+            if (name == "health" && !number(find_field_in_anonymous_groups(entry.children, "value"), event.original.payload)) {
                 invalidate_observations(event, packet_name, &packet);
                 return "Unexpected health encoding; prior metadata retained as stale";
             }
@@ -508,14 +494,14 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             if (!entry.name.starts_with('[')) {
                 continue;
             }
-            const auto index = integer(field(entry.children, "key"));
-            const auto value = field(entry.children, "value");
+            const auto index = integer(find_field_in_anonymous_groups(entry.children, "key"));
+            const auto value = find_field_in_anonymous_groups(entry.children, "value");
             if (!index || !value) {
                 continue;
             }
             const auto name = entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
             string_view serializer_name;
-            const auto* serializer = field(entry.children, "type");
+            const auto* serializer = find_field_in_anonymous_groups(entry.children, "type");
             if (serializer && serializer->encoding && serializer->integer) {
                 const auto choice = serializer->encoding->choices.find(to_string(*serializer->integer));
                 if (choice != serializer->encoding->choices.end()) {
@@ -560,8 +546,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         };
         vector<EquipmentUpdate> updates;
         auto equipment = [&](const vector<PacketField>& fields) {
-            const auto slot = integer(field(fields, "slot"));
-            const auto item = item_summary(field(fields, "item"), entity.protocol);
+            const auto slot = integer(find_field_in_anonymous_groups(fields, "slot"));
+            const auto item = item_summary(find_field_in_anonymous_groups(fields, "item"), entity.protocol);
             if (!slot || !item) {
                 return false;
             }
@@ -569,7 +555,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             return true;
         };
         bool valid = true;
-        if (const auto list = field(packet.fields, "equipments")) {
+        if (const auto list = find_field_in_anonymous_groups(packet.fields, "equipments")) {
             for (const auto& entry : list->children) {
                 if (!equipment(entry.children)) {
                     valid = false;
@@ -589,15 +575,15 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         }
     }
     if (packet_name == "entity_effect" || packet_name == "remove_entity_effect") {
-        const auto id = integer(field(packet.fields, "effectId"));
+        const auto id = integer(find_field_in_anonymous_groups(packet.fields, "effectId"));
         if (id) {
             const auto name = get_entity_effect_name(entity.protocol, *id);
             const string key = "Effect: " + (name ? string(*name) + " (#" + to_string(*id) + ')' : "#" + to_string(*id));
             string value = "removed (observed)";
             string display = "Removed (observed)";
             if (packet_name == "entity_effect") {
-                const auto amplifier = field(packet.fields, "amplifier");
-                const auto duration = field(packet.fields, "duration");
+                const auto amplifier = find_field_in_anonymous_groups(packet.fields, "amplifier");
+                const auto duration = find_field_in_anonymous_groups(packet.fields, "duration");
                 if (!amplifier || !amplifier->integer || !duration || !duration->integer) {
                     invalidate_observations(event, packet_name, &packet);
                     return {};
@@ -613,9 +599,9 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 } else {
                     display += " | " + to_string(*duration->integer) + " ticks (at receipt)";
                 }
-                auto effect_flags = field(packet.fields, "flags");
+                auto effect_flags = find_field_in_anonymous_groups(packet.fields, "flags");
                 if (!effect_flags) {
-                    effect_flags = field(packet.fields, "hideParticles");
+                    effect_flags = find_field_in_anonymous_groups(packet.fields, "hideParticles");
                 }
                 if (effect_flags && effect_flags->integer) {
                     value += " | flags " + to_string(*effect_flags->integer);
@@ -651,7 +637,7 @@ void EntityTracker::invalidate_observations(const PlayPacketEvent& event, string
             return;
         }
     } else if (packet && packet_name != "login" && packet_name != "respawn") {
-        id = integer(field(packet->fields, "entityId"));
+        id = integer(find_field_in_anonymous_groups(packet->fields, "entityId"));
     }
     for (auto& [generation, entity] : entities) {
         if ((entity.state != EntityState::Spawned && entity.state != EntityState::ReferenceOnly) || (id && entity.id != *id)) {

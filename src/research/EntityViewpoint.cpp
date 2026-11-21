@@ -14,20 +14,6 @@ namespace m1tmc {
 
 namespace {
 
-const PacketField* field(const std::vector<PacketField>& fields, std::string_view name) {
-    for (const auto& value : fields) {
-        if (value.name == name) {
-            return &value;
-        }
-        if (value.name == "anonymous") {
-            if (const auto* nested = field(value.children, name)) {
-                return nested;
-            }
-        }
-    }
-    return nullptr;
-}
-
 std::optional<double> angle(const PacketField* value, const std::vector<std::byte>& payload) {
     if (!value || !value->encoding || value->encoding->kind != "f32" || value->length != 4 || value->offset > payload.size() ||
         payload.size() - value->offset < 4) {
@@ -93,10 +79,10 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         return;
     }
     const bool client = event.original.context.direction == PacketDirection::ClientToServer;
-    const auto* id = field(packet.fields, "entityId");
+    const auto* id = find_field_in_anonymous_groups(packet.fields, "entityId");
     if (!client && name == "attach_entity" && event.original.context.protocol_version <= 47 && id && id->integer == local_id) {
-        const auto* leash = field(packet.fields, "leash");
-        const auto* vehicle = field(packet.fields, "vehicleId");
+        const auto* leash = find_field_in_anonymous_groups(packet.fields, "leash");
+        const auto* vehicle = find_field_in_anonymous_groups(packet.fields, "vehicleId");
         if (leash && leash->integer == 0 && vehicle && vehicle->integer && *vehicle->integer >= -1) {
             orientation.vehicle = *vehicle->integer == -1 ? std::nullopt : std::optional<std::int32_t>(static_cast<std::int32_t>(*vehicle->integer));
             orientation.riding_unknown = false;
@@ -104,11 +90,11 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         }
     }
     if (!client && name == "camera") {
-        const auto* camera = field(packet.fields, "cameraId");
+        const auto* camera = find_field_in_anonymous_groups(packet.fields, "cameraId");
         orientation.camera_elsewhere = !camera || camera->integer != local_id;
     }
     if (!client && name == "set_passengers" && id && id->integer) {
-        const auto* passengers = field(packet.fields, "passengers");
+        const auto* passengers = find_field_in_anonymous_groups(packet.fields, "passengers");
         if (passengers) {
             const bool present = std::any_of(passengers->children.begin(), passengers->children.end(),
                 [&](const auto& item) { return item.name.starts_with('[') && item.integer == local_id; });
@@ -123,15 +109,15 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         }
     }
     if (client && name == "teleport_confirm") {
-        const auto* teleport = field(packet.fields, "teleportId");
+        const auto* teleport = find_field_in_anonymous_groups(packet.fields, "teleportId");
         if (teleport && teleport->integer == orientation.pending_teleport) {
             orientation.pending_teleport.reset();
         }
         return;
     }
     if (client && name == "player_input") {
-        const auto* inputs = field(packet.fields, "inputs");
-        const auto* shift = inputs ? field(inputs->children, "shift") : nullptr;
+        const auto* inputs = find_field_in_anonymous_groups(packet.fields, "inputs");
+        const auto* shift = inputs ? find_field_in_anonymous_groups(inputs->children, "shift") : nullptr;
         if (shift && shift->integer) {
             const bool intent = *shift->integer != 0;
             orientation.pose_intent_changed = orientation.pose_intent_changed || intent != orientation.crouch_intent;
@@ -139,7 +125,7 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         }
     }
     if (client && name == "entity_action" && id && id->integer == local_id) {
-        const auto* action = field(packet.fields, "actionId");
+        const auto* action = find_field_in_anonymous_groups(packet.fields, "actionId");
         if (action && action->encoding && action->integer) {
             const auto found = action->encoding->choices.find(std::to_string(*action->integer));
             if (found != action->encoding->choices.end() && (found->second == "start_sneaking" || found->second == "stop_sneaking")) {
@@ -154,14 +140,14 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
         return;
     }
     if (correction) {
-        const auto* dismount = field(packet.fields, "dismountVehicle");
+        const auto* dismount = find_field_in_anonymous_groups(packet.fields, "dismountVehicle");
         if (event.original.context.protocol_version >= 755 && event.original.context.protocol_version <= 761 && dismount && dismount->integer == 1) {
             orientation.vehicle.reset();
             orientation.riding = false;
             orientation.riding_unknown = false;
         }
         orientation.correction_sequence = event.sequence;
-        const auto* teleport = field(packet.fields, "teleportId");
+        const auto* teleport = find_field_in_anonymous_groups(packet.fields, "teleportId");
         orientation.pending_teleport =
             teleport && teleport->integer ? std::optional<std::int32_t>(static_cast<std::int32_t>(*teleport->integer)) : std::nullopt;
         orientation.needs_position = true;
@@ -170,10 +156,10 @@ void EntityTracker::record_viewpoint(const PlayPacketEvent& event, std::string_v
                                                        : "Server position correction: waiting for fresh client position/look";
     }
     if (name == "look" || name == "position_look" || correction) {
-        auto yaw = angle(field(packet.fields, "yaw"), event.original.payload);
-        auto pitch = angle(field(packet.fields, "pitch"), event.original.payload);
+        auto yaw = angle(find_field_in_anonymous_groups(packet.fields, "yaw"), event.original.payload);
+        auto pitch = angle(find_field_in_anonymous_groups(packet.fields, "pitch"), event.original.payload);
         if (correction) {
-            const auto* flags = field(packet.fields, "flags");
+            const auto* flags = find_field_in_anonymous_groups(packet.fields, "flags");
             if ((!flags || !flags->integer) && event.original.context.protocol_version > 5) {
                 yaw.reset();
                 pitch.reset();
@@ -232,7 +218,7 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         return;
     }
     const auto read_angle = [&](std::string_view key) -> std::optional<double> {
-        const auto* value = field(packet.fields, key);
+        const auto* value = find_field_in_anonymous_groups(packet.fields, key);
         if (value && value->encoding && value->encoding->kind == "i8" && value->integer) {
             return static_cast<double>(*value->integer) * 360 / 256;
         }
@@ -248,7 +234,7 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         auto pitch = read_angle("pitch");
         if (name == "entity_teleport") {
             if (entity.protocol >= 768) {
-                const auto* flags = field(packet.fields, "flags");
+                const auto* flags = find_field_in_anonymous_groups(packet.fields, "flags");
                 if (!flags || !flags->integer) {
                     yaw.reset();
                     pitch.reset();
@@ -268,7 +254,7 @@ void EntityTracker::record_rotation(EntityRecord& entity, const PlayPacketEvent&
         rotation.pitch = pitch && std::abs(*pitch) <= 90 ? pitch : std::nullopt;
         rotation.body_evidence = evidence(event, name);
         rotation.pitch_evidence = evidence(event, name);
-        if (name == "spawn_entity_living" && field(packet.fields, "headYaw")) {
+        if (name == "spawn_entity_living" && find_field_in_anonymous_groups(packet.fields, "headYaw")) {
             rotation.head_yaw = read_angle("headYaw");
             rotation.head_evidence = evidence(event, name);
             rotation.head_stale = !rotation.head_yaw;
@@ -288,7 +274,7 @@ void EntityTracker::invalidate_rotation(const PlayPacketEvent& event, std::strin
             name != "sync_entity_position")) {
         return;
     }
-    const auto* id = packet ? field(packet->fields, "entityId") : nullptr;
+    const auto* id = packet ? find_field_in_anonymous_groups(packet->fields, "entityId") : nullptr;
     for (auto& [lifetime, entity] : entities) {
         if (entity.state != EntityState::Spawned || entity.local_player || (id && id->integer && entity.id != *id->integer)) {
             continue;

@@ -1220,6 +1220,21 @@ string describe_packet_structure(const StructuredPacket& decoded, size_t payload
     return text.str();
 }
 
+const PacketField* find_field_in_anonymous_groups(span<const PacketField> fields, string_view name) {
+    for (const auto& field : fields) {
+        if (field.name == name) {
+            return &field;
+        }
+        if (field.name != "anonymous") {
+            continue;
+        }
+        if (const auto* nested = find_field_in_anonymous_groups(field.children, name)) {
+            return nested;
+        }
+    }
+    return nullptr;
+}
+
 string packet_field_path(string_view prefix, string_view name) {
     if (prefix.empty()) {
         return string(name);

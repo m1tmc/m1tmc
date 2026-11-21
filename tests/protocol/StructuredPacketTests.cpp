@@ -21,6 +21,7 @@ using m1tmc::test::require;
 namespace {
 
 using m1tmc::decode_packet_structure;
+using m1tmc::find_field_in_anonymous_groups;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
 using m1tmc::PacketField;
@@ -76,6 +77,32 @@ void test_field_paths() {
     const auto ambiguous = m1tmc::find_packet_field(fields, "players[0].id");
     require(!ambiguous && ambiguous.error() == "Field path is ambiguous.",
         "A path shared by distinct fields must be rejected even after an exact match is found.");
+}
+
+void test_field_lookup_in_anonymous_groups() {
+    vector<PacketField> fields(4);
+    fields[0].name = "health";
+    fields[1].name = "named";
+    fields[1].children.resize(1);
+    fields[1].children.front().name = "hidden";
+    auto& group = fields[2];
+    group.name = "anonymous";
+    group.children.resize(3);
+    group.children[0].name = "health";
+    group.children[1].name = "yaw";
+    auto& nested = group.children[2];
+    nested.name = "anonymous";
+    nested.children.resize(1);
+    nested.children.front().name = "id";
+    fields[3].name = "id";
+
+    require(find_field_in_anonymous_groups(fields, "health") == &fields[0], "An earlier top-level match must win.");
+    require(find_field_in_anonymous_groups(fields, "yaw") == &group.children[1], "Anonymous children must be searched.");
+    require(find_field_in_anonymous_groups(fields, "id") == &nested.children.front(), "A deeply nested match must win over a later sibling.");
+    require(find_field_in_anonymous_groups(fields, "hidden") == nullptr, "Named groups must be skipped.");
+    require(find_field_in_anonymous_groups(fields, "missing") == nullptr, "A missing field must return nullptr.");
+    require(find_field_in_anonymous_groups({}, "id") == nullptr, "An empty field collection must return nullptr.");
+    require(find_field_in_anonymous_groups(fields, "anonymous") == &group, "An anonymous group must match its own name before its children are searched.");
 }
 
 void test_movement() {
@@ -433,6 +460,7 @@ void test_versioned_entity_metadata() {
 
 int main() {
     test_field_paths();
+    test_field_lookup_in_anonymous_groups();
     test_movement();
     test_packed_velocity();
     test_other_layouts();

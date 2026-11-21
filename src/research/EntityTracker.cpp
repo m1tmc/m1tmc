@@ -47,21 +47,6 @@ bool is_open(EntityState state) {
     return state == EntityState::Spawned || state == EntityState::ReferenceOnly;
 }
 
-const PacketField* find_field(const vector<PacketField>& fields, string_view name) {
-    for (const PacketField& field : fields) {
-        if (field.name == name) {
-            return &field;
-        }
-        if (field.name == "anonymous") {
-            const auto member = find_field(field.children, name);
-            if (member) {
-                return member;
-            }
-        }
-    }
-    return nullptr;
-}
-
 optional<int32_t> entity_identifier(const PacketField* field) {
     if (!field || !field->integer) {
         return {};
@@ -107,22 +92,22 @@ optional<string> read_profile_name(const PacketField* field, const vector<byte>&
 }
 
 optional<EntitySkin> read_skin(const vector<PacketField>& fields, const vector<byte>& payload, uint64_t sequence) {
-    const auto* properties = find_field(fields, "properties");
+    const auto* properties = find_field_in_anonymous_groups(fields, "properties");
     if (!properties) {
-        properties = find_field(fields, "data");
+        properties = find_field_in_anonymous_groups(fields, "data");
     }
     if (!properties) {
         return {};
     }
     optional<EntitySkin> result;
     for (const auto& property : properties->children) {
-        if (!property.name.starts_with('[') || read_profile_name(find_field(property.children, "name"), payload) != "textures") {
+        if (!property.name.starts_with('[') || read_profile_name(find_field_in_anonymous_groups(property.children, "name"), payload) != "textures") {
             continue;
         }
         if (result) {
             return EntitySkin{{}, sequence, false, "Duplicate texture properties"};
         }
-        const auto value = read_profile_name(find_field(property.children, "value"), payload, MAXIMUM_ENTITY_TEXTURE_BYTES);
+        const auto value = read_profile_name(find_field_in_anonymous_groups(property.children, "value"), payload, MAXIMUM_ENTITY_TEXTURE_BYTES);
         result = EntitySkin{value.value_or(""), sequence, false, value ? "" : "Texture property unavailable or exceeds 4096 bytes"};
     }
     return result;
@@ -245,12 +230,12 @@ void add_array_targets(vector<int32_t>& targets, const PacketField* field) {
 vector<int32_t> entity_targets(string_view name, const StructuredPacket& packet) {
     vector<int32_t> targets;
     if (name == "entity_destroy") {
-        add_array_targets(targets, find_field(packet.fields, "entityIds"));
+        add_array_targets(targets, find_field_in_anonymous_groups(packet.fields, "entityIds"));
         return targets;
     }
     if (name == "collect") {
-        add_target(targets, find_field(packet.fields, "collectedEntityId"));
-        add_target(targets, find_field(packet.fields, "collectorEntityId"));
+        add_target(targets, find_field_in_anonymous_groups(packet.fields, "collectedEntityId"));
+        add_target(targets, find_field_in_anonymous_groups(packet.fields, "collectorEntityId"));
         return targets;
     }
     string_view primary_field = "entityId";
@@ -259,11 +244,11 @@ vector<int32_t> entity_targets(string_view name, const StructuredPacket& packet)
     } else if (name == "camera") {
         primary_field = "cameraId";
     }
-    add_target(targets, find_field(packet.fields, primary_field));
+    add_target(targets, find_field_in_anonymous_groups(packet.fields, primary_field));
     if (name == "attach_entity") {
-        add_target(targets, find_field(packet.fields, "vehicleId"));
+        add_target(targets, find_field_in_anonymous_groups(packet.fields, "vehicleId"));
     } else if (name == "set_passengers") {
-        add_array_targets(targets, find_field(packet.fields, "passengers"));
+        add_array_targets(targets, find_field_in_anonymous_groups(packet.fields, "passengers"));
     }
     return targets;
 }
@@ -542,7 +527,7 @@ void EntityTracker::record_partial_reference(const PlayPacketEvent& event, strin
     if (is_lifecycle_packet(packet_name) || packet.status != StructuredDecodeStatus::Partial) {
         return;
     }
-    const PacketField* prefix = find_field(packet.fields, "entityId");
+    const PacketField* prefix = find_field_in_anonymous_groups(packet.fields, "entityId");
     const auto id = entity_identifier(prefix);
     if (!id || !prefix->encoding || prefix->length == 0) {
         return;
@@ -559,9 +544,9 @@ void EntityTracker::record_partial_reference(const PlayPacketEvent& event, strin
 
 void EntityTracker::record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet) {
     if (event.original.context.protocol_version <= 5) {
-        const auto name = read_profile_name(find_field(packet.fields, "playerName"), event.original.payload);
-        const auto* online = find_field(packet.fields, "online");
-        const auto* ping = find_field(packet.fields, "ping");
+        const auto name = read_profile_name(find_field_in_anonymous_groups(packet.fields, "playerName"), event.original.payload);
+        const auto* online = find_field_in_anonymous_groups(packet.fields, "online");
+        const auto* ping = find_field_in_anonymous_groups(packet.fields, "ping");
         if (!name || !online || !online->integer || !ping || !ping->integer) {
             return;
         }
@@ -579,7 +564,7 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         }
         return;
     }
-    const PacketField* action = find_field(packet.fields, "action");
+    const PacketField* action = find_field_in_anonymous_groups(packet.fields, "action");
     if (!action) {
         return;
     }
@@ -594,12 +579,12 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         record_profile_removals(event, packet);
         return;
     }
-    const PacketField* add_player = find_field(action->children, "add_player");
+    const PacketField* add_player = find_field_in_anonymous_groups(action->children, "add_player");
     const bool adding = action_name == "add_player" || (add_player && add_player->integer && *add_player->integer != 0);
     if (!adding) {
         return;
     }
-    const PacketField* data = find_field(packet.fields, "data");
+    const PacketField* data = find_field_in_anonymous_groups(packet.fields, "data");
     if (!data) {
         ++counters.skipped_packets;
         invalidate_skins();
@@ -610,9 +595,9 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         if (!item.name.starts_with('[')) {
             continue;
         }
-        const PacketField* uuid = find_field(item.children, "uuid");
-        const PacketField* profile = find_field(item.children, "player");
-        const auto name = read_profile_name(find_field(profile ? profile->children : item.children, "name"), event.original.payload);
+        const PacketField* uuid = find_field_in_anonymous_groups(item.children, "uuid");
+        const PacketField* profile = find_field_in_anonymous_groups(item.children, "player");
+        const auto name = read_profile_name(find_field_in_anonymous_groups(profile ? profile->children : item.children, "name"), event.original.payload);
         if (!uuid || uuid->length != 16 || !name) {
             ++counters.skipped_packets;
             invalidate_skins();
@@ -630,18 +615,18 @@ void EntityTracker::record_player_latency(const PlayPacketEvent& event, const St
     if (event.origin != PlayPacketOrigin::Received || event.decode_error || event.replay_of || event.draft_id) {
         return;
     }
-    const auto* action = find_field(packet.fields, "action");
+    const auto* action = find_field_in_anonymous_groups(packet.fields, "action");
     if (!action) {
         return;
     }
     bool latency_update = false;
-    if (const auto* flag = find_field(action->children, "update_latency")) {
+    if (const auto* flag = find_field_in_anonymous_groups(action->children, "update_latency")) {
         latency_update = flag->integer && *flag->integer != 0;
     } else if (action->integer && action->encoding) {
         const auto choice = action->encoding->choices.find(to_string(*action->integer));
         latency_update = choice != action->encoding->choices.end() && (choice->second == "update_latency" || choice->second == "add_player");
     }
-    const auto* data = find_field(packet.fields, "data");
+    const auto* data = find_field_in_anonymous_groups(packet.fields, "data");
     if (!latency_update || !data) {
         return;
     }
@@ -650,10 +635,10 @@ void EntityTracker::record_player_latency(const PlayPacketEvent& event, const St
         if (!item.name.starts_with('[')) {
             continue;
         }
-        const auto uuid = entity_uuid(find_field(item.children, "uuid"), event.original.payload);
-        const auto* latency = find_field(item.children, "latency");
+        const auto uuid = entity_uuid(find_field_in_anonymous_groups(item.children, "uuid"), event.original.payload);
+        const auto* latency = find_field_in_anonymous_groups(item.children, "latency");
         if (!latency) {
-            latency = find_field(item.children, "ping");
+            latency = find_field_in_anonymous_groups(item.children, "ping");
         }
         if (!uuid || !latency || !latency->integer || *latency->integer < 0 || *latency->integer > std::numeric_limits<int32_t>::max()) {
             invalidate_skins();
@@ -684,9 +669,9 @@ void EntityTracker::record_player_latency(const PlayPacketEvent& event, const St
 }
 
 void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet) {
-    const PacketField* players = find_field(packet.fields, "players");
+    const PacketField* players = find_field_in_anonymous_groups(packet.fields, "players");
     if (!players) {
-        players = find_field(packet.fields, "data");
+        players = find_field_in_anonymous_groups(packet.fields, "data");
     }
     if (!players) {
         ++counters.skipped_packets;
@@ -696,7 +681,7 @@ void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const 
         if (!player.name.starts_with('[')) {
             continue;
         }
-        const auto field = player.encoding ? &player : find_field(player.children, "uuid");
+        const auto field = player.encoding ? &player : find_field_in_anonymous_groups(player.children, "uuid");
         const auto uuid = entity_uuid(field, event.original.payload);
         if (!uuid) {
             ++counters.skipped_packets;
@@ -720,7 +705,7 @@ void EntityTracker::record_profile_removals(const PlayPacketEvent& event, const 
 void EntityTracker::record_world_change(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     auto id = local_id;
     if (packet_name == "login") {
-        id = entity_identifier(find_field(packet.fields, "entityId"));
+        id = entity_identifier(find_field_in_anonymous_groups(packet.fields, "entityId"));
         if (!id) {
             ++counters.skipped_packets;
             return;
@@ -749,23 +734,23 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
 }
 
 void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
-    const auto id = entity_identifier(find_field(packet.fields, "entityId"));
-    const auto* type_field = find_field(packet.fields, "type");
+    const auto id = entity_identifier(find_field_in_anonymous_groups(packet.fields, "entityId"));
+    const auto* type_field = find_field_in_anonymous_groups(packet.fields, "type");
     auto type = entity_identifier(type_field);
     if (event.original.context.protocol_version <= 47 && packet_name == "spawn_entity" && type_field && type_field->integer &&
         type_field->encoding && type_field->encoding->kind == "i8") {
         type = static_cast<int32_t>(*type_field->integer);
     }
-    const PacketField* uuid = find_field(packet.fields, "objectUUID");
+    const PacketField* uuid = find_field_in_anonymous_groups(packet.fields, "objectUUID");
     if (!uuid) {
-        uuid = find_field(packet.fields, "playerUUID");
+        uuid = find_field_in_anonymous_groups(packet.fields, "playerUUID");
     }
     if (!uuid) {
-        uuid = find_field(packet.fields, "entityUUID");
+        uuid = find_field_in_anonymous_groups(packet.fields, "entityUUID");
     }
     const auto identity = entity_uuid(uuid, event.original.payload);
     const bool legacy_identity = event.original.context.protocol_version <= 5 && uuid && read_profile_name(uuid, event.original.payload, 64).has_value();
-    const auto name_field = find_field(packet.fields, "playerName");
+    const auto name_field = find_field_in_anonymous_groups(packet.fields, "playerName");
     const auto name = read_profile_name(name_field, event.original.payload);
     const bool needs_type = packet_name == "spawn_entity" || packet_name == "spawn_entity_living";
     if (!id || (needs_type && !type) || (uuid && !identity && !legacy_identity) || (name_field && !name)) {
@@ -785,7 +770,7 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     entity->uuid = identity;
     entity->type_id = type;
     if (type) {
-        const auto* data = find_field(packet.fields, "objectData");
+        const auto* data = find_field_in_anonymous_groups(packet.fields, "objectData");
         const auto object_data = data && data->integer ? optional<int32_t>{static_cast<int32_t>(*data->integer)} : std::nullopt;
         const auto type_name = get_entity_type_name(entity->protocol, *type, packet_name == "spawn_entity", object_data);
         if (type_name) {
@@ -862,9 +847,9 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
         event.original.context.direction != PacketDirection::ClientToServer) {
         return;
     }
-    const auto id = entity_identifier(find_field(packet.fields, "target"));
-    const auto* mouse = find_field(packet.fields, "mouse");
-    const auto* sneaking = find_field(packet.fields, "sneaking");
+    const auto id = entity_identifier(find_field_in_anonymous_groups(packet.fields, "target"));
+    const auto* mouse = find_field_in_anonymous_groups(packet.fields, "mouse");
+    const auto* sneaking = find_field_in_anonymous_groups(packet.fields, "sneaking");
     if (!id || !mouse || !mouse->integer || *mouse->integer < 0 || *mouse->integer > 2 || !sneaking || !sneaking->integer ||
         (*sneaking->integer != 0 && *sneaking->integer != 1)) {
         return;
@@ -872,7 +857,7 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
     const string actions[]{"interact", "attack", "interact_at"};
     nlohmann::json details{{"action", actions[*mouse->integer]}, {"sneaking", *sneaking->integer != 0}};
     if (*mouse->integer != 1) {
-        const auto* hand = find_field(packet.fields, "hand");
+        const auto* hand = find_field_in_anonymous_groups(packet.fields, "hand");
         if (!hand || !hand->integer || (*hand->integer != 0 && *hand->integer != 1)) {
             return;
         }
@@ -881,7 +866,7 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
     if (*mouse->integer == 2) {
         details["hitLocation"] = nlohmann::json::array();
         for (const auto* name : {"x", "y", "z"}) {
-            const auto* value = find_field(packet.fields, name);
+            const auto* value = find_field_in_anonymous_groups(packet.fields, name);
             if (!value || !value->encoding || value->encoding->kind != "f32") {
                 return;
             }
@@ -920,8 +905,8 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
 void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     if (entity.protocol <= 47 && event.original.context.direction == PacketDirection::ClientToServer &&
         (packet_name == "position" || packet_name == "position_look")) {
-        const auto y = coordinate(find_field(packet.fields, "y"), event.original.payload, false);
-        const auto stance = coordinate(find_field(packet.fields, "stance"), event.original.payload, false);
+        const auto y = coordinate(find_field_in_anonymous_groups(packet.fields, "y"), event.original.payload, false);
+        const auto stance = coordinate(find_field_in_anonymous_groups(packet.fields, "stance"), event.original.payload, false);
         if (entity.protocol <= 5 && !stance) {
             entity.position_issue = "Client stance is unavailable or non-finite";
             return;
@@ -936,7 +921,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     const bool delta = packet_name == "rel_entity_move" || packet_name == "entity_move_look";
     unsigned int flags = 0;
     if (!delta && event.original.context.direction == PacketDirection::ServerToClient && (packet_name == "position" || packet_name == "entity_teleport")) {
-        const auto field = find_field(packet.fields, "flags");
+        const auto field = find_field_in_anonymous_groups(packet.fields, "flags");
         if (field && field->integer) {
             flags = static_cast<unsigned int>(*field->integer) & 7;
         }
@@ -950,19 +935,19 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
         return;
     }
     EntityPosition position;
-    const auto* location = packet_name == "spawn_entity_painting" ? find_field(packet.fields, "location") : nullptr;
+    const auto* location = packet_name == "spawn_entity_painting" ? find_field_in_anonymous_groups(packet.fields, "location") : nullptr;
     vector<const vector<PacketField>*> updates{location ? &location->children : &packet.fields};
     const PacketField* steps = nullptr;
     if (entity.protocol == 777 && delta) {
-        const auto* movement = find_field(packet.fields, "move");
-        const auto* linear = movement ? find_field(movement->children, "linear") : nullptr;
-        steps = movement ? find_field(movement->children, "steps") : nullptr;
+        const auto* movement = find_field_in_anonymous_groups(packet.fields, "move");
+        const auto* linear = movement ? find_field_in_anonymous_groups(movement->children, "linear") : nullptr;
+        steps = movement ? find_field_in_anonymous_groups(movement->children, "steps") : nullptr;
         updates.clear();
         if (linear) {
             updates.push_back(&linear->children);
         }
     } else if (entity.protocol == 777 && packet_name == "sync_entity_position") {
-        steps = find_field(packet.fields, "steps");
+        steps = find_field_in_anonymous_groups(packet.fields, "steps");
     }
     if (steps) {
         updates.clear();
@@ -981,7 +966,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     double previous[]{entity.position ? entity.position->x : 0, entity.position ? entity.position->y : 0, entity.position ? entity.position->z : 0};
     for (const auto* update : updates) {
         for (size_t index = 0; index < 3; ++index) {
-            const auto field = find_field(*update, fields[index]);
+            const auto field = find_field_in_anonymous_groups(*update, fields[index]);
             if (delta) {
                 if (!field || !field->integer || !field->encoding || (field->encoding->kind != "i8" && field->encoding->kind != "i16")) {
                     entity.position_issue = "Unsupported relative position encoding";
@@ -1026,9 +1011,9 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     entity.position_issue.clear();
     if (entity.protocol <= 5 && event.original.context.direction == PacketDirection::ClientToServer &&
         (packet_name == "position" || packet_name == "position_look")) {
-        const auto stance = coordinate(find_field(packet.fields, "stance"), event.original.payload, false);
+        const auto stance = coordinate(find_field_in_anonymous_groups(packet.fields, "stance"), event.original.payload, false);
         if (stance && (entity.observations.contains("Stance Y") || entity.observations.size() < MAXIMUM_ENTITY_OBSERVATIONS)) {
-            entity.observations["Stance Y"] = {find_field(packet.fields, "stance")->value, string(packet_name), event.sequence, event.elapsed_us, false, {}};
+            entity.observations["Stance Y"] = {find_field_in_anonymous_groups(packet.fields, "stance")->value, string(packet_name), event.sequence, event.elapsed_us, false, {}};
         }
     }
 }
@@ -1049,7 +1034,7 @@ void EntityTracker::invalidate_position(const PlayPacketEvent& event, string_vie
             return;
         }
     } else if (packet && packet_name != "login" && packet_name != "respawn") {
-        const auto field = find_field(packet->fields, "entityId");
+        const auto field = find_field_in_anonymous_groups(packet->fields, "entityId");
         if (field && field->offset <= packet->consumed && field->length <= packet->consumed - field->offset) {
             id = entity_identifier(field);
         }
