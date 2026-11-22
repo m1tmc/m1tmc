@@ -242,7 +242,11 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     SocketDirectory directory;
     io_context context;
     AgentKeyStore old_store;
-    auto old_receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey key) { return old_store.store(move(key)); });
+    unsigned registrations = 0;
+    auto old_receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey key) {
+        ++registrations;
+        return old_store.store(move(key));
+    });
     old_receiver->start();
     const auto previous = registration(100, byte{1});
     stream_protocol::socket old_client(context);
@@ -250,8 +254,10 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     write(old_client, buffer(previous.message));
     context.restart();
 
-    require(context.run_one() == 1, "Receiver must accept the connection.");
-    require(context.run_one() == 1, "Receiver must read the registration before acknowledgement completion.");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (registrations == 0) {
+        require(context.run_one_until(deadline) == 1, "The old receiver must dispatch the registration before shutdown.");
+    }
 
     old_receiver.reset();
     AgentKeyStore fresh_store;
@@ -259,6 +265,7 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     fresh_receiver.start();
     pump(context);
 
+    require(registrations == 1, "Late acknowledgement completion must not dispatch the registration again.");
     require(!fresh_store.take(previous.key.fingerprint), "Restarted proxy must not inherit the previous store's registration.");
     require(is_agent_socket(directory.socket_path()), "Cancelled callbacks must not remove the replacement socket.");
 

@@ -778,7 +778,7 @@ void test_input_protocol_on_existing_endpoint() {
     require(sequences == std::vector<std::uint64_t>{0, 1, 2}, "The bounded existing local endpoint must accept polling and repeated distinct clicks.");
     receiver.set_input_handler([](const m1tmc::AgentInput& input) {
         require(input.target.has_value(), "The existing endpoint must deliver the client-target extension.");
-        return m1tmc::AgentInputControl{9, 7, 37, 91};
+        return m1tmc::AgentInputControl{9, 7, 0x1020304050607080, 0x1122334455667788};
     });
     std::array<byte, m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT> extended{byte{'M'}, byte{'1'}, byte{'I'}, byte{'3'}};
     extended[140] = byte{'1'};
@@ -788,8 +788,50 @@ void test_input_protocol_on_existing_endpoint() {
     pump(context);
     std::array<byte, 32> response{};
     read(client, buffer(response));
-    require(response[7] == byte{9} && response[15] == byte{7} && response[23] == byte{37} && response[31] == byte{91},
+    const array<byte, 32> expected{
+        byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{9},
+        byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{7},
+        byte{0x10}, byte{0x20}, byte{0x30}, byte{0x40}, byte{0x50}, byte{0x60}, byte{0x70}, byte{0x80},
+        byte{0x11}, byte{0x22}, byte{0x33}, byte{0x44}, byte{0x55}, byte{0x66}, byte{0x77}, byte{0x88}
+    };
+    require(response == expected,
         "Extended acknowledgements must bind world sequence and entity lifetime on the same bounded socket.");
+}
+
+void test_input_status_acknowledgements() {
+    SocketDirectory directory;
+    io_context context;
+    vector<uint64_t> received;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+    receiver.set_input_status_handler([&](const m1tmc::AgentInputStatus& status) {
+        received.push_back(status.sequence);
+        return status.sequence == 1;
+    });
+    receiver.start();
+
+    const stream_protocol::endpoint endpoint(directory.socket_path().string());
+    const size_t sequence_last_byte = 4 + m1tmc::AgentKeyFingerprint{}.size() + m1tmc::Sha256Digest{}.size() + sizeof(uint64_t) - 1;
+    for (const auto sequence : {0, 1, 2}) {
+        array<byte, m1tmc::AGENT_INPUT_STATUS_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'S'}, byte{'1'}};
+        message[sequence_last_byte] = static_cast<byte>(sequence);
+        stream_protocol::socket client(context);
+        client.connect(endpoint);
+        write(client, buffer(message));
+
+        array<byte, 1> response{};
+        bool completed = false;
+        boost::asio::async_read(client, buffer(response), [&](const error_code& error, size_t count) {
+            require(!error && count == response.size(), "A complete status message must receive its one-byte acknowledgement.");
+            completed = true;
+        });
+        context.restart();
+        while (!completed) {
+            require(context.run_one() == 1, "The acknowledgement exchange must make progress.");
+        }
+        require(response[0] == (sequence == 1 ? byte{1} : byte{0}), "The status acknowledgement must reflect parsing and handler acceptance.");
+        require_connection_closed(context, client, "The receiver must close the connection after acknowledging a status message.");
+    }
+    require(received == vector<uint64_t>{1, 2}, "The status handler must see each well-formed report exactly once and skip malformed reports.");
 }
 
 }
@@ -797,6 +839,7 @@ void test_input_protocol_on_existing_endpoint() {
 int main() {
     try {
         test_input_protocol_on_existing_endpoint();
+        test_input_status_acknowledgements();
 #ifndef _WIN32
         test_abnormal_termination_recovery();
         test_unrecorded_socket_is_preserved();
