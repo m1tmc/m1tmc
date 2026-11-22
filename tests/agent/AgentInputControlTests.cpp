@@ -252,6 +252,19 @@ void check_controls(bool region, bool entity = false) {
     require(!exchange(service, socket, invalid).request && !service.world_pick_snapshot().client_input,
         "An unauthenticated client must not acknowledge another client's capture.");
     exchange(service, socket, input);
+    if (region || entity) {
+        auto late_click = input;
+        late_click.request = 1;
+        late_click.sequence = 1;
+        const auto now = std::chrono::system_clock::now().time_since_epoch();
+        late_click.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+        const auto active = exchange(service, socket, late_click);
+        const auto selection = service.world_pick_snapshot();
+        require(active.request == 2 && active.revision == control.revision && selection.client_input,
+            "A late click from a cancelled request must leave the new acknowledgement active.");
+        require(selection.input_sequence == 0 && !selection.client_target && selection.client_inputs.empty() && selection.completed_regions.empty(),
+            "Acknowledging the new capture must not publish a click from the previous request.");
+    }
     service.cancel_world_pick(2, "Communication lost");
     std::this_thread::sleep_for(m1tmc::AGENT_INPUT_LEASE + 20ms);
     require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Cancelled,

@@ -444,7 +444,7 @@ void test_errors_and_cancelled_startup() {
 
     service.stop_proxy();
     context.restart();
-    context.run_for(milliseconds(30));
+    context.run();
 
     require(service.snapshot().state == ProxyConnectionState::Stopped, "Cancelled DNS callbacks must not resurrect a stopped proxy.");
 
@@ -456,6 +456,25 @@ void test_errors_and_cancelled_startup() {
 
     require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("already in use"),
         "Listener failures must leave the service stopped with an actionable error.");
+}
+
+void test_restart_before_cancelled_startup_completes() {
+    ConnectionService service;
+    auto& context = service.io_context();
+    tcp::acceptor occupied(context, {address_v4::loopback(), 0});
+    const auto settings = relay_settings(context, occupied.local_endpoint().port());
+    auto cancelled = settings;
+    cancelled.listen_port = to_string(occupied.local_endpoint().port());
+
+    require(service.begin_start(cancelled).has_value(), "The first lookup must start before the event loop runs.");
+    service.stop_proxy();
+    service.stop_proxy();
+    require(service.begin_start(settings).has_value(), "A replacement lookup may start before cancelled callbacks run.");
+
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    const auto status = service.snapshot();
+    require(status.state == ProxyConnectionState::Listening && status.listen == "127.0.0.1:" + settings.listen_port,
+        "Cancelled lookup and deadline callbacks must leave the replacement listener intact.");
 }
 
 void test_live_observer() {
@@ -678,6 +697,7 @@ int main(int argc, char** argv) {
     }
     test_start_stop_and_sessions();
     test_errors_and_cancelled_startup();
+    test_restart_before_cancelled_startup_completes();
     test_capture_cannot_be_overwritten();
     test_live_observer();
     test_partial_start_cleanup_and_recovery();

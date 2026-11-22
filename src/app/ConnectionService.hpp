@@ -106,6 +106,8 @@ private:
     bool campaign_replay_source = true;
     void record_script_trace(const std::string& line);
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
+    void start_interactive_listener(const UpstreamTarget& target);
+    void fail_startup(std::string_view message, std::string_view detail = {});
     void start_capture(bool exclusive);
     void cancel_startup();
     void start_javascript();
@@ -118,6 +120,8 @@ private:
     std::uint64_t startup_generation = 0;
     std::unique_ptr<EntityReferencePreparation> entity_references;
     void prepare_entity_references(const WorldBlockObservation& observed);
+    void advance_world_pick(WorldActivity& activity, const WorldPickSnapshot& current, std::chrono::steady_clock::time_point now);
+    void finish_world_pick_disarm(WorldActivity& activity, const WorldPickSnapshot& current);
     std::uint64_t pick_dispatcher_drops = 0;
     std::uint64_t pick_session = 0;
     AgentInputControl input_control;
@@ -132,8 +136,10 @@ private:
         std::uint64_t release_generation = 0;
     };
     std::map<std::string, InputStatusObservation> input_status;
+    void record_agent_input_presence(const AgentInput& input, const SessionSnapshot& owner);
     bool handle_agent_input_status(const AgentInputStatus& status);
     AgentInputControl handle_agent_input(const AgentInput& input);
+    void advance_agent_pick(const AgentInput& input, const WorldPickSnapshot& pending, const std::shared_ptr<const WorldSnapshot>& source);
 };
 
 }
