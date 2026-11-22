@@ -17,6 +17,7 @@ namespace {
 
 using m1tmc::decode_packet_structure;
 using m1tmc::edit_packet_field;
+using m1tmc::edit_packet_fields;
 using m1tmc::encode_packet_field_value;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
@@ -327,6 +328,42 @@ void test_structured_assignments() {
     require(!unknown && !malformed, "Unknown and malformed layouts must reject structured assignment.");
 }
 
+void test_length_changing_assignment_order() {
+    const vector<byte> original{byte{3}, byte{1}, byte{0xac}, byte{2}, byte{0x82}, byte{0}};
+    const MinecraftPacket entities{0x46, original};
+    const vector<byte> expected{byte{3}, byte{0xac}, byte{2}, byte{1}, byte{0x82}, byte{0}};
+    const vector<m1tmc::PacketFieldAssignment> grow_first{{"entityIds[0]", 300}, {"entityIds[1]", 1}};
+    require(edit_packet_fields(entities, S2C, grow_first) == expected,
+        "Both resizing edits must use the current field offsets and preserve the untouched noncanonical VarInt.");
+
+    const auto grown = edit_packet_field(entities, S2C, "entityIds[0]=300");
+    require(grown && edit_packet_field({entities.identifier, *grown}, S2C, "entityIds[1]=1") == expected,
+        "Structured assignments must produce the same bytes as the equivalent ordered text edits.");
+
+    const auto over_limit = edit_packet_fields(entities, S2C, grow_first, original.size());
+    require(!over_limit && over_limit.error() == "Structured assignment exceeds its payload limit." && entities.payload == original,
+        "An oversized intermediate edit must reject the batch even if a later edit would bring it within the budget.");
+    require(edit_packet_fields(entities, S2C, {{"entityIds[1]", 1}, {"entityIds[0]", 300}}, original.size()) == expected,
+        "Shrinking first must allow the same edits within the smaller budget.");
+}
+
+void test_structured_validation_errors() {
+    const MinecraftPacket interaction{0x19, {byte{1}, byte{1}, byte{0}}};
+    const auto missing = edit_packet_fields(interaction, C2S, {{"mouse", 2}, {"missing", 1}});
+    require(!missing && missing.error() == "Structured assignment requires an existing unambiguous writable field.",
+        "Original-layout assignment errors must take precedence over failures while applying earlier edits.");
+    const auto layout = edit_packet_fields(interaction, C2S, {{"mouse", 2}});
+    require(!layout && layout == edit_packet_field(interaction, C2S, "mouse=2") &&
+            layout.error() == "Edit changes the packet layout or makes it undecodable; the draft was not changed.",
+        "Both editing paths must retain the same layout-change error.");
+
+    const MinecraftPacket slot{0x34, {byte{0}, byte{2}}};
+    require(edit_packet_field(slot, C2S, "slotId=9") == vector<byte>{byte{0}, byte{9}}, "A text edit may preserve the layout while violating a Play rule.");
+    const auto invalid_slot = edit_packet_fields(slot, C2S, {{"slotId", 9}});
+    require(!invalid_slot && invalid_slot.error() == "Structured assignments failed packet validation.",
+        "Structured editing must still check Play rules after validating the final layout.");
+}
+
 void test_invalid_encoding_descriptors() {
     const vector<byte> payload(9, byte{0xaa});
     const vector<PacketFieldEncoding> encodings{
@@ -379,6 +416,8 @@ int main() {
     test_registry_sets_and_items();
     test_variable_width_and_structure();
     test_structured_assignments();
+    test_length_changing_assignment_order();
+    test_structured_validation_errors();
     test_invalid_encoding_descriptors();
     test_field_conditions();
 }

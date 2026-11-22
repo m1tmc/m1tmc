@@ -190,6 +190,8 @@ void test_legacy_brand_edits_rebuild_outer_lengths() {
 
             require(edited && *edited == expected.payload,
                 "Resized legacy brand edits must rebuild the outer signed-short byte count and inner VarInt string length.");
+            require(m1tmc::edit_packet_fields(original, context, {{"data.brand", value}}) == expected.payload,
+                "Structured legacy brand edits must rebuild both lengths and produce the same bytes as text edits.");
             require(decode_packet_structure({original.identifier, *edited}, context).status == StructuredDecodeStatus::Complete,
                 "Resized legacy payloads must remain fully inspectable in both directions.");
         }

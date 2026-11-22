@@ -345,6 +345,57 @@ expected<vector<byte>, string> encode_integer_value(const PacketFieldEncoding& e
     return bytes;
 }
 
+expected<const PacketFieldEncoding*, string> resolve_field_encoding(const vector<PacketField>& fields, string_view path) {
+    const auto field = find_packet_field(fields, path);
+    if (!field) {
+        return unexpected(field.error());
+    }
+    if (!(*field)->encoding) {
+        return unexpected("This field is structural or opaque and cannot be edited directly.");
+    }
+    return &*(*field)->encoding;
+}
+
+bool field_edits_overlap(const PacketFieldEncoding& first, const PacketFieldEncoding& second) {
+    if (first.offset >= second.offset + second.length || second.offset >= first.offset + first.length) {
+        return false;
+    }
+    if (first.offset != second.offset || first.length != second.length ||
+        first.bits == 0 || second.bits == 0 || first.shift >= 64 || second.shift >= 64 ||
+        first.bits > 64 - first.shift || second.bits > 64 - second.shift) {
+        return true;
+    }
+    return first.shift < second.shift + second.bits && second.shift < first.shift + first.bits;
+}
+
+expected<vector<byte>, string> apply_field_edit(const MinecraftPacket& packet, const PacketContext& context, StructuredPacket& decoded,
+    const PacketFieldEncoding& encoding, const vector<byte>& replacement, size_t payload_limit = MAXIMUM_PAYLOAD_BYTES) {
+    const size_t edited_size = packet.payload.size() - encoding.length + replacement.size();
+    if (edited_size > MAXIMUM_PAYLOAD_BYTES) {
+        return unexpected("Edited packet exceeds the 64 KiB draft limit.");
+    }
+    MinecraftPacket edited{packet.identifier, {}};
+    auto& payload = edited.payload;
+    payload.reserve(edited_size);
+    payload.insert(payload.end(), packet.payload.begin(), packet.payload.begin() + encoding.offset);
+    payload.insert(payload.end(), replacement.begin(), replacement.end());
+    payload.insert(payload.end(), packet.payload.begin() + encoding.offset + encoding.length, packet.payload.end());
+
+    const auto refreshed = refresh_custom_payload_length(packet, context, decoded.fields, payload);
+    if (!refreshed) {
+        return unexpected(refreshed.error());
+    }
+    auto checked = decode_packet_structure(edited, context);
+    if (checked.status != StructuredDecodeStatus::Complete || !same_packet_field_layout(decoded.fields, checked.fields)) {
+        return unexpected("Edit changes the packet layout or makes it undecodable; the draft was not changed.");
+    }
+    if (payload.size() > payload_limit) {
+        return unexpected("Structured assignment exceeds its payload limit.");
+    }
+    decoded = std::move(checked);
+    return std::move(payload);
+}
+
 }
 
 string packet_field_value_type(const PacketFieldEncoding& encoding) {
@@ -370,24 +421,24 @@ expected<vector<byte>, string> edit_packet_fields(
     if (payload_limit > MAXIMUM_PAYLOAD_BYTES || packet.payload.size() > payload_limit) {
         return unexpected("Structured packet exceeds its payload limit.");
     }
-    const auto decoded = decode_packet_structure(packet, context);
+    auto decoded = decode_packet_structure(packet, context);
     if (decoded.status != StructuredDecodeStatus::Complete) {
         return unexpected("Structured editing requires a fully decoded packet layout.");
     }
     std::set<string> assigned;
     vector<const PacketFieldEncoding*> encodings;
-    vector<string> expressions;
+    vector<string> literals;
+    vector<byte> first_replacement;
     for (const auto& assignment : assignments) {
         if (assignment.field.empty() || assignment.field.size() > 256 || assignment.field.find_first_of("= \t\r\n") != string::npos ||
             !assigned.insert(assignment.field).second) {
             return unexpected("Structured assignments require distinct supported field paths.");
         }
-        const auto found = find_packet_field(decoded.fields, assignment.field);
-        if (!found || !(*found)->encoding) {
+        const auto found = resolve_field_encoding(decoded.fields, assignment.field);
+        if (!found) {
             return unexpected("Structured assignment requires an existing unambiguous writable field.");
         }
-        const auto* field = *found;
-        const auto& encoding = *field->encoding;
+        const auto& encoding = **found;
         const auto type = packet_field_value_type(encoding);
         const auto& value = assignment.value;
         if ((type == "number" && !value.is_number()) || (type == "boolean" && !value.is_boolean()) || (type == "string" && !value.is_string()) ||
@@ -395,22 +446,12 @@ expected<vector<byte>, string> edit_packet_fields(
             return unexpected("Assignment value type differs from the field encoder: " + assignment.field);
         }
         for (const auto* previous : encodings) {
-            if (encoding.offset < previous->offset + previous->length && previous->offset < encoding.offset + encoding.length) {
-                bool disjoint_bits = false;
-                if (encoding.offset == previous->offset && encoding.length == previous->length && encoding.bits && previous->bits && encoding.bits < 64 &&
-                    previous->bits < 64 && encoding.shift < 64 && previous->shift < 64 && encoding.bits <= 64 - encoding.shift &&
-                    previous->bits <= 64 - previous->shift) {
-                    const uint64_t mask = ((uint64_t{1} << encoding.bits) - 1) << encoding.shift;
-                    const uint64_t previous_mask = ((uint64_t{1} << previous->bits) - 1) << previous->shift;
-                    disjoint_bits = (mask & previous_mask) == 0;
-                }
-                if (!disjoint_bits) {
-                    return unexpected("Structured assignments overlap or write the same field more than once.");
-                }
+            if (field_edits_overlap(encoding, *previous)) {
+                return unexpected("Structured assignments overlap or write the same field more than once.");
             }
         }
         string literal;
-        if (value.is_string() && encoding.kind == "UUID") {
+        if (encoding.kind == "UUID") {
             literal = value.get<string>();
         } else if (value.is_number_float() && encoding.kind != "f32" && encoding.kind != "f64") {
             const double number = value.get<double>();
@@ -428,23 +469,36 @@ expected<vector<byte>, string> edit_packet_fields(
         if (literal.size() > MAXIMUM_EDIT_CHARACTERS || assignment.field.size() + 1 > MAXIMUM_EDIT_CHARACTERS - literal.size()) {
             return unexpected("Structured assignment exceeds 8192 characters.");
         }
-        const auto encoded = encode_packet_field_value(encoding, literal, packet.payload);
+        auto encoded = encode_packet_field_value(encoding, literal, packet.payload);
         if (!encoded) {
             return unexpected(encoded.error());
         }
+        if (encodings.empty()) {
+            first_replacement = std::move(*encoded);
+        }
         encodings.push_back(&encoding);
-        expressions.push_back(assignment.field + "=" + literal);
+        literals.push_back(std::move(literal));
     }
-    MinecraftPacket edited = packet;
-    for (const auto& expression : expressions) {
-        auto payload = edit_packet_field(edited, context, expression);
-        if (!payload) {
-            return unexpected(payload.error());
+
+    auto payload = apply_field_edit(packet, context, decoded, *encodings.front(), first_replacement, payload_limit);
+    if (!payload) {
+        return unexpected(payload.error());
+    }
+    MinecraftPacket edited{packet.identifier, std::move(*payload)};
+    for (size_t index = 1; index < assignments.size(); ++index) {
+        const auto encoding = resolve_field_encoding(decoded.fields, assignments[index].field);
+        if (!encoding) {
+            return unexpected(encoding.error());
         }
-        if (payload->size() > payload_limit) {
-            return unexpected("Structured assignment exceeds its payload limit.");
+        const auto replacement = encode_packet_field_value(**encoding, literals[index], edited.payload);
+        if (!replacement) {
+            return unexpected(replacement.error());
         }
-        edited.payload = std::move(*payload);
+        auto next_payload = apply_field_edit(edited, context, decoded, **encoding, *replacement, payload_limit);
+        if (!next_payload) {
+            return unexpected(next_payload.error());
+        }
+        edited.payload = std::move(*next_payload);
     }
     if (!validate_play_packet(edited, context)) {
         return unexpected("Structured assignments failed packet validation.");
@@ -483,43 +537,20 @@ expected<vector<byte>, string> edit_packet_field(const MinecraftPacket& packet, 
         return unexpected("Both field path and value are required.");
     }
 
-    const auto decoded = decode_packet_structure(packet, context);
+    auto decoded = decode_packet_structure(packet, context);
     if (decoded.status != StructuredDecodeStatus::Complete) {
         return unexpected("Typed editing requires a fully decoded layout; this packet is partial, unknown, or malformed.");
     }
-    const auto found = find_packet_field(decoded.fields, path);
-    if (!found) {
-        return unexpected(found.error());
-    }
-    const auto* field = *found;
-    if (!field->encoding) {
-        return unexpected("This field is structural or opaque and cannot be edited directly.");
+    const auto encoding = resolve_field_encoding(decoded.fields, path);
+    if (!encoding) {
+        return unexpected(encoding.error());
     }
 
-    const auto& encoding = *field->encoding;
-    const auto replacement = encode_packet_field_value(encoding, value, packet.payload);
+    const auto replacement = encode_packet_field_value(**encoding, value, packet.payload);
     if (!replacement) {
         return unexpected(replacement.error());
     }
-    const size_t edited_size = packet.payload.size() - encoding.length + replacement->size();
-    if (edited_size > MAXIMUM_PAYLOAD_BYTES) {
-        return unexpected("Edited packet exceeds the 64 KiB draft limit.");
-    }
-    vector<byte> payload;
-    payload.reserve(edited_size);
-    payload.insert(payload.end(), packet.payload.begin(), packet.payload.begin() + encoding.offset);
-    payload.insert(payload.end(), replacement->begin(), replacement->end());
-    payload.insert(payload.end(), packet.payload.begin() + encoding.offset + encoding.length, packet.payload.end());
-
-    const auto refreshed = refresh_custom_payload_length(packet, context, decoded.fields, payload);
-    if (!refreshed) {
-        return unexpected(refreshed.error());
-    }
-    const auto checked = decode_packet_structure({packet.identifier, payload}, context);
-    if (checked.status != StructuredDecodeStatus::Complete || !same_packet_field_layout(decoded.fields, checked.fields)) {
-        return unexpected("Edit changes the packet layout or makes it undecodable; the draft was not changed.");
-    }
-    return payload;
+    return apply_field_edit(packet, context, decoded, **encoding, *replacement);
 }
 
 expected<bool, string> matches_packet_field_condition(const MinecraftPacket& packet, const PacketContext& context, string_view expression) {
