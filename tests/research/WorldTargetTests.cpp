@@ -154,7 +154,7 @@ void check_partial_shapes() {
     block(*source, {5, 1, 0}, static_cast<std::uint16_t>(upper - states->begin()));
     block(*source, {9, 1, 0});
     const auto through = target_observed_world(ray(source, {0.5, -0.37, 0.5}), 32);
-    if (!m1tmc::builtin_block_geometry(772)) {
+    if (!m1tmc::load_local_block_geometry(772, {})) {
         require(through.selectable && through.intersections.front().block == WorldBlockPosition{5, 1, 0} && through.intersections.front().geometry.find("fallback") != std::string::npos,
             "Without local geometry, slab targeting must use an explicitly approximate full-voxel fallback.");
         return;
@@ -402,7 +402,7 @@ void check_actual_client_camera() {
     input.client_camera = m1tmc::ClientCamera{{0.5, 1.62, 0.5}, {1, 0, 0}};
     input.observed.player.reset();
     input.observed.orientation = {};
-    const auto geometry = m1tmc::builtin_block_geometry(source->protocol, source->release);
+    const auto geometry = m1tmc::load_local_block_geometry(source->protocol, source->release);
     auto result = target_observed_world(input);
     require(result.client_camera && result.origin == input.client_camera->origin && result.intersections.front().block == WorldBlockPosition{301, 1, 0},
         "A captured rendered camera must target beyond gameplay reach without substituting a stale packet viewpoint.");

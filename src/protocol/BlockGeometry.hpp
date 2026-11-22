@@ -56,8 +56,7 @@ struct BlockGeometryTable {
 
 std::shared_ptr<const BlockGeometryTable> decode_block_geometry(std::string_view data);
 std::shared_ptr<const BlockGeometryTable> available_block_geometry(std::int32_t protocol, std::string_view release = {});
-std::shared_ptr<const BlockGeometryTable> builtin_block_geometry();
-std::shared_ptr<const BlockGeometryTable> builtin_block_geometry(std::int32_t protocol, std::string_view release = {});
+std::shared_ptr<const BlockGeometryTable> load_local_block_geometry(std::int32_t protocol, std::string_view release);
 std::array<double, 3> block_geometry_offset(const BlockGeometryState& state, const std::array<std::int32_t, 3>& position);
 std::optional<double> intersect_geometry_box(const GeometryBox& box, const std::array<double, 3>& origin,
     const std::array<double, 3>& direction, double maximum_distance);

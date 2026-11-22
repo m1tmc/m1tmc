@@ -278,7 +278,7 @@ void verify(const std::filesystem::path& directory) {
     require(retained && retained->blocks->version.matches(772, "1.21.8") &&
         retained->blocks->states.size() == blocks["states"].size(), "Publication must expose both exact-release tables.");
     for (const auto release : {"1.21.7", "1.21.9", "unknown"}) {
-        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
+        require(!m1tmc::load_local_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
             "Detailed shapes and entity dimensions must stay with their exact release.");
     }
     const auto reference = directory / "reference.json";
@@ -344,7 +344,7 @@ void verify(const std::filesystem::path& directory) {
     for (int thread = 0; thread < 4; ++thread) {
         readers.push_back(std::async(std::launch::async, [] {
             for (int call = 0; call < 1000; ++call) {
-                require(m1tmc::builtin_block_geometry(772, "1.21.8") && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"), "Concurrent readers must see valid snapshots.");
+                require(m1tmc::load_local_block_geometry(772, "1.21.8") && m1tmc::get_entity_type_dimensions(772, "player", "1.21.8"), "Concurrent readers must see valid snapshots.");
             }
         }));
     }
@@ -497,8 +497,8 @@ void verify_historical_flattened_geometry(const std::filesystem::path& directory
     }
     save(release_cache / "current", generation);
     require(!m1tmc::available_block_geometry(404, "1.13.2"), "An available-only lookup must leave the disk cache cold.");
-    auto first_load = std::async(std::launch::async, [] { return m1tmc::builtin_block_geometry(404, "1.13.2"); });
-    const auto loaded = m1tmc::builtin_block_geometry(404, "1.13.2");
+    auto first_load = std::async(std::launch::async, [] { return m1tmc::load_local_block_geometry(404, "1.13.2"); });
+    const auto loaded = m1tmc::load_local_block_geometry(404, "1.13.2");
     require(loaded && first_load.get() == loaded && m1tmc::available_block_geometry(404, "1.13.2") == loaded,
         "Concurrent on-demand lookups must share the validated disk snapshot with available-only readers.");
     require(m1tmc::import_local_geometry(directory).has_value(), "Flattened states must support historical artifact identity and partial reference dimensions.");

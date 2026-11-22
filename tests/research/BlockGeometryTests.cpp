@@ -35,9 +35,9 @@ std::uint16_t state(const m1tmc::BlockStateMapping& mapping, std::string_view na
 
 void shapes() {
     const auto mapping = m1tmc::builtin_block_states();
-    const auto table = m1tmc::builtin_block_geometry(772, "1.21.8");
+    const auto table = m1tmc::load_local_block_geometry(772, "1.21.8");
     require(table && table->states.size() == mapping->states(772)->size(), "Vanilla shape tables must match every verified state identity.");
-    require(!m1tmc::builtin_block_geometry(769) && !m1tmc::builtin_block_geometry(772, "1.21.7"), "Unverified releases must not borrow geometry silently.");
+    require(!m1tmc::load_local_block_geometry(769, {}) && !m1tmc::load_local_block_geometry(772, "1.21.7"), "Unverified releases must not borrow geometry silently.");
     const auto bottom = state(*mapping, "minecraft:oak_slab", {{"type", "bottom"}, {"waterlogged", "false"}});
     const auto top = state(*mapping, "minecraft:oak_slab", {{"type", "top"}, {"waterlogged", "false"}});
     const auto below_top = m1tmc::intersect_block_outline(table.get(), top, {0, 0, 0}, {-1, 0.25, 0.5}, {1, 0, 0}, 4);
@@ -75,20 +75,20 @@ void shapes() {
 }
 
 void dataset_versions() {
-    const auto blocks = m1tmc::builtin_block_geometry();
+    const auto blocks = m1tmc::load_local_block_geometry(772, "1.21.8");
     const auto detailed = m1tmc::available_local_geometry(772, "1.21.8");
     require(blocks && detailed && blocks->version.matches(772, "1.21.8") && detailed->blocks == blocks,
         "Geometry availability must identify the exact recorded dataset release.");
     require(m1tmc::get_entity_type_dimensions(772, "player", "1.21.8") == detailed->entities.at("player"),
         "Entity lookup must prefer matching detailed measurements.");
-    require(!m1tmc::builtin_block_geometry(772) && !m1tmc::builtin_block_geometry(772, "1.21.7"),
+    require(!m1tmc::load_local_block_geometry(772, {}) && !m1tmc::load_local_block_geometry(772, "1.21.7"),
         "Detailed blocks require their exact release.");
     for (const auto release : {"1.21.9", "unknown"}) {
-        require(!m1tmc::builtin_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
+        require(!m1tmc::load_local_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release),
             "An incompatible or unknown release must not borrow geometry.");
     }
     for (const auto protocol : {-1, 999999}) {
-        require(!m1tmc::builtin_block_geometry(protocol) && !m1tmc::get_entity_type_dimensions(protocol, "player"),
+        require(!m1tmc::load_local_block_geometry(protocol, {}) && !m1tmc::get_entity_type_dimensions(protocol, "player"),
             "An unsupported protocol must not resolve geometry.");
     }
 }
@@ -96,7 +96,7 @@ void dataset_versions() {
 }
 
 int main() {
-    if (!m1tmc::builtin_block_geometry()) {
+    if (!m1tmc::load_local_block_geometry(772, "1.21.8")) {
         const auto hit = m1tmc::intersect_block_outline(nullptr, 1, {0, 0, 0}, {-1, 0.25, 0.5}, {1, 0, 0}, 4);
         require(hit && !hit->verified && hit->distance == 1, "Missing geometry must retain an explicitly approximate full-voxel hit.");
         m1tmc::EntityRecord entity;
