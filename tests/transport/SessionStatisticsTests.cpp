@@ -10,7 +10,7 @@ namespace m1tmc {
 struct ProxySessionTestAccess {
     static void complete_write(ProxySession& session, PacketDirection direction, const std::shared_ptr<PendingPacketWrite>& write,
         const boost::system::error_code& error, std::size_t bytes) {
-        auto& queue = direction == PacketDirection::ClientToServer ? session.server_writes : session.client_writes;
+        auto& queue = session.outbound(direction).queue;
         test::require(queue.push(write) && queue.begin_write() == write, "The statistics fixture must establish an in-progress write.");
         const auto queued = session.snapshot(1);
         test::require(queued.client_bytes == 0 && queued.server_bytes == 0 && queued.delayed_writes == 1,

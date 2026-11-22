@@ -165,9 +165,9 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
     }
 
     agent_client_decryptor.emplace(move(*client_decryptor));
-    agent_server_encryptor.emplace(move(*server_encryptor));
+    server_endpoint.encryptor.emplace(move(*server_encryptor));
     agent_server_decryptor.emplace(move(*server_decryptor));
-    agent_client_encryptor.emplace(move(*client_encryptor));
+    client_endpoint.encryptor.emplace(move(*client_encryptor));
     agent_encryption_enabled = true;
 
     osyncstream(cout) << "[INFO] [Protocol] Agent AES-128-CFB8 transparent re-encryption enabled for JVM PID " << agent_key->process_identifier << ".\n";

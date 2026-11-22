@@ -2,6 +2,9 @@
 
 #include "ProxyTestSupport.hpp"
 
+#include <cstdint>
+#include <optional>
+
 namespace {
 
 using m1tmc::InterceptionAction;
@@ -117,9 +120,50 @@ void check_server_edits_and_timeout() {
     require(!fixture.server.interception_snapshot(1).armed, "Disable must forward the original even when the held packet has a working edit.");
 }
 
+void check_selective_release_with_network_delay() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto set_delay = [&](std::uint64_t delay_ms) {
+        require(fixture.server.set_network_delay(session, std::nullopt, delay_ms, [] { return true; }).has_value(),
+            "The clientbound delay must configure.");
+    };
+    set_delay(10'000);
+
+    constexpr auto identifier = 32767;
+    InterceptionCommand arm{InterceptionAction::Arm, S2C, identifier};
+    arm.hold_mode = m1tmc::InterceptionHoldMode::UntilReleased;
+    arm.policy = m1tmc::InterceptionPolicy::SelectedOnly;
+    fixture.server.interception_command(1, arm);
+
+    const auto original = framed({identifier, {byte{0x41}}}, COMPRESSION);
+    const auto follower = framed({identifier, {byte{0x42}}}, COMPRESSION);
+    fixture.server_packet(joined(original, follower));
+    fixture.until([&] { return fixture.server.session_snapshots().front().delayed_writes == 1; });
+    const auto held = fixture.server.interception_snapshot(1);
+    require(held.frames == 1 && held.held && held.held->packet.payload == vector<byte>{byte{0x41}} && fixture.client.available() == 0,
+        "Only the selected head must be held while its follower waits in the write queue.");
+
+    const auto command = release(held, InterceptionAction::ForwardEdited, {byte{0x43}});
+    require(fixture.server.interception_command(1, command).contains("queued"), "The edited release must join the delayed queue.");
+    const auto released = fixture.server.interception_snapshot(1);
+    require(!released.held && !released.last_write && fixture.server.session_snapshots().front().delayed_writes == 2 && fixture.client.available() == 0,
+        "Releasing a hold must queue its bytes behind the follower and leave delivery pending.");
+
+    set_delay(0);
+    const auto edited = framed({identifier, {byte{0x43}}}, COMPRESSION);
+    fixture.expect_client(joined(follower, edited));
+    fixture.until([&] { return fixture.server.interception_snapshot(1).last_write.has_value(); });
+    const auto delivery = *fixture.server.interception_snapshot(1).last_write;
+    require(delivery.written && delivery.held_sequence == command.sequence, "Delivery must retain the released hold's identity.");
+    fixture.server_packet(original);
+    fixture.expect_client(original);
+}
+
 }
 
 int main() {
     check_atomic_forward_and_guards();
     check_server_edits_and_timeout();
+    check_selective_release_with_network_delay();
 }

@@ -72,7 +72,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     }
 
     if (!packet_length_result->has_value()) {
-        read_from_client();
+        read_from_source(PacketDirection::ClientToServer);
         return;
     }
 
@@ -86,7 +86,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const size_t packet_data_size = static_cast<size_t>(packet_length.value);
     const size_t complete_frame_size = packet_length.encoded_byte_count + packet_data_size;
     if (initial_client_data_buffer.size() < complete_frame_size) {
-        read_from_client();
+        read_from_source(PacketDirection::ClientToServer);
         return;
     }
 
@@ -143,7 +143,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
                       << "  Server port:    " << rewritten_handshake.server_port << '\n';
 
     initial_client_data_buffer = vector<byte>{};
-    forward_to_server(move(transformed_data));
+    forward(PacketDirection::ClientToServer, move(transformed_data));
 }
 
 void ProxySession::disable_frame_inspection() {
@@ -429,7 +429,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
         const auto& wire_frame = **decoded_frame;
         const auto frame_state = protocol_state;
         const auto frame_compression = compression_threshold;
-        if (interception.head() && !interception_context_matches()) {
+        if (const auto& held = interception.head(); held && !interception_context_matches(held->context)) {
             close_connection();
             return nullopt;
         }
@@ -475,7 +475,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
 optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byte> encrypted_data, PacketDirection direction) {
     const bool from_client = direction == PacketDirection::ClientToServer;
     auto& decryptor = from_client ? agent_client_decryptor : agent_server_decryptor;
-    auto& encryptor = from_client ? agent_server_encryptor : agent_client_encryptor;
+    auto& encryptor = outbound(direction).encryptor;
     const auto direction_name = get_packet_direction_name(direction);
     if (!decryptor || !encryptor) {
         osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " agent encryption path is missing a cipher.\n";

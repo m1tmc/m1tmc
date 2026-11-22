@@ -43,15 +43,15 @@ using std::chrono::steady_clock;
 
 ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events,
     shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
-    : client_socket(move(client)), server_socket(context), interception_timer(context), protocol_timer(context), inactivity_timer(context),
-      client_write_timer(context), server_write_timer(context), client_delay_timer(context), server_delay_timer(context), delay_rule_timer(context),
+    : client_endpoint(move(client), context), server_endpoint(tcp::socket(context), context), interception_timer(context),
+      protocol_timer(context), inactivity_timer(context), delay_rule_timer(context),
       timeouts(timeouts), upstream_target(move(target)), proxy_mode(mode),
       play_event_dispatcher(move(events)), agent_key_store(move(keys)) {
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
     }
     error_code error;
-    const auto endpoint = client_socket.remote_endpoint(error);
+    const auto endpoint = client_endpoint.socket.remote_endpoint(error);
     if (!error) {
         const auto address = endpoint.address().to_string();
         client_address = (endpoint.address().is_v6() ? "[" + address + "]" : address) + ":" + std::to_string(endpoint.port());
@@ -65,7 +65,7 @@ void ProxySession::connect_to_server() {
     connection_started = true;
     arm_protocol_timeout(timeouts.connect, "connecting to the server");
     const shared_ptr<ProxySession> session = shared_from_this();
-    server_socket.async_connect(upstream_target.endpoint, [session](const error_code& error) { session->handle_server_connect(error); });
+    server_endpoint.socket.async_connect(upstream_target.endpoint, [session](const error_code& error) { session->handle_server_connect(error); });
 }
 
 void ProxySession::handle_server_connect(const error_code& error) {
@@ -86,8 +86,8 @@ void ProxySession::start_relay() {
     update_protocol_timeout();
     last_activity = steady_clock::now();
     schedule_inactivity_timeout();
-    read_from_client();
-    read_from_server();
+    read_from_source(PacketDirection::ClientToServer);
+    read_from_source(PacketDirection::ServerToClient);
 }
 
 void ProxySession::cancel_timer(steady_timer& timer) {
@@ -184,7 +184,7 @@ void ProxySession::begin_disconnect() {
     if (connection_closed || connection_closing) {
         return;
     }
-    if (c2s_delay.milliseconds || s2c_delay.milliseconds) {
+    if (server_endpoint.delay.milliseconds || client_endpoint.delay.milliseconds) {
         close_connection();
         return;
     }
@@ -195,7 +195,7 @@ void ProxySession::begin_disconnect() {
 }
 
 void ProxySession::finish_disconnect() {
-    if (connection_closing && !connection_closed && client_writes.empty() && server_writes.empty()) {
+    if (connection_closing && !connection_closed && client_endpoint.queue.empty() && server_endpoint.queue.empty()) {
         close_connection();
     }
 }
@@ -216,8 +216,8 @@ void ProxySession::close_connection() {
     publish_session_state(true);
     cancel_protocol_timeout();
     cancel_timer(inactivity_timer);
-    cancel_timer(client_write_timer);
-    cancel_timer(server_write_timer);
+    cancel_timer(client_endpoint.write_deadline);
+    cancel_timer(server_endpoint.write_deadline);
     cancel_interception_timeout();
     client_frame_decoder.clear();
     server_frame_decoder.clear();
@@ -237,17 +237,17 @@ void ProxySession::close_connection() {
     interception.clear();
 
     error_code ignored_error;
-    client_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
-    client_socket.close(ignored_error);
-    server_socket.shutdown(tcp::socket::shutdown_both, ignored_error);
-    server_socket.close(ignored_error);
+    client_endpoint.socket.shutdown(tcp::socket::shutdown_both, ignored_error);
+    client_endpoint.socket.close(ignored_error);
+    server_endpoint.socket.shutdown(tcp::socket::shutdown_both, ignored_error);
+    server_endpoint.socket.close(ignored_error);
     if (agent_key_store) {
         agent_key_store->forget_session(play_event_source.identity());
     }
     agent_client_decryptor.reset();
-    agent_server_encryptor.reset();
+    server_endpoint.encryptor.reset();
     agent_server_decryptor.reset();
-    agent_client_encryptor.reset();
+    client_endpoint.encryptor.reset();
 
     for (auto& completion : completions) {
         completion(unexpected("Session closed before replacement."));
@@ -255,11 +255,11 @@ void ProxySession::close_connection() {
     if (interception_closed) {
         publish_event(move(*interception_closed));
     }
-    client_writes.cancel(operation_aborted);
-    server_writes.cancel(operation_aborted);
+    client_endpoint.queue.cancel(operation_aborted);
+    server_endpoint.queue.cancel(operation_aborted);
 
-    osyncstream(cout) << "[INFO] [Connection] Session closed. Client -> server: " << client_to_server_byte_count << " bytes, server -> client: " << server_to_client_byte_count
-                      << " bytes | session=" << play_event_source.identity() << '\n';
+    osyncstream(cout) << "[INFO] [Connection] Session closed. Client -> server: " << server_endpoint.written_bytes
+                      << " bytes, server -> client: " << client_endpoint.written_bytes << " bytes | session=" << play_event_source.identity() << '\n';
     if (callback) {
         callback();
     }
@@ -278,17 +278,17 @@ SessionSnapshot ProxySession::snapshot(uint64_t number) const {
     result.wire_encrypted = wire_encryption_started;
     result.ready = can_inject();
     result.compression_threshold = compression_threshold;
-    result.client_bytes = client_to_server_byte_count;
-    result.server_bytes = server_to_client_byte_count;
+    result.client_bytes = server_endpoint.written_bytes;
+    result.server_bytes = client_endpoint.written_bytes;
     result.inspecting = !connection_closed && !connection_closing && client_frame_inspection_enabled && server_frame_inspection_enabled;
     result.protocol_generation = protocol_generation;
     result.identity = play_event_source.identity();
     result.client_address = client_address;
     result.observation_sequence = last_observation_sequence;
-    result.c2s_delay_ms = c2s_delay.milliseconds;
-    result.s2c_delay_ms = s2c_delay.milliseconds;
-    result.delayed_write_bytes = client_writes.bytes() + server_writes.bytes();
-    result.delayed_writes = client_writes.size() + server_writes.size();
+    result.c2s_delay_ms = server_endpoint.delay.milliseconds;
+    result.s2c_delay_ms = client_endpoint.delay.milliseconds;
+    result.delayed_write_bytes = client_endpoint.queue.bytes() + server_endpoint.queue.bytes();
+    result.delayed_writes = client_endpoint.queue.size() + server_endpoint.queue.size();
     result.world_sequence = entity_tracker ? entity_tracker->world_boundary_sequence() : 0;
     return result;
 }

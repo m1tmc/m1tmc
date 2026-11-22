@@ -273,25 +273,6 @@ vector<PacketReplacementSnapshot> ProxySession::interception_rules() {
     return result;
 }
 
-void ProxySession::stage_interception(PlayPacketEvent event, vector<byte> frame, vector<byte>& output) {
-    const PacketDirection direction = event.original.context.direction;
-    const bool manual_active = interception.armed() || interception.head();
-    if (!script_replacement_active() && (!manual_active || direction != interception.direction())) {
-        publish_event(move(event));
-        if (!connection_closed) {
-            output.insert(output.end(), frame.begin(), frame.end());
-        }
-        return;
-    }
-
-    const MinecraftPacket outgoing{event.original.identifier, event.original.payload};
-    if (script_replacement_active()) {
-        stage_script_replacement(move(event), outgoing, move(frame), output);
-    } else {
-        stage_manual_interception(move(event), outgoing, move(frame), output);
-    }
-}
-
 void ProxySession::stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing, vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
     const uint64_t sequence = event.sequence;
@@ -299,29 +280,29 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     PacketReplacementResult result;
     result.frame = move(frame);
     ReplacementCompletion completion;
-    bool finished = false;
+    bool reschedule_timeout = false;
     for (auto& rule : script_replacements) {
         if (!rule.packet.active()) {
             continue;
         }
         auto offered = rule.packet.offer(outgoing, context, sequence, move(result.frame), compression_threshold, PacketReplacement::Clock::now(), &event);
-        const bool selected = !rule.managed ? offered.completion.has_value() : offered.selected || (offered.completion && !*offered.completion);
-        if (selected || !rule.packet.active()) {
-            rule.view.active = rule.packet.active();
-            finished = finished || !rule.view.active;
+        const bool active = rule.packet.active();
+        const bool selected = rule.managed ? offered.selected || (offered.completion && !*offered.completion) : offered.completion.has_value();
+        if (selected || !active) {
+            rule.view.active = active;
+            reschedule_timeout = reschedule_timeout || !active;
             if (offered.completion) {
                 if (*offered.completion) {
                     ++rule.view.accepted;
                     rule.view.accepted_sequence = **offered.completion;
-                    rule.view.message = rule.view.active ? "Armed; forwarding decision staged."
-                                                         : "Completed; forwarding decision staged.";
+                    rule.view.message = active ? "Armed; forwarding decision staged." : "Completed; forwarding decision staged.";
                 } else {
                     rule.view.failed = !rule.view.permission || rule.view.permission->load();
                     rule.view.message = offered.completion->error();
                 }
-                completion = rule.packet.active() ? rule.completion : move(rule.completion);
+                completion = active ? rule.completion : move(rule.completion);
             }
-            if (!rule.packet.active() && rule.view.permission) {
+            if (!active && rule.view.permission) {
                 rule.view.permission->store(false);
             }
         }
@@ -332,30 +313,27 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
         result.completion.reset();
         result.decision.clear();
     }
-    if (finished) {
+    if (reschedule_timeout) {
         schedule_script_replacement_timeout();
     }
 
     publish_event(move(event));
-    if (connection_closed) {
-        if (completion) {
-            completion(unexpected("Session closed before replacement."));
+    if (!connection_closed) {
+        output.insert(output.end(), result.frame.begin(), result.frame.end());
+        if (result.completion) {
+            if (result.decision.empty()) {
+                result.decision = "script_replacement_failed";
+            }
+            auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, move(result.decision), 0, 0);
+            decision.interception->replacement = move(result.replacement);
+            publish_event(move(decision));
         }
-        return;
-    }
-    output.insert(output.end(), result.frame.begin(), result.frame.end());
-    if (!result.completion) {
-        return;
     }
 
-    const string action = result.decision.empty() ? "script_replacement_failed" : result.decision;
-    auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, action, 0, 0);
-    decision.interception->replacement = move(result.replacement);
-    publish_event(move(decision));
     if (completion) {
         if (connection_closed) {
             completion(unexpected("Session closed before replacement."));
-        } else {
+        } else if (result.completion) {
             completion(move(*result.completion));
         }
     }
@@ -363,12 +341,9 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
 
 void ProxySession::stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing, vector<byte> frame, vector<byte>& output) {
     const PacketContext context = event.original.context;
-    uint64_t held_sequence = event.sequence;
-    int32_t held_identifier = outgoing.identifier;
-    if (interception.head()) {
-        held_sequence = interception.head()->sequence;
-        held_identifier = interception.head()->packet.identifier;
-    }
+    const auto& previous_head = interception.head();
+    const uint64_t held_sequence = previous_head ? previous_head->sequence : event.sequence;
+    const int32_t held_identifier = previous_head ? previous_head->packet.identifier : outgoing.identifier;
     const size_t held_frames = interception.queued_frames();
     const size_t held_bytes = interception.queued_bytes();
     auto result = interception.offer(outgoing, context, event.sequence, move(frame), PacketInterception::Clock::now());
@@ -384,13 +359,13 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
     output.insert(output.end(), result.output.begin(), result.output.end());
     switch (result.step) {
         case InterceptionStep::Held: {
-            if (!interception.head()) {
+            const auto& head = interception.head();
+            if (!head) {
                 return;
             }
             schedule_interception_timeout();
-            const PacketHistoryEntry& head = *interception.head();
             auto decision = play_event_source.make_interception_event(
-                head.context, head.packet.identifier, head.sequence, "held", interception.queued_frames(), interception.queued_bytes());
+                head->context, head->packet.identifier, head->sequence, "held", interception.queued_frames(), interception.queued_bytes());
             publish_event(move(decision));
             break;
         }
@@ -434,13 +409,22 @@ bool ProxySession::process_play_frame(
         close_connection();
         return false;
     }
-    if (state_change) {
+    const bool script_active = !state_change && script_replacement_active();
+    const bool manual_active = !state_change && (interception.armed() || interception.head()) && context.direction == interception.direction();
+    if (!script_active && !manual_active) {
         publish_event(move(event));
-        if (!connection_closed) {
-            output.insert(output.end(), frame->begin(), frame->end());
+        if (connection_closed) {
+            return false;
         }
+        output.insert(output.end(), frame->begin(), frame->end());
+        return true;
+    }
+
+    const MinecraftPacket outgoing{event.original.identifier, event.original.payload};
+    if (script_active) {
+        stage_script_replacement(move(event), outgoing, move(*frame), output);
     } else {
-        stage_interception(move(event), move(*frame), output);
+        stage_manual_interception(move(event), outgoing, move(*frame), output);
     }
     return !connection_closed;
 }
@@ -486,12 +470,11 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(
     if (!frame) {
         return unexpected(frame.error());
     }
-    PacketWriteQueue& queue = direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-    if (!queue.can_push(frame->size())) {
+    auto& destination = outbound(direction);
+    if (!destination.queue.can_push(frame->size())) {
         return unexpected("Injection rejected: output queue is full.");
     }
-    optional<AesCfb8Cipher>& cipher = direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
-    auto encrypted = cipher->process(*frame);
+    auto encrypted = destination.encryptor->process(*frame);
     if (!encrypted) {
         close_connection();
         return unexpected("Injection encryption failed; session closed.");
@@ -508,35 +491,33 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(
     return sequence;
 }
 
-bool ProxySession::interception_context_matches() const {
-    return interception.head() && can_inject() && interception_generation == protocol_generation &&
-        interception_compression == compression_threshold && interception.head()->context.protocol_version == client_protocol_version &&
-        interception.head()->context.state == protocol_state;
+bool ProxySession::interception_context_matches(const PacketContext& context) const {
+    return can_inject() &&
+           interception_generation == protocol_generation &&
+           interception_compression == compression_threshold &&
+           context.protocol_version == client_protocol_version &&
+           context.state == protocol_state;
 }
 
 string ProxySession::release_interception(uint64_t sequence, InterceptionRelease action) {
-    if (!interception.head() || interception.head()->sequence != sequence) {
+    const auto& head = interception.head();
+    if (!head || head->sequence != sequence) {
         return "Held sequence no longer matches; select the current held packet again.";
     }
-    if (!interception_context_matches()) {
+    if (!interception_context_matches(head->context)) {
         close_connection();
         return "Interception context changed; session closed.";
     }
 
-    const PacketContext context = interception.head()->context;
-    const int32_t identifier = interception.head()->packet.identifier;
+    const PacketContext context = head->context;
+    const int32_t identifier = head->packet.identifier;
     const size_t frames = interception.queued_frames();
     const size_t bytes = interception.queued_bytes();
     const bool drop = action == InterceptionRelease::Drop;
     const bool selective = interception.policy() == InterceptionPolicy::SelectedOnly;
-    optional<MinecraftPacket> replacement;
-    expected<vector<byte>, string> plaintext;
-    if (action == InterceptionRelease::Forward) {
-        replacement = interception.edited();
-        plaintext = interception.forward(sequence, compression_threshold);
-    } else {
-        plaintext = interception.release(sequence, drop);
-    }
+    const bool apply_edit = action == InterceptionRelease::Forward;
+    auto replacement = apply_edit ? interception.edited() : std::nullopt;
+    const auto plaintext = apply_edit ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
     if (!plaintext) {
         return plaintext.error();
     }
@@ -544,18 +525,18 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
 
     vector<byte> encrypted_output;
     if (!plaintext->empty()) {
-        PacketWriteQueue& queue = context.direction == PacketDirection::ClientToServer ? server_writes : client_writes;
-        optional<AesCfb8Cipher>& cipher = context.direction == PacketDirection::ClientToServer ? agent_server_encryptor : agent_client_encryptor;
-        if (!cipher || !queue.can_push(plaintext->size())) {
+        const auto release_failed = [&](string message) {
             publish_event(play_event_source.make_interception_event(context, identifier, sequence, "release_failed", frames, bytes));
             close_connection();
-            return "Interception release failed; session closed.";
+            return message;
+        };
+        auto& destination = outbound(context.direction);
+        if (!destination.encryptor || !destination.queue.can_push(plaintext->size())) {
+            return release_failed("Interception release failed; session closed.");
         }
-        auto encrypted = cipher->process(*plaintext);
+        auto encrypted = destination.encryptor->process(*plaintext);
         if (!encrypted) {
-            publish_event(play_event_source.make_interception_event(context, identifier, sequence, "release_failed", frames, bytes));
-            close_connection();
-            return "Interception encryption failed; session closed.";
+            return release_failed("Interception encryption failed; session closed.");
         }
         encrypted_output = move(*encrypted);
     }
@@ -576,7 +557,8 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
             break;
     }
     auto decision = play_event_source.make_interception_event(context, identifier, sequence, move(decision_action), frames, bytes);
-    decision.interception->replacement = replacement;
+    const bool edited = replacement.has_value();
+    decision.interception->replacement = move(replacement);
     if (encrypted_output.empty()) {
         publish_event(move(decision));
     } else {
@@ -590,13 +572,12 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
         if (drop) {
             return "Held packet dropped. Later packets were not held. Interception disarmed.";
         }
-        return replacement ? "Edited held packet queued at the current stream position."
-                           : "Original held packet queued at the current stream position.";
+        return edited ? "Edited held packet queued at the current stream position." : "Original held packet queued at the current stream position.";
     }
     if (drop && plaintext->empty()) {
         return "Held packet dropped; no followers to forward. Interception disarmed.";
     }
-    if (replacement) {
+    if (edited) {
         return "Edited held packet and unchanged followers queued. Interception disarmed.";
     }
     if (drop) {

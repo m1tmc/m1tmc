@@ -40,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace m1tmc {
@@ -93,6 +94,29 @@ private:
     friend struct ProxySessionTestAccess;
     enum class InterceptionRelease { Forward, Drop, Disable, Timeout };
 
+    struct DelayRule {
+        std::uint64_t milliseconds = 0;
+        std::function<bool()> valid;
+    };
+
+    struct Endpoint {
+        Endpoint(boost::asio::ip::tcp::socket&& socket, boost::asio::io_context& context)
+            : socket(std::move(socket)), write_deadline(context), delay_timer(context) {
+        }
+
+        boost::asio::ip::tcp::socket socket;
+        PacketWriteQueue queue;
+        boost::asio::steady_timer write_deadline;
+        boost::asio::steady_timer delay_timer;
+        DelayRule delay;
+        std::optional<AesCfb8Cipher> encryptor;
+        std::uint64_t written_bytes = 0;
+    };
+
+    Endpoint& outbound(PacketDirection direction) {
+        return direction == PacketDirection::ClientToServer ? server_endpoint : client_endpoint;
+    }
+
     void handle_server_connect(const boost::system::error_code& error);
     void start_relay();
     void close_connection();
@@ -105,17 +129,15 @@ private:
     void set_protocol_state(ProtocolState state);
     void schedule_inactivity_timeout();
 
-    void read_from_client();
-    void read_from_server();
-    void handle_client_read(const boost::system::error_code& error, std::size_t received_byte_count);
-    void handle_server_read(const boost::system::error_code& error, std::size_t received_byte_count);
+    void read_from_source(PacketDirection direction);
+    void handle_read(PacketDirection direction, const boost::system::error_code& error, std::size_t received_byte_count);
     void process_client_data(std::span<const std::byte> received_data);
     void process_server_data(std::span<const std::byte> received_data);
     std::optional<std::vector<std::byte>> process_client_encryption_boundary(std::span<const std::byte> received_data);
-    void forward_to_client(std::vector<std::byte> data);
-    void forward_to_server(std::vector<std::byte> data);
+    void forward(PacketDirection direction, std::vector<std::byte> data);
     bool queue_write(PacketDirection direction, std::vector<std::byte> data, PacketWriteCompletion completion);
     void start_write(PacketDirection direction);
+    void release_delayed_writes(PacketDirection direction);
     void refresh_network_delay();
     void clear_network_delay();
     void monitor_network_delay();
@@ -149,7 +171,6 @@ private:
     void publish_session_state(bool closed = false);
     std::expected<void, std::string> queue_packet_write(PlayPacketEvent event, std::vector<std::byte> data);
     bool process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context, std::vector<std::byte>& output);
-    void stage_interception(PlayPacketEvent event, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void stage_script_replacement(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void stage_manual_interception(PlayPacketEvent event, const MinecraftPacket& outgoing, std::vector<std::byte> frame, std::vector<std::byte>& output);
     void schedule_interception_timeout();
@@ -162,6 +183,7 @@ private:
     std::expected<std::uint64_t, std::string> add_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction,
         std::uint64_t timeout_ms, std::string name, ReplacementCompletion completion, ExecutionPermission permission, bool managed);
     std::string release_interception(std::uint64_t sequence, InterceptionRelease action);
+    bool interception_context_matches(const PacketContext& context) const;
 
     std::function<void()> closed_callback;
     struct ScriptReplacement {
@@ -185,25 +207,14 @@ private:
     PacketDraftStore packet_drafts;
     MutationWorkspace mutation_workspace;
     std::deque<DraftSendStatus> draft_sends;
-    boost::asio::ip::tcp::socket client_socket;
-    boost::asio::ip::tcp::socket server_socket;
-    bool interception_context_matches() const;
+    Endpoint client_endpoint;
+    Endpoint server_endpoint;
     std::optional<std::uint64_t> interception_generation;
     std::optional<std::int32_t> interception_compression;
     boost::asio::steady_timer interception_timer;
     boost::asio::steady_timer protocol_timer;
     boost::asio::steady_timer inactivity_timer;
-    boost::asio::steady_timer client_write_timer;
-    boost::asio::steady_timer server_write_timer;
-    boost::asio::steady_timer client_delay_timer;
-    boost::asio::steady_timer server_delay_timer;
     boost::asio::steady_timer delay_rule_timer;
-    struct DelayRule {
-        std::uint64_t milliseconds = 0;
-        std::function<bool()> valid;
-    };
-    DelayRule c2s_delay;
-    DelayRule s2c_delay;
     bool delay_monitor_pending = false;
     std::string delay_error;
     ProxyTimeouts timeouts;
@@ -227,24 +238,18 @@ private:
     bool login_success_received = false;
     bool finish_configuration_received = false;
     bool configuration_restart_requested = false;
-    std::uint64_t client_to_server_byte_count = 0;
-    std::uint64_t server_to_client_byte_count = 0;
     bool client_frame_inspection_enabled = true;
     bool server_frame_inspection_enabled = true;
     bool connection_closed = false;
     bool connection_closing = false;
     bool connection_started = false;
-    PacketWriteQueue client_writes;
-    PacketWriteQueue server_writes;
     std::vector<std::byte> initial_client_data_buffer;
     std::shared_ptr<PlayPacketEventDispatcher> play_event_dispatcher;
     PlayPacketEventSource play_event_source;
     std::uint64_t last_observation_sequence = 0;
     std::shared_ptr<AgentKeyStore> agent_key_store;
     std::optional<AesCfb8Cipher> agent_client_decryptor;
-    std::optional<AesCfb8Cipher> agent_server_encryptor;
     std::optional<AesCfb8Cipher> agent_server_decryptor;
-    std::optional<AesCfb8Cipher> agent_client_encryptor;
     bool agent_encryption_enabled = false;
     bool wire_encryption_started = false;
 };
