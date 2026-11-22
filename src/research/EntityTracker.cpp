@@ -43,10 +43,6 @@ constexpr StructuredDecodeLimits ENTITY_PACKET_LIMITS{.nodes = 8192, .depth = 32
 
 enum class EntitySearch { Any, Id, Name, Type, Uuid };
 
-bool is_open(EntityState state) {
-    return state == EntityState::Spawned || state == EntityState::ReferenceOnly;
-}
-
 optional<int32_t> entity_identifier(const PacketField* field) {
     if (!field || !field->integer) {
         return {};
@@ -396,21 +392,20 @@ EntityRecord* EntityTracker::reference(int32_t id, const PlayPacketEvent& event)
 
 void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, string action, string detail) {
     entity.last_sequence = event.sequence;
-    if (spatial &&
-        (action == "spawn" || action == "remove" || action == "superseded" || action == "world_reset" || action == "position" || action == "first_position")) {
-        auto kind = action;
-        if (action == "position" && packet_name == "entity_teleport") {
-            kind = "teleport";
+    if (spatial) {
+        const bool position_event = action == "position" || action == "first_position";
+        const bool lifecycle_event = action == "spawn" || action == "remove" || action == "superseded" || action == "world_reset";
+        const bool valid_position = entity.position && entity.position_issue.empty();
+        const bool new_position = valid_position && entity.position->sequence == event.sequence;
+        if (lifecycle_event || (position_event && new_position)) {
+            auto kind = action == "position" && packet_name == "entity_teleport" ? "teleport" : action;
+            spatial->activity.push_back({entity.id, entity.generation, entity.world, move(kind), valid_position ? entity.position : std::nullopt, dimension, world_sequence});
         }
-        const bool valid = entity.position && entity.position_issue.empty();
-        if ((action != "position" && action != "first_position") || (valid && entity.position->sequence == event.sequence)) {
-            spatial->activity.push_back(
-                {entity.id, entity.generation, entity.world, move(kind), valid ? entity.position : std::nullopt, dimension, world_sequence});
+        const bool open = is_open(entity.state);
+        if (!open || !entity.position_issue.empty() || new_position) {
+            spatial->changes.push_back({entity.id, entity.generation, entity.local_player, open && valid_position ? entity.position : std::nullopt,
+                entity.state == EntityState::Spawned});
         }
-    }
-    if (spatial && ((!is_open(entity.state) || !entity.position_issue.empty()) || (entity.position && entity.position->sequence == event.sequence))) {
-        spatial->changes.push_back(
-            {entity.id, entity.generation, entity.local_player, is_open(entity.state) && entity.position_issue.empty() ? entity.position : std::nullopt, entity.state == EntityState::Spawned});
     }
     if (limits.history == 0) {
         return;
@@ -735,9 +730,14 @@ void EntityTracker::record_world_change(const PlayPacketEvent& event, string_vie
 
 void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     const auto id = entity_identifier(find_field_in_anonymous_groups(packet.fields, "entityId"));
+    if (!id) {
+        ++counters.skipped_packets;
+        return;
+    }
+    const auto& original = event.original;
     const auto* type_field = find_field_in_anonymous_groups(packet.fields, "type");
     auto type = entity_identifier(type_field);
-    if (event.original.context.protocol_version <= 47 && packet_name == "spawn_entity" && type_field && type_field->integer &&
+    if (original.context.protocol_version <= 47 && packet_name == "spawn_entity" && type_field && type_field->integer &&
         type_field->encoding && type_field->encoding->kind == "i8") {
         type = static_cast<int32_t>(*type_field->integer);
     }
@@ -748,21 +748,20 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     if (!uuid) {
         uuid = find_field_in_anonymous_groups(packet.fields, "entityUUID");
     }
-    const auto identity = entity_uuid(uuid, event.original.payload);
-    const bool legacy_identity = event.original.context.protocol_version <= 5 && uuid && read_profile_name(uuid, event.original.payload, 64).has_value();
+    const auto identity = entity_uuid(uuid, original.payload);
+    const auto legacy_identity = original.context.protocol_version <= 5 ? read_profile_name(uuid, original.payload) : std::nullopt;
     const auto name_field = find_field_in_anonymous_groups(packet.fields, "playerName");
-    const auto name = read_profile_name(name_field, event.original.payload);
+    const auto name = read_profile_name(name_field, original.payload);
     const bool needs_type = packet_name == "spawn_entity" || packet_name == "spawn_entity_living";
-    if (!id || (needs_type && !type) || (uuid && !identity && !legacy_identity) || (name_field && !name)) {
+    if ((needs_type && !type) || (uuid && !identity && !legacy_identity) || (name_field && !name)) {
         ++counters.skipped_packets;
         return;
     }
-    EntityRecord* entity = find_current(*id);
-    if (entity && is_open(entity->state)) {
-        entity->state = EntityState::Superseded;
-        append(*entity, event, packet_name, "superseded", "Spawn establishes a new lifetime for this entity ID");
+    if (auto* previous = find_current(*id); previous && is_open(previous->state)) {
+        previous->state = EntityState::Superseded;
+        append(*previous, event, packet_name, "superseded", "Spawn establishes a new lifetime for this entity ID");
     }
-    entity = create(*id, event);
+    auto* entity = create(*id, event);
     if (!entity) {
         return;
     }
@@ -796,11 +795,11 @@ void EntityTracker::record_spawn(const PlayPacketEvent& event, string_view packe
     const auto observations = record_observations(*entity, event, packet_name, packet);
     if (legacy_identity) {
         if (entity->observations.size() < MAXIMUM_ENTITY_OBSERVATIONS) {
-            entity->observations["Legacy player ID"] = {*read_profile_name(uuid, event.original.payload, 64), string(packet_name), event.sequence, event.elapsed_us, false, {}};
+            entity->observations["Legacy player ID"] = {*legacy_identity, string(packet_name), event.sequence, event.elapsed_us, false, {}};
         } else {
             ++entity->omitted_observations;
         }
-        entity->skin = read_skin(packet.fields, event.original.payload, event.sequence);
+        entity->skin = read_skin(packet.fields, original.payload, event.sequence);
     }
     append(*entity, event, packet_name, "spawn", summarize_packet(packet, observations));
 }
@@ -810,11 +809,13 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
         record_interaction(event, packet);
     }
     const bool removed = packet_name == "entity_destroy" || packet_name == "destroy_entity";
+    const bool position_packet = is_position_packet(packet_name);
+    const bool transform = position_packet || packet_name == "entity_look";
     const auto targets = entity_targets(packet_name, packet);
-    const auto detail = summarize_packet(packet);
+    const auto detail = transform || targets.empty() ? string{} : summarize_packet(packet);
     for (const int32_t id : targets) {
         EntityRecord* entity = removed ? find_current(id) : reference(id, event);
-        if (!entity) {
+        if (removed && !entity) {
             entity = create(id, event);
         }
         if (!entity) {
@@ -825,17 +826,17 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             entity->state = EntityState::Removed;
             action = "remove";
         }
-        if (is_position_packet(packet_name)) {
+        if (position_packet) {
             const bool first = !entity->position || !entity->position_issue.empty();
             record_position(*entity, event, packet_name, packet);
             action = first ? "first_position" : "position";
         }
         record_rotation(*entity, event, packet_name, packet);
-        const auto observations = record_observations(*entity, event, packet_name, packet);
-        const bool transform = is_position_packet(packet_name) || packet_name == "entity_look";
-        auto summary = observations.empty() ? detail : observations;
+        auto summary = record_observations(*entity, event, packet_name, packet);
         if (transform) {
-            summary = summarize_packet(packet, observations);
+            summary = summarize_packet(packet, summary);
+        } else if (summary.empty()) {
+            summary = detail;
         }
         append(*entity, event, packet_name, string(action), move(summary));
     }
@@ -903,10 +904,13 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
 }
 
 void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
+    const PacketField* stance_field = nullptr;
+    optional<double> stance;
     if (entity.protocol <= 47 && event.original.context.direction == PacketDirection::ClientToServer &&
         (packet_name == "position" || packet_name == "position_look")) {
         const auto y = coordinate(find_field_in_anonymous_groups(packet.fields, "y"), event.original.payload, false);
-        const auto stance = coordinate(find_field_in_anonymous_groups(packet.fields, "stance"), event.original.payload, false);
+        stance_field = find_field_in_anonymous_groups(packet.fields, "stance");
+        stance = coordinate(stance_field, event.original.payload, false);
         if (entity.protocol <= 5 && !stance) {
             entity.position_issue = "Client stance is unavailable or non-finite";
             return;
@@ -1009,12 +1013,8 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     position.relative = relative;
     entity.position = move(position);
     entity.position_issue.clear();
-    if (entity.protocol <= 5 && event.original.context.direction == PacketDirection::ClientToServer &&
-        (packet_name == "position" || packet_name == "position_look")) {
-        const auto stance = coordinate(find_field_in_anonymous_groups(packet.fields, "stance"), event.original.payload, false);
-        if (stance && (entity.observations.contains("Stance Y") || entity.observations.size() < MAXIMUM_ENTITY_OBSERVATIONS)) {
-            entity.observations["Stance Y"] = {find_field_in_anonymous_groups(packet.fields, "stance")->value, string(packet_name), event.sequence, event.elapsed_us, false, {}};
-        }
+    if (entity.protocol <= 5 && stance && (entity.observations.size() < MAXIMUM_ENTITY_OBSERVATIONS || entity.observations.contains("Stance Y"))) {
+        entity.observations["Stance Y"] = {stance_field->value, string(packet_name), event.sequence, event.elapsed_us, false, {}};
     }
 }
 
@@ -1033,7 +1033,7 @@ void EntityTracker::invalidate_position(const PlayPacketEvent& event, string_vie
         if (!id) {
             return;
         }
-    } else if (packet && packet_name != "login" && packet_name != "respawn") {
+    } else if (packet) {
         const auto field = find_field_in_anonymous_groups(packet->fields, "entityId");
         if (field && field->offset <= packet->consumed && field->length <= packet->consumed - field->offset) {
             id = entity_identifier(field);
@@ -1066,89 +1066,85 @@ std::shared_ptr<const EntitySpatialBatch> EntityTracker::record_spatial(const Pl
 }
 
 void EntityTracker::record(const PlayPacketEvent& event) {
-    if (event.original.context.state == ProtocolState::Configuration) {
+    const auto& packet = event.original;
+    if (packet.context.state == ProtocolState::Configuration) {
         record_metadata_configuration(event);
         return;
     }
-    if (event.injected || event.delivery || event.interception || event.original.context.state != ProtocolState::Play) {
+    if (event.injected || event.delivery || event.interception || packet.context.state != ProtocolState::Play) {
         return;
     }
-    const auto name = get_play_packet_name(event.original.identifier, event.original.context);
-    if (name == "start_configuration" && event.original.context.direction == PacketDirection::ServerToClient &&
+    const auto name = get_play_packet_name(packet.identifier, packet.context);
+    if (name == "start_configuration" && packet.context.direction == PacketDirection::ServerToClient &&
         event.origin == PlayPacketOrigin::Received && !event.replay_of && !event.draft_id) {
         record_gap(event.sequence, "Minecraft configuration restarted");
         return;
     }
-    if (!name || !is_relevant_packet(*name, event.original.context.direction)) {
+    if (!name || !is_relevant_packet(*name, packet.context.direction)) {
         return;
     }
-    if (limits.entities == 0 || event.original.payload.size() > limits.packet_bytes) {
-        ++counters.skipped_packets;
-        if (*name == "player_info") {
-            invalidate_skins();
-        }
-        invalidate_position(event, *name, nullptr);
-        invalidate_viewpoint(*name);
-        invalidate_rotation(event, *name, nullptr);
-        invalidate_observations(event, *name, nullptr);
-        return;
+    const auto packet_name = *name;
+    optional<StructuredPacket> decoded;
+    if (limits.entities != 0 && packet.payload.size() <= limits.packet_bytes) {
+        decoded = decode_packet_structure({packet.identifier, packet.payload}, packet.context, ENTITY_PACKET_LIMITS);
     }
-    const MinecraftPacket packet{event.original.identifier, event.original.payload};
-    const auto decoded = decode_packet_structure(packet, event.original.context, ENTITY_PACKET_LIMITS);
-    if (decoded.status != StructuredDecodeStatus::Complete || decoded.consumed != packet.payload.size()) {
+    if (!decoded || decoded->status != StructuredDecodeStatus::Complete || decoded->consumed != packet.payload.size()) {
         ++counters.skipped_packets;
-        if (*name == "player_info") {
+        if (packet_name == "player_info") {
             invalidate_skins();
         }
-        invalidate_position(event, *name, &decoded);
-        invalidate_viewpoint(*name);
-        invalidate_rotation(event, *name, &decoded);
-        invalidate_observations(event, *name, &decoded);
-        record_partial_reference(event, *name, decoded);
+        const auto* evidence = decoded ? &*decoded : nullptr;
+        invalidate_position(event, packet_name, evidence);
+        invalidate_viewpoint(packet_name);
+        invalidate_rotation(event, packet_name, evidence);
+        invalidate_observations(event, packet_name, evidence);
+        if (decoded) {
+            record_partial_reference(event, packet_name, *decoded);
+        }
         return;
     }
     if (event.origin == PlayPacketOrigin::Received && !event.decode_error && !event.replay_of && !event.draft_id) {
-        if (metadata_configuration_finished && viewpoint_session == event.session_id && viewpoint_protocol == event.original.context.protocol_version) {
-            const auto generation = event.protocol_generation.value_or(0);
+        const auto generation = event.protocol_generation.value_or(0);
+        if (metadata_configuration_finished && viewpoint_session == event.session_id && viewpoint_protocol == packet.context.protocol_version) {
             if (generation == viewpoint_generation || (viewpoint_generation < std::numeric_limits<uint64_t>::max() && generation == viewpoint_generation + 1)) {
                 viewpoint_generation = generation;
             }
             metadata_configuration_finished = false;
         }
         if ((!viewpoint_session.empty() && viewpoint_session != event.session_id) ||
-            (viewpoint_generation && viewpoint_generation != event.protocol_generation.value_or(0)) ||
-            (viewpoint_protocol && viewpoint_protocol != event.original.context.protocol_version)) {
+            (viewpoint_generation && viewpoint_generation != generation) ||
+            (viewpoint_protocol && viewpoint_protocol != packet.context.protocol_version)) {
             record_gap(event.sequence, "Connection or protocol generation changed");
         }
         viewpoint_session = event.session_id;
-        viewpoint_protocol = event.original.context.protocol_version;
-        viewpoint_generation = event.protocol_generation.value_or(0);
+        viewpoint_protocol = packet.context.protocol_version;
+        viewpoint_generation = generation;
     }
-    if (*name == "update_health") {
+    const bool local_position = packet_name == "position" || (packet_name == "position_look" && packet.context.direction == PacketDirection::ClientToServer);
+    if (packet_name == "update_health" || local_position) {
         EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
         if (entity && is_open(entity->state)) {
-            append(*entity, event, *name, "vitals", record_observations(*entity, event, *name, decoded));
+            if (local_position) {
+                const bool first = !entity->position || !entity->position_issue.empty();
+                record_position(*entity, event, packet_name, *decoded);
+                append(*entity, event, packet_name, first ? "first_position" : "position", summarize_packet(*decoded));
+            } else {
+                append(*entity, event, packet_name, "vitals", record_observations(*entity, event, packet_name, *decoded));
+            }
         }
-    } else if (*name == "position" || (*name == "position_look" && event.original.context.direction == PacketDirection::ClientToServer)) {
-        EntityRecord* entity = local_id ? find_current(*local_id) : nullptr;
-        if (entity && is_open(entity->state)) {
-            const bool first = !entity->position || !entity->position_issue.empty();
-            record_position(*entity, event, *name, decoded);
-            append(*entity, event, *name, first ? "first_position" : "position", summarize_packet(decoded));
-        }
-    } else if (*name == "player_info") {
-        record_profiles(event, decoded);
-        record_player_latency(event, decoded);
-    } else if (*name == "player_remove") {
-        record_profile_removals(event, decoded);
-    } else if (*name == "login" || *name == "respawn") {
-        record_world_change(event, *name, decoded);
-    } else if (is_spawn_packet(*name)) {
-        record_spawn(event, *name, decoded);
+    } else if (packet_name == "player_info") {
+        record_profiles(event, *decoded);
+        record_player_latency(event, *decoded);
+    } else if (packet_name == "player_remove") {
+        record_profile_removals(event, *decoded);
+    } else if (packet_name == "login" || packet_name == "respawn") {
+        record_world_change(event, packet_name, *decoded);
+    } else if (is_spawn_packet(packet_name)) {
+        record_spawn(event, packet_name, *decoded);
     } else {
-        record_references(event, *name, decoded);
+        record_references(event, packet_name, *decoded);
     }
-    record_viewpoint(event, *name, decoded);
+    record_viewpoint(event, packet_name, *decoded);
 }
 
 EntityTrackerStats EntityTracker::stats() const {

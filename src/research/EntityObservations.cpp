@@ -155,13 +155,10 @@ optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
     return ObservedItem{move(result), move(display)};
 }
 
-optional<EntityObservationMeaning> metadata_meaning(int32_t protocol, string_view name, const PacketField& value, const vector<byte>& payload,
+optional<EntityObservationMeaning> metadata_meaning(const ProtocolDefinition& definition, string_view name, const PacketField& value, const vector<byte>& payload,
     string_view serializer, string_view entity_type, const map<string, vector<string>>& registries) {
-    const auto* definition = get_protocol_definition(protocol);
-    if (!definition) {
-        return {};
-    }
-    const auto& layout = definition->entity_metadata;
+    const auto protocol = definition.version;
+    const auto& layout = definition.entity_metadata;
     if (auto meaning = interpret_entity_metadata(protocol, entity_type, name, serializer, value, registries)) {
         return meaning;
     }
@@ -331,19 +328,21 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             value += "...";
         }
     };
-    auto save = [&](string key, string value, optional<EntityObservationMeaning> meaning = {}) {
+    auto save = [&](string key, string value, optional<EntityObservationMeaning> meaning = {}) -> EntityObservation* {
         limit_observation_value(value);
         if (meaning) {
             limit_observation_value(meaning->value);
         }
-        if (!entity.observations.contains(key) && entity.observations.size() >= MAXIMUM_ENTITY_OBSERVATIONS) {
+        if (entity.observations.size() >= MAXIMUM_ENTITY_OBSERVATIONS && !entity.observations.contains(key)) {
             ++entity.omitted_observations;
-            return;
+            return nullptr;
         }
         if (summary.size() < MAXIMUM_OBSERVATION_SUMMARY) {
             summary += (summary.empty() ? "" : ", ") + (meaning ? meaning->label + '=' + meaning->value : key + '=' + value);
         }
-        entity.observations[move(key)] = {move(value), string(packet_name), event.sequence, event.elapsed_us, false, move(meaning)};
+        auto& observation = entity.observations[move(key)];
+        observation = {move(value), string(packet_name), event.sequence, event.elapsed_us, false, move(meaning)};
+        return &observation;
     };
     if (packet_name == "update_health") {
         const auto health = number(find_field_in_anonymous_groups(packet.fields, "health"), event.original.payload);
@@ -385,33 +384,30 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         if (const auto* ground = find_field_in_anonymous_groups(packet.fields, "onGround"); ground && ground->encoding && ground->encoding->kind == "bool" && ground->integer) {
             save("On ground", ground->value, EntityObservationMeaning{EntityObservationGroup::State, "On ground", *ground->integer ? "yes" : "no (observed)"});
         }
-        const auto primary = integer(find_field_in_anonymous_groups(packet.fields, "entityId"));
-        if (primary == entity.id && packet_name == "entity_status") {
-            if (const auto* status = find_field_in_anonymous_groups(packet.fields, "entityStatus"); status && status->integer) {
-                save("Entity status", to_string(*status->integer));
-            }
-        }
-        if (primary == entity.id && packet_name == "set_passengers") {
-            if (const auto* passengers = find_field_in_anonymous_groups(packet.fields, "passengers")) {
-                string ids;
-                for (const auto& passenger : passengers->children) {
-                    if (passenger.name.starts_with('[')) {
-                        summarize(passenger, ids);
-                    }
+        if ((packet_name == "entity_status" || packet_name == "set_passengers" || packet_name == "attach_entity") &&
+            integer(find_field_in_anonymous_groups(packet.fields, "entityId")) == entity.id) {
+            if (packet_name == "entity_status") {
+                if (const auto* status = find_field_in_anonymous_groups(packet.fields, "entityStatus"); status && status->integer) {
+                    save("Entity status", to_string(*status->integer));
                 }
-                save("Passengers", ids.empty() ? "none (observed)" : ids,
-                    EntityObservationMeaning{EntityObservationGroup::Relationships, "Passengers", ids.empty() ? "None (observed)" : ids + " (IDs at receipt)"});
-            }
-        }
-        if (primary == entity.id && packet_name == "attach_entity") {
-            if (const auto* holder = find_field_in_anonymous_groups(packet.fields, "vehicleId"); holder && holder->integer) {
+            } else if (packet_name == "set_passengers") {
+                if (const auto* passengers = find_field_in_anonymous_groups(packet.fields, "passengers")) {
+                    string ids;
+                    for (const auto& passenger : passengers->children) {
+                        if (passenger.name.starts_with('[')) {
+                            summarize(passenger, ids);
+                        }
+                    }
+                    save("Passengers", ids.empty() ? "none (observed)" : ids,
+                        EntityObservationMeaning{EntityObservationGroup::Relationships, "Passengers", ids.empty() ? "None (observed)" : ids + " (IDs at receipt)"});
+                }
+            } else if (const auto* holder = find_field_in_anonymous_groups(packet.fields, "vehicleId"); holder && holder->integer) {
                 const auto* leash = find_field_in_anonymous_groups(packet.fields, "leash");
                 const string relationship = entity.protocol <= 47 && leash && leash->integer == 0 ? "Vehicle" : "Leash holder";
                 save(relationship, to_string(*holder->integer), EntityObservationMeaning{EntityObservationGroup::Relationships, relationship,
                     *holder->integer == -1 ? "Detached (observed)" : "Entity #" + to_string(*holder->integer) + " (ID at receipt)"});
             }
         }
-
     }
     if ((packet_name == "entity_update_attributes" || packet_name == "update_attributes") && dimension_layout) {
         const auto properties = find_field_in_anonymous_groups(packet.fields, "properties");
@@ -476,16 +472,30 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         for (const auto& entry : metadata->children) {
             const auto index = integer(find_field_in_anonymous_groups(entry.children, "key"));
             const auto name = index && entity.type_name ? get_entity_metadata_name(entity.protocol, *entity.type_name, *index) : optional<string_view>{};
-            if (dimension_layout && name) {
-                const std::string_view expected = *name == "width" || *name == "height" || *name == "radius" ? "f32"
-                    : *name == "baby" ? "bool" : *name == "client_flags" ? "i8" : *name == "size" ? "varint" : "";
-                const auto* value = find_field_in_anonymous_groups(entry.children, "value");
-                if (!expected.empty() && (!value || !value->encoding || value->encoding->kind != expected)) {
-                    invalidate_observations(event, packet_name, &packet);
-                    return "Unexpected dimension metadata encoding; prior metadata retained as stale";
+            if (!name) {
+                continue;
+            }
+            string_view expected;
+            if (dimension_layout) {
+                if (*name == "width" || *name == "height" || *name == "radius") {
+                    expected = "f32";
+                } else if (*name == "baby") {
+                    expected = "bool";
+                } else if (*name == "client_flags") {
+                    expected = "i8";
+                } else if (*name == "size") {
+                    expected = "varint";
                 }
             }
-            if (name == "health" && !number(find_field_in_anonymous_groups(entry.children, "value"), event.original.payload)) {
+            if (expected.empty() && *name != "health") {
+                continue;
+            }
+            const auto* value = find_field_in_anonymous_groups(entry.children, "value");
+            if (!expected.empty() && (!value || !value->encoding || value->encoding->kind != expected)) {
+                invalidate_observations(event, packet_name, &packet);
+                return "Unexpected dimension metadata encoding; prior metadata retained as stale";
+            }
+            if (*name == "health" && !number(value, event.original.payload)) {
                 invalidate_observations(event, packet_name, &packet);
                 return "Unexpected health encoding; prior metadata retained as stale";
             }
@@ -508,7 +518,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     serializer_name = choice->second;
                 }
             }
-            if (name == "pose" && supports_observed_viewpoints(entity.protocol)) {
+            if (name == "pose" && definition && definition->observed_viewpoints) {
                 const auto pose = integer(value);
                 if (serializer_name == "pose" && value->encoding && value->encoding->kind == "varint" && pose) {
                     entity.pose = EntityPose{*pose, event.sequence, false};
@@ -519,23 +529,28 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     entity.pose->stale = true;
                 }
             }
+            EntityObservation* observation;
             if (name == "health") {
                 const auto health = number(value, event.original.payload);
-                save("Health", decimal(*health), EntityObservationMeaning{EntityObservationGroup::Vitals, "Health", decimal(*health) + " health points"});
+                const auto text = decimal(*health);
+                observation = save("Health", text, EntityObservationMeaning{EntityObservationGroup::Vitals, "Health", text + " health points"});
             } else {
                 string text = value->children.empty() ? value->value : string{};
                 if (text.empty()) {
                     summarize(*value, text);
                 }
-                save(name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index), text.empty() ? value->value : text,
-                    name ? metadata_meaning(entity.protocol, *name, *value, event.original.payload, serializer_name, *entity.type_name, metadata_registries) : optional<EntityObservationMeaning>{});
+                auto key = name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index);
+                optional<EntityObservationMeaning> meaning;
+                if (name && definition) {
+                    meaning = metadata_meaning(*definition, *name, *value, event.original.payload, serializer_name, *entity.type_name, metadata_registries);
+                }
+                observation = save(move(key), text.empty() ? value->value : move(text), move(meaning));
             }
-            const string key = name == "health" ? "Health" : name ? "Metadata: " + string(*name) : "Metadata #" + to_string(*index);
-            if (const auto found = entity.observations.find(key); found != entity.observations.end() && found->second.sequence == event.sequence) {
-                found->second.metadata_index = *index;
-                found->second.serializer_id = integer(serializer);
-                found->second.serializer = serializer_name;
-                found->second.field_type = value->type;
+            if (observation) {
+                observation->metadata_index = *index;
+                observation->serializer_id = integer(serializer);
+                observation->serializer = serializer_name;
+                observation->field_type = value->type;
             }
         }
     }
@@ -640,7 +655,7 @@ void EntityTracker::invalidate_observations(const PlayPacketEvent& event, string
         id = integer(find_field_in_anonymous_groups(packet->fields, "entityId"));
     }
     for (auto& [generation, entity] : entities) {
-        if ((entity.state != EntityState::Spawned && entity.state != EntityState::ReferenceOnly) || (id && entity.id != *id)) {
+        if (!is_open(entity.state) || (id && entity.id != *id)) {
             continue;
         }
         entity.observation_gaps[lifecycle ? "lifetime" : group] = event.sequence;

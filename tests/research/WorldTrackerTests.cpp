@@ -226,6 +226,36 @@ void check_publication_storage() {
         "Continuity loss must invalidate published chunk storage and aggregate costs together.");
 }
 
+void check_packet_routing_and_publication() {
+    constexpr int protocol = 772;
+    const auto source = fixture(protocol);
+    vector<m1tmc::WorldBlockObservation> observations;
+    WorldTracker tracker({}, [&](auto observed) {
+        const auto snapshot = tracker.snapshot(observed.session);
+        require(snapshot && snapshot->observation_sequence == observed.sequence && snapshot->world == observed.world &&
+                snapshot->dimension_sequence == observed.dimension_sequence && snapshot->loss_epoch == observed.loss_epoch,
+            "Play evidence must reach observers after its World snapshot is published.");
+        observations.push_back(std::move(observed));
+    });
+
+    const auto configuration = registry(protocol, payload(source, "registry"));
+    tracker.record(configuration);
+    const auto configured = tracker.snapshot(configuration.session_id);
+    require(configured && configured->observation_sequence == configuration.sequence && !configured->dimension.available && observations.empty(),
+        "Configuration registry data must publish a snapshot without emitting Play evidence or selecting a dimension.");
+
+    auto unknown = event(protocol, "map_chunk", 2, {});
+    unknown.original.identifier = std::numeric_limits<int32_t>::max();
+    tracker.record(unknown);
+    require(tracker.snapshot(configuration.session_id) == configured && observations.empty(),
+        "Unknown Play packet IDs must leave the current snapshot and evidence alone.");
+
+    tracker.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+    require(observations.size() == 1 && observations.back().packet_name == "map_chunk" && observations.back().changes.empty() &&
+            tracker.snapshot(configuration.session_id)->chunks.empty(),
+        "A relevant Play packet without an observed dimension must publish its packet evidence without terrain changes.");
+}
+
 void check_client_block_actions(int protocol) {
     const auto source = fixture(protocol);
     vector<m1tmc::WorldBlockObservation> observations;
@@ -2339,6 +2369,7 @@ int main(int argc, char** argv) {
         }
         check_world_identity_agreement();
         check_missing_world_identity();
+        check_packet_routing_and_publication();
         for (int protocol : {757, 759, 763}) {
             check_full_column_decode_validation(protocol);
             check_framed_column_observations_and_lifecycle(protocol);

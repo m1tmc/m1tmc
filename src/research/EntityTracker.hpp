@@ -296,6 +296,9 @@ private:
         std::optional<PlayerLatency> latency;
     };
 
+    static bool is_open(EntityState state) {
+        return state == EntityState::Spawned || state == EntityState::ReferenceOnly;
+    }
     EntityRecord* find_current(std::int32_t id);
     EntityRecord* create(std::int32_t id, const PlayPacketEvent& event);
     EntityRecord* reference(std::int32_t id, const PlayPacketEvent& event);

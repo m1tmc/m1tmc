@@ -510,10 +510,10 @@ void WorldTracker::publish(State& state) {
     }
 }
 
-void WorldTracker::configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol) {
+void WorldTracker::configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool known_packs) {
     const auto& packet = event.original;
     const bool from_server = packet.context.direction == PacketDirection::ServerToClient;
-    if (packet.identifier == (from_server ? protocol.chunks->known_pack_offer : protocol.chunks->known_pack_reply)) {
+    if (known_packs) {
         PacketReader reader(packet.payload);
         const auto count = reader.read_varint();
         if (!count || *count < 0 || *count > 64) {
@@ -556,60 +556,63 @@ void WorldTracker::configure(State& state, const PlayPacketEvent& event, const P
         } else {
             state.known_core = accepted;
         }
-    } else if (from_server && packet.identifier == protocol.chunks->registry_data) {
-        if (protocol.chunks->registry_codec) {
-            const auto decoded = decode_world_registry_codec(packet.payload);
-            reset(state, decoded ? "Waiting for the observed Play dimension" : "Registry codec unavailable: " + decoded.error(), true);
-            if (!decoded) {
-                ++state.view.rejected;
-                return;
-            }
-            state.dimensions = decoded->dimensions;
-            state.biome_count = decoded->biome_count;
-            if (protocol.minecraft_releases.size() == 1) {
-                state.view.release = protocol.minecraft_releases.front();
-            }
-            return;
-        }
-        const auto biomes = decode_world_biome_count(packet.payload);
-        if (!biomes) {
-            reset(state, "Biome registry unavailable: " + biomes.error(), true);
-            ++state.view.rejected;
-            return;
-        }
-        if (*biomes) {
-            if (state.view.dimension.available) {
-                reset(state, "Biome registry changed; waiting for fresh world data", false);
-            }
-            state.biome_count = **biomes;
-            return;
-        }
-        const auto decoded = decode_world_dimensions(packet.payload);
+        return;
+    }
+    if (protocol.chunks->registry_codec) {
+        const auto decoded = decode_world_registry_codec(packet.payload);
+        reset(state, decoded ? "Waiting for the observed Play dimension" : "Registry codec unavailable: " + decoded.error(), true);
         if (!decoded) {
-            reset(state, "Dimension registry unavailable: " + decoded.error(), true);
             ++state.view.rejected;
             return;
         }
-        if (decoded->empty()) {
-            return;
+        state.dimensions = decoded->dimensions;
+        state.biome_count = decoded->biome_count;
+        if (protocol.minecraft_releases.size() == 1) {
+            state.view.release = protocol.minecraft_releases.front();
         }
-        reset(state, "Waiting for the observed Play dimension", false);
-        state.dimensions = *decoded;
-        for (auto& dimension : state.dimensions) {
-            if (!dimension.transmitted && state.known_core) {
-                if (dimension.name == "minecraft:overworld" || dimension.name == "minecraft:overworld_caves") {
-                    dimension = {dimension.name, -64, 384, true};
-                } else if (dimension.name == "minecraft:the_nether" || dimension.name == "minecraft:the_end") {
-                    dimension = {dimension.name, 0, 256, true};
-                }
-            }
+        return;
+    }
+    const auto biomes = decode_world_biome_count(packet.payload);
+    if (!biomes) {
+        reset(state, "Biome registry unavailable: " + biomes.error(), true);
+        ++state.view.rejected;
+        return;
+    }
+    if (*biomes) {
+        if (state.view.dimension.available) {
+            reset(state, "Biome registry changed; waiting for fresh world data", false);
+        }
+        state.biome_count = **biomes;
+        return;
+    }
+    const auto decoded = decode_world_dimensions(packet.payload);
+    if (!decoded) {
+        reset(state, "Dimension registry unavailable: " + decoded.error(), true);
+        ++state.view.rejected;
+        return;
+    }
+    if (decoded->empty()) {
+        return;
+    }
+    reset(state, "Waiting for the observed Play dimension", false);
+    state.dimensions = *decoded;
+    if (!state.known_core) {
+        return;
+    }
+    for (auto& dimension : state.dimensions) {
+        if (dimension.transmitted) {
+            continue;
+        }
+        if (dimension.name == "minecraft:overworld" || dimension.name == "minecraft:overworld_caves") {
+            dimension = {dimension.name, -64, 384, true};
+        } else if (dimension.name == "minecraft:the_nether" || dimension.name == "minecraft:the_end") {
+            dimension = {dimension.name, 0, 256, true};
         }
     }
 }
 
-void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool login) {
-    const auto* definition = get_protocol_definition(event.original.context.protocol_version);
-    const auto& layout = *definition->chunks;
+void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool login) {
+    const auto& layout = *protocol.chunks;
     const auto limits = layout.login_registry ? StructuredDecodeLimits{131072, 32, 65536, 2 * 1024 * 1024}
                                              : StructuredDecodeLimits{4096, 32, 1024, 65536};
     const auto decoded = decode_packet_structure({event.original.identifier, event.original.payload}, event.original.context, limits);
@@ -617,8 +620,8 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
         reset(state, "Waiting for observed historical dimension data", true);
         state.biome_ids.assign(layout.fixed_biome_ids.begin(), layout.fixed_biome_ids.end());
         state.biome_count = static_cast<std::uint32_t>(state.biome_ids.size());
-        if (definition->minecraft_releases.size() == 1) {
-            state.view.release = definition->minecraft_releases.front();
+        if (protocol.minecraft_releases.size() == 1) {
+            state.view.release = protocol.minecraft_releases.front();
         }
     }
     const auto bytes = [&](const PacketField* value) -> std::optional<std::span<const std::byte>> {
@@ -644,8 +647,8 @@ void WorldTracker::enter_world(State& state, const PlayPacketEvent& event, bool 
         state.dimensions = registry->dimensions;
         state.biome_count = registry->biome_count;
         state.biome_ids = registry->biome_ids;
-        if (definition->minecraft_releases.size() == 1) {
-            state.view.release = definition->minecraft_releases.front();
+        if (protocol.minecraft_releases.size() == 1) {
+            state.view.release = protocol.minecraft_releases.front();
         }
     }
     const bool named = layout.registry_codec;
@@ -971,6 +974,28 @@ void WorldTracker::replace(State& state, WorldChunk chunk, bool neighbors) {
     }
 }
 
+void WorldTracker::apply_loss() {
+    const auto epoch = loss_epoch.load();
+    if (epoch == applied_loss) {
+        return;
+    }
+    applied_loss = epoch;
+    for (auto& [session, state] : states) {
+        const auto dimension = state.interrupted_dimension.value_or(state.view.dimension);
+        const auto name = state.view.world_name;
+        const auto sequence = state.view.dimension_sequence;
+        const auto world = state.view.world;
+        reset(state, "Observation loss: terrain cleared; waiting for confirmed world continuity and fresh chunks", false);
+        if (dimension.available && sequence) {
+            state.interrupted_dimension = dimension;
+            state.view.world_name = name;
+            state.view.dimension_sequence = sequence;
+            state.view.world = world;
+        }
+        publish(state);
+    }
+}
+
 void WorldTracker::record(const PlayPacketEvent& event) {
     if (cancellation.stop_requested()) {
         return;
@@ -978,78 +1003,72 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     if (event.dropped_events_before) {
         record_loss();
     }
-    const auto epoch = loss_epoch.load();
-    if (epoch != applied_loss) {
-        for (auto& [session, state] : states) {
-            const auto dimension = state.interrupted_dimension.value_or(state.view.dimension);
-            const auto name = state.view.world_name;
-            const auto sequence = state.view.dimension_sequence;
-            const auto world = state.view.world;
-            reset(state, "Observation loss: terrain cleared; waiting for confirmed world continuity and fresh chunks", false);
-            if (dimension.available && sequence) {
-                state.interrupted_dimension = dimension;
-                state.view.world_name = name;
-                state.view.dimension_sequence = sequence;
-                state.view.world = world;
-            }
-            applied_loss = epoch;
-            publish(state);
-        }
-        applied_loss = epoch;
-    }
+    apply_loss();
+
     const auto& packet = event.original;
+    const bool configuration = packet.context.state == ProtocolState::Configuration;
     if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception || event.replay_of || event.draft_id ||
-        event.session_id.empty() || (packet.context.state != ProtocolState::Configuration && packet.context.state != ProtocolState::Play) ||
-        limits.sessions == 0) {
+        event.session_id.empty() || (!configuration && packet.context.state != ProtocolState::Play) || limits.sessions == 0) {
         return;
     }
-    const auto packet_name = get_play_packet_name(packet.identifier, packet.context);
-    const auto retained = states.find(event.session_id);
-    if (retained != states.end() && retained->second.interrupted_dimension) {
-        auto& state = retained->second;
-        if (event.protocol_generation != state.view.protocol_generation || packet.context.state == ProtocolState::Configuration ||
-                (packet_name && (*packet_name == "login" || *packet_name == "respawn" || *packet_name == "start_configuration"))) {
+
+    const auto name = configuration ? std::nullopt : get_play_packet_name(packet.identifier, packet.context);
+    auto session = states.find(event.session_id);
+    if (session != states.end() && session->second.interrupted_dimension) {
+        auto& state = session->second;
+        if (event.protocol_generation != state.view.protocol_generation || configuration ||
+            name == "login" || name == "respawn" || name == "start_configuration") {
             reset(state, "Observation continuity changed; waiting for fresh world identity", true);
             publish(state);
         } else if (event.entities && event.entities->world_sequence == state.view.dimension_sequence &&
-                event.entities->dimension == state.view.world_name) {
+                   event.entities->dimension == state.view.world_name) {
             state.view.dimension = *state.interrupted_dimension;
             state.interrupted_dimension.reset();
             state.view.message = "Observation continuity confirmed; waiting for fresh chunks";
             publish(state);
         }
     }
-    const auto definition = get_protocol_definition(packet.context.protocol_version);
-    if (!definition) {
+
+    const auto* protocol = get_protocol_definition(packet.context.protocol_version);
+    if (!protocol) {
         return;
     }
-    const auto name = get_play_packet_name(packet.identifier, packet.context);
-    const bool action_packet = observer && packet.context.state == ProtocolState::Play && packet.context.direction == PacketDirection::ClientToServer && name &&
-        (*name == "block_place" || *name == "block_dig");
-    const bool relevant = packet.context.state == ProtocolState::Configuration ? definition->chunks.has_value() && !definition->chunks->login_registry &&
-            !definition->chunks->numeric_dimension &&
-            (packet.identifier ==
-                    (packet.context.direction == PacketDirection::ServerToClient ? definition->chunks->known_pack_offer
-                                                                                 : definition->chunks->known_pack_reply) ||
-                (packet.context.direction == PacketDirection::ServerToClient && packet.identifier == definition->chunks->registry_data))
-                                                                               : action_packet ||
-            (packet.context.direction == PacketDirection::ServerToClient && name &&
-                (*name == "login" || *name == "respawn" || *name == "map_chunk" || *name == "map_chunk_bulk" || *name == "unload_chunk" || *name == "block_change" ||
-                    *name == "multi_block_change" || *name == "update_view_position" || *name == "start_configuration" ||
-                    (*name == "update_light" && definition->chunks && definition->chunks->sections != ChunkSectionLayout::Continuous)));
-    if (!relevant) {
-        return;
-    }
-    if (!states.contains(event.session_id) && states.size() == limits.sessions) {
-        const auto remove =
-            std::min_element(states.begin(), states.end(), [](const auto& left, const auto& right) { return left.second.touched < right.second.touched; });
-        {
-            std::lock_guard lock(published_mutex);
-            published.erase(remove->first);
+    const auto& layout = protocol->chunks;
+    const bool from_server = packet.context.direction == PacketDirection::ServerToClient;
+    bool known_packs = false;
+    if (configuration) {
+        if (!layout || layout->login_registry || layout->numeric_dimension) {
+            return;
         }
-        states.erase(remove);
+        known_packs = packet.identifier == (from_server ? layout->known_pack_offer : layout->known_pack_reply);
+        const bool registry = from_server && packet.identifier == layout->registry_data;
+        if (!known_packs && !registry) {
+            return;
+        }
+    } else if (from_server) {
+        const bool lighting = name == "update_light" && layout && layout->sections != ChunkSectionLayout::Continuous;
+        if (name != "login" && name != "respawn" && name != "start_configuration" && name != "update_view_position" &&
+            name != "map_chunk" && name != "map_chunk_bulk" && name != "unload_chunk" &&
+            name != "block_change" && name != "multi_block_change" && !lighting) {
+            return;
+        }
+    } else if (!observer || (name != "block_place" && name != "block_dig")) {
+        return;
     }
-    auto& state = states[event.session_id];
+
+    if (session == states.end()) {
+        if (states.size() == limits.sessions) {
+            const auto oldest = std::min_element(states.begin(), states.end(),
+                [](const auto& left, const auto& right) { return left.second.touched < right.second.touched; });
+            {
+                std::lock_guard lock(published_mutex);
+                published.erase(oldest->first);
+            }
+            states.erase(oldest);
+        }
+        session = states.try_emplace(event.session_id).first;
+    }
+    auto& state = session->second;
     state.touched = ++touched;
     state.view.session = event.session_id;
     if (state.view.protocol && state.view.protocol != packet.context.protocol_version) {
@@ -1061,18 +1080,18 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     }
     state.view.protocol = packet.context.protocol_version;
     state.view.protocol_generation = event.protocol_generation.value_or(0);
-    if (!definition->chunks) {
+    if (!layout) {
         reset(state, "Terrain decoding is not implemented for protocol " + std::to_string(packet.context.protocol_version), true);
         publish(state);
         return;
     }
+
     WorldBlockObservation observed;
-    const auto& layout = *definition->chunks;
-    if (action_packet) {
+    if (!configuration && !from_server) {
         if (state.view.dimension.available) {
-            const auto decoded = block_action(event, *name == "block_dig");
+            auto decoded = block_action(event, name == "block_dig");
             if (decoded) {
-                observed.action = *decoded;
+                observed.action = std::move(*decoded);
             } else {
                 ++state.view.rejected;
                 state.view.message = decoded.error();
@@ -1081,161 +1100,182 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     } else if (packet.payload.size() > 2 * 1024 * 1024) {
         reset(state, "World packet exceeds the 2 MiB observation limit; reconnect to restore terrain", true);
         ++state.view.rejected;
-    } else if (packet.context.state == ProtocolState::Configuration) {
-        configure(state, event, *definition);
-    } else if (*name == "start_configuration") {
-        reset(state, "Configuration restarted; waiting for fresh dimension data", true);
-    } else if (*name == "login" || *name == "respawn") {
-        enter_world(state, event, *name == "login");
-    } else if (*name == "update_view_position") {
-        PacketReader reader(packet.payload);
-        const auto x = reader.read_varint();
-        const auto z = reader.read_varint();
-        if (x && z && !reader.has_remaining_data()) {
-            if (state.center != Coordinate{*x, *z}) {
-                state.center = Coordinate{*x, *z};
-                state.deferred.clear();
-            }
-        }
-    } else if (state.view.dimension.available) {
-        if (*name == "map_chunk") {
-            const auto position = horizontal(packet.payload);
-            const auto previous = position ? state.chunks.find(*position) : state.chunks.end();
-            auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count,
-                previous != state.chunks.end() ? previous->second.get() : nullptr, state.biome_ids);
-            if (decoded) {
-                const bool unloaded = decoded->status == WorldChunkStatus::Unloaded;
-                if (unloaded) {
-                    ++state.view.server_unloads;
-                } else {
-                    ++state.view.decoded_chunks;
-                }
-                decoded->sequence = event.sequence;
-                replace(state, std::move(*decoded));
-                state.view.message = unloaded ? "Chunk unloaded by server" : "Observed terrain · colors identify block-state IDs; shapes are unit cubes";
-            } else {
-                ++state.view.rejected;
-                state.view.message = "Chunk unavailable: " + decoded.error();
-                if (const auto position = horizontal(packet.payload)) {
-                    WorldChunk unavailable;
-                    unavailable.x = position->first;
-                    unavailable.z = position->second;
-                    unavailable.min_y = state.view.dimension.min_y;
-                    unavailable.height = state.view.dimension.height;
-                    unavailable.sequence = event.sequence;
-                    replace(state, std::move(unavailable));
-                }
-            }
-        } else if (*name == "map_chunk_bulk") {
-            auto decoded = decode_bulk_chunk_packet(packet.payload, state.view.dimension, layout);
-            if (!decoded) {
-                reset(state, "Invalid bulk chunk packet; terrain invalidated: " + decoded.error(), false);
-                ++state.view.rejected;
-            } else {
-                for (auto& chunk : *decoded) {
-                    chunk.sequence = event.sequence;
-                    replace(state, std::move(chunk));
-                    ++state.view.decoded_chunks;
-                }
-                state.view.message = "Observed bulk chunk data · colors identify block-state IDs; shapes are unit cubes";
-            }
-        } else if (*name == "update_light") {
-            const auto decoded = validate_world_light_packet(packet.payload, state.view.dimension, layout);
-            if (!decoded) {
-                ++state.view.rejected;
-                state.view.message = "Lighting unavailable: " + decoded.error();
-            }
-        } else if (*name == "unload_chunk") {
-            if (const auto position = horizontal(packet.payload); position && packet.payload.size() == 8) {
-                ++state.view.server_unloads;
-                WorldChunk unloaded;
-                unloaded.x = layout.unload_z_first ? position->second : position->first;
-                unloaded.z = layout.unload_z_first ? position->first : position->second;
-                unloaded.min_y = state.view.dimension.min_y;
-                unloaded.height = state.view.dimension.height;
-                unloaded.status = WorldChunkStatus::Unloaded;
-                unloaded.sequence = event.sequence;
-                replace(state, std::move(unloaded));
-            } else {
-                reset(state, "Invalid chunk unload; terrain invalidated", false);
-                ++state.view.rejected;
-            }
-        } else if (*name == "block_change" || *name == "multi_block_change") {
-            const auto decoded = decode_world_block_updates(packet.payload, *name == "multi_block_change", layout);
-            if (!decoded) {
-                reset(state, "Invalid block update; terrain invalidated: " + decoded.error(), false);
-                ++state.view.rejected;
-            } else {
-                std::map<Coordinate, WorldChunk> changed;
-                std::set<Coordinate> boundaries;
-                for (const auto& update : *decoded) {
-                    const Coordinate coordinate{chunk_coordinate(update.x), chunk_coordinate(update.z)};
-                    const auto found = state.chunks.find(coordinate);
-                    if (found == state.chunks.end() || found->second->status != WorldChunkStatus::Decoded || update.y < found->second->min_y ||
-                        update.y >= found->second->min_y + found->second->height) {
-                        ++state.view.ignored_updates;
-                        continue;
-                    }
-                    const auto x = update.x - coordinate.first * 16;
-                    const auto z = update.z - coordinate.second * 16;
-                    const auto offset = static_cast<size_t>(update.y - found->second->min_y) * 256 + z * 16 + x;
-                    auto item = changed.find(coordinate);
-                    const auto& blocks = item == changed.end() ? found->second->blocks : item->second.blocks;
-                    if (blocks[offset] == update.state) {
-                        continue;
-                    }
-                    if (item == changed.end()) {
-                        item = changed.emplace(coordinate, *found->second).first;
-                    }
-                    auto& chunk = item->second;
-                    chunk.sequence = event.sequence;
-                    if (observer) {
-                        observed.changes.push_back({{update.x, update.y, update.z}, chunk.blocks[offset], update.state, chunk.loaded_sequence});
-                    }
-                    chunk.blocks[offset] = update.state;
-                    ++state.view.block_updates;
-                    if (x == 0) {
-                        boundaries.emplace(coordinate.first - 1, coordinate.second);
-                    } else if (x == 15) {
-                        boundaries.emplace(coordinate.first + 1, coordinate.second);
-                    }
-                    if (z == 0) {
-                        boundaries.emplace(coordinate.first, coordinate.second - 1);
-                    } else if (z == 15) {
-                        boundaries.emplace(coordinate.first, coordinate.second + 1);
-                    }
-                }
-                for (auto& [coordinate, chunk] : changed) {
-                    if (chunk.blocks != state.chunks.at(coordinate)->blocks) {
-                        replace(state, std::move(chunk), false);
-                    }
-                }
-                for (const auto& coordinate : boundaries) {
-                    queue_mesh(state, coordinate);
-                }
-            }
-        }
+    } else if (configuration) {
+        configure(state, event, *protocol, known_packs);
+    } else {
+        record_play(state, event, *protocol, *name, observed);
     }
     state.view.observation_sequence = event.sequence;
     publish(state);
-    if (observer && packet.context.state == ProtocolState::Play) {
-        if (!observed.changes.empty()) {
-            observed.mapping = available_block_states();
+
+    if (!observer || configuration) {
+        return;
+    }
+    if (!observed.changes.empty()) {
+        observed.mapping = available_block_states();
+    }
+    observed.session = state.view.session;
+    observed.protocol = state.view.protocol;
+    observed.protocol_generation = state.view.protocol_generation;
+    observed.world = state.view.world;
+    observed.dimension_sequence = state.view.dimension_sequence;
+    observed.loss_epoch = applied_loss;
+    observed.dimension = state.view.world_name;
+    observed.release = state.view.release;
+    observed.sequence = event.sequence;
+    observed.elapsed_us = event.elapsed_us;
+    observed.timestamp_unix_us = event.timestamp_unix_us;
+    observed.packet_id = packet.identifier;
+    observed.packet_name = *name;
+    observer(std::move(observed));
+}
+
+void WorldTracker::record_play(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, std::string_view name, WorldBlockObservation& observed) {
+    const auto& packet = event.original;
+    if (name == "start_configuration") {
+        reset(state, "Configuration restarted; waiting for fresh dimension data", true);
+        return;
+    }
+    if (name == "login" || name == "respawn") {
+        enter_world(state, event, protocol, name == "login");
+        return;
+    }
+    if (name == "update_view_position") {
+        PacketReader reader(packet.payload);
+        const auto x = reader.read_varint();
+        const auto z = reader.read_varint();
+        if (x && z && !reader.has_remaining_data() && state.center != Coordinate{*x, *z}) {
+            state.center = Coordinate{*x, *z};
+            state.deferred.clear();
         }
-        observed.session = state.view.session;
-        observed.protocol = state.view.protocol;
-        observed.protocol_generation = state.view.protocol_generation;
-        observed.world = state.view.world;
-        observed.dimension_sequence = state.view.dimension_sequence;
-        observed.loss_epoch = applied_loss;
-        observed.dimension = state.view.world_name;
-        observed.release = state.view.release;
-        observed.sequence = event.sequence;
-        observed.elapsed_us = event.elapsed_us;
-        observed.timestamp_unix_us = event.timestamp_unix_us;
-        observed.packet_id = packet.identifier;
-        observed.packet_name = *name;
-        observer(std::move(observed));
+        return;
+    }
+    if (!state.view.dimension.available) {
+        return;
+    }
+
+    const auto& layout = *protocol.chunks;
+    if (name == "map_chunk") {
+        const auto position = horizontal(packet.payload);
+        const auto previous = position ? state.chunks.find(*position) : state.chunks.end();
+        const auto* previous_chunk = previous != state.chunks.end() ? previous->second.get() : nullptr;
+        auto decoded = decode_chunk_packet(packet.payload, state.view.dimension, layout, state.biome_count, previous_chunk, state.biome_ids);
+        if (decoded) {
+            const bool unloaded = decoded->status == WorldChunkStatus::Unloaded;
+            if (unloaded) {
+                ++state.view.server_unloads;
+            } else {
+                ++state.view.decoded_chunks;
+            }
+            decoded->sequence = event.sequence;
+            replace(state, std::move(*decoded));
+            state.view.message = unloaded ? "Chunk unloaded by server" : "Observed terrain · colors identify block-state IDs; shapes are unit cubes";
+        } else {
+            ++state.view.rejected;
+            state.view.message = "Chunk unavailable: " + decoded.error();
+            if (position) {
+                WorldChunk unavailable;
+                unavailable.x = position->first;
+                unavailable.z = position->second;
+                unavailable.min_y = state.view.dimension.min_y;
+                unavailable.height = state.view.dimension.height;
+                unavailable.sequence = event.sequence;
+                replace(state, std::move(unavailable));
+            }
+        }
+    } else if (name == "map_chunk_bulk") {
+        auto decoded = decode_bulk_chunk_packet(packet.payload, state.view.dimension, layout);
+        if (!decoded) {
+            reset(state, "Invalid bulk chunk packet; terrain invalidated: " + decoded.error(), false);
+            ++state.view.rejected;
+        } else {
+            for (auto& chunk : *decoded) {
+                chunk.sequence = event.sequence;
+                replace(state, std::move(chunk));
+                ++state.view.decoded_chunks;
+            }
+            state.view.message = "Observed bulk chunk data · colors identify block-state IDs; shapes are unit cubes";
+        }
+    } else if (name == "update_light") {
+        const auto decoded = validate_world_light_packet(packet.payload, state.view.dimension, layout);
+        if (!decoded) {
+            ++state.view.rejected;
+            state.view.message = "Lighting unavailable: " + decoded.error();
+        }
+    } else if (name == "unload_chunk") {
+        if (const auto position = horizontal(packet.payload); position && packet.payload.size() == 8) {
+            ++state.view.server_unloads;
+            WorldChunk unloaded;
+            unloaded.x = layout.unload_z_first ? position->second : position->first;
+            unloaded.z = layout.unload_z_first ? position->first : position->second;
+            unloaded.min_y = state.view.dimension.min_y;
+            unloaded.height = state.view.dimension.height;
+            unloaded.status = WorldChunkStatus::Unloaded;
+            unloaded.sequence = event.sequence;
+            replace(state, std::move(unloaded));
+        } else {
+            reset(state, "Invalid chunk unload; terrain invalidated", false);
+            ++state.view.rejected;
+        }
+    } else if (name == "block_change" || name == "multi_block_change") {
+        record_block_updates(state, event, layout, name == "multi_block_change", observed);
+    }
+}
+
+void WorldTracker::record_block_updates(State& state, const PlayPacketEvent& event, const ChunkPacketLayout& layout, bool section, WorldBlockObservation& observed) {
+    const auto decoded = decode_world_block_updates(event.original.payload, section, layout);
+    if (!decoded) {
+        reset(state, "Invalid block update; terrain invalidated: " + decoded.error(), false);
+        ++state.view.rejected;
+        return;
+    }
+
+    std::map<Coordinate, WorldChunk> changed;
+    std::set<Coordinate> boundaries;
+    for (const auto& update : *decoded) {
+        const Coordinate coordinate{chunk_coordinate(update.x), chunk_coordinate(update.z)};
+        const auto found = state.chunks.find(coordinate);
+        if (found == state.chunks.end() || found->second->status != WorldChunkStatus::Decoded || update.y < found->second->min_y ||
+            update.y >= found->second->min_y + found->second->height) {
+            ++state.view.ignored_updates;
+            continue;
+        }
+        const auto x = update.x - coordinate.first * 16;
+        const auto z = update.z - coordinate.second * 16;
+        const auto offset = static_cast<size_t>(update.y - found->second->min_y) * 256 + z * 16 + x;
+        auto item = changed.find(coordinate);
+        const auto& blocks = item == changed.end() ? found->second->blocks : item->second.blocks;
+        if (blocks[offset] == update.state) {
+            continue;
+        }
+        if (item == changed.end()) {
+            item = changed.emplace(coordinate, *found->second).first;
+        }
+        auto& chunk = item->second;
+        chunk.sequence = event.sequence;
+        if (observer) {
+            observed.changes.push_back({{update.x, update.y, update.z}, chunk.blocks[offset], update.state, chunk.loaded_sequence});
+        }
+        chunk.blocks[offset] = update.state;
+        ++state.view.block_updates;
+        if (x == 0) {
+            boundaries.emplace(coordinate.first - 1, coordinate.second);
+        } else if (x == 15) {
+            boundaries.emplace(coordinate.first + 1, coordinate.second);
+        }
+        if (z == 0) {
+            boundaries.emplace(coordinate.first, coordinate.second - 1);
+        } else if (z == 15) {
+            boundaries.emplace(coordinate.first, coordinate.second + 1);
+        }
+    }
+    for (auto& [coordinate, chunk] : changed) {
+        if (chunk.blocks != state.chunks.at(coordinate)->blocks) {
+            replace(state, std::move(chunk), false);
+        }
+    }
+    for (const auto& coordinate : boundaries) {
+        queue_mesh(state, coordinate);
     }
 }
 

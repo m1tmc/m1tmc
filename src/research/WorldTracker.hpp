@@ -17,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <stop_token>
+#include <string_view>
 
 namespace m1tmc {
 
@@ -184,10 +185,13 @@ private:
         bool known_core = false;
         std::uint64_t touched = 0;
     };
+    void apply_loss();
     void publish(State& state);
     void reset(State& state, const std::string& message, bool registry);
-    void configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol);
-    void enter_world(State& state, const PlayPacketEvent& event, bool login);
+    void configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool known_packs);
+    void enter_world(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool login);
+    void record_play(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, std::string_view name, WorldBlockObservation& observed);
+    void record_block_updates(State& state, const PlayPacketEvent& event, const ChunkPacketLayout& layout, bool section, WorldBlockObservation& observed);
     void replace(State& state, WorldChunk chunk, bool neighbors = true);
     void remesh(State& state, Coordinate coordinate, const ChunkPacketLayout& layout);
     void queue_mesh(State& state, Coordinate coordinate);
