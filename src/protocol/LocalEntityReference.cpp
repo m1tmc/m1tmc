@@ -24,6 +24,10 @@ using nlohmann::json;
 using std::filesystem::path;
 using Snapshot = std::shared_ptr<const LocalEntityReference>;
 
+constexpr auto exact_release_required = "An exact supported Minecraft release and protocol are required.";
+
+enum class CacheRead { first_lookup, retry_missing, reload };
+
 struct ReferenceCache {
     std::mutex mutex;
     std::map<path, Snapshot> entries;
@@ -39,13 +43,20 @@ const json& source_pins() {
     return pins;
 }
 
-path reference_file(std::int32_t protocol, std::string_view release) {
-    const auto* definition = get_protocol_definition(protocol);
+const json& release_pin(std::string_view release, std::int64_t protocol) {
     const auto entry = source_pins().find(release);
-    if (!definition || entry == source_pins().end() || entry->at("protocol") != protocol ||
-        std::ranges::find(definition->minecraft_releases, release) == definition->minecraft_releases.end()) {
-        throw std::runtime_error("An exact supported Minecraft release and protocol are required.");
+    if (entry == source_pins().end() || entry->at("protocol").get<std::int64_t>() != protocol) {
+        throw std::runtime_error(exact_release_required);
     }
+    const auto* definition = get_protocol_definition(static_cast<std::int32_t>(protocol));
+    if (!definition ||
+        std::ranges::find(definition->minecraft_releases, release) == definition->minecraft_releases.end()) {
+        throw std::runtime_error(exact_release_required);
+    }
+    return *entry;
+}
+
+path reference_file(std::string_view release) {
     const auto root = data_directory();
     if (root.empty()) {
         throw std::runtime_error("No per-user data directory is available.");
@@ -63,7 +74,7 @@ std::string digest(std::string_view bytes) {
     return result;
 }
 
-Snapshot decode_report(const json& report, std::int32_t protocol, std::string_view release, std::string_view extractor) {
+Snapshot decode_report(const json& report, std::int32_t protocol, std::string_view release, const json& pin, std::string_view extractor) {
     if (extractor != protocol_data::ENTITY_REFERENCE_EXTRACTOR_SHA256) {
         throw std::runtime_error("Entity references were generated with a different extractor or mapping adapter.");
     }
@@ -71,7 +82,6 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
         report.at("release") != release || !report.at("protocol").is_number_integer() || report.at("protocol") != protocol) {
         throw std::runtime_error("Entity reference report has the wrong format, release or protocol.");
     }
-    const auto& pin = source_pins().at(release);
     const auto& provenance = report.at("provenance");
     if (provenance.at("release") != release || provenance.at("protocol") != protocol ||
         report.at("runtime_sha256") != pin.at("runtime_sha256")) {
@@ -105,26 +115,46 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
         std::string(extractor), std::move(entities)});
 }
 
-Snapshot read_reference(const path& file, std::int32_t protocol, std::string_view release) {
+Snapshot read_reference(const path& file, std::int32_t protocol, std::string_view release, const json& pin) {
     const auto document = geometry_data::parse_entities(geometry_data::read_file(file, MAXIMUM_ENTITY_GEOMETRY_BYTES));
+    const auto& report = document.at("report");
     if (!document.at("format").is_number_integer() || document.at("format") != 1 ||
-        document.at("report_sha256") != digest(document.at("report").dump())) {
+        document.at("report_sha256") != digest(report.dump())) {
         throw std::runtime_error("Invalid or corrupted entity reference cache.");
     }
-    return decode_report(document.at("report"), protocol, release, document.at("extractor_sha256").get<std::string>());
+    return decode_report(report, protocol, release, pin, document.at("extractor_sha256").get_ref<const std::string&>());
+}
+
+std::expected<Snapshot, std::string> load_reference(std::int32_t protocol, std::string_view release, CacheRead read) {
+    try {
+        const auto& pin = release_pin(release, protocol);
+        const auto file = reference_file(release);
+        auto& value = cache();
+        const std::lock_guard lock(value.mutex);
+        const auto [entry, inserted] = value.entries.try_emplace(file);
+        auto& snapshot = entry->second;
+        if (inserted || read == CacheRead::reload || (read == CacheRead::retry_missing && !snapshot)) {
+            snapshot.reset();
+            snapshot = read_reference(file, protocol, release, pin);
+        }
+        return snapshot;
+    } catch (const std::exception& error) {
+        return std::unexpected(error.what());
+    }
 }
 
 }
 
 std::expected<void, std::string> write_entity_reference_request(const path& file, std::int32_t protocol, std::string_view release) {
     try {
-        static_cast<void>(reference_file(protocol, release));
+        const auto& pin = release_pin(release, protocol);
+        static_cast<void>(reference_file(release));
         json entities = json::object();
         for (const auto& [id, name] : get_entity_type_registry(protocol)) {
             entities[std::to_string(id)] = name;
         }
         const auto request = json{{"release", release}, {"protocol", protocol}, {"entities", std::move(entities)},
-            {"pin", source_pins().at(release)}, {"java_source_sha256", protocol_data::ENTITY_REFERENCE_JAVA_SHA256}};
+            {"pin", pin}, {"java_source_sha256", protocol_data::ENTITY_REFERENCE_JAVA_SHA256}};
         return atomic_save(file, request.dump());
     } catch (const std::exception& error) {
         return std::unexpected(error.what());
@@ -132,33 +162,16 @@ std::expected<void, std::string> write_entity_reference_request(const path& file
 }
 
 std::shared_ptr<const LocalEntityReference> local_entity_reference(std::int32_t protocol, std::string_view release) {
-    try {
-        const auto file = reference_file(protocol, release);
-        auto& value = cache();
-        const std::lock_guard lock(value.mutex);
-        const auto [entry, inserted] = value.entries.try_emplace(file);
-        if (inserted) {
-            entry->second = read_reference(file, protocol, release);
-        }
-        return entry->second;
-    } catch (const std::exception&) {
-        return {};
-    }
+    return load_reference(protocol, release, CacheRead::first_lookup).value_or(nullptr);
+}
+
+bool geometry_data::reuse_cached_entity_reference(std::int32_t protocol, std::string_view release) {
+    return load_reference(protocol, release, CacheRead::retry_missing).value_or(nullptr) != nullptr;
 }
 
 std::expected<std::shared_ptr<const LocalEntityReference>, std::string> reload_local_entity_reference(
         std::int32_t protocol, std::string_view release) {
-    try {
-        const auto file = reference_file(protocol, release);
-        auto& value = cache();
-        const std::lock_guard lock(value.mutex);
-        auto& entry = value.entries[file];
-        entry.reset();
-        entry = read_reference(file, protocol, release);
-        return entry;
-    } catch (const std::exception& error) {
-        return std::unexpected(error.what());
-    }
+    return load_reference(protocol, release, CacheRead::reload);
 }
 
 namespace {
@@ -166,21 +179,24 @@ namespace {
 std::expected<void, std::string> publish_reference(const path& generated_report, std::string_view extractor_sha256,
         const GeometryDatasetVersion* expected) {
     try {
-        const auto report = geometry_data::parse_entities(geometry_data::read_file(generated_report, MAXIMUM_ENTITY_GEOMETRY_BYTES));
-        const auto release = report.at("release").get<std::string>();
+        auto report = geometry_data::parse_entities(geometry_data::read_file(generated_report, MAXIMUM_ENTITY_GEOMETRY_BYTES));
+        const auto& release = report.at("release").get_ref<const std::string&>();
         const auto& protocol_id = report.at("protocol");
-        if (!protocol_id.is_number_integer() || protocol_id != source_pins().at(release).at("protocol")) {
-            throw std::runtime_error("An exact supported Minecraft release and protocol are required.");
+        if (!protocol_id.is_number_integer()) {
+            throw std::runtime_error(exact_release_required);
         }
-        const auto protocol = protocol_id.get<std::int32_t>();
+        const auto reported_protocol = protocol_id.get<std::int64_t>();
+        const auto& pin = release_pin(release, reported_protocol);
+        const auto protocol = static_cast<std::int32_t>(reported_protocol);
         if (expected && !expected->matches(protocol, release)) {
             throw std::runtime_error("The extractor returned a different Minecraft release.");
         }
-        const auto file = reference_file(protocol, release);
-        const auto validated = decode_report(report, protocol, release, extractor_sha256);
-        const auto document = json{{"format", 1}, {"extractor_sha256", extractor_sha256},
-            {"report", report}, {"report_sha256", digest(report.dump())}}.dump();
-        if (document.size() > MAXIMUM_ENTITY_GEOMETRY_BYTES) {
+        const auto file = reference_file(release);
+        auto validated = decode_report(report, protocol, release, pin, extractor_sha256);
+        auto document = json{{"format", 1}, {"extractor_sha256", extractor_sha256}, {"report_sha256", digest(report.dump())}};
+        document["report"] = std::move(report);
+        const auto bytes = document.dump();
+        if (bytes.size() > MAXIMUM_ENTITY_GEOMETRY_BYTES) {
             throw std::runtime_error("Entity reference cache exceeds the size limit.");
         }
         std::filesystem::create_directories(file.parent_path().parent_path());
@@ -188,9 +204,9 @@ std::expected<void, std::string> publish_reference(const path& generated_report,
         auto& value = cache();
         const std::lock_guard lock(value.mutex);
         const auto [entry, inserted] = value.entries.try_emplace(file);
-        const auto saved = atomic_save(file, document);
+        const auto saved = atomic_save(file, bytes);
         if (saved) {
-            entry->second = validated;
+            entry->second = std::move(validated);
         } else if (inserted) {
             value.entries.erase(entry);
         }

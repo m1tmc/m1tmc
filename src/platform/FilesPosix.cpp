@@ -169,7 +169,6 @@ void AgentSocketFile::prepare() {
         return;
     }
 
-    // Only our recorded endpoint is recoverable. Refused connections also occur on live, bound sockets before listen().
     const auto parent = state->file.parent_path().empty() ? path(".") : state->file.parent_path();
     create_private_directory(parent);
     struct stat checked{};

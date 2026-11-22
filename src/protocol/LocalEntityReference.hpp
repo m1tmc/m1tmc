@@ -31,4 +31,10 @@ std::expected<std::shared_ptr<const LocalEntityReference>, std::string> reload_l
 std::expected<void, std::string> publish_local_entity_reference(const std::filesystem::path& generated_report,
     std::string_view extractor_sha256);
 
+namespace geometry_data {
+
+bool reuse_cached_entity_reference(std::int32_t protocol, std::string_view release);
+
+}
+
 }

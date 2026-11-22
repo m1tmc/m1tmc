@@ -9,6 +9,7 @@
 #include <boost/asio/steady_timer.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -16,6 +17,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <syncstream>
@@ -47,6 +49,9 @@ using namespace std::chrono_literals;
 
 constexpr auto preparation_timeout = 5min;
 constexpr auto failed_request_delay = 1min;
+constexpr auto preparation_poll_interval = 100ms;
+constexpr auto completion_poll_interval = 200ms;
+constexpr std::streamoff diagnostic_limit = 2048;
 
 path executable_directory() {
 #ifdef _WIN32
@@ -130,7 +135,7 @@ std::optional<int> run_java(const std::vector<path>& command, const path& log, s
     CloseHandle(process.hThread);
     std::optional<int> result;
     while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-        const auto waited = WaitForSingleObject(process.hProcess, 100);
+        const auto waited = WaitForSingleObject(process.hProcess, static_cast<DWORD>(preparation_poll_interval.count()));
         if (waited != WAIT_TIMEOUT) {
             DWORD exit_code = 1;
             GetExitCodeProcess(process.hProcess, &exit_code);
@@ -143,9 +148,9 @@ std::optional<int> run_java(const std::vector<path>& command, const path& log, s
     CloseHandle(process.hProcess);
     return result;
 #else
-    auto words = command;
     std::vector<char*> argv;
-    for (auto& word : words) {
+    argv.reserve(command.size() + 1);
+    for (const auto& word : command) {
         argv.push_back(const_cast<char*>(word.c_str()));
     }
     argv.push_back(nullptr);
@@ -179,7 +184,7 @@ std::optional<int> run_java(const std::vector<path>& command, const path& log, s
         if (ended < 0 && errno != EINTR) {
             break;
         }
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_for(preparation_poll_interval);
     }
     kill(-process, SIGKILL);
     while (waitpid(process, &status, 0) < 0 && errno == EINTR) {
@@ -193,7 +198,7 @@ std::string diagnostics(const path& file) {
     if (!input) {
         return {};
     }
-    const auto length = std::min<std::streamoff>(input.tellg(), 2048);
+    const auto length = std::min<std::streamoff>(input.tellg(), diagnostic_limit);
     if (length <= 0) {
         return {};
     }
@@ -237,7 +242,7 @@ public:
     PreparationLock(const PreparationLock&) = delete;
     PreparationLock& operator=(const PreparationLock&) = delete;
 
-    bool wait(std::stop_token stop) const {
+    bool acquire(std::stop_token stop) const {
         const auto deadline = std::chrono::steady_clock::now() + preparation_timeout;
         while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
 #ifdef _WIN32
@@ -254,7 +259,7 @@ public:
 #endif
                 throw std::runtime_error("Could not lock entity reference preparation.");
             }
-            std::this_thread::sleep_for(100ms);
+            std::this_thread::sleep_for(preparation_poll_interval);
         }
         return false;
     }
@@ -348,26 +353,25 @@ path bootstrap_java(const path& installed, const path& geometry) {
     throw std::runtime_error("No local Java runtime was found for entity extraction.");
 }
 
-std::expected<void, std::string> prepare(const GeometryDatasetVersion& version, std::stop_token stop) {
-    if (reload_local_entity_reference(version.protocol, version.release)) {
-        return {};
-    }
+std::expected<void, std::string> prepare_entity_reference(const GeometryDatasetVersion& version, std::stop_token stop) {
     const auto installed = executable_directory();
     const auto geometry = local_geometry_directory();
-    const auto dev_sources = path(M1TMC_GEOMETRY_DEV_DIRECTORY);
-    const std::vector agents{installed / "m1tmc-agent.jar", installed.parent_path() / "share/m1tmc/m1tmc-agent.jar",
-        installed / "geometry" == dev_sources ? path(M1TMC_GEOMETRY_DEV_AGENT) : path{}};
+    if (installed.empty() || geometry.empty()) {
+        return std::unexpected("Installed entity extraction resources are unavailable.");
+    }
+    const std::array agents{installed / "m1tmc-agent.jar", installed.parent_path() / "share/m1tmc/m1tmc-agent.jar",
+        installed / "geometry" == path(M1TMC_GEOMETRY_DEV_DIRECTORY) ? path(M1TMC_GEOMETRY_DEV_AGENT) : path{}};
     const auto agent = std::ranges::find_if(agents, [](const auto& candidate) {
         return !candidate.empty() && std::filesystem::is_regular_file(candidate);
     });
-    if (installed.empty() || geometry.empty() || agent == agents.end()) {
+    if (agent == agents.end()) {
         return std::unexpected("Installed entity extraction resources are unavailable.");
     }
     const auto root = geometry.parent_path() / "entity-reference-work";
     std::filesystem::create_directories(root.parent_path());
     create_private_directory(root);
     const PreparationLock lock(root / (version.release + ".lock"));
-    if (!lock.wait(stop)) {
+    if (!lock.acquire(stop)) {
         return std::unexpected("Entity reference preparation was cancelled or timed out while waiting for another process.");
     }
     if (reload_local_entity_reference(version.protocol, version.release)) {
@@ -385,21 +389,23 @@ std::expected<void, std::string> prepare(const GeometryDatasetVersion& version, 
             std::filesystem::remove_all(directory, ignored);
         }
     } cleanup{workspace};
-    const auto request = write_entity_reference_request(workspace / "request.json", version.protocol, version.release);
-    if (!request) {
+    if (const auto request = write_entity_reference_request(workspace / "request.json", version.protocol, version.release); !request) {
         return request;
     }
     const auto java = bootstrap_java(installed, geometry);
-    const auto log = workspace / "diagnostics";
-    const auto code = run_java({java, "-Xmx512m", "-cp", *agent, "dev.m1tmc.agent.EntityReferenceSetup",
-        workspace, geometry, installed}, log, stop);
     if (stop.stop_requested()) {
         return std::unexpected("Entity reference preparation cancelled.");
     }
-    if (!code) {
+    const auto log = workspace / "diagnostics";
+    const std::vector<path> command{java, "-Xmx512m", "-cp", *agent, "dev.m1tmc.agent.EntityReferenceSetup", workspace, geometry, installed};
+    const auto exit_code = run_java(command, log, stop);
+    if (stop.stop_requested()) {
+        return std::unexpected("Entity reference preparation cancelled.");
+    }
+    if (!exit_code) {
         return std::unexpected("Entity reference preparation timed out.");
     }
-    if (*code != 0) {
+    if (*exit_code != 0) {
         const auto detail = diagnostics(log);
         return std::unexpected(detail.empty() ? "Entity reference extraction failed." : detail);
     }
@@ -411,8 +417,13 @@ std::expected<void, std::string> prepare(const GeometryDatasetVersion& version, 
 struct EntityReferencePreparation::State {
     using Result = std::expected<void, std::string>;
 
+    struct Failure {
+        std::chrono::steady_clock::time_point time;
+        std::string message;
+    };
+
     explicit State(boost::asio::io_context& context, Generate function)
-        : check(context), generate(function ? std::move(function) : prepare) {}
+        : completion_check(context), generate(function ? std::move(function) : prepare_entity_reference) {}
 
     ~State() {
         *alive = false;
@@ -420,29 +431,28 @@ struct EntityReferencePreparation::State {
     }
 
     void start_next() {
-        if (current || queued.empty()) {
-            return;
-        }
-        current = std::move(queued.front());
-        queued.pop_front();
-        std::packaged_task<Result(std::stop_token)> task([function = generate, version = *current](std::stop_token stop) -> Result {
-            if (local_entity_reference(version.protocol, version.release)) {
-                return {};
-            }
+        while (!current && !queued.empty()) {
+            current = std::move(queued.front());
+            queued.pop_front();
+            std::packaged_task<Result(std::stop_token)> task([function = generate, version = *current](std::stop_token stop) -> Result {
+                if (geometry_data::reuse_cached_entity_reference(version.protocol, version.release)) {
+                    return {};
+                }
+                try {
+                    return function(version, stop);
+                } catch (const std::exception& failure) {
+                    return std::unexpected(failure.what());
+                }
+            });
+            result = task.get_future();
             try {
-                return function(version, stop);
-            } catch (const std::exception& failure) {
-                return std::unexpected(failure.what());
+                worker = std::jthread(std::move(task));
+            } catch (const std::system_error& error) {
+                finish(std::unexpected(std::string("Could not start entity reference preparation: ") + error.what()));
+                continue;
             }
-        });
-        result = task.get_future();
-        try {
-            worker = std::jthread([task = std::move(task)](std::stop_token stop) mutable { task(stop); });
-        } catch (const std::system_error& error) {
-            finish(std::unexpected(std::string("Could not start entity reference preparation: ") + error.what()));
-            return;
+            watch_completion();
         }
-        watch();
     }
 
     void finish(const Result& prepared) {
@@ -455,14 +465,14 @@ struct EntityReferencePreparation::State {
         current.reset();
     }
 
-    void watch() {
-        check.expires_after(200ms);
-        check.async_wait([this, guard = alive](const boost::system::error_code& error) {
+    void watch_completion() {
+        completion_check.expires_after(completion_poll_interval);
+        completion_check.async_wait([this, guard = alive](const boost::system::error_code& error) {
             if (error || !*guard) {
                 return;
             }
             if (result.wait_for(0s) != std::future_status::ready) {
-                watch();
+                watch_completion();
                 return;
             }
             finish(result.get());
@@ -470,12 +480,12 @@ struct EntityReferencePreparation::State {
         });
     }
 
-    boost::asio::steady_timer check;
+    boost::asio::steady_timer completion_check;
     Generate generate;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::deque<GeometryDatasetVersion> queued;
     std::optional<GeometryDatasetVersion> current;
-    std::map<std::string, std::pair<std::chrono::steady_clock::time_point, std::string>, std::less<>> failures;
+    std::map<std::string, Failure, std::less<>> failures;
     std::future<Result> result;
     std::jthread worker;
 };
@@ -495,7 +505,7 @@ void EntityReferencePreparation::request(std::int32_t protocol, std::string_view
         return;
     }
     const auto failed = state->failures.find(release);
-    if (failed != state->failures.end() && std::chrono::steady_clock::now() - failed->second.first < failed_request_delay) {
+    if (failed != state->failures.end() && std::chrono::steady_clock::now() - failed->second.time < failed_request_delay) {
         return;
     }
     state->queued.push_back({protocol, std::string(release)});
@@ -507,7 +517,7 @@ std::string EntityReferencePreparation::status(std::int32_t protocol, std::strin
         return "Preparing entity references for Minecraft " + std::string(release);
     }
     if (const auto failed = state->failures.find(release); failed != state->failures.end()) {
-        return "Minecraft " + std::string(release) + " entity references unavailable. " + failed->second.second;
+        return "Minecraft " + std::string(release) + " entity references unavailable. " + failed->second.message;
     }
     return {};
 }

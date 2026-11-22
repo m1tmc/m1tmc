@@ -172,6 +172,9 @@ void verify_independent_references(const std::filesystem::path& directory) {
         "Protocols and releases sharing a protocol must retain exact identity.");
     require(!get_entity_type_dimensions(772, "item") && !get_entity_type_dimensions(772, "player"),
         "One local release must not establish cross-release agreement.");
+    require(!publish_prepared_entity_reference(file, 772, "1.21.7") && !local_entity_reference(772, "1.21.7") &&
+        local_entity_reference(772, release) == *loaded,
+        "A valid report from another release sharing the protocol must not be published for the pending request.");
     verify_reference_targeting();
 
     const auto reject = [&](std::string_view invalid, std::string_view producer) {
@@ -202,6 +205,8 @@ void verify_independent_references(const std::filesystem::path& directory) {
     reject(invalid.dump(), extractor);
     invalid = report;
     invalid["protocol"] = 771;
+    reject(invalid.dump(), extractor);
+    invalid["protocol"] = 4294968068ULL;
     reject(invalid.dump(), extractor);
     invalid = report;
     invalid["release"] = "1.21.7";
@@ -483,6 +488,19 @@ void verify_historical_flattened_geometry(const std::filesystem::path& directory
         save(directory / "EntityGeometry.json", entities.dump());
     };
     save_pair();
+    const auto release_cache = m1tmc::local_geometry_directory() / "releases/1.13.2";
+    const auto generation = "1.13.2-fixture";
+    m1tmc::create_private_directory(release_cache);
+    std::filesystem::create_directory(release_cache / generation);
+    for (const auto name : {"WorldGeometry.json.gz", "EntityGeometry.json"}) {
+        std::filesystem::copy_file(directory / name, release_cache / generation / name);
+    }
+    save(release_cache / "current", generation);
+    require(!m1tmc::available_block_geometry(404, "1.13.2"), "An available-only lookup must leave the disk cache cold.");
+    auto first_load = std::async(std::launch::async, [] { return m1tmc::builtin_block_geometry(404, "1.13.2"); });
+    const auto loaded = m1tmc::builtin_block_geometry(404, "1.13.2");
+    require(loaded && first_load.get() == loaded && m1tmc::available_block_geometry(404, "1.13.2") == loaded,
+        "Concurrent on-demand lookups must share the validated disk snapshot with available-only readers.");
     require(m1tmc::import_local_geometry(directory).has_value(), "Flattened states must support historical artifact identity and partial reference dimensions.");
     const auto retained = m1tmc::local_geometry(404, "1.13.2");
     require(retained && retained->blocks->model_locations.empty() && retained->blocks->visuals.empty() &&

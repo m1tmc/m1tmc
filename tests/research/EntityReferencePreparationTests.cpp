@@ -7,6 +7,7 @@
 #include "platform/Files.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/LocalEntityReference.hpp"
+#include "protocol/LocalGeometry.hpp"
 #include "research/EntityGeometry.hpp"
 
 #include <atomic>
@@ -109,8 +110,8 @@ void verify(const std::filesystem::path& directory) {
     await(context, [&] { return preparation.status(772, "1.21.8").empty(); });
     require(generated == 2, "Warm or recently failed sources must avoid repeated generation.");
 
-    const auto invalid = data_directory() / "entity-references/1.21.7.json";
-    require(atomic_save(invalid, "{").has_value(), "Write a corrupt reference fixture.");
+    const auto cache_file = data_directory() / "entity-references/1.21.7.json";
+    require(atomic_save(cache_file, "{").has_value(), "Write a corrupt reference fixture.");
     EntityReferencePreparation recovered(context, [&](const GeometryDatasetVersion& version, std::stop_token) {
         ++generated;
         return m1tmc::test::publish_entity_reference_fixture(directory, version);
@@ -119,6 +120,14 @@ void verify(const std::filesystem::path& directory) {
     await(context, [&] { return local_entity_reference(772, "1.21.7") && recovered.status(772, "1.21.7").empty(); });
     require(generated == 3 && reload_local_entity_reference(772, "1.21.7").has_value(),
         "A later application lifecycle must recover and publish a complete, reopenable cache.");
+    const auto complete = geometry_data::read_file(cache_file, MAXIMUM_ENTITY_GEOMETRY_BYTES);
+    require(atomic_save(cache_file, "{").has_value() && !reload_local_entity_reference(772, "1.21.7"),
+        "A failed explicit reload must invalidate a standalone reference.");
+    require(atomic_save(cache_file, complete).has_value() && !local_entity_reference(772, "1.21.7"),
+        "A regular lookup must keep the recorded miss until preparation or reload checks disk again.");
+    recovered.request(772, "1.21.7");
+    await(context, [&] { return recovered.status(772, "1.21.7").empty() && local_entity_reference(772, "1.21.7"); });
+    require(generated == 3, "Preparation must reuse a valid cache published after a recorded miss.");
     require(get_entity_type_dimensions(772, "player") == std::array{1.25, 2.0},
         "Matching independent measurements for every release can establish protocol-wide dimensions.");
     require(m1tmc::test::publish_entity_reference_fixture(directory, {772, "1.21.7"}, {2.0, 2.0}).has_value() &&
@@ -136,8 +145,13 @@ void verify(const std::filesystem::path& directory) {
         });
         closing.request(771, "1.21.6");
         await(context, [&] { return generated == 4; });
+        closing.request(770, "1.21.5");
     }
-    require(cancelled && !local_entity_reference(771, "1.21.6"), "Shutdown must cancel and join pending work.");
+    require(cancelled && !local_entity_reference(771, "1.21.6"), "Shutdown must cancel and join the active request.");
+    recovered.request(771, "1.21.6");
+    await(context, [&] { return recovered.status(771, "1.21.6").empty() && local_entity_reference(771, "1.21.6"); });
+    require(generated == 5 && !local_entity_reference(770, "1.21.5"),
+        "The cancelled lifecycle must discard queued work and leave the replacement request independent.");
 }
 
 int real(int protocol, std::string_view release) {
