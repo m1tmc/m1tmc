@@ -313,6 +313,8 @@ void test_queue_and_cancellation() {
     require(active, "The worker must enter JavaScript before producer responsiveness and cancellation are tested.");
     require(runtime.publish(packet(source)), "Enqueuing must remain possible while JavaScript is running.");
     auto barrier = runtime.synchronize();
+    const auto rejected = finish(runtime.synchronize());
+    require(!rejected && rejected.error() == "JavaScript task queue is full.", "A rejected barrier must complete with the queue diagnostic.");
     std::promise<bool> accepted;
     auto delivered = accepted.get_future();
     m1tmc::PlayPacketEventDispatcher dispatcher([&](const auto& event) { accepted.set_value(runtime.packet_sink()(event)); });
@@ -320,7 +322,9 @@ void test_queue_and_cancellation() {
     dispatcher.close();
     require(!delivered.get(), "A full script queue must reject dispatcher events without an unbounded backlog.");
     runtime.cancel();
-    require(!finish(std::move(barrier)), "Cancellation must resolve queued control tasks without executing them.");
+    const auto cancelled = finish(std::move(barrier));
+    require(!cancelled && cancelled.error() == "JavaScript runtime stopped before this task executed.",
+        "Cancellation must resolve an accepted barrier with the shutdown diagnostic.");
     runtime.close();
     require(runtime.snapshot().stopped && runtime.snapshot().dropped_packets >= 2, "Cancellation must interrupt active JavaScript and discard queued events.");
     for (const auto& message : runtime.take_messages()) {

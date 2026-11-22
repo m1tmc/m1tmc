@@ -63,6 +63,13 @@ void test_values_and_ownership() {
     start(loaded);
     require(finish(loaded.load("let untouched = 1;")).has_value(), "Legacy script loading must remain available.");
     require(!finish(loaded.invoke("() => 99", nullptr)), "A call cannot replace or share the root of an already loaded automation script.");
+
+    JavaScriptLimits limits;
+    limits.queued_bytes = 1;
+    JavaScriptRuntime bounded(limits);
+    start(bounded);
+    const auto rejected = finish(bounded.invoke("() => 99", nullptr));
+    require(!rejected && rejected.error() == "JavaScript task queue is full.", "Queue rejection must resolve the caller's value future directly.");
 }
 
 void test_async_completion_and_event_api() {

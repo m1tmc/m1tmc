@@ -144,6 +144,35 @@ void check_session_replacement_invalidates_a_pending_call() {
         "A session mismatch must take precedence over a late JavaScript result and suppress later packets.");
 }
 
+void check_await_timeout_releases_prepared_javascript() {
+    Fixture fixture;
+    const auto call = javascript_command("value", "() => ({value: 1})");
+    fixture.start("await c2s 52 1\n" + call + "send c2s 52 0001");
+    fixture.finish();
+
+    const auto timed_out = fixture.runner.snapshot();
+    require(timed_out.phase == ExperimentPhase::TimedOut && timed_out.failure_source_line == 1 && fixture.sent.empty(),
+        "Await must time out before the prepared call or any sends execute.");
+
+    fixture.permission = std::make_shared<std::atomic<bool>>(true);
+    bool accepted = false;
+    fixture.wait_for([&] {
+        if (accepted) {
+            return true;
+        }
+        const auto result = fixture.runner.run(fixture.binding.number, *fixture.binding.protocol, call + "send c2s 52 0002", nullptr, fixture.permission);
+        accepted = result.contains("started");
+        require(accepted || result.contains("Previous JavaScript worker is stopping"),
+            "A later run must either start or wait for the timed-out run's worker cleanup.");
+        return accepted;
+    }, "The timed-out run must release its prepared JavaScript worker.");
+    fixture.finish();
+
+    require(fixture.runner.snapshot().phase == ExperimentPhase::Completed && fixture.sent.size() == 1 &&
+            fixture.sent.front().payload == std::vector{std::byte{0}, std::byte{2}},
+        "Only the later accepted run may send after the timeout.");
+}
+
 }
 
 int main() {
@@ -152,6 +181,7 @@ int main() {
         check_invalid_results_and_rejections_suppress_later_sends();
         check_cancelled_call_cannot_resume_a_replacement_execution();
         check_session_replacement_invalidates_a_pending_call();
+        check_await_timeout_releases_prepared_javascript();
         std::puts("PASS: actual QuickJS calls through execution dispatch, native packet output, cancellation and session isolation");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

@@ -16,6 +16,7 @@
 #include <deque>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace m1tmc {
@@ -144,13 +145,25 @@ struct JavaScriptRuntime::State {
         string filename;
         bool from_file = false;
         string input;
-        std::shared_ptr<std::promise<CallResult>> call_completion;
+        std::unique_ptr<std::promise<CallResult>> call_completion;
         PlayPacketEvent event;
         PlayPacketSessionEvent session;
         std::uint64_t loss_epoch = 0;
         std::optional<string> name;
-        size_t bytes = 0;
-        std::promise<Result> completion;
+        size_t bytes = sizeof(Task);
+        std::optional<std::promise<Result>> turn_completion;
+
+        void reject(std::string_view error) {
+            if (call_completion) {
+                call_completion->set_value(unexpected(string(error)));
+            } else if (turn_completion) {
+                turn_completion->set_value(unexpected(string(error)));
+            }
+        }
+
+        void cancel_before_execution() {
+            reject(call_completion ? "JavaScript call cancelled before execution." : "JavaScript runtime stopped before this task executed.");
+        }
     };
 
     State(JavaScriptLimits limits, std::uint64_t proxy_generation, SchedulerClock clock)
@@ -177,11 +190,8 @@ struct JavaScriptRuntime::State {
             for (auto& task : queue) {
                 if (task.kind == Kind::Packet) {
                     ++status.dropped_packets;
-                } else if (task.kind != Kind::Session) {
-                    if (task.call_completion) {
-                        task.call_completion->set_value(unexpected("JavaScript call cancelled before execution."));
-                    }
-                    task.completion.set_value(unexpected("JavaScript runtime stopped before this task executed."));
+                } else {
+                    task.cancel_before_execution();
                 }
             }
             queue.clear();
@@ -274,31 +284,30 @@ struct JavaScriptRuntime::State {
         return true;
     }
 
-    std::future<Result> submit(Task task) {
-        if (!task.bytes) {
-            task.bytes = sizeof(Task);
-        }
-        auto future = task.completion.get_future();
+    std::future<Result> submit_with_result(Task task) {
+        auto future = task.turn_completion.emplace().get_future();
+        submit(task);
+        return future;
+    }
+
+    void submit(Task& task) {
         lock_guard lock(mutex);
-        string error;
+        const bool loads_script = task.kind == Kind::Load || task.kind == Kind::Call;
+        const char* error = nullptr;
         if (!started || cancelled) {
             error = "JavaScript runtime is not running.";
-        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) && load_requested) {
+        } else if (loads_script && load_requested) {
             error = "A runtime accepts one script. Create a new runtime to replace it.";
-        } else if ((task.kind == Kind::Load || task.kind == Kind::Call) &&
+        } else if (loads_script &&
             (task.source.size() > limits.source_bytes || task.filename.size() > 1024 || task.filename.find('\0') != string::npos)) {
             error = "JavaScript source or filename exceeds the input limits.";
         } else if (queue.size() >= limits.queued_tasks || task.bytes > limits.queued_bytes - queued_bytes) {
             error = "JavaScript task queue is full.";
         }
-        if (!error.empty()) {
-            if (task.call_completion) {
-                task.call_completion->set_value(unexpected(error));
-            }
-            task.completion.set_value(unexpected(error));
-            return future;
+        if (error) {
+            task.reject(error);
+            return;
         }
-        const bool loads_script = task.kind == Kind::Load || task.kind == Kind::Call;
         const auto submitted_bytes = task.bytes;
         queue.push_back(std::move(task));
         queued_bytes += submitted_bytes;
@@ -306,7 +315,6 @@ struct JavaScriptRuntime::State {
             load_requested = true;
         }
         ready.notify_one();
-        return future;
     }
 
     struct Engine {
@@ -738,13 +746,17 @@ struct JavaScriptRuntime::State {
 
         void fail_call(const string& error) {
             if (call_completion) {
-                call_completion->set_value(unexpected(error));
-                call_completion.reset();
-                call_deadline.reset();
+                complete_call(unexpected(error));
             }
         }
 
-        Result finish_call() {
+        void complete_call(CallResult result) {
+            call_completion->set_value(std::move(result));
+            call_completion.reset();
+            call_deadline.reset();
+        }
+
+        Result finish_call_if_ready() {
             if (!call_completion) {
                 return {};
             }
@@ -789,15 +801,13 @@ struct JavaScriptRuntime::State {
                 if (owner.clock() >= *call_deadline || Clock::now() >= deadline) {
                     return unexpected("JavaScript call or execution time budget exceeded.");
                 }
-                call_completion->set_value(std::move(parsed));
-                call_completion.reset();
-                call_deadline.reset();
+                complete_call(std::move(parsed));
             }
             owner.stop();
             return {};
         }
 
-        Result invoke(const Task& task) {
+        Result evaluate_call(const Task& task) {
             call_deadline = owner.clock() + owner.limits.call_timeout;
             const string encoder = R"JS((() => {
                 const stringify = JSON.stringify;
@@ -1009,7 +1019,7 @@ struct JavaScriptRuntime::State {
         JavaScriptModules modules;
         Value call_value;
         Value value_encoder;
-        std::shared_ptr<std::promise<CallResult>> call_completion;
+        std::unique_ptr<std::promise<CallResult>> call_completion;
         std::optional<Clock::time_point> call_deadline;
         Value entry_evaluation;
         JSRuntime* runtime = nullptr;
@@ -1084,18 +1094,15 @@ struct JavaScriptRuntime::State {
                         }
                     }
                     if (cancelled) {
-                        if (task && task->kind != Kind::Packet && task->kind != Kind::Session) {
-                            if (task->call_completion) {
-                                task->call_completion->set_value(unexpected("JavaScript call cancelled before execution."));
-                            }
-                            task->completion.set_value(unexpected("JavaScript runtime stopped before this task executed."));
+                        if (task) {
+                            task->cancel_before_execution();
                         }
                         break;
                     }
                     status.executing = true;
                 }
                 if (task && task->kind == Kind::Call) {
-                    engine.call_completion = task->call_completion;
+                    engine.call_completion = std::move(task->call_completion);
                 }
                 engine.deadline = Clock::now() + limits.turn_time;
                 Result result;
@@ -1111,7 +1118,7 @@ struct JavaScriptRuntime::State {
                     } else if (timer) {
                         result = engine.fire(*timer);
                     } else if (task->kind == Kind::Call) {
-                        result = engine.invoke(*task);
+                        result = engine.evaluate_call(*task);
                     } else if (task->kind == Kind::Load) {
                         result = engine.load(*task);
                     } else if (task->kind == Kind::Packet) {
@@ -1120,7 +1127,7 @@ struct JavaScriptRuntime::State {
                         result = engine.session(task->session);
                     }
                     if (result) {
-                        result = engine.finish_call();
+                        result = engine.finish_call_if_ready();
                     }
                 } catch (const std::exception& failure) {
                     result = unexpected("JavaScript host failure: " + string(failure.what()));
@@ -1144,8 +1151,8 @@ struct JavaScriptRuntime::State {
                         ++status.processed_packets;
                     }
                 }
-                if (task && task->kind != Kind::Packet && task->kind != Kind::Session) {
-                    task->completion.set_value(result);
+                if (task && task->turn_completion) {
+                    task->turn_completion->set_value(std::move(result));
                 }
             }
         } catch (const std::exception& failure) {
@@ -1219,7 +1226,7 @@ std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load(string source, st
     task.bytes = sizeof(State::Task) + source.size() + filename.size();
     task.source = std::move(source);
     task.filename = std::move(filename);
-    return state->submit(std::move(task));
+    return state->submit_with_result(std::move(task));
 }
 
 std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load_file(std::filesystem::path path) {
@@ -1228,12 +1235,14 @@ std::future<JavaScriptRuntime::Result> JavaScriptRuntime::load_file(std::filesys
     task.from_file = true;
     task.filename = path.generic_string();
     task.bytes = sizeof(State::Task) + task.filename.size();
-    return state->submit(std::move(task));
+    return state->submit_with_result(std::move(task));
 }
 
 std::future<JavaScriptRuntime::CallResult> JavaScriptRuntime::invoke(string function, json input, string filename) {
-    auto completion = std::make_shared<std::promise<CallResult>>();
-    auto future = completion->get_future();
+    State::Task task;
+    task.kind = State::Kind::Call;
+    task.call_completion = std::make_unique<std::promise<CallResult>>();
+    auto future = task.call_completion->get_future();
     try {
         std::size_t count = 0;
         std::size_t text_bytes = 0;
@@ -1274,23 +1283,20 @@ std::future<JavaScriptRuntime::CallResult> JavaScriptRuntime::invoke(string func
             return true;
         };
         if (!validate(validate, input, 0)) {
-            completion->set_value(unexpected("Call input must be finite JSON data with safe integers, at most 32 levels and 4096 values."));
+            task.reject("Call input must be finite JSON data with safe integers, at most 32 levels and 4096 values.");
             return future;
         }
-        State::Task task;
-        task.kind = State::Kind::Call;
         task.source = std::move(function);
         task.filename = std::move(filename);
         task.input = input.dump();
         if (task.input.size() > state->limits.value_bytes) {
-            completion->set_value(unexpected("Call input exceeds the value byte limit."));
+            task.reject("Call input exceeds the value byte limit.");
             return future;
         }
-        task.call_completion = completion;
         task.bytes = sizeof(State::Task) + task.source.size() + task.input.size() + task.filename.size();
-        state->submit(std::move(task));
+        state->submit(task);
     } catch (const std::exception& error) {
-        completion->set_value(unexpected("Could not submit JavaScript call: " + string(error.what())));
+        task.reject("Could not submit JavaScript call: " + string(error.what()));
     }
     return future;
 }
@@ -1322,7 +1328,7 @@ JavaScriptRuntime::LossSink JavaScriptRuntime::loss_sink() const {
 }
 
 std::future<JavaScriptRuntime::Result> JavaScriptRuntime::synchronize() {
-    return state->submit(State::Task{});
+    return state->submit_with_result(State::Task{});
 }
 
 void JavaScriptRuntime::cancel() {
