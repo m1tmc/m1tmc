@@ -38,10 +38,9 @@ public:
 private:
     std::expected<void, PlayPacketCaptureError> flush_locked();
     PlayPacketCaptureOptions options;
-    std::uint64_t bytes_written = 0;
     std::uint64_t pending_dropped_events = 0;
     std::atomic<CaptureState> capture_state{CaptureState::Active};
-    std::atomic<std::uint64_t> published_bytes{0};
+    std::atomic<std::uint64_t> bytes_written{0};
     std::atomic<std::uint64_t> records{0};
     std::atomic<std::uint64_t> filtered{0};
     std::ofstream output_stream;

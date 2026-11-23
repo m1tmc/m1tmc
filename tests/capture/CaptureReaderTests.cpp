@@ -204,6 +204,10 @@ void test_stream_recovery() {
     const auto truncated_stats = read_capture(truncated, [](const CaptureRecord&, uint64_t) {}, [](uint64_t, string_view) {});
 
     require(truncated_stats.records == 1 && truncated_stats.invalid == 1, "A damaged final record must not discard preceding records.");
+
+    istringstream with_null(valid + '\0' + "trailing bytes\n" + valid);
+    const auto null_stats = read_capture(with_null, [](const CaptureRecord&, uint64_t) {}, [](uint64_t, string_view) {});
+    require(null_stats.records == 1 && null_stats.invalid == 1, "A null byte cannot hide invalid data before the next record.");
 }
 
 void test_result_filters_and_lifecycle() {

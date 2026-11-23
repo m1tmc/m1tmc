@@ -203,6 +203,7 @@ void test_rejected_files() {
     duplicate.insert(1, "\"schema_version\":1,");
 
     require(!decode_fingerprint_archive(duplicate), "Duplicate schema fields must not be interpreted using last-wins semantics.");
+    require(!decode_fingerprint_archive(original.dump() + '\0' + "trailing bytes"), "A null byte must not hide trailing fingerprint data.");
 }
 
 void test_comparison_semantics() {

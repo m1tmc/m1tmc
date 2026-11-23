@@ -7,6 +7,7 @@
 #include "control/PacketHex.hpp"
 #include "control/PacketInjection.hpp"
 #include "control/PacketReplacement.hpp"
+#include "platform/Files.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -15,7 +16,6 @@
 
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -979,25 +979,8 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
 }
 
 expected<ExperimentScript, string> load_experiment_script(const std::filesystem::path& path) {
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) {
-        return unexpected("Script must be a readable regular file.");
-    }
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return unexpected("Cannot open script.");
-    }
-    string text(MAXIMUM_SCRIPT_BYTES + 1, '\0');
-    input.read(text.data(), static_cast<std::streamsize>(text.size()));
-    const auto count = input.gcount();
-    if (input.bad()) {
-        return unexpected("Script read failed.");
-    }
-    if (count > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
-        return unexpected("Script exceeds 64 KiB.");
-    }
-    text.resize(static_cast<size_t>(count));
-    return parse_experiment_script(text);
+    const auto text = read_bounded_file(path, MAXIMUM_SCRIPT_BYTES);
+    return text ? parse_experiment_script(*text) : unexpected(text.error());
 }
 
 }

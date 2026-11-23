@@ -99,7 +99,7 @@ bool read_header(CaptureRecord& record) {
     if (read_number(fields, "schema_version") != 3) {
         throw runtime_error("Unsupported schema_version; this reader supports version 3");
     }
-    const string mode = read_text(fields, "payload_mode");
+    const auto& mode = read_text(fields, "payload_mode");
     if (mode != "full" && mode != "metadata") {
         throw runtime_error("Invalid payload_mode");
     }
@@ -109,7 +109,7 @@ bool read_header(CaptureRecord& record) {
         throw runtime_error("Session and positive sequence are required");
     }
     record.context.protocol_version = static_cast<int32_t>(read_number(fields, "protocol", std::numeric_limits<int32_t>::max()));
-    const string state = read_text(fields, "state");
+    const auto& state = read_text(fields, "state");
     if (state == "handshake") {
         record.context.state = ProtocolState::Handshake;
     } else if (state == "status") {
@@ -123,7 +123,7 @@ bool read_header(CaptureRecord& record) {
     } else {
         throw runtime_error("Invalid protocol state");
     }
-    const string direction = read_text(fields, "direction");
+    const auto& direction = read_text(fields, "direction");
     if (direction == "client_to_server") {
         record.context.direction = PacketDirection::ClientToServer;
     } else if (direction == "server_to_client") {
@@ -155,7 +155,7 @@ void read_processed_record(CaptureRecord& record, bool full) {
     read_text(fields, "processing_status");
     const auto& transform = fields.at("transform");
     if (!transform.is_null()) {
-        const string action = read_text(transform, "action");
+        const auto& action = read_text(transform, "action");
         if (action != "pass" && action != "modify" && action != "drop") {
             throw runtime_error("Invalid transform action");
         }
@@ -194,7 +194,7 @@ void read_delivery_record(const CaptureRecord& record) {
     } else if (!read_number(fields, "send_sequence")) {
         throw runtime_error("Invalid send identity");
     }
-    const string status = read_text(fields, "delivery_status");
+    const auto& status = read_text(fields, "delivery_status");
     if (status != "written" && status != "failed") {
         throw runtime_error("Invalid delivery status");
     }
@@ -220,6 +220,9 @@ void read_event(CaptureRecord& record, bool full) {
 expected<CaptureRecord, string> parse_capture_record(string_view line) {
     if (line.size() > CAPTURE_LINE_LIMIT) {
         return unexpected("Record exceeds the 16 MiB line limit");
+    }
+    if (line.find('\0') != string_view::npos) {
+        return unexpected("Record contains a null byte");
     }
     try {
         CaptureRecord record;
@@ -257,10 +260,9 @@ CaptureReadStats scan_capture(std::istream& input, const std::function<void(cons
     CaptureRecordLocation location;
     location.fingerprint = fingerprint_start;
     string line;
-    bool oversized = false;
-    const auto consume_line = [&] {
+    const auto consume_line = [&](bool newline) {
         location.line = ++stats.lines;
-        if (oversized) {
+        if (location.length - newline > CAPTURE_LINE_LIMIT) {
             ++stats.invalid;
             on_problem(location.line, "Record exceeds the 16 MiB line limit");
         } else {
@@ -277,7 +279,6 @@ CaptureReadStats scan_capture(std::istream& input, const std::function<void(cons
         location.length = 0;
         location.fingerprint = fingerprint_start;
         line.clear();
-        oversized = false;
     };
 
     try {
@@ -290,15 +291,13 @@ CaptureReadStats scan_capture(std::istream& input, const std::function<void(cons
             ++location.length;
             location.fingerprint = (location.fingerprint ^ static_cast<unsigned char>(value)) * fingerprint_multiplier;
             if (value == '\n') {
-                consume_line();
+                consume_line(true);
             } else if (line.size() < CAPTURE_LINE_LIMIT) {
                 line.push_back(static_cast<char>(value));
-            } else {
-                oversized = true;
             }
         }
-        if (!line.empty() || oversized) {
-            consume_line();
+        if (location.length) {
+            consume_line(false);
         }
         stats.io_error = input.bad();
     } catch (const std::ios_base::failure&) {
@@ -311,27 +310,31 @@ expected<CaptureRecord, string> read_capture_line(std::istream& input, uint64_t 
     if (!requested || !input.good()) {
         return unexpected("Invalid line number or unreadable capture");
     }
-    uint64_t line = 1;
     string text;
     try {
-        auto* buffer = input.rdbuf();
-        for (auto value = buffer->sbumpc(); value != std::char_traits<char>::eof(); value = buffer->sbumpc()) {
-            if (value == '\n') {
-                if (line == requested) {
-                    return parse_capture_record(text);
-                }
-                ++line;
-            } else if (line == requested) {
-                if (text.size() == CAPTURE_LINE_LIMIT) {
-                    return unexpected("Selected record exceeds the 16 MiB line limit");
-                }
-                text.push_back(static_cast<char>(value));
-            }
+        for (uint64_t line = 1; line < requested && input; ++line) {
+            input.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
         }
         if (input.bad()) {
             return unexpected("Capture read failed");
         }
-        if (line == requested && !text.empty()) {
+        if (!input) {
+            return unexpected("Requested line does not exist in the capture");
+        }
+        auto* buffer = input.rdbuf();
+        for (auto value = buffer->sbumpc(); value != std::char_traits<char>::eof(); value = buffer->sbumpc()) {
+            if (value == '\n') {
+                return parse_capture_record(text);
+            }
+            if (text.size() == CAPTURE_LINE_LIMIT) {
+                return unexpected("Selected record exceeds the 16 MiB line limit");
+            }
+            text.push_back(static_cast<char>(value));
+        }
+        if (input.bad()) {
+            return unexpected("Capture read failed");
+        }
+        if (!text.empty()) {
             return parse_capture_record(text);
         }
         return unexpected("Requested line does not exist in the capture");

@@ -311,6 +311,10 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     require(parsed && serialize_packet_mutations(*parsed) == serialized, "Archives must regenerate source, recipe, cases and validation exactly.");
 
     const auto original = json::parse(*serialized);
+    auto duplicate = original.dump();
+    duplicate.insert(1, "\"schema_version\":1,");
+    require(!parse_packet_mutations(duplicate), "Duplicate fields must fail archive verification.");
+    require(!parse_packet_mutations(*serialized + '\0' + "trailing bytes"), "A null byte must not hide trailing archive data.");
     auto legacy = original;
     for (auto& item : legacy["cases"]) {
         if (item["reason"] == "Current payload and layout validators passed; Minecraft acceptance is unverified.") {
@@ -379,6 +383,12 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     const auto file = directory / "cases.json";
 
     require(save_packet_mutations(file, batch).has_value() && load_packet_mutations(file).has_value(), "Files must persist and verify their batch.");
+    auto aliased = file.native();
+    aliased.push_back(std::filesystem::path::value_type{});
+    aliased += std::filesystem::path("suffix").native();
+    require(!load_packet_mutations(aliased), "A null character in a path must not select a different archive.");
+    const auto non_file = load_packet_mutations(directory);
+    require(!non_file && non_file.error().contains("regular file"), "Non-regular paths must be rejected before reading an archive.");
     require(!save_packet_mutations(file, generated(slot(), "field slotId 1")) && load_packet_mutations(file)->id == batch.id,
         "Saving must never replace an existing file.");
 

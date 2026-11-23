@@ -60,7 +60,8 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
     const auto mode = event.original.context.state == ProtocolState::Login ? CapturePayloadMode::Metadata : options.payload_mode;
     const auto record = serialize_play_packet_event_json(event, mode, pending_dropped_events);
     const uint64_t record_bytes = record.size() + 1;
-    if (options.maximum_bytes != 0 && record_bytes > options.maximum_bytes - bytes_written) {
+    const uint64_t previous_bytes = bytes_written.load();
+    if (options.maximum_bytes != 0 && record_bytes > options.maximum_bytes - previous_bytes) {
         capture_state.store(CaptureState::LimitReached);
         const auto flushed = flush_locked();
         if (!flushed) {
@@ -70,9 +71,11 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
     }
 
     output_stream << record << '\n';
+    if (!output_stream) {
+        capture_state.store(CaptureState::Failed);
+        return unexpected(PlayPacketCaptureError::WriteFailed);
+    }
     bytes_since_flush += record_bytes;
-    bytes_written += record_bytes;
-    pending_dropped_events = 0;
     const auto now = steady_clock::now();
     if (bytes_since_flush >= CAPTURE_FLUSH_BYTE_THRESHOLD || now - last_flush >= CAPTURE_FLUSH_INTERVAL) {
         const auto flushed = flush_locked();
@@ -80,18 +83,14 @@ expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const Play
             return flushed;
         }
     }
-    if (!output_stream) {
-        capture_state.store(CaptureState::Failed);
-        return unexpected(PlayPacketCaptureError::WriteFailed);
-    }
-
-    published_bytes.store(bytes_written);
+    pending_dropped_events = 0;
+    bytes_written.store(previous_bytes + record_bytes);
     ++records;
     return {};
 }
 
 CaptureStatus PlayPacketCaptureWriter::status() const {
-    return {capture_state.load(), published_bytes.load(), records.load(), filtered.load(), options};
+    return {capture_state.load(), bytes_written.load(), records.load(), filtered.load(), options};
 }
 
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::flush() {

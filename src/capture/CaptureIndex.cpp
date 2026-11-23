@@ -10,7 +10,6 @@
 namespace m1tmc {
 
 using std::expected;
-using std::int32_t;
 using std::move;
 using std::size_t;
 using std::string;
@@ -31,38 +30,29 @@ CaptureIndexEntry make_index_entry(const CaptureRecord& record, const CaptureRec
     entry.sequence = record.sequence;
     entry.timestamp_unix_us = record.fields.at("timestamp_unix_us").get<uint64_t>();
     entry.session = session;
-    if (record.original) {
-        entry.identifier = record.original->identifier;
-    } else {
-        entry.identifier = record.fields["packet_id"].get<int32_t>();
-    }
-    const auto packet = record.fields.find(record.original ? "original" : "replacement");
-    if (packet != record.fields.end() && packet->is_object() && packet->at("id") == entry.identifier) {
-        const auto name = packet->find("name");
-        if (name != packet->end() && name->is_string() && name->get_ref<const string&>().size() <= 1024) {
+    const CaptureObservation observation = capture_observation(record);
+    entry.identifier = observation.identifier;
+    entry.event = observation.event;
+    entry.outcome = observation.outcome;
+    entry.written = observation.written;
+    entry.payload_size = observation.payload_size;
+    entry.has_payload = observation.has_payload;
+    const auto& packet = record.original ? record.original : record.replacement;
+    if (packet && packet->identifier == entry.identifier) {
+        const auto& fields = record.fields.at(record.original ? "original" : "replacement");
+        const auto name = fields.find("name");
+        if (name != fields.end() && name->is_string() && name->get_ref<const string&>().size() <= 1024) {
             entry.name = name->get<string>();
         }
-    }
-    const CapturedPacket* payload = nullptr;
-    if (record.original) {
-        payload = &*record.original;
-    } else if (record.replacement) {
-        payload = &*record.replacement;
-    }
-    if (payload) {
-        entry.payload_size = payload->payload_size;
-        entry.has_payload = payload->payload.has_value();
     }
     if (record.result) {
         entry.result_identifier = record.result->identifier;
     }
     if (record.replacement) {
         entry.replacement_identifier = record.replacement->identifier;
+        entry.payload_size = record.replacement->payload_size;
+        entry.has_payload = record.replacement->payload.has_value();
     }
-    const CaptureObservation observation = capture_observation(record);
-    entry.event = observation.event;
-    entry.outcome = observation.outcome;
-    entry.written = observation.written;
     return entry;
 }
 
@@ -128,13 +118,17 @@ expected<void, string> CaptureIndex::open(std::stop_token cancellation) {
     read_stats = scan_capture(
         input,
         [&](const CaptureRecord& record, const CaptureRecordLocation& location) {
-            const bool new_session = !sessions.contains(record.session);
-            if (records.size() >= maximum_records || (new_session && sessions.size() >= MAXIMUM_CAPTURE_SESSIONS)) {
+            if (records.size() >= maximum_records) {
                 limit_reached = true;
                 return;
             }
-            const auto [session, inserted] = sessions.emplace(record.session, session_ids.size());
-            if (inserted) {
+            auto session = sessions.lower_bound(record.session);
+            if (session == sessions.end() || session->first != record.session) {
+                if (sessions.size() >= MAXIMUM_CAPTURE_SESSIONS) {
+                    limit_reached = true;
+                    return;
+                }
+                session = sessions.emplace_hint(session, record.session, session_ids.size());
                 session_ids.push_back(record.session);
             }
             records.push_back(make_index_entry(record, location, session->second));

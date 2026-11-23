@@ -4,13 +4,14 @@
 
 #include "control/ExperimentScript.hpp"
 #include "control/PacketHex.hpp"
+#include "platform/Files.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <array>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace m1tmc {
 
@@ -50,9 +51,9 @@ uint64_t unsigned_number(const json& value, uint64_t maximum = std::numeric_limi
     return result;
 }
 
-string text_value(const json& value, size_t maximum) {
+const string& text_value(const json& value, size_t maximum) {
     check(value.is_string(), "Expected a mutation archive string.");
-    auto result = value.get<string>();
+    const auto& result = value.get_ref<const string&>();
     check(result.size() <= maximum, "Mutation archive string exceeds its limit.");
     return result;
 }
@@ -99,24 +100,19 @@ PacketMutationSource read_source(const json& saved) {
     source.context.protocol_version = static_cast<int32_t>(unsigned_number(saved.at("protocol"), std::numeric_limits<int32_t>::max()));
     check(saved.at("state") == "play", "Mutation source must be a Play packet.");
     source.context.state = ProtocolState::Play;
-    const string direction = text_value(saved.at("direction"), 3);
+    const auto& direction = text_value(saved.at("direction"), 3);
     check(direction == "c2s" || direction == "s2c", "Unknown mutation packet direction.");
-    if (direction == "c2s") {
-        source.context.direction = PacketDirection::ClientToServer;
-    } else {
-        source.context.direction = PacketDirection::ServerToClient;
-    }
+    source.context.direction = direction == "c2s" ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
     source.packet.identifier = static_cast<int32_t>(unsigned_number(saved.at("packet_id"), std::numeric_limits<int32_t>::max()));
-    const string bytes = text_value(saved.at("payload_hex"), 2 * MAXIMUM_MUTATION_PAYLOAD);
-    const auto payload = parse_packet_hex(bytes.empty() ? "-" : bytes);
+    auto payload = parse_packet_hex(text_value(saved.at("payload_hex"), 2 * MAXIMUM_MUTATION_PAYLOAD));
     check(payload.has_value(), "Source payload contains invalid hexadecimal bytes.");
-    source.packet.payload = *payload;
+    source.packet.payload = move(*payload);
     return source;
 }
 
 PacketMutationRecipe read_recipe(const json& saved) {
     PacketMutationRecipe recipe;
-    const string mode = text_value(saved.at("mode"), MAXIMUM_MODE_CHARACTERS);
+    const auto& mode = text_value(saved.at("mode"), MAXIMUM_MODE_CHARACTERS);
     check(mode == "bytes" || mode == "field" || mode == "boundaries", "Unknown mutation mode.");
     if (mode == "bytes") {
         recipe.mode = PacketMutationMode::ByteXor;
@@ -140,21 +136,10 @@ PacketMutationRecipe read_recipe(const json& saved) {
 }
 
 expected<void, string> save_text(const path& file, string_view text) {
-    if (file.empty() || file.native().size() > MAXIMUM_ARCHIVE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_ARCHIVE_PATH_CHARACTERS) {
         return unexpected("Choose a nonempty file path of at most 4096 characters.");
     }
-    std::ofstream output(file, std::ios::binary | std::ios::out | std::ios::noreplace);
-    if (!output) {
-        return unexpected("Could not create the file. Choose a writable path that does not already exist.");
-    }
-    output.write(text.data(), static_cast<std::streamsize>(text.size()));
-    output.close();
-    if (!output) {
-        std::error_code ignored;
-        std::filesystem::remove(file, ignored);
-        return unexpected("Could not finish writing the file.");
-    }
-    return {};
+    return save_new_file(file, text);
 }
 
 }
@@ -175,19 +160,29 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
     if (text.size() > maximum_archive_bytes) {
         return unexpected("Mutation archive exceeds 1 MiB.");
     }
+    if (text.find('\0') != string_view::npos) {
+        return unexpected("Mutation archive contains a null byte.");
+    }
     try {
         size_t nodes = 0;
-        const auto within_parse_limits = [&nodes](int depth, json::parse_event_t, json&) {
+        std::array<size_t, MAXIMUM_ARCHIVE_JSON_DEPTH + 1> object_keys{};
+        json document = json::parse(text, [&](int depth, json::parse_event_t event, json& value) {
             check(depth <= MAXIMUM_ARCHIVE_JSON_DEPTH && ++nodes <= MAXIMUM_ARCHIVE_JSON_NODES, "Mutation archive exceeds its JSON depth or node limit.");
+            if (event == json::parse_event_t::object_start) {
+                object_keys[depth] = 0;
+            } else if (event == json::parse_event_t::key) {
+                ++object_keys[depth - 1];
+            } else if (event == json::parse_event_t::object_end) {
+                check(value.size() == object_keys[depth], "Duplicate JSON field.");
+            }
             return true;
-        };
-        json document = json::parse(text, within_parse_limits);
+        });
         check(document.is_object() && unsigned_number(document.at("schema_version"), 1) == 1 &&
                 text_value(document.at("generator"), PACKET_MUTATION_GENERATOR.size()) == PACKET_MUTATION_GENERATOR,
             "Unsupported mutation archive or generator version.");
         const auto source = read_source(document.at("source"));
         const auto recipe = read_recipe(document.at("recipe"));
-        const auto generated = generate_packet_mutations(source, recipe);
+        auto generated = generate_packet_mutations(source, recipe);
         if (!generated) {
             throw runtime_error(generated.error());
         }
@@ -199,31 +194,15 @@ expected<PacketMutationBatch, string> parse_packet_mutations(string_view text) {
             }
         }
         check(document == batch_json(*generated), "Saved cases, validation results or batch identity disagree with the source and recipe.");
-        return *generated;
+        return generated;
     } catch (const std::exception& error) {
         return unexpected("Invalid mutation archive: " + string(error.what()));
     }
 }
 
 expected<PacketMutationBatch, string> load_packet_mutations(const path& file) {
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
-        return unexpected("Could not open the mutation archive.");
-    }
-    string text;
-    std::array<char, 8192> buffer{};
-    while (input) {
-        input.read(buffer.data(), buffer.size());
-        const size_t count = static_cast<size_t>(input.gcount());
-        if (count > maximum_archive_bytes - text.size()) {
-            return unexpected("Mutation archive exceeds 1 MiB.");
-        }
-        text.append(buffer.data(), count);
-    }
-    if (!input.eof()) {
-        return unexpected("Could not read the mutation archive.");
-    }
-    return parse_packet_mutations(text);
+    const auto text = read_bounded_file(file, maximum_archive_bytes);
+    return text ? parse_packet_mutations(*text) : unexpected(text.error());
 }
 
 expected<void, string> save_packet_mutations(const path& file, const PacketMutationBatch& batch) {
@@ -235,7 +214,7 @@ expected<void, string> save_packet_mutations(const path& file, const PacketMutat
 }
 
 expected<string, string> packet_mutation_script(const PacketMutationBatch& batch) {
-    const auto verified = serialize_packet_mutations(batch);
+    const auto verified = validate_packet_mutations(batch);
     if (!verified) {
         return unexpected(verified.error());
     }

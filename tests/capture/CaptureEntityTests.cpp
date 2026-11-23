@@ -54,13 +54,15 @@ void check_prefix_and_original_policy() {
     injected.injected = true;
     auto delivered = health(4, 0);
     delivered.delivery = PlayPacketDelivery{3, true, {}};
+    auto receipt = json::parse(serialize_play_packet_event_json(delivered));
+    receipt["replacement"] = json::object();
     auto changed = json::parse(serialize_play_packet_event_json(health(5, 5)));
     changed["transform"]["action"] = "modify";
     changed["result"] = {{"id", 0}, {"payload_size", 0}, {"payload_hex", ""}};
     auto removed = json::parse(serialize_play_packet_event_json(packet(6, "entity_destroy", {byte{1}, byte{42}})));
     removed["transform"]["action"] = "drop";
     removed["result"] = nullptr;
-    const auto bytes = line(spawn(1, 1)) + line(spawn(1, 999, 2, "b")) + line(health(2, 17.5F)) + line(injected) + line(delivered) + changed.dump() + '\n' +
+    const auto bytes = line(spawn(1, 1)) + line(spawn(1, 999, 2, "b")) + line(health(2, 17.5F)) + line(injected) + receipt.dump() + '\n' + changed.dump() + '\n' +
         removed.dump() + '\n' + line(spawn(7, 7, 3));
     write(directory.file, bytes);
     CaptureIndex index(directory.file);

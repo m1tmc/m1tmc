@@ -47,6 +47,7 @@ struct PacketCampaignSnapshot;
 
 std::string_view packet_campaign_window_name(PacketCampaignWindowStatus status);
 std::string_view packet_campaign_response_name(PacketCampaignResponseKind kind);
+PacketCampaignResponseKind packet_campaign_response_kind(const MinecraftPacket& packet, const PacketContext& context);
 void record_campaign_response(PacketCampaignResponses& responses, const PlayPacketEvent& event, std::uint64_t after_write_us);
 std::string describe_campaign_responses(const PacketCampaignResponses& responses);
 std::string describe_campaign_response(const PacketCampaignResponse& response);

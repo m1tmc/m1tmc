@@ -142,31 +142,24 @@ void read_command_tree(CommandEvidence& result, const StructuredPacket& decoded,
 
 void read_suggestions(CommandEvidence& result, const StructuredPacket& decoded, const MinecraftPacket& packet) {
     const auto transaction = std::ranges::find(decoded.fields, "transactionId", &PacketField::name);
-    if (transaction == decoded.fields.end()) {
-        const auto& matches = find_field(decoded.fields, "matches").children;
-        if (read_integer(find_field(matches, "length")) != static_cast<int64_t>(matches.size() - 1)) {
-            throw runtime_error("Invalid autocomplete match count.");
+    const bool has_transaction = transaction != decoded.fields.end();
+    if (has_transaction) {
+        result.transaction_id = static_cast<int32_t>(read_integer(*transaction));
+        const auto start = read_integer(find_field(decoded.fields, "start"));
+        const auto length = read_integer(find_field(decoded.fields, "length"));
+        if (start < 0 || length < 0 || start > std::numeric_limits<int32_t>::max() - length) {
+            throw runtime_error("Invalid autocomplete replacement range.");
         }
-        for (size_t index = 1; index < matches.size(); ++index) {
-            result.suggestions.push_back(read_text(matches[index], packet));
-        }
-        sort_unique(result.suggestions);
-        return;
+        result.start = static_cast<int32_t>(start);
+        result.length = static_cast<int32_t>(length);
     }
-    result.transaction_id = static_cast<int32_t>(read_integer(find_field(decoded.fields, "transactionId")));
-    const auto start = read_integer(find_field(decoded.fields, "start"));
-    const auto length = read_integer(find_field(decoded.fields, "length"));
-    if (start < 0 || length < 0 || start > std::numeric_limits<int32_t>::max() - length) {
-        throw runtime_error("Invalid autocomplete replacement range.");
-    }
-    result.start = static_cast<int32_t>(start);
-    result.length = static_cast<int32_t>(length);
     const auto& matches = find_field(decoded.fields, "matches").children;
     if (read_integer(find_field(matches, "length")) != static_cast<int64_t>(matches.size() - 1)) {
         throw runtime_error("Invalid autocomplete match count.");
     }
     for (size_t index = 1; index < matches.size(); ++index) {
-        result.suggestions.push_back(read_text(find_field(matches[index].children, "match"), packet));
+        const auto& match = has_transaction ? find_field(matches[index].children, "match") : matches[index];
+        result.suggestions.push_back(read_text(match, packet));
     }
     sort_unique(result.suggestions);
 }

@@ -64,29 +64,39 @@ string_view event_name(const PlayPacketEvent& event) {
     return "play_packet_processed";
 }
 
-string_view processing_status(const PlayPacketEvent& event) {
-    if (event.decode_error) {
-        return "decode_error";
-    }
-    return "ok";
-}
-
-string packet_record(
-    int32_t identifier, span<const byte> payload, const PacketContext& context, CapturePayloadMode mode, std::optional<string_view> observed_name = {}) {
+ordered_json packet_record(int32_t identifier, std::size_t payload_size, const PacketContext& context, std::optional<string_view> observed_name = {}) {
     ordered_json record;
     record["id"] = identifier;
     const auto name = observed_name ? observed_name : get_play_packet_name(identifier, context);
     record["name"] = name ? ordered_json(*name) : ordered_json(nullptr);
-    record["payload_size"] = payload.size();
-    if (mode == CapturePayloadMode::Metadata) {
-        return record.dump();
+    record["payload_size"] = payload_size;
+    return record;
+}
+
+string packet_event_record(const ordered_json& record, string_view packet_field, ordered_json packet, span<const byte> payload, CapturePayloadMode mode,
+    string_view suffix) {
+    constexpr string_view payload_prefix = ",\"payload_hex\":\"";
+    constexpr string_view payload_end = "\"}";
+    const bool full = mode == CapturePayloadMode::Full;
+    if (full) {
+        packet["decoded"] = nullptr;
     }
-    record["decoded"] = nullptr;
+    string packet_metadata = packet.dump();
+    if (full) {
+        packet_metadata.pop_back();
+    }
     string encoded = record.dump();
     encoded.pop_back();
-    encoded += ",\"payload_hex\":\"";
-    append_hex(encoded, payload);
-    encoded += "\"}";
+    const auto payload_bytes = full ? payload_prefix.size() + payload.size() * 2 + payload_end.size() : 0;
+    encoded.reserve(encoded.size() + packet_field.size() + packet_metadata.size() + payload_bytes + suffix.size());
+    encoded += packet_field;
+    encoded += packet_metadata;
+    if (full) {
+        encoded += payload_prefix;
+        append_hex(encoded, payload);
+        encoded += payload_end;
+    }
+    encoded += suffix;
     return encoded;
 }
 
@@ -104,21 +114,6 @@ void append_injection_fields(ordered_json& record, const PlayPacketEvent& event)
     }
 }
 
-void append_interception_fields(ordered_json& record, const PlayPacketEvent& event, CapturePayloadMode mode) {
-    const auto& interception = *event.interception;
-    const auto& context = event.original.context;
-    record["held_sequence"] = interception.held_sequence;
-    record["action"] = interception.action;
-    record["buffered_frames"] = interception.buffered_frames;
-    record["buffered_bytes"] = interception.buffered_bytes;
-    if (interception.replacement) {
-        const auto& packet = *interception.replacement;
-        const string replacement = packet_record(packet.identifier, packet.payload, context, mode);
-        record["replacement"] = ordered_json::parse(replacement);
-    }
-    record["packet_id"] = event.original.identifier;
-}
-
 void append_delivery_fields(ordered_json& record, const PlayPacketEvent& event) {
     const auto& delivery = *event.delivery;
     if (delivery.held_sequence) {
@@ -130,14 +125,6 @@ void append_delivery_fields(ordered_json& record, const PlayPacketEvent& event) 
     record["delivery_status"] = delivery.written ? "written" : "failed";
     record["packet_id"] = event.original.identifier;
     record["error"] = delivery.written ? ordered_json(nullptr) : ordered_json(delivery.error);
-}
-
-void append_processing_fields(ordered_json& record, const PlayPacketEvent& event) {
-    record["processing_status"] = processing_status(event);
-    record["decode_error"] = event.decode_error ? ordered_json(error_name(*event.decode_error)) : ordered_json(nullptr);
-    record["transform_error"] = nullptr;
-    record["apply_error"] = nullptr;
-    record["transform"] = event.decode_error ? ordered_json(nullptr) : ordered_json{{"action", "pass"}, {"rules", ordered_json::array()}};
 }
 
 }
@@ -158,26 +145,33 @@ string serialize_play_packet_event_json(const PlayPacketEvent& event, CapturePay
     record["state"] = state_name(original.context.state);
     record["direction"] = original.context.direction == PacketDirection::ClientToServer ? "client_to_server" : "server_to_client";
     if (event.interception) {
-        append_interception_fields(record, event, payload_mode);
-        return record.dump();
+        const auto& interception = *event.interception;
+        record["held_sequence"] = interception.held_sequence;
+        record["action"] = interception.action;
+        record["buffered_frames"] = interception.buffered_frames;
+        record["buffered_bytes"] = interception.buffered_bytes;
+        if (!interception.replacement) {
+            record["packet_id"] = original.identifier;
+            return record.dump();
+        }
+        const auto& replacement = *interception.replacement;
+        const string suffix = ",\"packet_id\":" + std::to_string(original.identifier) + '}';
+        return packet_event_record(record, ",\"replacement\":", packet_record(replacement.identifier, replacement.payload.size(), original.context),
+            replacement.payload, payload_mode, suffix);
     }
     if (event.delivery) {
         append_delivery_fields(record, event);
         return record.dump();
     }
 
-    const string original_packet = packet_record(original.identifier, original.payload, original.context, payload_mode, original.name);
-    append_processing_fields(record, event);
-    const string result_packet = event.decode_error ? "null" : "{\"ref\":\"original\"}";
-    string encoded = record.dump();
-    encoded.pop_back();
-    encoded.reserve(encoded.size() + original_packet.size() + result_packet.size() + 32);
-    encoded += ",\"original\":";
-    encoded += original_packet;
-    encoded += ",\"result\":";
-    encoded += result_packet;
-    encoded += '}';
-    return encoded;
+    record["processing_status"] = event.decode_error ? "decode_error" : "ok";
+    record["decode_error"] = event.decode_error ? ordered_json(error_name(*event.decode_error)) : ordered_json(nullptr);
+    record["transform_error"] = nullptr;
+    record["apply_error"] = nullptr;
+    record["transform"] = event.decode_error ? ordered_json(nullptr) : ordered_json{{"action", "pass"}, {"rules", ordered_json::array()}};
+    const string_view result = event.decode_error ? ",\"result\":null}" : ",\"result\":{\"ref\":\"original\"}}";
+    return packet_event_record(record, ",\"original\":", packet_record(original.identifier, original.payload.size(), original.context, original.name),
+        original.payload, payload_mode, result);
 }
 
 }

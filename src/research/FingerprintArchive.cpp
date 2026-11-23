@@ -3,6 +3,7 @@
 #include "research/FingerprintArchive.hpp"
 
 #include "codec/Hex.hpp"
+#include "platform/Files.hpp"
 #include "research/CommandEvidence.hpp"
 #include "research/FingerprintContext.hpp"
 
@@ -11,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <fstream>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -29,7 +29,6 @@ using std::runtime_error;
 using std::size_t;
 using std::string;
 using std::string_view;
-using std::to_integer;
 using std::uint64_t;
 using std::unexpected;
 using std::vector;
@@ -71,9 +70,9 @@ int32_t protocol_number(const json& value) {
     return static_cast<int32_t>(result);
 }
 
-string text_value(const json& value, size_t maximum) {
+const string& text_value(const json& value, size_t maximum) {
     check(value.is_string(), "Expected a string.");
-    auto result = value.get<string>();
+    const auto& result = value.get_ref<const string&>();
     check(result.size() <= maximum, "String exceeds the fingerprint format limit.");
     return result;
 }
@@ -137,17 +136,12 @@ string payload_hex(const vector<byte>& payload) {
 }
 
 vector<byte> read_payload(const json& value) {
-    const auto text = text_value(value, MAXIMUM_EVIDENCE_PACKET_BYTES * 2);
-    check(text.size() % 2 == 0, "Original payload must contain complete hexadecimal byte pairs.");
-    vector<byte> result;
-    result.reserve(text.size() / 2);
-    for (size_t index = 0; index < text.size(); index += 2) {
-        const int high = hexadecimal_digit(text[index]);
-        const int low = hexadecimal_digit(text[index + 1]);
-        check(high >= 0 && low >= 0, "Original payload contains an invalid hexadecimal byte.");
-        result.push_back(static_cast<byte>((high << 4) | low));
+    const auto& text = text_value(value, MAXIMUM_EVIDENCE_PACKET_BYTES * 2);
+    auto decoded = decode_hex(text, MAXIMUM_EVIDENCE_PACKET_BYTES);
+    if (!decoded) {
+        throw runtime_error(decoded.error());
     }
-    return result;
+    return move(*decoded);
 }
 
 json packet_json(const MinecraftPacket& packet) {
@@ -216,6 +210,7 @@ json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 5) {
     limits.signatures = version >= 3;
     limits.contextual = version >= 4;
     const auto report = analyze_fingerprint(snapshot, limits);
+    check(report.omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
     json findings = json::array();
     for (const auto& finding : report.findings) {
         findings.push_back(finding_json(finding, version));
@@ -246,7 +241,8 @@ void validate_provenance(const FingerprintEvidence& entry, uint64_t session) {
         valid_sequence = first.play_sequence && *first.play_sequence && last.play_sequence && *last.play_sequence >= *first.play_sequence;
     }
     check(valid_sequence, "Invalid Play sequence provenance.");
-    check(entry.observations != 1 || source_json(first) == source_json(last), "A single observation must have identical first and last provenance.");
+    check(entry.observations != 1 || (first.play_sequence == last.play_sequence && first.timestamp_unix_us == last.timestamp_unix_us),
+        "A single observation must have identical first and last provenance.");
 }
 
 void validate_sample(const FingerprintEvidence& entry) {
@@ -286,34 +282,6 @@ void validate_archive(const FingerprintArchive& archive) {
         check(bytes <= snapshot.stats.payload_bytes, "Original samples exceed the recorded retained byte count.");
         validate_sample(entry);
     }
-    check(analyze_fingerprint(snapshot).omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
-}
-
-bool bounded_json(string_view text) {
-    size_t depth = 0;
-    bool quoted = false;
-    bool escaped = false;
-    for (const char value : text) {
-        if (quoted) {
-            if (escaped) {
-                escaped = false;
-            } else if (value == '\\') {
-                escaped = true;
-            } else if (value == '"') {
-                quoted = false;
-            }
-        } else if (value == '"') {
-            quoted = true;
-        } else if (value == '{' || value == '[') {
-            ++depth;
-            if (depth > MAXIMUM_ARCHIVE_JSON_DEPTH) {
-                return false;
-            }
-        } else if ((value == '}' || value == ']') && depth > 0) {
-            --depth;
-        }
-    }
-    return true;
 }
 
 json evidence_json(const FingerprintEvidence& entry) {
@@ -372,20 +340,20 @@ FingerprintEvidence read_evidence(const json& row, uint64_t analysis_version) {
 }
 
 json parse_document(string_view text) {
-    vector<std::set<string>> keys;
-    bool duplicate = false;
-    const auto document = json::parse(text, [&](int, json::parse_event_t event, json& value) {
+    std::array<size_t, MAXIMUM_ARCHIVE_JSON_DEPTH> object_keys{};
+    return json::parse(text, [&](int depth, json::parse_event_t event, json& value) {
+        if (event == json::parse_event_t::object_start || event == json::parse_event_t::array_start) {
+            check(depth < MAXIMUM_ARCHIVE_JSON_DEPTH, "Fingerprint file exceeds 16 JSON nesting levels.");
+        }
         if (event == json::parse_event_t::object_start) {
-            keys.emplace_back();
+            object_keys[depth] = 0;
+        } else if (event == json::parse_event_t::key) {
+            ++object_keys[depth - 1];
         } else if (event == json::parse_event_t::object_end) {
-            keys.pop_back();
-        } else if (event == json::parse_event_t::key && !keys.back().insert(value.get<string>()).second) {
-            duplicate = true;
+            check(value.size() == object_keys[depth], "Duplicate JSON keys are not allowed.");
         }
         return true;
     });
-    check(!duplicate, "Duplicate JSON keys are not allowed.");
-    return document;
 }
 
 }
@@ -412,6 +380,7 @@ expected<FingerprintArchive, string> make_fingerprint_archive(const FingerprintS
     }
     try {
         validate_archive(archive);
+        check(analyze_fingerprint(archive.snapshot).omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
         return archive;
     } catch (const std::exception& error) {
         return unexpected(string(error.what()));
@@ -437,8 +406,11 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
 }
 
 expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text) {
-    if (text.size() > MAXIMUM_FILE_BYTES || !bounded_json(text)) {
-        return unexpected("Fingerprint file exceeds 4 MiB or 16 JSON nesting levels.");
+    if (text.size() > MAXIMUM_FILE_BYTES) {
+        return unexpected("Fingerprint file exceeds 4 MiB.");
+    }
+    if (text.find('\0') != string_view::npos) {
+        return unexpected("Fingerprint file contains a null byte.");
     }
     try {
         const auto document = parse_document(text);
@@ -467,28 +439,8 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
 }
 
 expected<FingerprintArchive, string> load_fingerprint_archive(const path& file) {
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(file, error)) {
-        return unexpected("Fingerprint path must be a readable regular file.");
-    }
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
-        return unexpected("Cannot open fingerprint file.");
-    }
-    string text;
-    std::array<char, 8192> buffer{};
-    while (input) {
-        input.read(buffer.data(), buffer.size());
-        const auto count = static_cast<size_t>(input.gcount());
-        if (count > MAXIMUM_FILE_BYTES - text.size()) {
-            return unexpected("Fingerprint file exceeds 4 MiB.");
-        }
-        text.append(buffer.data(), count);
-    }
-    if (!input.eof()) {
-        return unexpected("Could not read the complete fingerprint file.");
-    }
-    return decode_fingerprint_archive(text);
+    const auto text = read_bounded_file(file, MAXIMUM_FILE_BYTES, "Fingerprint path must be a readable regular file.");
+    return text ? decode_fingerprint_archive(*text) : unexpected(text.error());
 }
 
 expected<void, string> save_fingerprint_archive(const path& file, const FingerprintArchive& archive) {
@@ -496,18 +448,7 @@ expected<void, string> save_fingerprint_archive(const path& file, const Fingerpr
     if (!text) {
         return unexpected(text.error());
     }
-    std::ofstream output(file, std::ios::out | std::ios::binary | std::ios::noreplace);
-    if (!output) {
-        return unexpected("Cannot create fingerprint file; choose a writable new path. Existing files are never overwritten.");
-    }
-    output.write(text->data(), static_cast<std::streamsize>(text->size()));
-    output.close();
-    if (output.fail()) {
-        std::error_code error;
-        std::filesystem::remove(file, error);
-        return unexpected("Could not write the complete fingerprint file.");
-    }
-    return {};
+    return save_new_file(file, *text, "Cannot create fingerprint file; choose a writable new path. Existing files are never overwritten.");
 }
 
 }

@@ -5,34 +5,27 @@
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationArchive.hpp"
+#include "platform/Files.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <limits>
-#include <map>
-#include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace m1tmc {
 
 using nlohmann::json;
-using std::array;
 using std::expected;
-using std::ifstream;
 using std::int32_t;
 using std::int64_t;
-using std::ios;
-using std::map;
 using std::move;
 using std::numeric_limits;
-using std::ofstream;
 using std::optional;
 using std::runtime_error;
-using std::set;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -44,11 +37,12 @@ using std::filesystem::path;
 namespace {
 
 constexpr size_t MAXIMUM_WORKSPACE_PATH_CHARACTERS = 4096;
-constexpr size_t MAXIMUM_CAMPAIGN_JSON_DEPTH = 16;
+constexpr int MAXIMUM_CAMPAIGN_JSON_DEPTH = 16;
 constexpr size_t MAXIMUM_CAMPAIGN_JSON_NODES = 100'000;
 constexpr size_t MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS = 512;
 constexpr size_t MAXIMUM_CAMPAIGN_CAPTURE_ID_CHARACTERS = 256;
 constexpr size_t MAXIMUM_CAMPAIGN_BATCH_ID_CHARACTERS = 64;
+constexpr int CAMPAIGN_EVIDENCE_SCHEMA_VERSION = 1;
 constexpr uint64_t MICROSECONDS_PER_MILLISECOND = 1000;
 
 void check(bool condition, string_view message) {
@@ -64,9 +58,9 @@ uint64_t unsigned_number(const json& value, uint64_t maximum = numeric_limits<ui
     return number;
 }
 
-string text_value(const json& value, size_t maximum) {
+const string& text_value(const json& value, size_t maximum) {
     check(value.is_string(), "Expected text.");
-    const auto text = value.get<string>();
+    const auto& text = value.get_ref<const string&>();
     check(text.size() <= maximum && text.find('\0') == string::npos, "Text exceeds its limit or contains a null character.");
     return text;
 }
@@ -82,19 +76,132 @@ int64_t timestamp_value(const json& value) {
 
 json bounded_json(string_view text, size_t maximum) {
     check(text.size() <= maximum, "File exceeds its size limit.");
+    check(text.find('\0') == string_view::npos, "File contains a null byte.");
     size_t nodes = 0;
-    map<int, set<string>> keys;
-    const auto limit = [&nodes, &keys](int depth, json::parse_event_t event, json& value) {
-        check(depth >= 0 && static_cast<size_t>(depth) <= MAXIMUM_CAMPAIGN_JSON_DEPTH && ++nodes <= MAXIMUM_CAMPAIGN_JSON_NODES,
-            "JSON exceeds its depth or node limit.");
+    std::array<size_t, MAXIMUM_CAMPAIGN_JSON_DEPTH + 1> object_keys{};
+    return json::parse(text, [&](int depth, json::parse_event_t event, json& value) {
+        check(depth <= MAXIMUM_CAMPAIGN_JSON_DEPTH && ++nodes <= MAXIMUM_CAMPAIGN_JSON_NODES, "JSON exceeds its depth or node limit.");
         if (event == json::parse_event_t::object_start) {
-            keys[depth + 1].clear();
+            object_keys[depth] = 0;
         } else if (event == json::parse_event_t::key) {
-            check(keys[depth].insert(value.get<string>()).second, "Duplicate JSON field.");
+            ++object_keys[depth - 1];
+        } else if (event == json::parse_event_t::object_end) {
+            check(value.size() == object_keys[depth], "Duplicate JSON field.");
         }
         return true;
-    };
-    return json::parse(text, limit);
+    });
+}
+
+json options_json(const PacketCampaignOptions& options) {
+    return {{"first_case", options.first_case}, {"last_case", options.last_case}, {"delay_ms", options.delay_ms},
+        {"write_timeout_ms", options.write_timeout_ms}, {"response_ms", options.response_ms}};
+}
+
+json context_json(const PacketContext& context) {
+    return {{"protocol", context.protocol_version}, {"state", "play"}, {"direction", context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c"}};
+}
+
+json responses_json(const PacketCampaignSnapshot& campaign, const PacketCampaignCase& item) {
+    const auto& responses = item.responses;
+    const auto window = responses.status;
+    const auto window_name = packet_campaign_window_name(window);
+    const bool observing = window == PacketCampaignWindowStatus::Open || window == PacketCampaignWindowStatus::Completed ||
+        window == PacketCampaignWindowStatus::Interrupted;
+    check(window_name != "invalid", "Invalid response window status.");
+    check(!observing || (item.status == PacketCampaignCaseStatus::Written && campaign.options.response_ms > 0),
+        "Response windows require a confirmed write and positive duration.");
+    check(window != PacketCampaignWindowStatus::Disabled || campaign.options.response_ms == 0, "Disabled window disagrees with its timing settings.");
+    check(observing || (responses.observed_packets == 0 && responses.elapsed_us == 0 && !responses.session_closed),
+        "An unopened window cannot contain observations.");
+    check(responses.elapsed_us <= campaign.options.response_ms * MICROSECONDS_PER_MILLISECOND, "Response window exceeds its allotted time.");
+    check(!responses.session_closed || campaign.session_closed, "Window closure requires a recorded session closure.");
+    check(responses.packets.size() == std::min<uint64_t>(responses.observed_packets, MAXIMUM_CAMPAIGN_RESPONSES),
+        "Retained packet count disagrees with the retention policy.");
+    check(responses.omitted_packets == responses.observed_packets - responses.packets.size() && responses.player_corrections <= responses.observed_packets &&
+            responses.inventory_updates <= responses.observed_packets - responses.player_corrections &&
+            responses.disconnect_packets <= responses.observed_packets - responses.player_corrections - responses.inventory_updates,
+        "Campaign observation counts are inconsistent.");
+
+    json packets = json::array();
+    uint64_t previous_sequence = item.send_sequence.value_or(0);
+    size_t retained = 0;
+    size_t corrections = 0;
+    size_t inventory = 0;
+    size_t disconnects = 0;
+    for (const auto& response : responses.packets) {
+        check(response.sequence > previous_sequence && response.after_write_us <= responses.elapsed_us && response.timestamp_unix_us >= 0,
+            "Invalid response sequence or timing.");
+        previous_sequence = response.sequence;
+        const size_t bytes = response.packet.payload.size();
+        check(response.packet.identifier >= 0 && bytes <= MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD && bytes <= response.payload_size &&
+                response.payload_truncated == (bytes < response.payload_size) && response.context.protocol_version == campaign.context.protocol_version &&
+                response.context.state == ProtocolState::Play && response.context.direction == PacketDirection::ServerToClient &&
+                response.kind == packet_campaign_response_kind(response.packet, response.context),
+            "Campaign response payload metadata is inconsistent.");
+        retained += bytes;
+        corrections += response.kind == PacketCampaignResponseKind::PlayerCorrection;
+        inventory += response.kind == PacketCampaignResponseKind::InventoryUpdate;
+        disconnects += response.kind == PacketCampaignResponseKind::Disconnect;
+        packets.push_back(
+            {{"sequence", response.sequence}, {"timestamp_unix_us", response.timestamp_unix_us ? json(response.timestamp_unix_us) : json(nullptr)},
+                {"after_write_us", response.after_write_us}, {"context", context_json(response.context)}, {"packet_id", response.packet.identifier},
+                {"packet_name", packet_name(response.packet, response.context)}, {"kind", packet_campaign_response_name(response.kind)},
+                {"payload_size", response.payload_size}, {"retained_payload_hex", encode_packet_hex(response.packet.payload)},
+                {"payload_truncated", response.payload_truncated}, {"typed_decode_failed", response.validation_failed}});
+    }
+    check(retained == responses.retained_bytes && retained <= MAXIMUM_CAMPAIGN_RESPONSE_BYTES, "Campaign response byte count is inconsistent.");
+    check(corrections <= responses.player_corrections && inventory <= responses.inventory_updates && disconnects <= responses.disconnect_packets,
+        "Observation totals omit retained packet kinds.");
+    return {{"window", window_name}, {"elapsed_us", responses.elapsed_us}, {"observed_packets", responses.observed_packets},
+        {"omitted_packets", responses.omitted_packets}, {"player_correction_packets", responses.player_corrections},
+        {"inventory_update_packets", responses.inventory_updates}, {"disconnect_packets", responses.disconnect_packets},
+        {"session_closed_in_window", responses.session_closed}, {"packets", move(packets)}};
+}
+
+json campaign_evidence_json(const PacketCampaignSnapshot& campaign) {
+    const auto timing = validate_packet_campaign_options(campaign.options);
+    if (!timing) {
+        throw runtime_error(timing.error());
+    }
+    check(campaign.run_id && campaign.session && !campaign.batch_id.empty() && campaign.status != PacketCampaignStatus::Idle &&
+            campaign.session_closed_timestamp_unix_us >= 0 && is_supported_interception_protocol(campaign.context.protocol_version) &&
+            campaign.context.state == ProtocolState::Play &&
+            (campaign.context.direction == PacketDirection::ClientToServer || campaign.context.direction == PacketDirection::ServerToClient),
+        "No valid campaign result is available to save.");
+    check(campaign.batch_id.size() <= MAXIMUM_CAMPAIGN_BATCH_ID_CHARACTERS && campaign.batch_id.find('\0') == string::npos &&
+            campaign.capture_session_id.size() <= MAXIMUM_CAMPAIGN_CAPTURE_ID_CHARACTERS && campaign.capture_session_id.find('\0') == string::npos &&
+            campaign.message.size() <= MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS && campaign.message.find('\0') == string::npos,
+        "Invalid campaign result text.");
+    check(campaign.cases.size() == campaign.options.last_case - campaign.options.first_case + 1, "Saved case range is incomplete.");
+
+    json cases = json::array();
+    size_t next_index = campaign.options.first_case;
+    for (const auto& item : campaign.cases) {
+        check(item.index == next_index++ && (!item.send_sequence || *item.send_sequence > 0) && item.written_timestamp_unix_us >= 0 &&
+                (item.status != PacketCampaignCaseStatus::Written || (item.send_sequence && item.packet)),
+            "Campaign case identity or write metadata is inconsistent.");
+        check(item.error.size() <= MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS && item.error.find('\0') == string::npos &&
+                (!item.packet || (item.packet->identifier >= 0 && item.packet->payload.size() <= MAXIMUM_MUTATION_PAYLOAD)),
+            "Invalid campaign case error or packet.");
+        cases.push_back({{"index", item.index}, {"status", packet_campaign_case_status_name(item.status)},
+            {"send_sequence", item.send_sequence ? json(*item.send_sequence) : json(nullptr)},
+            {"candidate_packet_id", item.packet ? json(item.packet->identifier) : json(nullptr)},
+            {"candidate_payload_hex", item.packet ? json(encode_packet_hex(item.packet->payload)) : json(nullptr)},
+            {"written_at_unix_us", item.written_timestamp_unix_us ? json(item.written_timestamp_unix_us) : json(nullptr)},
+            {"error", item.error}, {"responses", responses_json(campaign, item)}});
+    }
+    return {{"schema_version", CAMPAIGN_EVIDENCE_SCHEMA_VERSION}, {"kind", "m1tmc_campaign_evidence"}, {"run_id", campaign.run_id},
+        {"session", campaign.session}, {"batch_id", campaign.batch_id},
+        {"capture_session_id", campaign.capture_session_id.empty() ? json(nullptr) : json(campaign.capture_session_id)},
+        {"source_sequence", campaign.source_sequence}, {"context", context_json(campaign.context)}, {"status", packet_campaign_status_name(campaign.status)},
+        {"message", campaign.message}, {"session_closed", campaign.session_closed},
+        {"session_closed_at_unix_us", campaign.session_closed_timestamp_unix_us ? json(campaign.session_closed_timestamp_unix_us) : json(nullptr)},
+        {"options", options_json(campaign.options)}, {"observation_point", "original_server_packets_after_confirmed_socket_write"},
+        {"causal_attribution", false}, {"minecraft_acceptance_confirmed", false}, {"cases", move(cases)}};
+}
+
+json settings_json(const PacketMutationRecipe& recipe, const PacketCampaignOptions& options) {
+    return {{"schema_version", 1}, {"kind", "m1tmc_campaign_settings"}, {"recipe", packet_mutation_recipe_text(recipe)}, {"options", options_json(options)}};
 }
 
 PacketCampaignOptions read_options(const json& saved) {
@@ -112,20 +219,19 @@ PacketCampaignOptions read_options(const json& saved) {
 PacketContext read_context(const json& saved) {
     const auto protocol = static_cast<int32_t>(unsigned_number(saved.at("protocol"), numeric_limits<int32_t>::max()));
     check(is_supported_interception_protocol(protocol) && saved.at("state") == "play", "Unsupported campaign protocol or state.");
-    const string direction = text_value(saved.at("direction"), 3);
+    const auto& direction = text_value(saved.at("direction"), 3);
     check(direction == "c2s" || direction == "s2c", "Invalid packet direction.");
     return {protocol, ProtocolState::Play, direction == "c2s" ? PacketDirection::ClientToServer : PacketDirection::ServerToClient};
 }
 
 MinecraftPacket read_packet(const json& identifier, const json& payload, size_t maximum) {
-    const string hex = text_value(payload, maximum * 2);
-    const auto bytes = parse_packet_hex(hex);
-    check(bytes.has_value() && encode_packet_hex(*bytes) == hex, "Payload must contain canonical hexadecimal byte pairs.");
-    return {static_cast<int32_t>(unsigned_number(identifier, numeric_limits<int32_t>::max())), *bytes};
+    auto bytes = parse_packet_hex(text_value(payload, maximum * 2));
+    check(bytes.has_value(), "Payload must contain hexadecimal byte pairs.");
+    return {static_cast<int32_t>(unsigned_number(identifier, numeric_limits<int32_t>::max())), move(*bytes)};
 }
 
 PacketCampaignStatus read_status(const json& value) {
-    const auto name = text_value(value, 16);
+    const auto& name = text_value(value, 16);
     for (auto status : {PacketCampaignStatus::Running, PacketCampaignStatus::Stopping, PacketCampaignStatus::Completed, PacketCampaignStatus::Stopped,
              PacketCampaignStatus::Failed}) {
         if (name == packet_campaign_status_name(status)) {
@@ -136,7 +242,7 @@ PacketCampaignStatus read_status(const json& value) {
 }
 
 PacketCampaignCaseStatus read_case_status(const json& value) {
-    const auto name = text_value(value, 16);
+    const auto& name = text_value(value, 16);
     for (auto status : {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Written,
              PacketCampaignCaseStatus::Skipped, PacketCampaignCaseStatus::Failed, PacketCampaignCaseStatus::Cancelled, PacketCampaignCaseStatus::Unconfirmed}) {
         if (name == packet_campaign_case_status_name(status)) {
@@ -146,19 +252,20 @@ PacketCampaignCaseStatus read_case_status(const json& value) {
     throw runtime_error("Invalid saved case status.");
 }
 
-PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOptions& options) {
+PacketCampaignResponses read_responses(const json& saved) {
     PacketCampaignResponses responses;
-    const auto window = text_value(saved.at("window"), 16);
+    const auto& window = text_value(saved.at("window"), 16);
     bool window_found = false;
     for (auto status : {PacketCampaignWindowStatus::NotStarted, PacketCampaignWindowStatus::Disabled, PacketCampaignWindowStatus::Open,
              PacketCampaignWindowStatus::Completed, PacketCampaignWindowStatus::Interrupted}) {
         if (window == packet_campaign_window_name(status)) {
             responses.status = status;
             window_found = true;
+            break;
         }
     }
     check(window_found, "Invalid response window status.");
-    responses.elapsed_us = unsigned_number(saved.at("elapsed_us"), options.response_ms * MICROSECONDS_PER_MILLISECOND);
+    responses.elapsed_us = unsigned_number(saved.at("elapsed_us"));
     responses.observed_packets = unsigned_number(saved.at("observed_packets"));
     responses.omitted_packets = unsigned_number(saved.at("omitted_packets"));
     responses.player_corrections = unsigned_number(saved.at("player_correction_packets"));
@@ -167,72 +274,28 @@ PacketCampaignResponses read_responses(const json& saved, const PacketCampaignOp
     responses.session_closed = boolean_value(saved.at("session_closed_in_window"));
     const auto& packets = saved.at("packets");
     check(packets.is_array() && packets.size() <= MAXIMUM_CAMPAIGN_RESPONSES, "Too many retained responses.");
-    uint64_t previous_sequence = 0;
-    uint64_t retained_corrections = 0;
-    uint64_t retained_inventory = 0;
-    uint64_t retained_disconnects = 0;
     for (const auto& packet : packets) {
         PacketCampaignResponse response{};
-        response.kind = PacketCampaignResponseKind::Other;
         response.sequence = unsigned_number(packet.at("sequence"));
-        check(response.sequence > previous_sequence, "Response sequence numbers must increase.");
-        previous_sequence = response.sequence;
         response.timestamp_unix_us = timestamp_value(packet.at("timestamp_unix_us"));
-        response.after_write_us = unsigned_number(packet.at("after_write_us"), responses.elapsed_us);
+        response.after_write_us = unsigned_number(packet.at("after_write_us"));
         response.context = read_context(packet.at("context"));
         response.packet = read_packet(packet.at("packet_id"), packet.at("retained_payload_hex"), MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD);
         response.payload_size = static_cast<size_t>(unsigned_number(packet.at("payload_size"), numeric_limits<size_t>::max()));
         response.payload_truncated = boolean_value(packet.at("payload_truncated"));
         response.validation_failed = boolean_value(packet.at("typed_decode_failed"));
-        const auto kind_name = text_value(packet.at("kind"), 32);
-        bool kind_found = false;
-        for (auto kind : {PacketCampaignResponseKind::Other, PacketCampaignResponseKind::PlayerCorrection, PacketCampaignResponseKind::InventoryUpdate,
-                 PacketCampaignResponseKind::Disconnect}) {
-            if (kind_name == packet_campaign_response_name(kind)) {
-                response.kind = kind;
-                kind_found = true;
-            }
-        }
-        check(kind_found, "Invalid response packet kind.");
-        retained_corrections += response.kind == PacketCampaignResponseKind::PlayerCorrection;
-        retained_inventory += response.kind == PacketCampaignResponseKind::InventoryUpdate;
-        retained_disconnects += response.kind == PacketCampaignResponseKind::Disconnect;
+        response.kind = packet_campaign_response_kind(response.packet, response.context);
         responses.retained_bytes += response.packet.payload.size();
-        check(responses.retained_bytes <= MAXIMUM_CAMPAIGN_RESPONSE_BYTES, "Response bytes exceed their retention limit.");
         responses.packets.push_back(move(response));
     }
-    check(responses.player_corrections >= retained_corrections && responses.inventory_updates >= retained_inventory &&
-            responses.disconnect_packets >= retained_disconnects,
-        "Observation totals omit retained packet kinds.");
     return responses;
 }
 
 expected<string, string> read_file(const path& file, size_t maximum) {
-    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS) {
         return unexpected("Choose a nonempty campaign path of at most 4096 characters.");
     }
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(std::filesystem::status(file, error))) {
-        return unexpected("Choose an available regular saved file, not a directory, pipe or device.");
-    }
-    ifstream input(file, ios::binary);
-    if (!input) {
-        return unexpected("Could not open the campaign file.");
-    }
-    string text;
-    array<char, 8192> buffer{};
-    while (input) {
-        input.read(buffer.data(), buffer.size());
-        const size_t count = static_cast<size_t>(input.gcount());
-        if (count > maximum - text.size()) {
-            return unexpected("Campaign file exceeds its size limit.");
-        }
-        text.append(buffer.data(), count);
-    }
-    if (!input.eof()) {
-        return unexpected("Could not read the campaign file.");
-    }
-    return text;
+    return read_bounded_file(file, maximum, "Choose an available regular saved file, not a directory, pipe or device.");
 }
 
 string options_text(const PacketCampaignOptions& options) {
@@ -257,12 +320,7 @@ expected<string, string> serialize_packet_campaign_settings(const PacketCampaign
     if (!recipe || !options) {
         return unexpected(!recipe ? recipe.error() : options.error());
     }
-    const auto& timing = settings.options;
-    json saved{{"schema_version", 1}, {"kind", "m1tmc_campaign_settings"}, {"recipe", packet_mutation_recipe_text(*recipe)},
-        {"options",
-            {{"first_case", timing.first_case}, {"last_case", timing.last_case}, {"delay_ms", timing.delay_ms}, {"write_timeout_ms", timing.write_timeout_ms},
-                {"response_ms", timing.response_ms}}}};
-    const string text = saved.dump(2) + '\n';
+    const string text = settings_json(*recipe, settings.options).dump(2) + '\n';
     if (text.size() > MAXIMUM_CAMPAIGN_SETTINGS_BYTES) {
         return unexpected("Campaign settings exceed 64 KiB.");
     }
@@ -276,8 +334,7 @@ expected<PacketCampaignSettings, string> parse_packet_campaign_settings(string_v
         const auto recipe = parse_packet_mutation_recipe(text_value(saved.at("recipe"), MAXIMUM_MUTATION_RECIPE_CHARACTERS));
         check(recipe.has_value(), recipe ? "" : recipe.error());
         PacketCampaignSettings settings{*recipe, read_options(saved.at("options"))};
-        const auto canonical = serialize_packet_campaign_settings(settings);
-        check(canonical && json::parse(*canonical) == saved, "Campaign settings contain inconsistent or unknown fields.");
+        check(settings_json(settings.recipe, settings.options) == saved, "Campaign settings contain inconsistent or unknown fields.");
         return settings;
     } catch (const std::exception& error) {
         return unexpected("Invalid campaign settings: " + string(error.what()));
@@ -294,27 +351,38 @@ expected<void, string> save_packet_campaign_settings(const path& file, const Pac
     if (!text) {
         return unexpected(text.error());
     }
-    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS || file.native().find(path::value_type{}) != path::string_type::npos) {
+    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS) {
         return unexpected("Choose a nonempty settings path of at most 4096 characters.");
     }
-    ofstream output(file, ios::binary | ios::out | ios::noreplace);
-    if (!output) {
-        return unexpected("Could not create settings. Choose a writable path that does not already exist.");
+    return save_new_file(file, *text);
+}
+
+expected<string, string> serialize_packet_campaign_evidence(const PacketCampaignSnapshot& campaign) {
+    try {
+        string text = campaign_evidence_json(campaign).dump(2) + '\n';
+        check(text.size() <= MAXIMUM_CAMPAIGN_EVIDENCE_BYTES, "Campaign evidence exceeds 4 MiB.");
+        return text;
+    } catch (const std::exception& error) {
+        return unexpected(error.what());
     }
-    output.write(text->data(), static_cast<std::streamsize>(text->size()));
-    output.close();
-    if (!output) {
-        std::error_code ignored;
-        std::filesystem::remove(file, ignored);
-        return unexpected("Could not finish writing campaign settings.");
+}
+
+expected<void, string> save_packet_campaign_evidence(const path& file, const PacketCampaignSnapshot& campaign) {
+    const auto text = serialize_packet_campaign_evidence(campaign);
+    if (!text) {
+        return unexpected(text.error());
     }
-    return {};
+    if (file.empty() || file.native().size() > MAXIMUM_WORKSPACE_PATH_CHARACTERS) {
+        return unexpected("Choose a nonempty evidence path of at most 4096 characters.");
+    }
+    return save_new_file(file, *text);
 }
 
 expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_view text) {
     try {
         const auto saved = bounded_json(text, MAXIMUM_CAMPAIGN_EVIDENCE_BYTES);
-        check(unsigned_number(saved.at("schema_version"), 1) == 1 && saved.at("kind") == "m1tmc_campaign_evidence", "Unsupported campaign evidence format.");
+        const auto version = unsigned_number(saved.at("schema_version"), CAMPAIGN_EVIDENCE_SCHEMA_VERSION);
+        check(version == CAMPAIGN_EVIDENCE_SCHEMA_VERSION && saved.at("kind") == "m1tmc_campaign_evidence", "Unsupported campaign evidence format.");
         check(saved.at("observation_point") == "original_server_packets_after_confirmed_socket_write" && saved.at("causal_attribution") == false &&
                 saved.at("minecraft_acceptance_confirmed") == false,
             "Unsupported evidence attribution claims.");
@@ -333,43 +401,23 @@ expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_v
         campaign.session_closed_timestamp_unix_us = timestamp_value(saved.at("session_closed_at_unix_us"));
         campaign.options = read_options(saved.at("options"));
         const auto& cases = saved.at("cases");
-        check(cases.is_array() && cases.size() == campaign.options.last_case - campaign.options.first_case + 1, "Saved case range is incomplete.");
-        size_t next_index = campaign.options.first_case;
+        check(cases.is_array() && cases.size() <= MAXIMUM_MUTATION_CASES, "Too many saved cases.");
         for (const auto& value : cases) {
             PacketCampaignCase item{};
             item.index = static_cast<size_t>(unsigned_number(value.at("index"), MAXIMUM_MUTATION_CASES));
-            check(item.index == next_index++, "Saved case indices disagree with the selected range.");
             item.status = read_case_status(value.at("status"));
             if (!value.at("send_sequence").is_null()) {
                 item.send_sequence = unsigned_number(value.at("send_sequence"));
-                check(*item.send_sequence > 0, "Send sequence must be positive.");
             }
             if (!value.at("candidate_packet_id").is_null()) {
                 item.packet = read_packet(value.at("candidate_packet_id"), value.at("candidate_payload_hex"), MAXIMUM_MUTATION_PAYLOAD);
             }
             item.written_timestamp_unix_us = timestamp_value(value.at("written_at_unix_us"));
             item.error = text_value(value.at("error"), MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS);
-            item.responses = read_responses(value.at("responses"), campaign.options);
-            const auto window = item.responses.status;
-            const bool observing = window == PacketCampaignWindowStatus::Open || window == PacketCampaignWindowStatus::Completed ||
-                window == PacketCampaignWindowStatus::Interrupted;
-            check(!observing || (item.status == PacketCampaignCaseStatus::Written && campaign.options.response_ms > 0),
-                "Response windows require a confirmed write and positive duration.");
-            check(window != PacketCampaignWindowStatus::Disabled || campaign.options.response_ms == 0, "Disabled window disagrees with its timing settings.");
-            check(observing || (item.responses.observed_packets == 0 && item.responses.elapsed_us == 0 && !item.responses.session_closed),
-                "An unopened window cannot contain observations.");
-            check(item.responses.packets.size() == std::min<uint64_t>(item.responses.observed_packets, MAXIMUM_CAMPAIGN_RESPONSES),
-                "Retained packet count disagrees with the retention policy.");
-            check(!item.responses.session_closed || campaign.session_closed, "Window closure requires a recorded session closure.");
-            for (const auto& response : item.responses.packets) {
-                check(item.status == PacketCampaignCaseStatus::Written && item.send_sequence && response.sequence > *item.send_sequence,
-                    "Responses require a preceding confirmed write.");
-            }
+            item.responses = read_responses(value.at("responses"));
             campaign.cases.push_back(move(item));
         }
-        const auto canonical = serialize_packet_campaign_evidence(campaign);
-        check(canonical.has_value(), canonical ? "" : canonical.error());
-        check(json::parse(*canonical) == saved, "Campaign evidence contains inconsistent or unknown fields.");
+        check(campaign_evidence_json(campaign) == saved, "Campaign evidence contains inconsistent or unknown fields.");
         return campaign;
     } catch (const std::exception& error) {
         return unexpected("Invalid campaign evidence: " + string(error.what()));

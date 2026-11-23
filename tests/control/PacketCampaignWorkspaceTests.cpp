@@ -154,6 +154,7 @@ void test_settings(const path& directory) {
     invalid["send"] = true;
 
     require(!parse_packet_campaign_settings(invalid.dump()), "Unknown settings fields must not be ignored.");
+    require(!parse_packet_campaign_settings(*text + '\0' + "trailing bytes"), "A null byte must not hide trailing data in settings.");
     require(!parse_packet_campaign_settings(string(m1tmc::MAXIMUM_CAMPAIGN_SETTINGS_BYTES + 1, ' ')), "Settings input must be bounded.");
 }
 
@@ -171,6 +172,16 @@ void test_evidence(const path& directory) {
     const auto file = directory / "before-evidence.json";
 
     require(save_packet_campaign_evidence(file, original).has_value() && load_packet_campaign_evidence(file).has_value(), "Evidence must reopen from disk.");
+
+    auto incomplete = original;
+    incomplete.cases.pop_back();
+    const auto incomplete_file = directory / "incomplete-evidence.json";
+    require(!save_packet_campaign_evidence(incomplete_file, incomplete) && !std::filesystem::exists(incomplete_file),
+        "An incomplete case range must be rejected before creating an evidence file.");
+
+    auto out_of_order = original;
+    out_of_order.cases[0].responses.packets.front().sequence = *out_of_order.cases[0].send_sequence;
+    require(!serialize_packet_campaign_evidence(out_of_order), "Saving evidence must reject responses that do not follow the confirmed write.");
 
     for (auto status :
         {PacketCampaignCaseStatus::Pending, PacketCampaignCaseStatus::Queued, PacketCampaignCaseStatus::Unconfirmed, PacketCampaignCaseStatus::Cancelled}) {
@@ -240,6 +251,7 @@ void test_invalid_evidence() {
     duplicate.replace(position, string("\"schema_version\":1").size(), "\"schema_version\":1,\"schema_version\":1");
 
     require(!parse_packet_campaign_evidence(duplicate), "Duplicate JSON fields must be rejected.");
+    require(!parse_packet_campaign_evidence(original.dump() + '\0' + "trailing bytes"), "A null byte must not hide trailing evidence data.");
     require(!parse_packet_campaign_evidence(string(20, '[') + "0" + string(20, ']')), "Deeply nested input must fail within parsing bounds.");
     require(!parse_packet_campaign_evidence(string(m1tmc::MAXIMUM_CAMPAIGN_EVIDENCE_BYTES + 1, ' ')), "Oversized evidence must be rejected before parsing.");
 }
