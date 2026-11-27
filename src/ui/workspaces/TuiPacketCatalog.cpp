@@ -72,13 +72,12 @@ void TuiPacketCatalog::refresh(const vector<SessionSnapshot>& sessions, optional
     if (following_session && session) {
         protocol = session->protocol;
     }
-    if (!loaded || protocol != loaded_protocol) {
+    if (protocol != loaded_protocol) {
         rebuild();
     }
 }
 
 void TuiPacketCatalog::rebuild() {
-    loaded = true;
     loaded_protocol = protocol;
     entries = protocol ? packet_catalog(*protocol) : vector<PacketCatalogEntry>{};
     filter_entries();

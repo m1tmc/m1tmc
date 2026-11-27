@@ -621,7 +621,6 @@ bool TuiEntities::input_active() const {
 void TuiEntities::cancel_input() {
     editing_filter = false;
     editing_alias = false;
-    input_overflow = false;
     text_input.reset();
     input.clear();
 }
@@ -632,7 +631,6 @@ void TuiEntities::paste_character(unsigned char value) {
     }
     text_input.append(input, value, editing_alias ? MAXIMUM_ENTITY_ALIAS_BYTES : MAXIMUM_ENTITY_FILTER_CHARACTERS);
     if (text_input.failed()) {
-        input_overflow = true;
         message = text_input.error();
     }
 }
@@ -648,14 +646,8 @@ void TuiEntities::escape(string_view sequence) {
     if (packet_view && (sequence == "\x1b[D" || sequence == "\x1bOD" || sequence == "\x1b[C" || sequence == "\x1bOC")) {
         return;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    } else if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    } else if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
         change_lifetime(-1);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
@@ -669,7 +661,7 @@ void TuiEntities::escape(string_view sequence) {
 
 void TuiEntities::filter_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
-        if (input_overflow || !text_input.ready()) {
+        if (!text_input.ready()) {
             message = text_input.error();
             return;
         }
@@ -683,7 +675,6 @@ void TuiEntities::filter_key(unsigned char value) {
         message.clear();
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
-        input_overflow = false;
         text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -706,14 +697,13 @@ void TuiEntities::edit_alias() {
     editing_alias = true;
     paused = true;
     input = alias(*entity).value_or("");
-    input_overflow = false;
     text_input.reset();
     message = "Local alias for this server and UUID. Leave empty to remove.";
 }
 
 void TuiEntities::alias_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
-        if (input_overflow || !text_input.ready()) {
+        if (!text_input.ready()) {
             message = text_input.error();
             return;
         }
@@ -737,7 +727,6 @@ void TuiEntities::alias_key(unsigned char value) {
         message = removed ? "Local alias removed; observed identity is unchanged." : "Local alias saved for this server + UUID; restored when observed again.";
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
-        input_overflow = false;
         text_input.reset();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         text_input.backspace(input);
@@ -850,7 +839,6 @@ void TuiEntities::key(unsigned char value) {
     } else if (value == '/') {
         editing_filter = true;
         input = filter;
-        input_overflow = false;
         text_input.reset();
         paused = true;
         message.clear();

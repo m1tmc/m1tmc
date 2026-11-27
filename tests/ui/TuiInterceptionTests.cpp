@@ -734,6 +734,32 @@ void test_hold_mode_controls() {
     require(!fixture.queue.head(), "Explicit Forward must release the unlimited hold after confirmation.");
 }
 
+void test_catalog_search_requires_complete_input() {
+    Fixture fixture;
+    TuiInterception view(fixture.access());
+    view.refresh_browser({{2, ProtocolState::Play, C2S.protocol_version, true, true}}, 2);
+    view.open(&SELECTED);
+    const auto original_rows = view.render(30, 120).primary.lines;
+    for (const auto& query : {string(65, 'a'), string("keep_alive\xc3"), string("keep_alive\xff")}) {
+        view.key('/');
+        for (const unsigned char value : query) {
+            view.paste_character(value);
+        }
+        view.key('\r');
+        require(view.input_active() && view.render(30, 120).primary.lines == original_rows,
+            "Overflow, incomplete UTF-8 and invalid UTF-8 must leave the catalog search open and its applied filter unchanged.");
+        view.key(21);
+        for (const auto value : string("keep_alive")) {
+            view.key(value);
+        }
+        view.key('\r');
+        require(!view.input_active() && contains(view.render(30, 120).primary.lines, "keep_alive"),
+            "Clearing failed input must allow a complete search to be applied.");
+        view.key('C');
+    }
+    require(fixture.commands.empty(), "Editing a search must never arm interception.");
+}
+
 void test_catalog_target_selection() {
     Fixture fixture;
     TuiInterception view(fixture.access());
@@ -957,6 +983,7 @@ int main() {
     test_held_grid_edits();
     test_arm_and_inspect();
     test_catalog_target_selection();
+    test_catalog_search_requires_complete_input();
     test_hold_mode_controls();
     test_policy_controls();
     test_confirmations();

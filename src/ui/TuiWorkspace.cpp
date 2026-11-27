@@ -492,7 +492,7 @@ bool TuiWorkspace::input_active() const {
     if (inspector.visible) {
         return inspector.input_active();
     }
-    if (filter_kind || inspector.input_active() || mutations.input_active()) {
+    if (filter_kind || mutations.input_active()) {
         return true;
     }
     switch (page) {
@@ -929,7 +929,6 @@ void TuiWorkspace::begin_filter(unsigned char kind) {
         filter_text = model.filter.name;
     } else {
         filter_text.clear();
-        text_input.reset();
     }
 }
 
@@ -1315,17 +1314,10 @@ bool TuiWorkspace::editing_script() const {
 }
 
 bool TuiWorkspace::key(unsigned char value) {
-    list_viewports.cancel_drag();
-    inspector.cancel_drag();
-    entities.cancel_byte_drag();
-    fingerprint.cancel_byte_drag();
-    mutations.cancel_byte_drag();
-    campaigns.cancel_byte_drag();
-    if (pane_drag) {
-        cancel_drag();
-        if (value == TERMINAL_KEY_ESCAPE) {
-            return false;
-        }
+    const bool was_dragging = pane_drag.has_value();
+    cancel_drag();
+    if (was_dragging && value == TERMINAL_KEY_ESCAPE) {
+        return false;
     }
     file_click.reset();
     view_dirty = true;
@@ -1433,7 +1425,7 @@ bool TuiWorkspace::key(unsigned char value) {
         refresh();
         return false;
     }
-    if (help || page == Page::Status) {
+    if (page == Page::Status) {
         if (value == 'j' || value == ']') {
             navigate(5);
         } else if (value == 'k' || value == '[') {
@@ -1462,7 +1454,7 @@ bool TuiWorkspace::key(unsigned char value) {
         open_inspector();
         return false;
     }
-    if (value == 'e' && (page == Page::Repeater || page == Page::Intercept) && !inspector.visible) {
+    if (value == 'e' && (page == Page::Repeater || page == Page::Intercept)) {
         open_inspector();
         if (inspector.visible) {
             inspector.key('e');

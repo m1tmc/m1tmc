@@ -140,26 +140,34 @@ struct TerminalUi::State : enable_shared_from_this<State> {
     void dispatch_escape() {
         if (escape_sequence == "\x1b[200~") {
             pasting = true;
-        } else if (escape_sequence == "\x1b[201~") {
+            return;
+        }
+        if (escape_sequence == "\x1b[201~") {
             pasting = false;
-        } else if (!pasting && connection && connection->workspace_visible() && workspace && workspace->editing_script() && (escape_sequence == "\x1b[21~" || escape_sequence == "\x1b[23~" || escape_sequence == "\x1b[24~")) {
-            workspace->escape(escape_sequence);
-        } else if (!pasting && connection && escape_sequence == "\x1b[21~") {
+            return;
+        }
+        if (pasting) {
+            return;
+        }
+        const bool home_key = escape_sequence == "\x1b[21~";
+        const bool settings_key = escape_sequence == "\x1b[23~";
+        const bool stop_key = escape_sequence == "\x1b[24~";
+        if (connection && (home_key || settings_key || stop_key)) {
+            if (connection->workspace_visible() && workspace && workspace->editing_script()) {
+                workspace->escape(escape_sequence);
+                return;
+            }
             if (workspace) {
                 workspace->suspend();
             }
-            connection->home();
-        } else if (!pasting && connection && escape_sequence == "\x1b[23~") {
-            if (workspace) {
-                workspace->suspend();
+            if (home_key) {
+                connection->home();
+            } else if (settings_key) {
+                connection->configure();
+            } else {
+                connection->stop();
             }
-            connection->configure();
-        } else if (!pasting && connection && escape_sequence == "\x1b[24~") {
-            if (workspace) {
-                workspace->suspend();
-            }
-            connection->stop();
-        } else if (!pasting && escape_sequence.starts_with("\x1b[<")) {
+        } else if (escape_sequence.starts_with("\x1b[<")) {
             if (connection) {
                 connection->escape(escape_sequence);
                 if (connection->workspace_visible()) {
@@ -172,15 +180,15 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             } else if (workspace) {
                 workspace->mouse(escape_sequence);
             }
-        } else if (!pasting && connection && !connection->workspace_visible()) {
+        } else if (connection && !connection->workspace_visible()) {
             connection->escape(escape_sequence);
-        } else if (!pasting && view.escape) {
+        } else if (view.escape) {
             view.escape(escape_sequence);
-        } else if (!pasting && view.render) {
+        } else if (view.render) {
             if (const auto step = terminal_vertical_step(escape_sequence)) {
                 navigate(*step);
             }
-        } else if (!pasting && workspace) {
+        } else if (workspace) {
             workspace->escape(escape_sequence);
         }
     }

@@ -218,7 +218,6 @@ void TuiInterception::cancel_input() {
     confirmation.reset();
     confirmed_rule.reset();
     input.clear();
-    input_overflow = false;
     text_input.reset();
     rule_form = false;
     rule_field = RuleField::None;
@@ -256,7 +255,6 @@ void TuiInterception::paste_character(unsigned char value) {
     }
     text_input.append(input, value, limit, TuiTextLines::Whitespace);
     if (text_input.failed()) {
-        input_overflow = true;
         message = text_input.error();
     }
 }
@@ -322,7 +320,7 @@ void TuiInterception::apply_edit() {
         message = text_input.error();
         return;
     }
-    if (!editing || !session || !access.command || input_overflow) {
+    if (!editing || !session || !access.command) {
         return;
     }
     InterceptionCommand command{*editing};
@@ -372,7 +370,6 @@ void TuiInterception::edit_key(unsigned char value) {
         apply_edit();
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
-        input_overflow = false;
         text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -403,7 +400,6 @@ void TuiInterception::held_packet_key(unsigned char value) {
         return;
     }
     typed_field.reset();
-    input_overflow = false;
     text_input.reset();
     input_sequence = workspace.held->sequence;
     input_revision = workspace.edit_revision;
@@ -435,7 +431,6 @@ void TuiInterception::edit_selected_field() {
     input = *value;
     input_sequence = workspace.held->sequence;
     input_revision = workspace.edit_revision;
-    input_overflow = false;
     text_input.reset();
     editing = InterceptionAction::EditField;
     message.clear();
@@ -462,7 +457,6 @@ void TuiInterception::configure_rule() {
     selected_rule_row = rule_identifier.empty() ? 1 : 0;
     editing = InterceptionAction::Arm;
     input.clear();
-    input_overflow = false;
     text_input.reset();
     message.clear();
 }
@@ -494,7 +488,7 @@ void TuiInterception::rule_key(unsigned char value) {
     }
     if (rule_field != RuleField::None) {
         if (value == '\r' || value == '\n') {
-            if (!text_input.ready() || input_overflow) {
+            if (!text_input.ready()) {
                 message = text_input.error();
                 return;
             }
@@ -526,7 +520,6 @@ void TuiInterception::rule_key(unsigned char value) {
         } else {
             if (value == TERMINAL_KEY_CLEAR) {
                 input.clear();
-                input_overflow = false;
                 text_input.reset();
                 message.clear();
             } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -555,7 +548,6 @@ void TuiInterception::rule_key(unsigned char value) {
         }
         rule_field = selected_rule_row == 1 ? RuleField::Identifier : RuleField::Timeout;
         input = rule_field == RuleField::Identifier ? rule_identifier : rule_timeout;
-        input_overflow = false;
         text_input.reset();
     } else if (value == 'a') {
         if (rule_identifier.empty()) {
@@ -573,7 +565,6 @@ void TuiInterception::key(unsigned char value) {
         if (rule_form && rule_field != RuleField::None) {
             rule_field = RuleField::None;
             input.clear();
-            input_overflow = false;
             text_input.reset();
             message.clear();
             return;
@@ -584,6 +575,10 @@ void TuiInterception::key(unsigned char value) {
     }
     if (searching) {
         if (value == '\r' || value == '\n') {
+            if (!text_input.ready()) {
+                message = text_input.error();
+                return;
+            }
             if (catalog.set_search(input)) {
                 searching = false;
                 prepare_target();
@@ -675,7 +670,6 @@ void TuiInterception::key(unsigned char value) {
         } else if (workspace.held) {
             message = "Resolve the held packet before arming another rule.";
         } else {
-            input_overflow = false;
             text_input.reset();
             input = rule;
             editing = InterceptionAction::Arm;

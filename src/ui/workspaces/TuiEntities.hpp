@@ -97,7 +97,6 @@ private:
     bool technical_details = false;
     bool editing_filter = false;
     bool editing_alias = false;
-    bool input_overflow = false;
 };
 
 }

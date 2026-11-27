@@ -82,7 +82,6 @@ private:
     std::string message;
     Input editing = Input::None;
     CapturePayloadSelection payload_variant = CapturePayloadSelection::Original;
-    bool input_overflow = false;
     bool detail_view = false;
     bool help_view = false;
     bool statistics_view = false;

@@ -78,7 +78,6 @@ private:
     std::string input;
     std::size_t detail_offset = 0;
     std::optional<InterceptionAction> editing;
-    bool input_overflow = false;
     enum class RuleField { None, Identifier, Timeout };
     bool rule_form = false;
     RuleField rule_field = RuleField::None;

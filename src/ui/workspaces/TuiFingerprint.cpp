@@ -653,7 +653,6 @@ bool TuiFingerprint::input_active() const {
 
 void TuiFingerprint::cancel_input() {
     input_purpose = Input::None;
-    input_overflow = false;
     text_input.reset();
     input.clear();
     pending_current.reset();
@@ -668,7 +667,6 @@ void TuiFingerprint::paste_character(unsigned char value) {
     const size_t limit = input_purpose == Input::Filter ? MAXIMUM_FILTER_CHARACTERS : MAXIMUM_ARCHIVE_PATH_CHARACTERS;
     text_input.append(input, value, limit);
     if (text_input.failed()) {
-        input_overflow = true;
         message = text_input.error();
     }
 }
@@ -681,14 +679,8 @@ void TuiFingerprint::escape(string_view sequence) {
         inspector.escape(sequence);
         return;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    } else if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    } else if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
         navigate(-TERMINAL_LIST_BOUNDARY_STEP);
     } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
@@ -714,7 +706,6 @@ void TuiFingerprint::begin_file(Input purpose) {
     }
     input_purpose = purpose;
     input.clear();
-    input_overflow = false;
     text_input.reset();
     paused = true;
     message.clear();
@@ -837,7 +828,7 @@ void TuiFingerprint::change_comparison_side() {
 
 void TuiFingerprint::input_key(unsigned char value) {
     if (value == '\r' || value == '\n') {
-        if (input_overflow || !text_input.ready()) {
+        if (!text_input.ready()) {
             message = text_input.error();
             return;
         }
@@ -855,7 +846,6 @@ void TuiFingerprint::input_key(unsigned char value) {
         message.clear();
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
-        input_overflow = false;
         text_input.reset();
         message.clear();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -920,7 +910,6 @@ void TuiFingerprint::page_key(unsigned char value) {
         input_purpose = Input::Filter;
         input = filter;
         paused = true;
-        input_overflow = false;
         text_input.reset();
         message.clear();
     } else if (value == 'e' && view != View::Packet && !comparison_evidence) {

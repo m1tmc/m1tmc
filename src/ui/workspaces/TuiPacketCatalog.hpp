@@ -37,7 +37,6 @@ private:
     std::optional<std::int32_t> protocol = default_protocol_version();
     std::optional<std::int32_t> loaded_protocol;
     bool following_session = true;
-    bool loaded = false;
     std::optional<ProtocolState> phase;
     std::optional<PacketDirection> direction;
     std::string query;

@@ -150,22 +150,18 @@ void CaptureBrowser::filter() {
         if (!name_filter.empty() && !lower(indexed_name(entry)).contains(name_filter)) {
             continue;
         }
-        bool hidden = false;
-        for (size_t id = 0; id < hidden_types.size(); ++id) {
-            const auto& context = hidden_types[id].context;
-            if (entry.identifier == hidden_types[id].identifier && context.protocol_version == entry.context.protocol_version &&
-                context.direction == entry.context.direction) {
-                hidden = true;
-                break;
-            }
+        const bool hidden = std::ranges::any_of(hidden_types, [&entry](const auto& type) {
+            return type.identifier == entry.identifier && type.context.protocol_version == entry.context.protocol_version &&
+                type.context.state == entry.context.state && type.context.direction == entry.context.direction;
+        });
+        if (hidden) {
+            continue;
         }
-        if (!hidden) {
-            if (options.hex) {
-                candidates.push_back(position);
-            } else {
-                matches.push_back(position);
-                analysis.add(entry.observation());
-            }
+        if (options.hex) {
+            candidates.push_back(position);
+        } else {
+            matches.push_back(position);
+            analysis.add(entry.observation());
         }
     }
     searching = options.hex && !candidates.empty();
@@ -284,7 +280,6 @@ void CaptureBrowser::back() {
     if (editing != Input::None) {
         editing = Input::None;
         input.clear();
-        input_overflow = false;
         text_input.reset();
         message = "Filter edit cancelled.";
         return;
@@ -342,14 +337,8 @@ void CaptureBrowser::escape(string_view sequence) {
         inspector.escape(sequence);
         return;
     }
-    if (sequence == "\x1b[A" || sequence == "\x1bOA") {
-        navigate(-1);
-    } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
-        navigate(1);
-    } else if (sequence == "\x1b[5~") {
-        navigate(-TERMINAL_PAGE_STEP);
-    } else if (sequence == "\x1b[6~") {
-        navigate(TERMINAL_PAGE_STEP);
+    if (const auto step = terminal_vertical_step(sequence)) {
+        navigate(*step);
     }
 }
 
@@ -361,13 +350,12 @@ void CaptureBrowser::paste(unsigned char value) {
     const size_t limit = editing == Input::Hex ? MAXIMUM_HEX_FILTER_CHARACTERS : MAXIMUM_TEXT_FILTER_CHARACTERS;
     text_input.append(input, value, limit, editing == Input::Hex ? TuiTextLines::Whitespace : TuiTextLines::Single);
     if (text_input.failed()) {
-        input_overflow = true;
         message = text_input.error();
     }
 }
 
 void CaptureBrowser::apply_input() {
-    if (input_overflow || !text_input.ready()) {
+    if (!text_input.ready()) {
         message = text_input.error();
         return;
     }
@@ -500,7 +488,6 @@ bool CaptureBrowser::key(unsigned char value) {
             apply_input();
         } else if (value == TERMINAL_KEY_CLEAR) {
             input.clear();
-            input_overflow = false;
             text_input.reset();
             message.clear();
         } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -561,7 +548,6 @@ bool CaptureBrowser::key(unsigned char value) {
             editing = Input::Hex;
         }
         input = value == '/' ? name_filter : value == 'f' && options.identifier ? packet_id(*options.identifier) : "";
-        input_overflow = false;
         text_input.reset();
         message.clear();
     } else if (value == 'd') {

@@ -350,6 +350,25 @@ void test_pinned_comparison() {
     require(contains(screen_lines(browser.render(160, 40)), "Pin a baseline"), "Explicit clear must release the baseline.");
 }
 
+void test_hidden_types_preserve_packet_context() {
+    Fixture file;
+    auto login = packet("first", 1);
+    login["state"] = "login";
+    auto play = packet("first", 2);
+    auto other_protocol = packet("second", 3);
+    other_protocol["protocol"] = 769;
+    auto other_direction = packet("first", 4);
+    other_direction["direction"] = "server_to_client";
+    file.write(login.dump() + '\n' + play.dump() + '\n' + other_protocol.dump() + '\n' + other_direction.dump());
+    CaptureIndex index(file.path);
+    require(index.open().has_value(), "Mixed-context capture must open.");
+    CaptureBrowser browser(index, {});
+    browser.key('h');
+    require(browser.match_count() == 3, "Hiding a type must preserve the same ID in other protocol states, versions and directions.");
+    browser.key('x');
+    require(browser.match_count() == 4, "Clearing hidden types must restore all packet contexts.");
+}
+
 void test_input_and_limits() {
     Fixture file;
     file.write(packet("first", 1).dump());
@@ -551,6 +570,7 @@ int main() {
     test_lifecycle_index_entries();
     test_browser_navigation();
     test_input_and_limits();
+    test_hidden_types_preserve_packet_context();
     test_analysis_views();
     test_pinned_comparison();
     test_semantic_byte_view();

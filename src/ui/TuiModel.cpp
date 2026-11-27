@@ -529,13 +529,14 @@ void TuiModel::toggle_bookmarks() {
 void TuiModel::refresh_bookmarks() {
     const auto sequence = history.entries.empty() ? std::optional<std::uint64_t>{} : history.entries[selected].sequence;
     history = {};
+    const auto applied_filter = display_filter();
     for (auto item = bookmarks.rbegin(); item != bookmarks.rend(); ++item) {
         if (item->first.session != session) {
             continue;
         }
         ++history.retained;
         history.retained_bytes += item->second.packet.payload.size();
-        if (matches_history_filter(item->second, display_filter())) {
+        if (matches_history_filter(item->second, applied_filter)) {
             history.entries.push_back(item->second);
         }
     }
@@ -963,27 +964,14 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
     }
     page.message = message;
     page.shortcuts = {bookmarks_only ? "Pins expire on disconnect | Arrows select | { } details" : "Enter/double-click inspects | Arrows select | { } details"};
-    page.actions = {{paused ? "Space Follow live" : "Space Pause", ' '}, {"n New draft", 'n'}, {"u Bytes", 'u'}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS},
-        {"b Pin", 'b'}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'}};
-    if (bookmarks_only) {
-        page.actions.erase(page.actions.begin());
+    const bool has_packet = !history.entries.empty();
+    const bool pinned = has_packet && is_bookmarked(history.entries[selected].sequence);
+    page.actions = {{"n New draft", 'n', has_packet}, {"u Bytes", 'u', has_packet}, {"Ctrl+F Filters", TERMINAL_KEY_FILTERS},
+        {pinned ? "b Unpin" : "b Pin", 'b', has_packet}, {bookmarks_only ? "B All packets" : "B Pinned", 'B'},
+        {"h Hide type", 'h', has_packet}, {"w Watch type", 'w', has_packet}};
+    if (!bookmarks_only) {
+        page.actions.insert(page.actions.begin(), {paused ? "Space Follow live" : "Space Pause", ' '});
     }
-    if (!history.entries.empty() && is_bookmarked(history.entries[selected].sequence)) {
-        for (auto& action : page.actions) {
-            if (action.key == 'b') {
-                action.label = "b Unpin";
-            }
-        }
-    }
-    if (history.entries.empty()) {
-        for (auto& action : page.actions) {
-            if (action.key == 'n' || action.key == 'u' || action.key == 'b') {
-                action.enabled = false;
-            }
-        }
-    }
-    page.actions.push_back({"h Hide type", 'h', !history.entries.empty()});
-    page.actions.push_back({"w Watch type", 'w', !history.entries.empty()});
     if (watch_traffic) {
         std::erase_if(page.actions, [](const TuiAction& action) { return action.key == TERMINAL_KEY_FILTERS || action.key == 'B'; });
         page.actions.push_back({"Enter Inspect", '\r', !history.entries.empty(), false, false, true});

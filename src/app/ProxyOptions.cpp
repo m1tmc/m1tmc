@@ -88,16 +88,6 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
     return {};
 }
 
-expected<void, string> validate_proxy_options(const ProxyOptions& options, bool capture_options_set) {
-    if (options.mode == ProxyMode::AgentIntercept && !options.agent_socket) {
-        return unexpected("Agent interception requires --agent-socket.");
-    }
-    if (capture_options_set && !options.capture_path) {
-        return unexpected("Capture options require --capture <path>.");
-    }
-    return {};
-}
-
 expected<void, string> set_proxy_endpoints(ProxyOptions& options, span<const string_view> endpoints) {
     const auto listen_port = parse_port(endpoints[1]);
     const auto target_port = parse_port(endpoints[3]);
@@ -154,9 +144,11 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
             capture_options_set = true;
         }
     }
-    const auto valid = validate_proxy_options(options, capture_options_set);
-    if (!valid) {
-        return unexpected(valid.error());
+    if (options.mode == ProxyMode::AgentIntercept && !options.agent_socket) {
+        return unexpected("Agent interception requires --agent-socket.");
+    }
+    if (capture_options_set && !options.capture_path) {
+        return unexpected("Capture options require --capture <path>.");
     }
     const auto endpoints = set_proxy_endpoints(options, arguments.subspan(endpoint_offset));
     if (!endpoints) {

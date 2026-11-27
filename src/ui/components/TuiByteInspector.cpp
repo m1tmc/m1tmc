@@ -725,17 +725,7 @@ void TuiByteInspector::escape(string_view sequence) {
         return;
     }
     if (editing) {
-        if (sequence == "\x1b[C" || sequence == "\x1bOC") {
-            cursor = tui_next_character(input, cursor);
-        } else if (sequence == "\x1b[D" || sequence == "\x1bOD") {
-            cursor = tui_previous_character(input, cursor);
-        } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
-            cursor = 0;
-        } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-            cursor = input.size();
-        } else if (sequence == "\x1b[3~" && cursor < input.size()) {
-            input.erase(cursor, tui_next_character(input, cursor) - cursor);
-        }
+        tui_edit_text(input, cursor, sequence);
         return;
     }
     if (sequence == "\x1b[A" || sequence == "\x1bOA") {
