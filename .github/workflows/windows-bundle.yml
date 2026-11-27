@@ -52,7 +52,7 @@ jobs:
             "-DCMAKE_TOOLCHAIN_FILE=$PWD/build-dependencies/vcpkg/scripts/buildsystems/vcpkg.cmake",
             '-DVCPKG_TARGET_TRIPLET=x64-windows-static', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
             '-DOPENSSL_USE_STATIC_LIBS=ON', '-DM1TMC_BUILD_TUI=ON', '-DM1TMC_BUILD_JAVASCRIPT=ON',
-            '-DBUILD_TESTING=ON', '-DM1TMC_BUILD_TESTS=ON', '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
+            '-DBUILD_TESTING=ON', '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
           )
           cmake @arguments
 
@@ -70,7 +70,7 @@ jobs:
 
       - name: Build and test the Java agent on Windows
         working-directory: agent
-        run: ./gradlew.bat --no-daemon --console=plain clean build
+        run: ./gradlew.bat --no-daemon --console=plain build
 
       - name: Verify Java agent to native Windows IPC
         run: |

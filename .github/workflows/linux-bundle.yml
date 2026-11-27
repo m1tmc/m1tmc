@@ -37,12 +37,7 @@ jobs:
 
       - name: Configure Community with the TUI
         run: |
-          cmake -S . -B build-linux -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
-            -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON \
-            -DBUILD_TESTING=ON -DM1TMC_BUILD_TESTS=ON \
-            -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
 
       - name: Build Community and tests
         run: |
@@ -61,7 +56,7 @@ jobs:
 
       - name: Build and test the packaged Java agent
         working-directory: agent
-        run: ./gradlew --no-daemon --console=plain clean build
+        run: ./gradlew --no-daemon --console=plain build
 
       - name: Verify agent-to-native IPC
         run: |

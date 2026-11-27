@@ -20,7 +20,4 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.hpp.in" "generated/JavaScriptAsyncSource.hpp" @ONLY)
 target_include_directories(m1tmc_javascript PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(m1tmc_javascript PUBLIC m1tmc_events PRIVATE qjs)
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/licenses/quickjs-ng")
-configure_file("${M1TMC_QUICKJS_SOURCE}/LICENSE" "licenses/quickjs-ng/LICENSE" COPYONLY)
-configure_file("${M1TMC_QUICKJS_SOURCE}/UNICODE-LICENSE" "licenses/quickjs-ng/UNICODE-LICENSE" COPYONLY)
 install(FILES "${M1TMC_QUICKJS_SOURCE}/LICENSE" "${M1TMC_QUICKJS_SOURCE}/UNICODE-LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/quickjs-ng")

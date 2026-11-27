@@ -179,7 +179,7 @@ From the `community/` source directory:
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=OFF
-cmake --build build --target m1tmc --parallel
+cmake --build build --parallel
 ./build/m1tmc
 ```
 

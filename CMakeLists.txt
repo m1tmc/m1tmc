@@ -178,9 +178,9 @@ target_link_libraries(m1tmc-geometry PRIVATE m1tmc_core)
 set_target_properties(m1tmc-geometry PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 foreach(geometry_source IN ITEMS GeometrySetup.java ExtractGeometry.java LegacyGeometryMappings.json)
     configure_file("data-generation/${geometry_source}" "${CMAKE_BINARY_DIR}/geometry/${geometry_source}" COPYONLY)
+    install(FILES "data-generation/${geometry_source}" DESTINATION "${CMAKE_INSTALL_BINDIR}/geometry")
 endforeach()
 install(TARGETS m1tmc-geometry RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES data-generation/GeometrySetup.java data-generation/ExtractGeometry.java data-generation/LegacyGeometryMappings.json DESTINATION "${CMAKE_INSTALL_BINDIR}/geometry")
 
 add_library(m1tmc_research STATIC
     src/research/CommandEvidence.cpp

@@ -62,7 +62,7 @@ val compatibilityTestAgent = tasks.register<Jar>("compatibilityTestAgent") {
 }
 
 val compileBootstrap = tasks.register<JavaCompile>("compileBootstrap") {
-    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    javaCompiler.set(javaToolchains.compilerFor(java.toolchain))
     source("src/bootstrap/java")
     classpath = files()
     destinationDirectory.set(layout.buildDirectory.dir("classes/java/bootstrap"))
@@ -70,7 +70,7 @@ val compileBootstrap = tasks.register<JavaCompile>("compileBootstrap") {
 }
 
 val compileGeometryExtractor = tasks.register<JavaCompile>("compileGeometryExtractor") {
-    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    javaCompiler.set(javaToolchains.compilerFor(java.toolchain))
     source("../data-generation/ExtractGeometry.java")
     classpath = configurations.compileClasspath.get()
     destinationDirectory.set(layout.buildDirectory.dir("classes/java/geometry"))
@@ -112,22 +112,20 @@ tasks.jar {
         into("META-INF/m1tmc")
     }
 
-    from(configurations.runtimeClasspath.get().map { dependency ->
-        if (dependency.isDirectory) dependency else zipTree(dependency)
+    from(configurations.runtimeClasspath.map { dependencies ->
+        dependencies.map { if (it.isDirectory) it else zipTree(it) }
     })
 }
 
-val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {
+tasks.withType<JavaExec>().configureEach {
     dependsOn(tasks.testClasses, tasks.jar)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
-    jvmArgs("-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}")
-    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
 }
 
-tasks.test {
-    dependsOn(agentProtocolTests)
-    failOnNoDiscoveredTests.set(false)
+val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {
+    jvmArgs("-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}")
+    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
 }
 
 val clientInputTestAgent = tasks.register<Jar>("clientInputTestAgent") {
@@ -142,45 +140,27 @@ val clientInputTestAgent = tasks.register<Jar>("clientInputTestAgent") {
 }
 
 val clientInputTests = tasks.register<JavaExec>("clientInputTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}")
     mainClass.set("dev.m1tmc.agent.ClientInputTests")
 }
 
 val clientProvisioningTests = tasks.register<JavaExec>("clientProvisioningTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.ClientProvisioningTests")
 }
 
-tasks.test {
-    dependsOn(clientInputTests, clientProvisioningTests)
-}
-
 val agentAttachmentTests = tasks.register<JavaExec>("agentAttachmentTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact")
     mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
     args("--attach")
 }
 
-tasks.test { dependsOn(agentAttachmentTests) }
-
 val entityMappingBridgeTests = tasks.register<JavaExec>("entityMappingBridgeTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.EntityMappingBridgeTests")
 }
 
-tasks.test { dependsOn(entityMappingBridgeTests) }
-
 val fabricRuntimeTests = tasks.register<JavaExec>("fabricRuntimeTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.FabricRuntimeTests")
 }
 
@@ -195,9 +175,7 @@ val clientRuntimeTestAgent = tasks.register<Jar>("clientRuntimeTestAgent") {
 }
 
 val clientRuntimeTests = tasks.register<JavaExec>("clientRuntimeTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientRuntimeTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    dependsOn(clientRuntimeTestAgent)
     mainClass.set("dev.m1tmc.agent.ClientRuntimeTests")
     doFirst {
         args(providers.gradleProperty("clientPid").get(), clientRuntimeTestAgent.get().archiveFile.get().asFile.absolutePath)
@@ -205,38 +183,26 @@ val clientRuntimeTests = tasks.register<JavaExec>("clientRuntimeTests") {
 }
 
 val clientClassLoaderTests = tasks.register<JavaExec>("clientClassLoaderTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=isolated")
     mainClass.set("dev.m1tmc.agent.ClientClassLoaderTests")
 }
 
 val clientInputFailureTests = tasks.register<JavaExec>("clientInputFailureTests") {
-    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=incompatible")
     mainClass.set("dev.m1tmc.agent.ClientInputFailureTests")
 }
 
-tasks.test {
-    dependsOn(fabricRuntimeTests, clientClassLoaderTests, clientInputFailureTests)
-}
-
-for (family in listOf("historical", "modern")) {
-    val familyTests = tasks.register<JavaExec>("${family}InputTests") {
-        dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
-        classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+val inputFamilyTests = listOf("historical", "modern").map { family ->
+    tasks.register<JavaExec>("${family}InputTests") {
+        dependsOn(clientInputTestAgent)
         jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=$family")
         mainClass.set("dev.m1tmc.agent.ClientInputTests")
     }
-    tasks.test { dependsOn(familyTests) }
 }
 
 tasks.register<JavaExec>("clientMappingTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     providers.gradleProperty("clientLibraries").orNull?.let {
         classpath(files(it.split(File.pathSeparator)))
     }
@@ -247,21 +213,13 @@ tasks.register<JavaExec>("clientMappingTests") {
 }
 
 val agentDistributionTests = tasks.register<JavaExec>("agentDistributionTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.AgentDistributionTests")
     args(tasks.jar.get().archiveFile.get().asFile.absolutePath, rootProject.file("..").absolutePath)
 }
 
-tasks.test { dependsOn(agentDistributionTests) }
-
 val namedClientProvisioningTests = tasks.register<JavaExec>("namedClientProvisioningTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.NamedClientProvisioningTests")
 }
-
-tasks.test { dependsOn(namedClientProvisioningTests) }
 
 val compatibilityChecks = listOf(
     Triple("Protocol", "AgentProtocolTests", ""),
@@ -317,11 +275,8 @@ for (family in listOf("glfwEarly", "glfwTargets", "glfw113", "glfw113Type", "glf
 }
 
 val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.LegacyProvisioningTests")
 }
-tasks.test { dependsOn(legacyProvisioningTests) }
 
 val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
     dependsOn(compatibilityTest.classesTaskName)
@@ -337,7 +292,7 @@ tasks.register<Exec>("fabricLoaderTests") {
     dependsOn(tasks.jar, clientArtifactTestAgent)
     doFirst {
         val runtime = providers.gradleProperty("compatibilityJava").orNull
-            ?: javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }.get().executablePath.asFile.absolutePath
+            ?: javaToolchains.launcherFor(java.toolchain).get().executablePath.asFile.absolutePath
         val libraries = providers.gradleProperty("fabricLibraries").get().split(File.pathSeparator)
         val classpath = files(clientArtifactTestAgent.get().archiveFile, tasks.jar.get().archiveFile, libraries).asPath
         val command = mutableListOf(runtime, "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact",
@@ -351,12 +306,8 @@ tasks.register<Exec>("fabricLoaderTests") {
 }
 
 val fabricCatalogTests = tasks.register<JavaExec>("fabricCatalogTests") {
-    dependsOn(tasks.testClasses, tasks.jar)
-    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
     mainClass.set("dev.m1tmc.agent.FabricCatalogTests")
 }
-
-tasks.test { dependsOn(fabricCatalogTests) }
 
 for ((taskName, main) in listOf("clientLibraryCompatibilityTests" to "ClientLibraryCompatibilityTests",
         "nativeMouseInputTests" to "NativeMouseInputTests")) {
@@ -379,4 +330,12 @@ for ((taskName, main) in listOf("clientLibraryCompatibilityTests" to "ClientLibr
             commandLine(command)
         }
     }
+}
+
+tasks.test {
+    dependsOn(agentProtocolTests, agentAttachmentTests, agentDistributionTests,
+        clientInputTests, clientProvisioningTests, clientClassLoaderTests, clientInputFailureTests,
+        entityMappingBridgeTests, fabricRuntimeTests, fabricCatalogTests,
+        namedClientProvisioningTests, legacyProvisioningTests, inputFamilyTests)
+    failOnNoDiscoveredTests.set(false)
 }
