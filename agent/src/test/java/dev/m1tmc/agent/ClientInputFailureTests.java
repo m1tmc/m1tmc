@@ -28,6 +28,9 @@ public final class ClientInputFailureTests {
                 Thread.sleep(5);
             }
             require(failed.getBoolean(null), "An incompatible real transformation must mark capture unavailable.");
+            Field hook = ClientInputCapture.class.getDeclaredField("mouseHook");
+            hook.setAccessible(true);
+            require(!hook.getBoolean(null), "An incompatible mouse method must never be reported as installed.");
             mouse.turn(0);
             mouse.press(42, 0, 1, 0);
             mouse.press(42, 1, 1, 0);

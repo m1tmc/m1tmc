@@ -159,6 +159,17 @@ tasks.test {
     dependsOn(clientInputTests, clientProvisioningTests)
 }
 
+val agentAttachmentTests = tasks.register<JavaExec>("agentAttachmentTests") {
+    dependsOn(tasks.testClasses, tasks.jar, clientInputTestAgent)
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })
+    jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact")
+    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
+    args("--attach")
+}
+
+tasks.test { dependsOn(agentAttachmentTests) }
+
 val entityMappingBridgeTests = tasks.register<JavaExec>("entityMappingBridgeTests") {
     dependsOn(tasks.testClasses, tasks.jar)
     classpath = files(sourceSets.test.get().output, tasks.jar.flatMap { it.archiveFile })

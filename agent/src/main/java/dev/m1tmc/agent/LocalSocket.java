@@ -2,14 +2,20 @@
 
 package dev.m1tmc.agent;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.ProtocolFamily;
 import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
 import java.net.StandardProtocolFamily;
+import java.nio.ByteBuffer;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 import org.newsclub.net.unix.AFUNIXSocketAddress;
 import org.newsclub.net.unix.AFUNIXSocketChannel;
 
@@ -45,6 +51,44 @@ final class LocalSocket {
             return AFUNIXSocketAddress.of(path);
         }
         return (SocketAddress)invoke(JDK_ADDRESS, path);
+    }
+
+    static ByteBuffer exchange(Path socket, ByteBuffer message, int responseBytes, long timeoutMillis) throws IOException {
+        ByteBuffer response = ByteBuffer.allocate(responseBytes);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        try (SocketChannel channel = open(); Selector selector = channel.provider().openSelector()) {
+            channel.configureBlocking(false);
+            boolean connected = channel.connect(address(socket));
+            SelectionKey key = channel.register(selector, connected ? SelectionKey.OP_WRITE : SelectionKey.OP_CONNECT);
+            while (response.hasRemaining()) {
+                if (System.nanoTime() - deadline >= 0) {
+                    throw new SocketTimeoutException("Agent socket exchange timed out");
+                }
+                if (!connected) {
+                    connected = channel.finishConnect();
+                }
+                if (connected) {
+                    if (message.hasRemaining()) {
+                        channel.write(message);
+                    }
+                    if (!message.hasRemaining() && channel.read(response) < 0) {
+                        throw new EOFException("Agent socket closed before replying");
+                    }
+                }
+                if (!response.hasRemaining()) {
+                    break;
+                }
+                key.interestOps(!connected ? SelectionKey.OP_CONNECT : message.hasRemaining() ? SelectionKey.OP_WRITE : SelectionKey.OP_READ);
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new SocketTimeoutException("Agent socket exchange timed out");
+                }
+                selector.select(Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+                selector.selectedKeys().clear();
+            }
+        }
+        response.flip();
+        return response;
     }
 
     private static Object invoke(Method method, Object argument) throws IOException {

@@ -159,7 +159,7 @@ final class LegacyAccess implements ClientInputCapture.Access {
         Object local = player.get(client);
         Object listener = connection.invoke(client);
         return level == null || local == null || listener == null || entityWorld.get(local) != level
-            ? null : new ClientInputCapture.Context(client, listener, level, local);
+            ? null : new ClientInputCapture.Context(listener, level, local);
     }
 
     public ClientInputCapture.Context context(Object client) throws Exception {

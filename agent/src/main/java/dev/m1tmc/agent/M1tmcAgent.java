@@ -4,7 +4,6 @@ package dev.m1tmc.agent;
 
 import static net.bytebuddy.matcher.ElementMatchers.declaresMethod;
 import static net.bytebuddy.matcher.ElementMatchers.isStatic;
-import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
@@ -20,17 +19,12 @@ import net.bytebuddy.matcher.ElementMatcher;
 public final class M1tmcAgent {
     private M1tmcAgent() {}
 
-    public static void premain(String arguments, Instrumentation instrumentation) { install(instrumentation); }
+    public static void premain(String arguments, Instrumentation instrumentation) { install(instrumentation, null); }
 
-    public static void agentmain(String arguments, Instrumentation instrumentation) { install(instrumentation); }
+    public static void agentmain(String arguments, Instrumentation instrumentation) { install(instrumentation, null); }
 
     static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
-        ElementMatcher.Junction<MethodDescription> methods = isStatic();
-        return methods.and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
-    }
-
-    private static void install(Instrumentation instrumentation) {
-        install(instrumentation, null);
+        return isStatic().and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
     }
 
     static void install(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
@@ -48,10 +42,11 @@ public final class M1tmcAgent {
 
         new AgentBuilder.Default()
             .disableClassFormatChanges()
+            .with(instrumentation.isRetransformClassesSupported()
+                ? AgentBuilder.RedefinitionStrategy.RETRANSFORMATION : AgentBuilder.RedefinitionStrategy.DISABLED)
             .type(declaresMethod(encryptSecretKey))
-            .transform((builder, typeDescription, classLoader, module, protectionDomain) -> {
-                return builder.visit(Advice.to(SecretKeyAdvice.class).on(encryptSecretKey));
-            })
+            .transform((builder, typeDescription, classLoader, module, protectionDomain) ->
+                builder.visit(Advice.to(SecretKeyAdvice.class).on(encryptSecretKey)))
             .installOn(instrumentation);
 
         try {

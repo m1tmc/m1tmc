@@ -213,28 +213,30 @@ final class FabricTargetTests {
         Object world = worldType.getConstructor().newInstance();
         Object player = entityType.getConstructor(worldType, int.class).newInstance(world, 42);
         Object client = loader.loadClass(Client.class.getName()).getConstructor().newInstance();
-        ClientInputCapture.Context context = new ClientInputCapture.Context(new Object(), new Object(), world, player);
+        ClientInputCapture.Context context = new ClientInputCapture.Context(new Object(), world, player);
         ClientTargetAccess access = new ClientTargetAccess(loader, mapped);
         ClientInputCapture.LegacyView block = access.snapshot(client, context, null);
-        require(block.kind == 1 && java.util.Arrays.equals(block.target, new int[] {-302, 70, -80}) && block.ray == null,
-            "Client-confirmed blocks must preserve coordinates without detailed geometry or a camera ray");
+        require(block.kind == 1 && java.util.Arrays.equals(block.target, new int[] {-302, 70, -80}) && block.ray == null, "Client-confirmed blocks must preserve coordinates without detailed geometry or a camera ray");
+
         Object hit = client.getClass().getField("hit").get(client);
         Object entity = entityType.getConstructor(worldType, int.class).newInstance(world, 43);
         worldType.getField("entity").set(world, entity);
         hit.getClass().getField("entity").set(hit, entity);
         hit.getClass().getField("kind").set(hit, loader.loadClass(Kind.class.getName()).getEnumConstants()[2]);
         ClientInputCapture.LegacyView selected = access.snapshot(client, context, null);
-        require(selected.kind == 2 && selected.target[0] == 43 && selected.entityToken != 0,
-            "Client-confirmed entities must carry their verified numeric identity and lifetime binding");
+        require(selected.kind == 2 && selected.target[0] == 43 && selected.entityToken != 0, "Client-confirmed entities must carry their verified numeric identity and lifetime binding");
+
         Object replacement = entityType.getConstructor(worldType, int.class).newInstance(world, 43);
         worldType.getField("entity").set(world, replacement);
         require(access.snapshot(client, context, null).kind == 0, "An old crosshair object must be rejected after numeric ID reuse");
+
         hit.getClass().getField("entity").set(hit, replacement);
-        require(access.snapshot(client, context, null).entityToken != selected.entityToken,
-            "A replacement entity must receive a distinct binding");
+        require(access.snapshot(client, context, null).entityToken != selected.entityToken, "A replacement entity must receive a distinct binding");
+
         Object otherWorld = worldType.getConstructor().newInstance();
+
         try {
-            access.snapshot(client, new ClientInputCapture.Context(context.mouse, context.connection, otherWorld, player), null);
+            access.snapshot(client, new ClientInputCapture.Context(context.connection, otherWorld, player), null);
             throw new AssertionError("Targets from a stale world must be rejected");
         } catch (java.io.IOException expected) {
             require(expected.getMessage().contains("different world"), "World rejection must identify the stale context");

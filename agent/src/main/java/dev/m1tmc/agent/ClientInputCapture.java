@@ -6,9 +6,6 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.nio.channels.SelectionKey;
-import java.nio.channels.Selector;
-import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -62,13 +59,11 @@ public final class ClientInputCapture {
     }
 
     static final class Context {
-        final Object mouse;
         final Object connection;
         final Object level;
         final Object player;
 
-        Context(Object mouse, Object connection, Object level, Object player) {
-            this.mouse = mouse;
+        Context(Object connection, Object level, Object player) {
             this.connection = connection;
             this.level = level;
             this.player = player;
@@ -99,17 +94,15 @@ public final class ClientInputCapture {
         final Armed armed;
         final long sequence;
         final long timestamp;
-        final double[] origin;
-        final double[] direction;
+        final double[][] ray;
         final LegacyView view;
         final Grant grant;
 
-        Click(Armed armed, long sequence, long timestamp, double[] origin, double[] direction, LegacyView view, Grant grant) {
+        Click(Armed armed, long sequence, long timestamp, double[][] ray, LegacyView view, Grant grant) {
             this.armed = armed;
             this.sequence = sequence;
             this.timestamp = timestamp;
-            this.origin = origin;
-            this.direction = direction;
+            this.ray = ray;
             this.view = view;
             this.grant = grant;
         }
@@ -394,7 +387,7 @@ public final class ClientInputCapture {
                     !sameContext(confirmed.view.context, view.context) || confirmed.world == 0)) {
                 return false;
             }
-            Click click = new Click(selection, ++sequence, System.currentTimeMillis(), camera[0], camera[1], view, confirmed);
+            Click click = new Click(selection, ++sequence, System.currentTimeMillis(), camera, view, confirmed);
             if (!clicks.offer(click)) {
                 selection.dropped.incrementAndGet();
             }
@@ -482,7 +475,7 @@ public final class ClientInputCapture {
         message.position(124);
         message.flip();
         try {
-            transfer(login, message, 1);
+            LocalSocket.exchange(login.socket, message, 1, 100);
         } catch (IOException unavailable) {
         }
     }
@@ -549,9 +542,13 @@ public final class ClientInputCapture {
         message.putLong(click == null ? 0 : click.armed.request);
         message.putLong(click == null ? 0 : click.sequence);
         message.putLong(click == null ? 0 : click.timestamp);
-        for (double[] vector : click == null ? new double[][] {new double[3], new double[3]} : new double[][] {click.origin, click.direction}) {
-            for (double component : vector) {
-                message.putDouble(component);
+        if (click == null) {
+            message.position(message.position() + Double.BYTES * 6);
+        } else {
+            for (double[] vector : click.ray) {
+                for (double component : vector) {
+                    message.putDouble(component);
+                }
             }
         }
         byte[] version = release.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -577,41 +574,8 @@ public final class ClientInputCapture {
             message.putLong(entity);
         }
         message.flip();
-        ByteBuffer response = transfer(login, message, Long.BYTES * (view == null ? 2 : 4));
+        ByteBuffer response = LocalSocket.exchange(login.socket, message, Long.BYTES * (view == null ? 2 : 4), 100);
         return new long[] {response.getLong(), response.getLong(), view == null ? 0 : response.getLong(), view == null ? 0 : response.getLong()};
-    }
-
-    private static ByteBuffer transfer(Credentials login, ByteBuffer message, int responseBytes) throws IOException {
-        ByteBuffer response = ByteBuffer.allocate(responseBytes);
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100);
-        try (SocketChannel channel = LocalSocket.open(); Selector selector = channel.provider().openSelector()) {
-            channel.configureBlocking(false);
-            boolean connected = channel.connect(LocalSocket.address(login.socket));
-            SelectionKey key = channel.register(selector, connected ? SelectionKey.OP_WRITE : SelectionKey.OP_CONNECT);
-            while (response.hasRemaining()) {
-                if (System.nanoTime() >= deadline) {
-                    throw new IOException("Selection channel timed out");
-                }
-                if (!connected) {
-                    connected = channel.finishConnect();
-                }
-                if (connected) {
-                    if (message.hasRemaining()) {
-                        channel.write(message);
-                    }
-                    if (!message.hasRemaining() && channel.read(response) < 0) {
-                        throw new IOException("Selection channel closed");
-                    }
-                }
-                if (response.hasRemaining()) {
-                    key.interestOps(!connected ? SelectionKey.OP_CONNECT : message.hasRemaining() ? SelectionKey.OP_WRITE : SelectionKey.OP_READ);
-                    selector.select(10);
-                    selector.selectedKeys().clear();
-                }
-            }
-        }
-        response.flip();
-        return response;
     }
 
     private static final class ModernAccess implements Access {
@@ -623,9 +587,7 @@ public final class ClientInputCapture {
         final Field player;
         final Field renderer;
         final Field cameraLevel;
-        final Field x;
-        final Field y;
-        final Field z;
+        final Field[] positionAxes;
         final Method connection;
         final Method grabbed;
         final Method focused;
@@ -671,9 +633,8 @@ public final class ClientInputCapture {
             player = mappings.field(loader, MINECRAFT, "player");
             renderer = mappings.field(loader, MINECRAFT, "gameRenderer");
             cameraLevel = mappings.preCamera() ? null : mappings.field(loader, CAMERA, "level");
-            x = mappings.field(loader, VECTOR, "x");
-            y = mappings.field(loader, VECTOR, "y");
-            z = mappings.field(loader, VECTOR, "z");
+            positionAxes = new Field[] {mappings.field(loader, VECTOR, "x"),
+                mappings.field(loader, VECTOR, "y"), mappings.field(loader, VECTOR, "z")};
             connection = mappings.method(loader, MINECRAFT, "getConnection()");
             grabbed = mappings.method(loader, MOUSE, "isMouseGrabbed()");
             focused = mappings.method(loader, MINECRAFT, "isWindowActive()");
@@ -693,8 +654,8 @@ public final class ClientInputCapture {
             } else {
                 directionAxes = new Method[] {directionType.getMethod("x"), directionType.getMethod("y"), directionType.getMethod("z")};
             }
-            buttonCode = new ClientHooks(mappings).buttonInfo
-                ? mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()") : null;
+            buttonCode = mappings.hasMember(MOUSE, "onPress(long,int,int,int)")
+                ? null : mappings.method(loader, "net.minecraft.client.input.MouseButtonInfo", "button()");
             String inputs = "com.mojang.blaze3d.platform.InputConstants";
             primaryButton = buttonCode != null && mappings.hasType(inputs)
                 ? mappings.integerConstant(loader, inputs, "MOUSE_BUTTON_LEFT") : 0;
@@ -754,11 +715,12 @@ public final class ClientInputCapture {
             Object client = minecraft.get(mouse);
             Object world = level.get(client);
             Object listener = connection.invoke(client);
-            if (world == null || player.get(client) == null || listener == null) {
+            Object localPlayer = player.get(client);
+            if (world == null || localPlayer == null || listener == null) {
                 clear();
                 return null;
             }
-            return new Context(mouse, listener, world, player.get(client));
+            return new Context(listener, world, localPlayer);
         }
 
         public boolean gameplay(Object mouse, long window) throws Exception {
@@ -783,11 +745,11 @@ public final class ClientInputCapture {
             }
             Object position = cameraPosition.invoke(main);
             Object direction = cameraDirection.invoke(main);
-            double[] origin = {x.getDouble(position), y.getDouble(position), z.getDouble(position)};
+            double[] origin = new double[3];
             double[] vector = new double[3];
             double length = 0;
-            Field[] positionAxes = {x, y, z};
             for (int axis = 0; axis < 3; ++axis) {
+                origin[axis] = positionAxes[axis].getDouble(position);
                 vector[axis] = directionAxes == null ? positionAxes[axis].getDouble(direction)
                     : ((Number)directionAxes[axis].invoke(direction)).doubleValue();
                 length += vector[axis] * vector[axis];

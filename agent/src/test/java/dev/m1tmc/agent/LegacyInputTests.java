@@ -554,6 +554,9 @@ public final class LegacyInputTests {
             java.lang.reflect.Field failed = ClientInputCapture.class.getDeclaredField("accessFailed");
             failed.setAccessible(true);
             require(failed.getBoolean(null), "An unverified polling body must fail instrumentation");
+            java.lang.reflect.Field hook = ClientInputCapture.class.getDeclaredField(preCameraInput ? "targetHook" : "mouseHook");
+            hook.setAccessible(true);
+            require(!hook.getBoolean(null), "An unresolved hook must never be reported as installed");
             press(client, 0);
             require(client.gameplay == 2, "Failed hooks must preserve all original polling");
             if (preCameraInput) {

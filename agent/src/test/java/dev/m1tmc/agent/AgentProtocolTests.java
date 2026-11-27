@@ -19,6 +19,7 @@ import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -147,9 +148,9 @@ public final class AgentProtocolTests {
                     byte[] message = readRegistration(connection, "Incomplete agent message");
                     received.complete(message);
                     releaseAcknowledgement.get(3, TimeUnit.SECONDS);
-                    if (acknowledgement < 0) {
+                    if (acknowledgement == -1) {
                         require(connection.read(ByteBuffer.allocate(1)) < 0, "Agent must close when acknowledgement times out.");
-                    } else {
+                    } else if (acknowledgement >= 0) {
                         acknowledgeRegistration(connection, acknowledgement);
                     }
                 } catch (Exception exception) {
@@ -314,6 +315,20 @@ public final class AgentProtocolTests {
     public static void main(String[] arguments) throws Exception {
         testMatcher();
         Method encrypt = EncryptionFixture.class.getMethod("encrypt", Key.class, byte[].class);
+        Method isolated = isolatedEncryptionMethod();
+        if (arguments.length == 1 && arguments[0].equals("--attach")) {
+            Path cache = Files.createTempDirectory("m1tmc-attach-");
+            CountDownLatch resolving = new CountDownLatch(1);
+            try {
+                M1tmcAgent.install(ClientInputTestAgent.instrumentation, new ClientMappingProvisioner(cache, (uri, limit) -> {
+                    resolving.countDown();
+                    throw new UnsupportedOperationException("No Minecraft runtime in the attachment fixture");
+                }));
+                require(resolving.await(3, TimeUnit.SECONDS), "Attachment must start mapping discovery.");
+            } finally {
+                Files.delete(cache);
+            }
+        }
         KeyPair keys = keyPair();
         testInstrumentationAndFailureIsolation(encrypt, keys);
         if (arguments.length == 2 && arguments[0].equals("--native-receiver")) {
@@ -322,8 +337,9 @@ public final class AgentProtocolTests {
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)1);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-1);
+            testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-2);
             testConcurrentRegistrations(encrypt, keys);
-            testWireProtocolAndAcknowledgement(isolatedEncryptionMethod(), keys, (byte)1);
+            testWireProtocolAndAcknowledgement(isolated, keys, (byte)1);
         }
         System.out.println("Agent protocol tests passed.");
     }
