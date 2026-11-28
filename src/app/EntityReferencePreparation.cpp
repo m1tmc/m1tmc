@@ -397,7 +397,7 @@ std::expected<void, std::string> prepare_entity_reference(const GeometryDatasetV
         return std::unexpected("Entity reference preparation cancelled.");
     }
     const auto log = workspace / "diagnostics";
-    const std::vector<path> command{java, "-Xmx512m", "-cp", *agent, "dev.m1tmc.agent.EntityReferenceSetup", workspace, geometry, installed};
+    const std::vector<path> command{java, "-Xmx512m", "-cp", *agent, "com.m1tmc.agent.EntityReferenceSetup", workspace, geometry, installed};
     const auto exit_code = run_java(command, log, stop);
     if (stop.stop_requested()) {
         return std::unexpected("Entity reference preparation cancelled.");

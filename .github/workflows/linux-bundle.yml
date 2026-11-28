@@ -60,7 +60,7 @@ jobs:
 
       - name: Verify agent-to-native IPC
         run: |
-          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar dev.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-linux/m1tmc_agent_ipc_tests"
+          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-linux/m1tmc_agent_ipc_tests"
 
       - name: Assemble the Linux bundle
         run: |
@@ -153,7 +153,7 @@ jobs:
           ./bin/m1tmc inspect-capture --help
           unzip -tq share/m1tmc/m1tmc-agent.jar
           unzip -p share/m1tmc/m1tmc-agent.jar META-INF/MANIFEST.MF
-          unzip -p share/m1tmc/m1tmc-agent.jar dev/m1tmc/agent/M1tmcAgent.class > /dev/null
+          unzip -p share/m1tmc/m1tmc-agent.jar com/m1tmc/agent/M1tmcAgent.class > /dev/null
           unzip -p share/m1tmc/m1tmc-agent.jar net/bytebuddy/agent/builder/AgentBuilder.class > /dev/null
           unzip -p share/m1tmc/m1tmc-agent.jar META-INF/m1tmc/LICENSE | cmp - LICENSE
           java -javaagent:share/m1tmc/m1tmc-agent.jar -version

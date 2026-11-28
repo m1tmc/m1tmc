@@ -1,9 +1,9 @@
-net.minecraft.client.MouseHandler -> dev.m1tmc.agent.ClientInputTests$Mouse:
+net.minecraft.client.MouseHandler -> com.m1tmc.agent.ClientInputTests$Mouse:
     net.minecraft.client.Minecraft minecraft -> client
     void onPress(long,int,int,int) -> press
     void turnPlayer(double) -> turn
     boolean isMouseGrabbed() -> grabbed
-net.minecraft.client.Minecraft -> dev.m1tmc.agent.ClientInputTests$Client:
+net.minecraft.client.Minecraft -> com.m1tmc.agent.ClientInputTests$Client:
     net.minecraft.client.gui.screens.Screen screen -> screen
     net.minecraft.client.gui.screens.Overlay overlay -> overlay
     net.minecraft.client.multiplayer.ClientLevel level -> level
@@ -12,20 +12,20 @@ net.minecraft.client.Minecraft -> dev.m1tmc.agent.ClientInputTests$Client:
     net.minecraft.client.multiplayer.ClientPacketListener getConnection() -> connection
     boolean isWindowActive() -> focused
     com.mojang.blaze3d.platform.Window getWindow() -> window
-net.minecraft.client.Camera -> dev.m1tmc.agent.ClientInputTests$Camera:
+net.minecraft.client.Camera -> com.m1tmc.agent.ClientInputTests$Camera:
     net.minecraft.world.level.BlockGetter level -> level
     net.minecraft.world.phys.Vec3 getPosition() -> position
     org.joml.Vector3f getLookVector() -> direction
-net.minecraft.client.renderer.GameRenderer -> dev.m1tmc.agent.ClientInputTests$Renderer:
+net.minecraft.client.renderer.GameRenderer -> com.m1tmc.agent.ClientInputTests$Renderer:
     net.minecraft.client.Camera getMainCamera() -> camera
-net.minecraft.world.phys.Vec3 -> dev.m1tmc.agent.ClientInputTests$Position:
+net.minecraft.world.phys.Vec3 -> com.m1tmc.agent.ClientInputTests$Position:
     double x -> x
     double y -> y
     double z -> z
-com.mojang.blaze3d.platform.Window -> dev.m1tmc.agent.ClientInputTests$Window:
+com.mojang.blaze3d.platform.Window -> com.m1tmc.agent.ClientInputTests$Window:
     long getWindow() -> handle
-net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl -> dev.m1tmc.agent.ClientInputTests$Listener:
+net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl -> com.m1tmc.agent.ClientInputTests$Listener:
     void onDisconnect(net.minecraft.network.DisconnectionDetails) -> disconnect
 net.minecraft.network.DisconnectionDetails -> java.lang.Object:
-net.minecraft.network.PacketListener -> dev.m1tmc.agent.ClientInputTests$Listener:
+net.minecraft.network.PacketListener -> com.m1tmc.agent.ClientInputTests$Listener:
     void onDisconnect(net.minecraft.network.DisconnectionDetails) -> disconnect

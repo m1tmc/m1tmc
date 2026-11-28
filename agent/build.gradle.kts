@@ -32,18 +32,18 @@ tasks.compileJava { options.release.set(8) }
 
 val compatibilityTest = sourceSets.create("compatibilityTest") {
     java.srcDir("src/test/java")
-    java.include("dev/m1tmc/agent/AgentProtocolTests.java", "dev/m1tmc/agent/ClientInputTests.java",
-        "dev/m1tmc/agent/ClientInputTestAgent.java", "dev/m1tmc/agent/ClientInputFailureTests.java",
-        "dev/m1tmc/agent/ClientClassLoaderTests.java", "dev/m1tmc/agent/ClientProvisioningTests.java",
-        "dev/m1tmc/agent/ClientMappingTests.java", "dev/m1tmc/agent/TestSockets.java",
-        "dev/m1tmc/agent/TransportFailureTests.java",
-        "dev/m1tmc/agent/LegacyMappingTests.java", "dev/m1tmc/agent/LegacyInputTests.java",
-        "dev/m1tmc/agent/ClientLibraryCompatibilityTests.java", "dev/m1tmc/agent/NativeMouseInputTests.java",
-        "dev/m1tmc/agent/EarlyGlfwMappingTests.java",
-        "dev/m1tmc/agent/ClientInputBytecodeTests.java",
-        "dev/m1tmc/agent/LegacyProvisioningTests.java", "dev/m1tmc/agent/FabricLoaderTests.java", "dev/m1tmc/agent/FabricCatalogTests.java",
+    java.include("com/m1tmc/agent/AgentProtocolTests.java", "com/m1tmc/agent/ClientInputTests.java",
+        "com/m1tmc/agent/ClientInputTestAgent.java", "com/m1tmc/agent/ClientInputFailureTests.java",
+        "com/m1tmc/agent/ClientClassLoaderTests.java", "com/m1tmc/agent/ClientProvisioningTests.java",
+        "com/m1tmc/agent/ClientMappingTests.java", "com/m1tmc/agent/TestSockets.java",
+        "com/m1tmc/agent/TransportFailureTests.java",
+        "com/m1tmc/agent/LegacyMappingTests.java", "com/m1tmc/agent/LegacyInputTests.java",
+        "com/m1tmc/agent/ClientLibraryCompatibilityTests.java", "com/m1tmc/agent/NativeMouseInputTests.java",
+        "com/m1tmc/agent/EarlyGlfwMappingTests.java",
+        "com/m1tmc/agent/ClientInputBytecodeTests.java",
+        "com/m1tmc/agent/LegacyProvisioningTests.java", "com/m1tmc/agent/FabricLoaderTests.java", "com/m1tmc/agent/FabricCatalogTests.java",
         "org/lwjgl/input/Mouse.java", "org/lwjgl/opengl/Display.java",
-        "dev/m1tmc/agent/fixture/IsolatedEncryption.java")
+        "com/m1tmc/agent/fixture/IsolatedEncryption.java")
     resources.srcDir("src/test/resources")
     compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
 }
@@ -57,7 +57,7 @@ val compatibilityTestAgent = tasks.register<Jar>("compatibilityTestAgent") {
     from(compatibilityTest.output)
     from("src/test/resources/minecraft")
     manifest {
-        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+        attributes("Premain-Class" to "com.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
     }
 }
 
@@ -87,8 +87,8 @@ tasks.jar {
 
     manifest {
         attributes(
-            "Premain-Class" to "dev.m1tmc.agent.AgentBootstrap",
-            "Agent-Class" to "dev.m1tmc.agent.AgentBootstrap",
+            "Premain-Class" to "com.m1tmc.agent.AgentBootstrap",
+            "Agent-Class" to "com.m1tmc.agent.AgentBootstrap",
             "Can-Retransform-Classes" to "true",
             "Multi-Release" to "true"
         )
@@ -125,7 +125,7 @@ tasks.withType<JavaExec>().configureEach {
 
 val agentProtocolTests = tasks.register<JavaExec>("agentProtocolTests") {
     jvmArgs("-javaagent:${tasks.jar.get().archiveFile.get().asFile.absolutePath}")
-    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
+    mainClass.set("com.m1tmc.agent.AgentProtocolTests")
 }
 
 val clientInputTestAgent = tasks.register<Jar>("clientInputTestAgent") {
@@ -135,33 +135,33 @@ val clientInputTestAgent = tasks.register<Jar>("clientInputTestAgent") {
     from(sourceSets.test.get().output)
     from("src/test/resources/minecraft")
     manifest {
-        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+        attributes("Premain-Class" to "com.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
     }
 }
 
 val clientInputTests = tasks.register<JavaExec>("clientInputTests") {
     dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}")
-    mainClass.set("dev.m1tmc.agent.ClientInputTests")
+    mainClass.set("com.m1tmc.agent.ClientInputTests")
 }
 
 val clientProvisioningTests = tasks.register<JavaExec>("clientProvisioningTests") {
-    mainClass.set("dev.m1tmc.agent.ClientProvisioningTests")
+    mainClass.set("com.m1tmc.agent.ClientProvisioningTests")
 }
 
 val agentAttachmentTests = tasks.register<JavaExec>("agentAttachmentTests") {
     dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact")
-    mainClass.set("dev.m1tmc.agent.AgentProtocolTests")
+    mainClass.set("com.m1tmc.agent.AgentProtocolTests")
     args("--attach")
 }
 
 val entityMappingBridgeTests = tasks.register<JavaExec>("entityMappingBridgeTests") {
-    mainClass.set("dev.m1tmc.agent.EntityMappingBridgeTests")
+    mainClass.set("com.m1tmc.agent.EntityMappingBridgeTests")
 }
 
 val fabricRuntimeTests = tasks.register<JavaExec>("fabricRuntimeTests") {
-    mainClass.set("dev.m1tmc.agent.FabricRuntimeTests")
+    mainClass.set("com.m1tmc.agent.FabricRuntimeTests")
 }
 
 val clientRuntimeTestAgent = tasks.register<Jar>("clientRuntimeTestAgent") {
@@ -170,13 +170,13 @@ val clientRuntimeTestAgent = tasks.register<Jar>("clientRuntimeTestAgent") {
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
     from(sourceSets.test.get().output)
     manifest {
-        attributes("Agent-Class" to "dev.m1tmc.agent.ClientRuntimeTests", "Can-Retransform-Classes" to "true")
+        attributes("Agent-Class" to "com.m1tmc.agent.ClientRuntimeTests", "Can-Retransform-Classes" to "true")
     }
 }
 
 val clientRuntimeTests = tasks.register<JavaExec>("clientRuntimeTests") {
     dependsOn(clientRuntimeTestAgent)
-    mainClass.set("dev.m1tmc.agent.ClientRuntimeTests")
+    mainClass.set("com.m1tmc.agent.ClientRuntimeTests")
     doFirst {
         args(providers.gradleProperty("clientPid").get(), clientRuntimeTestAgent.get().archiveFile.get().asFile.absolutePath)
     }
@@ -185,20 +185,20 @@ val clientRuntimeTests = tasks.register<JavaExec>("clientRuntimeTests") {
 val clientClassLoaderTests = tasks.register<JavaExec>("clientClassLoaderTests") {
     dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=isolated")
-    mainClass.set("dev.m1tmc.agent.ClientClassLoaderTests")
+    mainClass.set("com.m1tmc.agent.ClientClassLoaderTests")
 }
 
 val clientInputFailureTests = tasks.register<JavaExec>("clientInputFailureTests") {
     dependsOn(clientInputTestAgent)
     jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=incompatible")
-    mainClass.set("dev.m1tmc.agent.ClientInputFailureTests")
+    mainClass.set("com.m1tmc.agent.ClientInputFailureTests")
 }
 
 val inputFamilyTests = listOf("historical", "modern").map { family ->
     tasks.register<JavaExec>("${family}InputTests") {
         dependsOn(clientInputTestAgent)
         jvmArgs("-javaagent:${clientInputTestAgent.get().archiveFile.get().asFile.absolutePath}=$family")
-        mainClass.set("dev.m1tmc.agent.ClientInputTests")
+        mainClass.set("com.m1tmc.agent.ClientInputTests")
     }
 }
 
@@ -206,19 +206,19 @@ tasks.register<JavaExec>("clientMappingTests") {
     providers.gradleProperty("clientLibraries").orNull?.let {
         classpath(files(it.split(File.pathSeparator)))
     }
-    mainClass.set("dev.m1tmc.agent.ClientMappingTests")
+    mainClass.set("com.m1tmc.agent.ClientMappingTests")
     doFirst {
         args("--automatic", providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
     }
 }
 
 val agentDistributionTests = tasks.register<JavaExec>("agentDistributionTests") {
-    mainClass.set("dev.m1tmc.agent.AgentDistributionTests")
+    mainClass.set("com.m1tmc.agent.AgentDistributionTests")
     args(tasks.jar.get().archiveFile.get().asFile.absolutePath, rootProject.file("..").absolutePath)
 }
 
 val namedClientProvisioningTests = tasks.register<JavaExec>("namedClientProvisioningTests") {
-    mainClass.set("dev.m1tmc.agent.NamedClientProvisioningTests")
+    mainClass.set("com.m1tmc.agent.NamedClientProvisioningTests")
 }
 
 val compatibilityChecks = listOf(
@@ -241,7 +241,7 @@ val compatibilityChecks = listOf(
                 val family = if (name == "Input") providers.gradleProperty("compatibilityInputFamily").getOrElse(fixture) else fixture
                 command += "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family"
             }
-            command += listOf("-cp", classpath, "dev.m1tmc.agent.$main")
+            command += listOf("-cp", classpath, "com.m1tmc.agent.$main")
             commandLine(command)
         }
     }
@@ -256,7 +256,7 @@ val legacyInputChecks = listOf("lwjgl17", "lwjgl18", "lwjgl112", "lwjglFailure")
             commandLine(providers.gradleProperty("compatibilityJava").get(),
                 "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family",
                 "-cp", files(compatibilityTest.output, tasks.jar.get().archiveFile).asPath,
-                "dev.m1tmc.agent.LegacyInputTests", if (family == "lwjglFailure") "failure" else "input")
+                "com.m1tmc.agent.LegacyInputTests", if (family == "lwjglFailure") "failure" else "input")
         }
     }
 }
@@ -269,13 +269,13 @@ for (family in listOf("glfwEarly", "glfwTargets", "glfw113", "glfw113Type", "glf
             commandLine(providers.gradleProperty("compatibilityJava").get(),
                 "-javaagent:${compatibilityTestAgent.get().archiveFile.get().asFile.absolutePath}=$family",
                 "-cp", files(compatibilityTest.output, tasks.jar.get().archiveFile).asPath,
-                "dev.m1tmc.agent.LegacyInputTests", if (family.endsWith("Failure")) "failure" else "input")
+                "com.m1tmc.agent.LegacyInputTests", if (family.endsWith("Failure")) "failure" else "input")
         }
     }
 }
 
 val legacyProvisioningTests = tasks.register<JavaExec>("legacyProvisioningTests") {
-    mainClass.set("dev.m1tmc.agent.LegacyProvisioningTests")
+    mainClass.set("com.m1tmc.agent.LegacyProvisioningTests")
 }
 
 val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
@@ -284,7 +284,7 @@ val clientArtifactTestAgent = tasks.register<Jar>("clientArtifactTestAgent") {
     destinationDirectory.set(layout.buildDirectory.dir("test-agent"))
     from(compatibilityTest.output.classesDirs) { exclude("org/lwjgl/**") }
     manifest {
-        attributes("Premain-Class" to "dev.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
+        attributes("Premain-Class" to "com.m1tmc.agent.ClientInputTestAgent", "Can-Retransform-Classes" to "true")
     }
 }
 
@@ -296,7 +296,7 @@ tasks.register<Exec>("fabricLoaderTests") {
         val libraries = providers.gradleProperty("fabricLibraries").get().split(File.pathSeparator)
         val classpath = files(clientArtifactTestAgent.get().archiveFile, tasks.jar.get().archiveFile, libraries).asPath
         val command = mutableListOf(runtime, "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=artifact",
-            "-cp", classpath, "dev.m1tmc.agent.FabricLoaderTests",
+            "-cp", classpath, "com.m1tmc.agent.FabricLoaderTests",
             providers.gradleProperty("clientJar").get(), providers.gradleProperty("mappingCache").get())
         if (providers.gradleProperty("fabricProtocolChecks").getOrElse("false").toBoolean()) {
             command += "--protocol"
@@ -306,7 +306,7 @@ tasks.register<Exec>("fabricLoaderTests") {
 }
 
 val fabricCatalogTests = tasks.register<JavaExec>("fabricCatalogTests") {
-    mainClass.set("dev.m1tmc.agent.FabricCatalogTests")
+    mainClass.set("com.m1tmc.agent.FabricCatalogTests")
 }
 
 for ((taskName, main) in listOf("clientLibraryCompatibilityTests" to "ClientLibraryCompatibilityTests",
@@ -321,7 +321,7 @@ for ((taskName, main) in listOf("clientLibraryCompatibilityTests" to "ClientLibr
                 command += "-javaagent:${clientArtifactTestAgent.get().archiveFile.get().asFile.absolutePath}=lwjgl18"
             }
             command += listOf("-cp", files(libraries, clientArtifactTestAgent.get().archiveFile, tasks.jar.get().archiveFile).asPath,
-                "dev.m1tmc.agent.$main")
+                "com.m1tmc.agent.$main")
             if (taskName == "nativeMouseInputTests") {
                 command += providers.gradleProperty("nativeIpcTest").get()
             } else {

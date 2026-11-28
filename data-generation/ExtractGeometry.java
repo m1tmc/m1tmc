@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-package dev.m1tmc.geometry;
+package com.m1tmc.geometry;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;

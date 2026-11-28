@@ -74,7 +74,7 @@ jobs:
 
       - name: Verify Java agent to native Windows IPC
         run: |
-          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp "agent/build/classes/java/test;agent/build/libs/m1tmc-agent.jar" dev.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-windows/Release/m1tmc_agent_ipc_tests.exe"
+          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp "agent/build/classes/java/test;agent/build/libs/m1tmc-agent.jar" com.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-windows/Release/m1tmc_agent_ipc_tests.exe"
 
       - name: Install and archive the Windows bundle
         run: |
@@ -161,7 +161,7 @@ jobs:
           $java = "$env:JAVA_HOME/bin/java.exe"
           $entries = & "$env:JAVA_HOME/bin/jar.exe" tf share/m1tmc/m1tmc-agent.jar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($entry in @('META-INF/MANIFEST.MF', 'META-INF/m1tmc/LICENSE', 'dev/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
+          foreach ($entry in @('META-INF/MANIFEST.MF', 'META-INF/m1tmc/LICENSE', 'com/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
             if ($entries -notcontains $entry) { throw "Missing agent JAR entry: $entry" }
           }
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
