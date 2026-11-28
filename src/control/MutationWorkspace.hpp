@@ -13,6 +13,7 @@ class MutationWorkspace {
 public:
     std::expected<PacketMutationBatch, std::string> generate(const PacketDraftStore& drafts, std::uint64_t id, const PacketMutationRecipe& recipe);
     std::expected<std::uint64_t, std::string> stage(PacketDraftStore& drafts, std::string_view batch_id, std::size_t index) const;
+
     const std::optional<PacketMutationBatch>& snapshot() const;
     void clear();
 

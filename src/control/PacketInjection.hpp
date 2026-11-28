@@ -20,7 +20,6 @@ struct PacketSelector {
 
 std::expected<PacketSelector, std::string> parse_packet_selector(std::string_view direction, std::string_view identifier);
 
-std::expected<std::vector<std::byte>, std::string> encode_injected_packet(
-    const MinecraftPacket& packet, const PacketContext& context, std::optional<std::int32_t> compression_threshold);
+std::expected<std::vector<std::byte>, std::string> encode_injected_packet(const MinecraftPacket& packet, const PacketContext& context, std::optional<std::int32_t> compression_threshold);
 
 }

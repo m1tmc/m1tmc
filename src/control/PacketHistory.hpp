@@ -34,8 +34,6 @@ struct PacketHistoryFilter {
     std::vector<PacketHistoryExclusion> excluded = {};
 };
 
-bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistoryFilter& filter);
-
 struct PacketHistorySnapshot {
     std::vector<PacketHistoryEntry> entries;
     std::size_t retained = 0;
@@ -47,6 +45,7 @@ struct PacketHistorySnapshot {
 class PacketHistory {
 public:
     explicit PacketHistory(std::size_t maximum_entries = 10000, std::size_t maximum_bytes = 16 * 1024 * 1024);
+
     void record(const PlayPacketEvent& event);
     PacketHistorySnapshot snapshot(const PacketHistoryFilter& filter) const;
     std::optional<PacketHistoryEntry> find(std::uint64_t sequence) const;
@@ -59,5 +58,7 @@ private:
     std::uint64_t skipped = 0;
     std::uint64_t evicted = 0;
 };
+
+bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistoryFilter& filter);
 
 }

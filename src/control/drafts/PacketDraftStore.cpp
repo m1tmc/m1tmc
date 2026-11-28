@@ -39,14 +39,17 @@ PacketDraftStore::PacketDraftStore(size_t maximum_drafts, size_t maximum_bytes) 
 expected<uint64_t, string> PacketDraftStore::create(const PacketHistoryEntry& entry) {
     const size_t payload_size = entry.packet.payload.size();
     const size_t required_bytes = reserved_draft_bytes(payload_size, payload_size);
+
     if (drafts.size() >= maximum_drafts || payload_size > MAXIMUM_PAYLOAD_BYTES || required_bytes > maximum_bytes - retained_bytes) {
         return unexpected("Draft capacity exceeded; delete a draft or reduce its payload size.");
     }
+
     if (next_id == numeric_limits<uint64_t>::max()) {
         return unexpected("Draft IDs exhausted.");
     }
 
     const auto encoded = encode_injected_packet(entry.packet, entry.context, nullopt);
+
     if (!encoded) {
         return unexpected(encoded.error());
     }
@@ -55,11 +58,13 @@ expected<uint64_t, string> PacketDraftStore::create(const PacketHistoryEntry& en
     PacketDraft draft{id, entry.sequence, entry.context, entry.packet, entry.packet.payload};
     drafts.emplace(id, move(draft));
     retained_bytes += required_bytes;
+
     return id;
 }
 
 expected<void, string> PacketDraftStore::edit(uint64_t id, const vector<byte>& payload) {
     const auto found = drafts.find(id);
+
     if (found == drafts.end()) {
         return unexpected("Draft does not exist in this session.");
     }
@@ -69,45 +74,44 @@ expected<void, string> PacketDraftStore::edit(uint64_t id, const vector<byte>& p
     const size_t current_bytes = reserved_draft_bytes(original_size, draft.packet.payload.size());
     const size_t other_draft_bytes = retained_bytes - current_bytes;
     const size_t required_bytes = reserved_draft_bytes(original_size, payload.size());
+
     if (payload.size() > MAXIMUM_PAYLOAD_BYTES || required_bytes > maximum_bytes - other_draft_bytes) {
         return unexpected("Draft payload exceeds its size or storage limit.");
     }
 
     MinecraftPacket replacement{draft.packet.identifier, payload};
     const auto encoded = encode_injected_packet(replacement, draft.context, nullopt);
+
     if (!encoded) {
         return unexpected(encoded.error());
     }
 
     draft.packet = move(replacement);
     retained_bytes = other_draft_bytes + required_bytes;
+
     return {};
 }
 
 expected<void, string> PacketDraftStore::edit_field(uint64_t id, string_view expression) {
     const auto found = drafts.find(id);
+
     if (found == drafts.end()) {
         return unexpected("Draft does not exist in this session.");
     }
 
     const PacketDraft& draft = found->second;
     const auto payload = edit_packet_field(draft.packet, draft.context, expression);
+
     if (!payload) {
         return unexpected(payload.error());
     }
-    return edit(id, *payload);
-}
 
-optional<PacketDraft> PacketDraftStore::find(uint64_t id) const {
-    const auto found = drafts.find(id);
-    if (found == drafts.end()) {
-        return nullopt;
-    }
-    return found->second;
+    return edit(id, *payload);
 }
 
 bool PacketDraftStore::erase(uint64_t id) {
     const auto found = drafts.find(id);
+
     if (found == drafts.end()) {
         return false;
     }
@@ -115,23 +119,38 @@ bool PacketDraftStore::erase(uint64_t id) {
     const PacketDraft& draft = found->second;
     retained_bytes -= reserved_draft_bytes(draft.original_payload.size(), draft.packet.payload.size());
     drafts.erase(found);
+
     return true;
 }
 
 expected<void, string> PacketDraftStore::reset(uint64_t id) {
     const auto found = drafts.find(id);
+
     if (found == drafts.end()) {
         return unexpected("Draft does not exist in this session.");
     }
+
     return edit(id, found->second.original_payload);
+}
+
+optional<PacketDraft> PacketDraftStore::find(uint64_t id) const {
+    const auto found = drafts.find(id);
+
+    if (found == drafts.end()) {
+        return nullopt;
+    }
+
+    return found->second;
 }
 
 vector<PacketDraft> PacketDraftStore::snapshot() const {
     vector<PacketDraft> result;
     result.reserve(drafts.size());
+
     for (const auto& [id, draft] : drafts) {
         result.push_back(draft);
     }
+
     return result;
 }
 
