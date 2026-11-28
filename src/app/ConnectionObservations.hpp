@@ -28,13 +28,16 @@ public:
     ~ConnectionObservations();
     ConnectionObservations(const ConnectionObservations&) = delete;
     ConnectionObservations& operator=(const ConnectionObservations&) = delete;
+
     void set_block_observer(std::function<void(const WorldBlockObservation&)> observer);
     void stop();
     bool running() const;
     std::shared_ptr<PlayPacketEventDispatcher> dispatcher() const { return events; }
+
     std::shared_ptr<const WorldSnapshot> world_snapshot(const std::string& session) const;
     std::shared_ptr<const WorldActivitySnapshot> activity_snapshot(const std::string& session, std::uint64_t generation) const;
     WorldActivity& activity() const { return *retained; }
+
     std::uint64_t dropped_events() const;
     std::uint64_t sink_failures() const;
     std::size_t pending_chunks() const;

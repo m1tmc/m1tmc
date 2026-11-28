@@ -16,6 +16,7 @@ namespace m1tmc {
 class EntityReferencePreparation {
 public:
     using Generate = std::function<std::expected<void, std::string>(const GeometryDatasetVersion&, std::stop_token)>;
+
     explicit EntityReferencePreparation(boost::asio::io_context& context, Generate generate = {});
     ~EntityReferencePreparation();
     EntityReferencePreparation(const EntityReferencePreparation&) = delete;

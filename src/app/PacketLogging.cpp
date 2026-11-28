@@ -29,10 +29,22 @@ using std::to_integer;
 
 namespace {
 
+constexpr char HEX_DIGITS[] = "0123456789abcdef";
+constexpr size_t HEX_PREVIEW_BYTE_COUNT = 32;
+
 bool is_important_play_packet(string_view name) {
-    return name == "custom_payload" || name == "kick_disconnect" || name == "disconnect" || name == "login" || name == "respawn" ||
-        name == "start_configuration" || name == "configuration_acknowledged" || name == "transfer" || name == "resource_pack_send" ||
-        name == "add_resource_pack" || name == "resource_pack_receive" || name == "remove_resource_pack";
+    return name == "custom_payload" ||
+        name == "kick_disconnect" ||
+        name == "disconnect" ||
+        name == "login" ||
+        name == "respawn" ||
+        name == "start_configuration" ||
+        name == "configuration_acknowledged" ||
+        name == "transfer" ||
+        name == "resource_pack_send" ||
+        name == "add_resource_pack" ||
+        name == "resource_pack_receive" ||
+        name == "remove_resource_pack";
 }
 
 string_view phase_name(ProtocolState state) {
@@ -50,9 +62,6 @@ string_view phase_name(ProtocolState state) {
     }
     return "UNKNOWN";
 }
-
-constexpr char HEX_DIGITS[] = "0123456789abcdef";
-constexpr size_t HEX_PREVIEW_BYTE_COUNT = 32;
 
 string_view get_direction_name(PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
@@ -87,6 +96,7 @@ string encode_hex_preview(span<const byte> data) {
 
 void log_play_packet_observation(const PlayPacketEvent& event, PlayLogMode log_mode) {
     const auto& observation = event.original;
+
     if (!should_log_play_packet(observation.identifier, observation.context, log_mode)) {
         return;
     }
@@ -95,50 +105,16 @@ void log_play_packet_observation(const PlayPacketEvent& event, PlayLogMode log_m
     output << "[INFO] [Packet] " << get_direction_name(observation.context.direction) << ' ' << phase_name(observation.context.state)
            << " packet | " << observation.name.value_or("unknown") << " | id=" << observation.identifier
            << " | " << observation.payload.size() << " bytes | session=" << event.session_id << " | sequence=" << event.sequence;
-    if (log_mode == PlayLogMode::All && !observation.payload.empty() && observation.context.state != ProtocolState::Login) {
+
+    if (log_mode == PlayLogMode::All &&
+        !observation.payload.empty() &&
+        observation.context.state != ProtocolState::Login) {
         output << " | Hex: " << encode_hex_preview(observation.payload);
     }
+
     output << '\n';
 }
-}
 
-void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
-    const auto direction = event.original.context.direction;
-    if (event.interception) {
-        const auto& decision = *event.interception;
-        osyncstream(cout) << "[INFO] [Interception] Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
-                          << ", buffered=" << decision.buffered_frames << " frames/" << decision.buffered_bytes << " bytes, session=" << event.session_id
-                          << '\n';
-        return;
-    }
-    if (event.delivery) {
-        osyncstream output(cout);
-        const auto& delivery = *event.delivery;
-        output << (delivery.written ? "[INFO] [Forwarding] " : "[ERROR] [Forwarding] ");
-        if (delivery.held_sequence) {
-            output << "Interception release " << delivery.send_sequence << " (held " << *delivery.held_sequence << ")";
-        } else {
-            output << "Send " << delivery.send_sequence;
-        }
-        output << (delivery.written ? " written to socket" : " failed") << ", session=" << event.session_id;
-        if (!delivery.written) {
-            output << ": " << delivery.error;
-        }
-        output << '\n';
-        return;
-    }
-    if (event.injected) {
-        osyncstream(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
-                          << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
-        return;
-    }
-    if (event.decode_error) {
-        osyncstream(cout) << "[WARN] [Protocol] " << get_direction_name(direction) << ' ' << phase_name(event.original.context.state)
-                          << " packet failed validation | id=" << event.original.identifier << " | session=" << event.session_id
-                          << " | sequence=" << event.sequence << '\n';
-        return;
-    }
-    log_play_packet_observation(event, log_mode);
 }
 
 bool should_log_play_packet(int32_t packet_identifier, const PacketContext& context, PlayLogMode log_mode) {
@@ -153,9 +129,11 @@ bool should_log_play_packet(int32_t packet_identifier, const PacketContext& cont
     if (context.state == ProtocolState::Configuration) {
         return get_configuration_custom_payload_identifier(context) == packet_identifier || get_finish_configuration_identifier(context) == packet_identifier;
     }
+
     if (context.state != ProtocolState::Play) {
         return true;
     }
+
     const auto packet_name = get_play_packet_name(packet_identifier, context);
 
     if (!packet_name) {
@@ -163,6 +141,54 @@ bool should_log_play_packet(int32_t packet_identifier, const PacketContext& cont
     }
 
     return is_important_play_packet(*packet_name);
+}
+
+void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
+    const auto direction = event.original.context.direction;
+
+    if (event.interception) {
+        const auto& decision = *event.interception;
+        osyncstream(cout) << "[INFO] [Interception] Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
+                          << ", buffered=" << decision.buffered_frames << " frames/" << decision.buffered_bytes << " bytes, session=" << event.session_id
+                          << '\n';
+        return;
+    }
+
+    if (event.delivery) {
+        osyncstream output(cout);
+        const auto& delivery = *event.delivery;
+
+        output << (delivery.written ? "[INFO] [Forwarding] " : "[ERROR] [Forwarding] ");
+
+        if (delivery.held_sequence) {
+            output << "Interception release " << delivery.send_sequence << " (held " << *delivery.held_sequence << ")";
+        } else {
+            output << "Send " << delivery.send_sequence;
+        }
+
+        output << (delivery.written ? " written to socket" : " failed") << ", session=" << event.session_id;
+        if (!delivery.written) {
+            output << ": " << delivery.error;
+        }
+
+        output << '\n';
+        return;
+    }
+
+    if (event.injected) {
+        osyncstream(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
+                          << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
+        return;
+    }
+
+    if (event.decode_error) {
+        osyncstream(cout) << "[WARN] [Protocol] " << get_direction_name(direction) << ' ' << phase_name(event.original.context.state)
+                          << " packet failed validation | id=" << event.original.identifier << " | session=" << event.session_id
+                          << " | sequence=" << event.sequence << '\n';
+        return;
+    }
+
+    log_play_packet_observation(event, log_mode);
 }
 
 }

@@ -262,7 +262,8 @@ target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
 add_library(m1tmc_connection STATIC
     src/app/ConnectionService.cpp
-    src/app/ConnectionCampaigns.cpp
+    src/app/ConnectionExecution.cpp
+    src/app/ConnectionWorld.cpp
     src/app/ConnectionObservations.cpp
     src/app/EntityReferencePreparation.cpp
     src/app/ConnectionJavaScript.cpp
@@ -312,7 +313,7 @@ if(M1TMC_BUILD_TUI)
 
     add_library(m1tmc_app STATIC
         src/app/ProxyApplication.cpp
-        src/app/ProxyApplicationConnection.cpp
+        src/app/ProxyApplicationWorkspaces.cpp
     )
     target_link_libraries(m1tmc_app PUBLIC m1tmc_connection m1tmc_ui)
 
