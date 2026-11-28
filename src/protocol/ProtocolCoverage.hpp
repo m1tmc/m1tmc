@@ -6,7 +6,7 @@
 #include "protocol/ProtocolVersion.hpp"
 
 #include <cstdint>
-#include <ostream>
+#include <iosfwd>
 #include <span>
 #include <string>
 #include <string_view>

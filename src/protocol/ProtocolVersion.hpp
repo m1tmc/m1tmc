@@ -40,8 +40,16 @@ struct LoginPacketLayout {
 };
 
 enum class ChunkSectionLayout {
-    Continuous, MaskedFixedBiomes, Masked, MaskedBitSet, FlattenedEmbeddedLight, Flattened2DBiomes, Flattened3DBiomes, LegacyEmbeddedLight,
-    LegacyArrays17, LegacyArrays18
+    Continuous,
+    MaskedFixedBiomes,
+    Masked,
+    MaskedBitSet,
+    FlattenedEmbeddedLight,
+    Flattened2DBiomes,
+    Flattened3DBiomes,
+    LegacyEmbeddedLight,
+    LegacyArrays17,
+    LegacyArrays18
 };
 
 struct ChunkPacketLayout {
@@ -67,8 +75,10 @@ struct ChunkPacketLayout {
     bool numeric_dimension = false;
     bool spanning = false;
     bool block_entity_array = true;
+
     bool legacy_numeric_states() const {
-        return sections == ChunkSectionLayout::LegacyEmbeddedLight || sections == ChunkSectionLayout::LegacyArrays17 ||
+        return sections == ChunkSectionLayout::LegacyEmbeddedLight ||
+            sections == ChunkSectionLayout::LegacyArrays17 ||
             sections == ChunkSectionLayout::LegacyArrays18;
     }
 };
@@ -89,6 +99,7 @@ struct EntityMetadataObservationLayout {
 struct GeometryDatasetVersion {
     std::int32_t protocol = 0;
     std::string release;
+
     bool matches(std::int32_t protocol_version, std::string_view minecraft_release = {}) const;
 };
 
@@ -116,16 +127,19 @@ struct ProtocolDefinition {
 std::span<const ProtocolDefinition> supported_protocols();
 std::int32_t default_protocol_version();
 const ProtocolDefinition* get_protocol_definition(std::int32_t protocol_version);
+
 bool supports_observed_world(std::int32_t protocol_version);
 bool supports_observed_viewpoints(std::int32_t protocol_version);
+
 const LoginPacketIdentifiers* get_login_packet_identifiers(const PacketContext& context);
+std::optional<std::int32_t> get_configuration_custom_payload_identifier(const PacketContext& context);
+std::optional<std::int32_t> get_finish_configuration_identifier(const PacketContext& context);
+
 bool is_supported_interception_protocol(std::int32_t protocol_version);
 bool supports_play_context(const PacketContext& context);
 std::span<const std::string_view> get_play_packet_names(const PacketContext& context);
 bool is_play_packet(std::int32_t identifier, std::string_view name, const PacketContext& context);
 bool is_play_state_transition_packet(std::int32_t identifier, const PacketContext& context);
 const nlohmann::json* get_play_packet_schema(std::int32_t protocol_version);
-std::optional<std::int32_t> get_configuration_custom_payload_identifier(const PacketContext& context);
-std::optional<std::int32_t> get_finish_configuration_identifier(const PacketContext& context);
 
 }

@@ -14,10 +14,13 @@ optional<string_view> find_custom_payload_schema(const PacketContext& context, s
     if (!supports_play_context(context)) {
         return nullopt;
     }
+
     const auto definition = get_protocol_definition(context.protocol_version);
+
     if (channel == definition->brand_channel) {
         return R"(["container",[{"name":"brand","type":"string"}]])";
     }
+
     return nullopt;
 }
 

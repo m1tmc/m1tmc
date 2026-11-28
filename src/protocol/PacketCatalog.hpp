@@ -5,6 +5,7 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <vector>
