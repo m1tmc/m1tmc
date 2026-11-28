@@ -14,24 +14,18 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::int32_t;
-using std::size_t;
 using std::span;
 using std::unexpected;
 
 namespace {
 
-constexpr int32_t STATUS_INTENT_IDENTIFIER = 1;
-constexpr int32_t LOGIN_INTENT_IDENTIFIER = 2;
-constexpr int32_t TRANSFER_INTENT_IDENTIFIER = 3;
-constexpr size_t MAXIMUM_SERVER_ADDRESS_ENCODED_BYTE_COUNT = 1'020;
-
 expected<HandshakeIntent, HandshakePacketDecodeError> decode_handshake_intent(int32_t intent_identifier) {
     switch (intent_identifier) {
-        case STATUS_INTENT_IDENTIFIER:
+        case HANDSHAKE_STATUS_INTENT_IDENTIFIER:
             return HandshakeIntent::Status;
-        case LOGIN_INTENT_IDENTIFIER:
+        case HANDSHAKE_LOGIN_INTENT_IDENTIFIER:
             return HandshakeIntent::Login;
-        case TRANSFER_INTENT_IDENTIFIER:
+        case HANDSHAKE_TRANSFER_INTENT_IDENTIFIER:
             return HandshakeIntent::Transfer;
         default:
             return unexpected(HandshakePacketDecodeError::InvalidIntent);
@@ -54,11 +48,16 @@ expected<HandshakePacket, HandshakePacketDecodeError> decode_handshake_packet(sp
     }
 
     const auto protocol_version = packet_reader.read_varint();
-    const auto server_address = packet_reader.read_string(MAXIMUM_SERVER_ADDRESS_ENCODED_BYTE_COUNT);
+    const auto server_address = packet_reader.read_string(MAXIMUM_HANDSHAKE_SERVER_ADDRESS_ENCODED_BYTE_COUNT);
     const auto server_port = packet_reader.read_unsigned_short();
     const auto intent_identifier = packet_reader.read_varint();
 
-    if (!protocol_version || !server_address || !server_port || !intent_identifier) {
+    if (
+        !protocol_version ||
+        !server_address ||
+        !server_port ||
+        !intent_identifier
+    ) {
         return unexpected(HandshakePacketDecodeError::InvalidPacketData);
     }
 
@@ -72,7 +71,12 @@ expected<HandshakePacket, HandshakePacketDecodeError> decode_handshake_packet(sp
         return unexpected(HandshakePacketDecodeError::TrailingPacketData);
     }
 
-    return HandshakePacket{*protocol_version, *server_address, *server_port, *intent};
+    return HandshakePacket{
+        *protocol_version,
+        *server_address,
+        *server_port,
+        *intent
+    };
 }
 
 }

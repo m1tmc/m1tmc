@@ -14,25 +14,19 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::int32_t;
-using std::size_t;
 using std::unexpected;
 using std::vector;
 
 namespace {
 
-constexpr int32_t STATUS_INTENT_IDENTIFIER = 1;
-constexpr int32_t LOGIN_INTENT_IDENTIFIER = 2;
-constexpr int32_t TRANSFER_INTENT_IDENTIFIER = 3;
-constexpr size_t MAXIMUM_SERVER_ADDRESS_ENCODED_BYTE_COUNT = 1'020;
-
 expected<int32_t, HandshakePacketEncodeError> encode_intent_identifier(HandshakeIntent intent) {
     switch (intent) {
         case HandshakeIntent::Status:
-            return STATUS_INTENT_IDENTIFIER;
+            return HANDSHAKE_STATUS_INTENT_IDENTIFIER;
         case HandshakeIntent::Login:
-            return LOGIN_INTENT_IDENTIFIER;
+            return HANDSHAKE_LOGIN_INTENT_IDENTIFIER;
         case HandshakeIntent::Transfer:
-            return TRANSFER_INTENT_IDENTIFIER;
+            return HANDSHAKE_TRANSFER_INTENT_IDENTIFIER;
     }
 
     return unexpected(HandshakePacketEncodeError::InvalidIntent);
@@ -46,7 +40,7 @@ void append_varint(vector<byte>& destination, int32_t value) {
 }
 
 expected<vector<byte>, HandshakePacketEncodeError> encode_handshake_packet(const HandshakePacket& handshake_packet) {
-    if (handshake_packet.server_address.size() > MAXIMUM_SERVER_ADDRESS_ENCODED_BYTE_COUNT) {
+    if (handshake_packet.server_address.size() > MAXIMUM_HANDSHAKE_SERVER_ADDRESS_ENCODED_BYTE_COUNT) {
         return unexpected(HandshakePacketEncodeError::ServerAddressTooLong);
     }
 

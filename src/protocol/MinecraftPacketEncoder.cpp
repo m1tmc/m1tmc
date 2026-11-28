@@ -22,6 +22,7 @@ expected<vector<byte>, MinecraftPacketEncodeError> encode_minecraft_packet(const
 
     vector<byte> encoded_packet = encode_varint(packet.identifier);
     encoded_packet.insert(encoded_packet.end(), packet.payload.begin(), packet.payload.end());
+
     return encoded_packet;
 }
 
