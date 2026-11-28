@@ -5,6 +5,7 @@ import gzip
 import json
 from pathlib import Path
 import struct
+import sys
 import zlib
 
 
@@ -86,436 +87,153 @@ FORMATS = {
 BLOCK_REPORT = json.loads(gzip.decompress((Path(__file__).parents[3] / "src/protocol/data/BlockStates.json.gz").read_bytes()))
 
 
-def fluid_state(protocol, state):
-    report = next(item for item in BLOCK_REPORT["releases"] if item["protocol"] == protocol)
-    name, properties = BLOCK_REPORT["tables"][report["table"]][state]
-    return name in {"minecraft:water", "minecraft:lava", "minecraft:bubble_column", "minecraft:kelp", "minecraft:kelp_plant", "minecraft:seagrass", "minecraft:tall_seagrass"} or properties.get("waterlogged") == "true"
+def main():
+    protocols = map(int, sys.argv[1:]) if len(sys.argv) > 1 else FORMATS
+
+    for protocol in protocols:
+        make_fixture(protocol)
 
 
+def make_fixture(protocol):
+    layout = FORMATS[protocol]
 
-def varint(value):
-    result = bytearray()
-    while value > 127:
-        result.append((value & 127) | 128)
-        value >>= 7
-    result.append(value)
-    return bytes(result)
+    if layout.arrays:
+        make_array_fixture(protocol)
+        return
 
+    offsets = {}
+    chunk, non_air = chunk_packet(protocol, offsets=offsets)
 
-def text(value):
-    encoded = value.encode()
-    return varint(len(encoded)) + encoded
-
-
-def named(kind, name, value):
-    encoded = name.encode()
-    return bytes([kind]) + struct.pack(">H", len(encoded)) + encoded + value
-
-
-def compound(fields):
-    return b"\x0a" + b"".join(fields) + b"\x00"
-
-
-def named_root(value):
-    return value[:1] + b"\x00\x00" + value[1:]
-
-
-def nbt_string(value):
-    return struct.pack(">H", len(value)) + value.encode()
-
-
-def dimension(minimum_y, height, nether=False, bounds=True):
-    fields = [
-        named(3, "min_y", struct.pack(">i", minimum_y)),
-        named(3, "height", struct.pack(">i", height)),
-        named(3, "logical_height", struct.pack(">i", 128 if nether else height)),
-        named(6, "coordinate_scale", struct.pack(">d", 8.0 if nether else 1.0)),
-        named(5, "ambient_light", struct.pack(">f", 0.1 if nether else 0.0)),
+    positions = [
+        (0, -64, 0),
+        (15, -49, 15),
+        (3, -44, 8),
+        (13, -28, 1),
+        (2, -7, 9),
+        (11, 7, 5),
+        (0, 60, 0),
+        (15, 65, 15),
+        (2, 100, 3),
+        (15, 319, 15),
     ]
-    if not bounds:
-        fields = fields[2:]
-    flags = {
-        "has_skylight": not nether,
-        "has_ceiling": nether,
-        "ultrawarm": nether,
-        "natural": not nether,
-        "bed_works": not nether,
-        "respawn_anchor_works": nether,
-        "piglin_safe": nether,
-        "has_raids": not nether,
+
+    fixture = {
+        "protocol": protocol,
+        "provenance": "Independent full-column protocol fixture; generated, not live-captured",
+        "layout_evidence": "https://github.com/MCCTeam/UMPK/blob/a1e743b48d526f5a7645b47ec48c10b65237edf9/src/Umpk.Protocol.Java/Wire/ChunkSectionLayout.cs",
+        "packet_evidence": "Bundled release-specific schemas: 757-763 carry registries in Join Game and use named NBT; 757-758 send inline dimension NBT; 757-762 carry trust flags; 763 removes those flags.",
+        "login": login_packet(protocol).hex(),
+        "chunk": chunk.hex(),
+        "non_air": non_air,
+        "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
     }
-    for key, value in flags.items():
-        fields.append(named(1, key, bytes([value])))
-    effects = "minecraft:the_nether" if nether else "minecraft:overworld"
-    infiniburn = "#minecraft:infiniburn_nether" if nether else "#minecraft:infiniburn_overworld"
-    fields.append(named(8, "effects", nbt_string(effects)))
-    fields.append(named(8, "infiniburn", nbt_string(infiniburn)))
-    fields.append(named(3, "monster_spawn_block_light_limit", struct.pack(">i", 15 if nether else 0)))
-    fields.append(named(3, "monster_spawn_light_level", struct.pack(">i", 7)))
-    return compound(fields)
 
+    if not layout.numeric_dimension:
+        fixture["registry"] = registry_packet(protocol).hex()
 
-def packed(values, bits, spanning=False):
-    if spanning:
-        words = [0] * ((len(values) * bits + 63) // 64)
-        for index, value in enumerate(values):
-            word, shift = divmod(index * bits, 64)
-            words[word] |= (value << shift) & ((1 << 64) - 1)
-            if shift + bits > 64:
-                words[word + 1] |= value >> (64 - shift)
-        return b"".join(struct.pack(">Q", word) for word in words)
-    output = bytearray()
-    per_word = 64 // bits
-    for offset in range(0, len(values), per_word):
-        word = 0
-        for shift, value in enumerate(values[offset : offset + per_word]):
-            word |= value << (shift * bits)
-        output += struct.pack(">Q", word)
-    return bytes(output)
+        if not layout.registry_codec:
+            fixture["biomes"] = (text("minecraft:worldgen/biome") + varint(64) + b"".join(text(f"minecraft:fixture_biome_{index}") + b"\x00" for index in range(64))).hex()
 
+    fixture["respawn_nether"] = respawn_packet(protocol, 1, "minecraft:the_nether").hex()
+    fixture["respawn_overworld"] = respawn_packet(protocol, 0, "minecraft:overworld").hex()
 
-def container(values, bits, palette, word_counts, spanning=False, legacy=False):
-    output = bytes([bits])
-    if bits == 0:
-        return output + varint(values[0]) + (b"\x00" if word_counts else b"")
-    if palette:
-        output += varint(len(palette)) + b"".join(varint(value) for value in palette)
-        lookup = {value: index for index, value in enumerate(palette)}
-        indices = [lookup[value] for value in values]
-    else:
-        indices = values
-        if legacy:
-            output += varint(0)
-    data = packed(indices, bits, spanning)
-    return output + (varint(len(data) // 8) if word_counts else b"") + data
+    if layout.numeric_dimension:
+        fixture["respawn_end"] = respawn_packet(protocol, 2, "minecraft:the_end").hex()
 
+    if layout.login_registry and not layout.masked:
+        minimum_y, height = (-32, 128) if layout.inline_dimension else (16, 80)
+        fixture["variable_world"] = {
+            "minimum_y": minimum_y,
+            "height": height,
+            "login": login_packet(protocol, minimum_y, height).hex(),
+            "chunk": chunk_packet(protocol, minimum_y, height)[0].hex(),
+        }
 
-def sample(protocol, x, y, z):
-    if FORMATS[protocol].arrays and y < 16:
-        return [0, 17, 18, (53 << 4) | 3, 65535, (0xabc << 4) | 5][(x + z * 3 + y) % 6]
-    if FORMATS[protocol].legacy:
-        if y < 16:
-            return [0, 17, 18, (53 << 4) | ((x + y + z) % 8), 8191][(x + z * 3 + y) % 5]
-        if y < 32:
-            index = (x + z * 3 + y) % 17
-            return 16 if index == 0 else 17 if index == 1 else (35 << 4) + index - 2
-        if y < 48:
-            return (1 + (x + z * 9 + y * 13) % 65) << 4
-        surface = 60 + (x // 4 + z // 3) % 8
-        return 0 if y > surface else 32 if y == surface else 48 if y > surface - 3 else 16
-    cave_air = FORMATS[protocol].cave_air
-    if FORMATS[protocol].masked:
-        if y < 16:
-            start = 5001 if FORMATS[protocol].numeric_dimension else 12001
-            return [0, cave_air, start + (x * 71 + z * 29 + y * 17) % 3000][(x + z + y) % 3]
-        if y < 32:
-            return (x * 7 + z * 3 + y) % 17
-        if y < 48:
-            return (x + z * 9 + y * 13) % (65 if FORMATS[protocol].numeric_dimension else 129)
-    if y < -48:
-        return 1
-    if y < -32:
-        return [1, 9, 10, 0][(x + z * 3 + y) % 4]
-    if y < -16:
-        return (x * 7 + z * 3 + y) % 17
-    if y < 0:
-        return (x + z * 9 + y * 13) % 129
-    if y < 16:
-        return [0, cave_air, (35000 if protocol == 777 else 12001) + (x * 71 + z * 29 + y * 17) % (700 if protocol == 777 else 6000)][(x + z + y) % 3]
-    surface = 60 + (x // 4 + z // 3) % 8
-    if y > surface:
-        return 0
-    if y == surface:
-        return 9
-    return 10 if y > surface - 3 else 1
-
-
-def chunk_packet(protocol, minimum_y=-64, height=384, partial=False, offsets=None, skylight=True):
-    layout = FORMATS[protocol]
     if layout.masked:
-        minimum_y, height = 0, 256
-    section_mask = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 15)
-    if partial:
-        section_mask = 1 << 1
-    sections = bytearray()
-    non_air = 0
-    section_offsets = []
-    air_states = {0, layout.void_air, layout.cave_air}
-    for base in range(minimum_y, minimum_y + height, 16):
-        if layout.masked and not section_mask & (1 << (base // 16)):
-            continue
-        section_offsets.append(len(sections))
-        values = [sample(protocol, x, y, z) for y in range(base, base + 16) for z in range(16) for x in range(16)]
-        if partial:
-            values = [17 if layout.legacy else 9] * 4096
-        count = sum(value not in air_states for value in values)
-        non_air += count
-        if layout.masked != "embedded":
-            sections += struct.pack(">h", count)
-        if layout.fluid_count:
-            sections += struct.pack(">h", sum(fluid_state(protocol, value) for value in values))
-        palette = sorted(set(values))
-        bits = 0 if len(palette) == 1 and not layout.masked else max(4, (len(palette) - 1).bit_length())
-        if base == 0:
-            bits = layout.direct_bits
-            palette = None
-        sections += container(values, bits, palette, layout.word_counts, layout.numeric_dimension, layout.legacy)
+        fixture["offsets"] = offsets
+
+        reference_version = "1.17" if layout.masked == "bitset" else "1.16"
+        fixture["layout_evidence"] = f"https://github.com/PrismarineJS/prismarine-chunk/blob/a08dc2c689005c9630335c289d5c34175916f21a/src/pc/{reference_version}/ChunkColumn.js"
+        packet_version = {"fixed": "1_16", "varint": "1_16_2", "bitset": "1_17", "embedded": "1_13", "2d": "1_14", "3d": "1_15"}[layout.masked]
+        fixture["packet_layout_evidence"] = f"https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkType{packet_version}.java"
+        positions = [
+            (0, 0, 0),
+            (11, 7, 5),
+            (15, 17, 4),
+            (13, 38, 7),
+            (0, 60, 0),
+            (15, 65, 15),
+            (2, 100, 3),
+            (15, 255, 15),
+        ]
+        fixture["samples"] = [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions]
+        fixture["packet_evidence"] = "Bundled release schemas; PrismarineJS/prismarine-chunk a08dc2c689005c9630335c289d5c34175916f21a src/pc/1.16 and 1.17/ChunkColumn.js: masked ascending sections, padded packed longs, chunk-level biomes and separate lights. Synthetic, not captured."
+
+        if layout.numeric_dimension:
+            fixture["layout_evidence"] = "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_13.java"
+            fixture["packet_evidence"] = "Synthetic packets, not captures. Pinned ViaVersion ChunkType1_13/1_14/1_15 verify chunk fields, section composition, full/partial masks, biome location and lighting; ChunkSectionType1_13 verifies spanning packing. Join Game and Respawn use bundled release-specific schemas, with numeric dimensions and fixed protocol bounds; no registry packets."
+
+            positions = [
+                (4, 0, 0),
+                (5, 0, 0),
+                (9, 0, 0),
+                (15, 0, 0),
+                (0, 0, 1),
+                (12, 16, 0),
+                (13, 16, 0),
+                (9, 32, 0),
+                (10, 32, 0),
+                (13, 38, 7),
+                (15, 255, 15),
+            ]
+            fixture["samples"] = [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions]
+
+            if layout.legacy:
+                packet_version = "1_9_3" if layout.block_entity_array else "1_9_1"
+                fixture["layout_evidence"] = "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_9.java"
+                fixture["packet_layout_evidence"] = f"https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkType{packet_version}.java"
+                fixture["packet_evidence"] = "Synthetic, not captured. Pinned ChunkSectionType1_9 verifies 13-bit numeric states, direct palette length and spanning longs. ChunkType1_9_1/1_9_3 verify byte biomes, embedded lights and block-entity array introduction. Bundled schemas verify the 1.9 Join Game byte dimension and subsequent i32 dimensions. Raw unknown state 8191 deliberately tests lossless numeric observation."
+
+        if layout.masked != "bitset":
+            fixture["partial"] = chunk_packet(protocol, partial=True)[0].hex()
+
         if layout.masked == "embedded":
-            sections += bytes([0x23]) * 2048
-            if skylight:
-                sections += bytes([0xef]) * 2048
-        if layout.masked:
-            continue
-        if base > 64:
-            biome_bits = 0
-        else:
-            biome_bits = 2 if base < 0 else 6
-        biomes = [1] * 64 if biome_bits == 0 else [index % (4 if biome_bits == 2 else 60) for index in range(64)]
-        biome_palette = [0, 1, 2, 3] if biome_bits == 2 else None
-        sections += container(biomes, biome_bits, biome_palette, layout.word_counts)
-    heights = [max(0, min(height, 61 + (x // 4 + z // 3) % 8 - minimum_y)) for z in range(16) for x in range(16)]
-    height_data = packed(heights, height.bit_length(), layout.numeric_dimension)
-    if layout.word_counts:
-        heightmap = compound([
-            named(12, key, struct.pack(">i", len(height_data) // 8) + height_data)
-            for key in ["MOTION_BLOCKING", "WORLD_SURFACE"]
-        ])
-    else:
-        heightmap = varint(2) + b"".join(varint(kind) + varint(len(height_data) // 8) + height_data for kind in [1, 4])
-    block_entity_data = compound([
-        named(8, "id", nbt_string("minecraft:chest")),
-        named(9, "Items", b"\x0a\x00\x00\x00\x00"),
-    ])
-    if layout.login_registry or layout.numeric_dimension:
-        heightmap = named_root(heightmap)
-        block_entity_data = named_root(block_entity_data)
-    if layout.masked == "embedded":
-        heightmap = b""
-    if layout.masked:
-        block_entity = named_root(compound([
-            named(8, "id", nbt_string("Chest" if layout.legacy and protocol < 315 else "minecraft:chest")),
-            named(3, "x", struct.pack(">i", -46)),
-            named(3, "y", struct.pack(">i", 63)),
-            named(3, "z", struct.pack(">i", 83)),
-            named(9, "Items", b"\x0a\x00\x00\x00\x00"),
-        ]))
-        header = struct.pack(">ii", -3, 5)
+            fixture["chunk_nether"] = chunk_packet(protocol, skylight=False)[0].hex()
+            fixture["partial_nether"] = chunk_packet(protocol, partial=True, skylight=False)[0].hex()
+
+        light = varint(3) + varint(5) + (b"" if layout.numeric_dimension else b"\x01")
+        masks = (3, 2, 4, 4)
+
         if layout.masked == "bitset":
-            header += varint(1) + struct.pack(">Q", section_mask)
+            light += b"".join(varint(1) + struct.pack(">Q", mask) for mask in masks)
         else:
-            header += bytes([not partial])
-            if layout.masked == "fixed":
-                header += b"\x01"
-            header += varint(section_mask)
-        biomes = b""
-        if not partial:
-            biome_maximum = (167 if layout.masked == "embedded" else 169) if layout.numeric_dimension else 173
-            ids = [1, biome_maximum] * (128 if layout.masked in {"embedded", "2d"} else 512)
-            biomes = bytes(ids) if layout.legacy else b"".join(struct.pack(">i", value) for value in ids) if layout.masked in {"fixed", "embedded", "2d", "3d"} else varint(1024) + b"".join(varint(value) for value in ids)
-        section_bytes = len(sections)
-        if layout.masked in {"embedded", "2d"}:
-            sections += biomes
-            biomes = b""
-        prefix = header + heightmap + biomes + varint(len(sections))
-        if offsets is not None:
-            offsets["biomes"] = len(prefix) + section_bytes if layout.masked in {"embedded", "2d"} else len(header) + len(heightmap)
-            offsets["heightmap"] = len(header)
-            offsets["sections"] = [len(prefix) + position for position in section_offsets]
-            if layout.block_entity_array:
-                offsets["block_entity"] = len(prefix) + len(sections) + 1
-        return prefix + sections + (varint(1) + block_entity if layout.block_entity_array else b""), non_air
-    block_entity = b"\x23" + struct.pack(">h", max(minimum_y, min(minimum_y + height - 1, 63))) + varint(1) + block_entity_data
-    light_sections = height // 16 + 2
-    mask = (1 << light_sections) - 1
-    light = varint(1) + struct.pack(">Q", mask) + b"\x00\x00" + varint(1) + struct.pack(">Q", mask)
-    sky_light = b"".join(varint(2048) + bytes([255 if index > 6 else 0]) * 2048 for index in range(light_sections))
-    light += varint(light_sections) + sky_light + b"\x00"
-    chunk = struct.pack(">ii", -3, 5) + heightmap + varint(len(sections)) + sections + varint(1) + block_entity + (b"\x01" if layout.trust_edges else b"") + light
-    return chunk, non_air
+            light += b"".join(varint(mask) for mask in masks)
 
+        for count in (2, 1):
+            if layout.masked == "bitset":
+                light += varint(count)
+            light += b"".join(varint(2048) + bytes([255]) * 2048 for _ in range(count))
 
-def codec_registry(name, entries):
-    values = []
-    for index, entry in enumerate(entries):
-        key, data = entry[:2]
-        if len(entry) == 3:
-            index = entry[2]
-        values.append(compound([
-            named(8, "name", nbt_string(key)),
-            named(3, "id", struct.pack(">i", index)),
-            named(10, "element", data[1:]),
-        ])[1:])
-    return named(10, name, compound([
-        named(8, "type", nbt_string(name)),
-        named(9, "value", b"\x0a" + struct.pack(">i", len(values)) + b"".join(values)),
-    ])[1:])
-
-
-def registry_packet(protocol, minimum_y=-64, height=384):
-    layout = FORMATS[protocol]
-    if layout.masked:
-        minimum_y, height = 0, 256
-    registry = text("minecraft:dimension_type") + varint(3)
-    dimensions = [
-        ("minecraft:overworld", dimension(minimum_y, height, bounds=layout.masked not in {"fixed", "varint"})),
-        ("minecraft:the_nether", dimension(0, 256, True, bounds=layout.masked not in {"fixed", "varint"})),
-        ("minecraft:the_end", dimension(0, 256, bounds=layout.masked not in {"fixed", "varint"})),
-    ]
-    if layout.masked == "fixed":
-        entries = [named(8, "name", nbt_string(name)) + data[1:] for name, data in dimensions]
-        return named_root(compound([named(9, "dimension", b"\x0a" + struct.pack(">i", len(entries)) + b"".join(entries))]))
-    if FORMATS[protocol].registry_codec:
-        biomes = [(f"minecraft:fixture_biome_{index}", compound([])) for index in range(64)]
-        if layout.masked:
-            biomes = [(f"minecraft:fixture_biome_{index}", compound([]), index) for index in (0, 1, 173)]
-        result = compound([codec_registry("minecraft:dimension_type", dimensions), codec_registry("minecraft:worldgen/biome", biomes)])
-        return named_root(result) if FORMATS[protocol].login_registry else result
-    for name, data in dimensions:
-        registry += text(name) + b"\x01" + data
-    return registry
-
-
-def spawn_info(protocol, index, name):
-    layout = FORMATS[protocol]
-    spawn = (text(name) if layout.registry_codec else varint(index)) + text(name)
-    spawn += struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0)
-    if layout.sea_level:
-        spawn += varint(63)
-    return spawn
-
-
-def historical_spawn(protocol, name, minimum_y=-64, height=384):
-    layout = FORMATS[protocol]
-    if layout.masked:
-        minimum_y, height = 0, 256
-    if layout.inline_dimension:
-        bounds = (0, 256) if name != "minecraft:overworld" else (minimum_y, height)
-        return named_root(dimension(*bounds, name == "minecraft:the_nether", bounds=layout.masked != "varint"))
-    return text(name)
-
-
-def respawn_packet(protocol, index, name, minimum_y=-64, height=384):
-    layout = FORMATS[protocol]
-    if layout.numeric_dimension:
-        dimension_id = {"minecraft:overworld": 0, "minecraft:the_nether": -1, "minecraft:the_end": 1}[name]
-        result = struct.pack(">i", dimension_id)
-        if layout.masked == "embedded":
-            result += b"\x02"
-        if layout.masked == "3d":
-            result += struct.pack(">q", 123456789)
-        return result + b"\x00" + text("default")
-    if not layout.login_registry:
-        return spawn_info(protocol, index, name) + b"\x00"
-    result = historical_spawn(protocol, name, minimum_y, height) + text(name) + struct.pack(">q", 123456789)
-    result += b"\x00\xff\x00\x00\x00"
-    if not layout.inline_dimension and not layout.masked:
-        result += b"\x00"
-    if protocol == 763:
-        result += varint(0)
-    return result
-
-
-def login_packet(protocol, minimum_y=-64, height=384):
-    worlds = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
-    layout = FORMATS[protocol]
-    if layout.numeric_dimension:
-        result = struct.pack(">i", 42) + b"\x00" + struct.pack(">b" if layout.dimension_byte else ">i", 0)
-        if layout.masked == "embedded":
-            result += b"\x02"
-        if layout.masked == "3d":
-            result += struct.pack(">q", 123456789)
-        result += b"\x14" + text("default")
         if layout.masked != "embedded":
-            result += varint(10)
-        return result + (b"\x00" if layout.reduced_debug else b"") + (b"\x01" if layout.masked == "3d" else b"")
-    if layout.login_registry:
-        result = struct.pack(">i", 42) + (b"\x00\xff" if layout.masked == "fixed" else b"\x00\x00\xff") + varint(len(worlds))
-        result += b"".join(text(name) for name in worlds)
-        result += registry_packet(protocol, minimum_y, height) + historical_spawn(protocol, worlds[0], minimum_y, height) + text(worlds[0])
-        result += struct.pack(">q", 123456789) + (b"\x14" if layout.masked == "fixed" else varint(20)) + varint(10)
-        if not layout.masked:
-            result += varint(10)
-        result += b"\x00\x01\x00\x00"
-        if not layout.inline_dimension and not layout.masked:
-            result += b"\x00"
-        if protocol == 763:
-            result += varint(0)
-        return result
-    spawn = spawn_info(protocol, 0, worlds[0])
-    login = struct.pack(">i", 42) + b"\x00" + varint(len(worlds))
-    login += b"".join(text(name) for name in worlds)
-    login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn
-    if not layout.registry_codec:
-        login += b"\x00"
-    return login + (b"\x00" if protocol >= 776 else b"")
+            fixture["light"] = light.hex()
 
+    encoded = json.dumps(fixture, separators=(",", ":")).encode()
+    output = Path(__file__).parent / f"{protocol}.json.gz"
+    output.write_bytes(gzip.compress(encoded, mtime=0))
 
-def array_data(protocol, mask, full=True, skylight=True, fill=None):
-    sections = []
-    for section in range(16):
-        if mask & (1 << section):
-            values = [sample(protocol, x, y, z) if fill is None else fill for y in range(section * 16, section * 16 + 16) for z in range(16) for x in range(16)]
-            sections.append((section, values))
-    additional = 0
-    if FORMATS[protocol].arrays == "17":
-        output = b"".join(bytes((value >> 4) & 255 for value in values) for _, values in sections)
-        output += b"".join(bytes((values[index] & 15) | ((values[index + 1] & 15) << 4) for index in range(0, 4096, 2)) for _, values in sections)
-    else:
-        output = b"".join(struct.pack("<4096H", *values) for _, values in sections)
-    output += bytes([0x23]) * (len(sections) * 2048)
-    if skylight:
-        output += bytes([0xef]) * (len(sections) * 2048)
-    if FORMATS[protocol].arrays == "17":
-        for section, values in sections:
-            if any(value >> 12 for value in values):
-                additional |= 1 << section
-                output += bytes((values[index] >> 12) | ((values[index + 1] >> 12) << 4) for index in range(0, 4096, 2))
-    if full:
-        output += bytes([1, 132]) * 128
-    return output, additional
-
-
-def array_packet(protocol, mask=5, full=True, skylight=True, fill=None, x=-3, z=5, unload_bytes=None):
-    raw, additional = array_data(protocol, mask, full, skylight, fill)
-    if unload_bytes is not None:
-        raw = unload_bytes
-    header = struct.pack(">iiBH", x, z, full, mask)
-    if FORMATS[protocol].arrays == "17":
-        header += struct.pack(">H", additional)
-        data = zlib.compress(raw)
-        header += struct.pack(">i", len(data))
-    else:
-        data = raw
-        header += varint(len(data))
-    return header + data, len(header), raw
-
-
-def array_bulk(protocol, skylight=True):
-    entries = [(-3, 5, 5, None), (7, -9, 0x8000, (35 << 4) | 14), (-1, -1, 0, 0)]
-    data = bytearray()
-    metadata = bytearray()
-    for x, z, mask, fill in entries:
-        raw, additional = array_data(protocol, mask, skylight=skylight, fill=fill)
-        data += raw
-        metadata += struct.pack(">iiH", x, z, mask)
-        if FORMATS[protocol].arrays == "17":
-            metadata += struct.pack(">H", additional)
-    if FORMATS[protocol].arrays == "17":
-        compressed = zlib.compress(data)
-        header = struct.pack(">HiB", len(entries), len(compressed), skylight)
-        return header + compressed + metadata, len(header) + len(compressed), len(header)
-    header = bytes([skylight]) + varint(len(entries))
-    return header + metadata + data, len(header), len(header) + len(metadata)
+    print(protocol, len(chunk), len(encoded), output.stat().st_size)
 
 
 def make_array_fixture(protocol):
+    layout = FORMATS[protocol]
     chunk, offset, raw = array_packet(protocol)
     bulk, metadata_offset, data_offset = array_bulk(protocol)
+
     fixture = {
         "protocol": protocol,
         "provenance": "Synthetic array-format packets; not original captures or re-encoded published traffic.",
-        "layout_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/ChunkType1_7_6.java" if FORMATS[protocol].arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_8.java",
-        "bulk_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/BulkChunkType1_7_6.java" if FORMATS[protocol].arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/BulkChunkType1_8.java",
+        "layout_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/ChunkType1_7_6.java" if layout.arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_8.java",
+        "bulk_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/BulkChunkType1_7_6.java" if layout.arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/BulkChunkType1_8.java",
         "login": login_packet(protocol).hex(),
         "chunk": chunk.hex(),
         "chunk_nether": array_packet(protocol, skylight=False)[0].hex(),
@@ -532,92 +250,605 @@ def make_array_fixture(protocol):
         "offsets": {"data": offset, "bulk_meta": metadata_offset, "bulk_data": data_offset},
         "inflated_size": len(raw),
     }
+
     encoded = json.dumps(fixture, separators=(",", ":")).encode()
     output = Path(__file__).parent / f"{protocol}.json.gz"
     output.write_bytes(gzip.compress(encoded, mtime=0))
+
     print(protocol, len(chunk), len(encoded), output.stat().st_size)
 
 
-def make_fixture(protocol):
-    if FORMATS[protocol].arrays:
-        make_array_fixture(protocol)
-        return
-    offsets = {}
-    chunk, non_air = chunk_packet(protocol, offsets=offsets)
-    positions = [
-        (0, -64, 0), (15, -49, 15), (3, -44, 8), (13, -28, 1), (2, -7, 9),
-        (11, 7, 5), (0, 60, 0), (15, 65, 15), (2, 100, 3), (15, 319, 15),
-    ]
-    fixture = {
-        "protocol": protocol,
-        "provenance": "Independent full-column protocol fixture; generated, not live-captured",
-        "layout_evidence": "https://github.com/MCCTeam/UMPK/blob/a1e743b48d526f5a7645b47ec48c10b65237edf9/src/Umpk.Protocol.Java/Wire/ChunkSectionLayout.cs",
-        "packet_evidence": "Bundled release-specific schemas: 757-763 carry registries in Join Game and use named NBT; 757-758 send inline dimension NBT; 757-762 carry trust flags; 763 removes those flags.",
-        "login": login_packet(protocol).hex(),
-        "chunk": chunk.hex(),
-        "non_air": non_air,
-        "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
-    }
-    if not FORMATS[protocol].numeric_dimension:
-        fixture["registry"] = registry_packet(protocol).hex()
-        if not FORMATS[protocol].registry_codec:
-            fixture["biomes"] = (text("minecraft:worldgen/biome") + varint(64) + b"".join(text(f"minecraft:fixture_biome_{index}") + b"\x00" for index in range(64))).hex()
-    fixture["respawn_nether"] = respawn_packet(protocol, 1, "minecraft:the_nether").hex()
-    fixture["respawn_overworld"] = respawn_packet(protocol, 0, "minecraft:overworld").hex()
-    if FORMATS[protocol].numeric_dimension:
-        fixture["respawn_end"] = respawn_packet(protocol, 2, "minecraft:the_end").hex()
-    if FORMATS[protocol].login_registry and not FORMATS[protocol].masked:
-        minimum_y, height = (-32, 128) if FORMATS[protocol].inline_dimension else (16, 80)
-        fixture["variable_world"] = {
-            "minimum_y": minimum_y, "height": height,
-            "login": login_packet(protocol, minimum_y, height).hex(),
-            "chunk": chunk_packet(protocol, minimum_y, height)[0].hex(),
-        }
-    if FORMATS[protocol].masked:
-        fixture["offsets"] = offsets
-        reference_version = "1.17" if FORMATS[protocol].masked == "bitset" else "1.16"
-        fixture["layout_evidence"] = f"https://github.com/PrismarineJS/prismarine-chunk/blob/a08dc2c689005c9630335c289d5c34175916f21a/src/pc/{reference_version}/ChunkColumn.js"
-        packet_version = {"fixed": "1_16", "varint": "1_16_2", "bitset": "1_17", "embedded": "1_13", "2d": "1_14", "3d": "1_15"}[FORMATS[protocol].masked]
-        fixture["packet_layout_evidence"] = f"https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkType{packet_version}.java"
-        fixture["samples"] = [[x, y, z, sample(protocol, x, y, z)] for x, y, z in [(0, 0, 0), (11, 7, 5), (15, 17, 4), (13, 38, 7), (0, 60, 0), (15, 65, 15), (2, 100, 3), (15, 255, 15)]]
-        fixture["packet_evidence"] = "Bundled release schemas; PrismarineJS/prismarine-chunk a08dc2c689005c9630335c289d5c34175916f21a src/pc/1.16 and 1.17/ChunkColumn.js: masked ascending sections, padded packed longs, chunk-level biomes and separate lights. Synthetic, not captured."
-        if FORMATS[protocol].numeric_dimension:
-            fixture["layout_evidence"] = "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_13.java"
-            fixture["packet_evidence"] = "Synthetic packets, not captures. Pinned ViaVersion ChunkType1_13/1_14/1_15 verify chunk fields, section composition, full/partial masks, biome location and lighting; ChunkSectionType1_13 verifies spanning packing. Join Game and Respawn use bundled release-specific schemas, with numeric dimensions and fixed protocol bounds; no registry packets."
-            positions = [(4, 0, 0), (5, 0, 0), (9, 0, 0), (15, 0, 0), (0, 0, 1), (12, 16, 0), (13, 16, 0), (9, 32, 0), (10, 32, 0), (13, 38, 7), (15, 255, 15)]
-            fixture["samples"] = [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions]
-            if FORMATS[protocol].legacy:
-                packet_version = "1_9_3" if FORMATS[protocol].block_entity_array else "1_9_1"
-                fixture["layout_evidence"] = "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_9.java"
-                fixture["packet_layout_evidence"] = f"https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkType{packet_version}.java"
-                fixture["packet_evidence"] = "Synthetic, not captured. Pinned ChunkSectionType1_9 verifies 13-bit numeric states, direct palette length and spanning longs. ChunkType1_9_1/1_9_3 verify byte biomes, embedded lights and block-entity array introduction. Bundled schemas verify the 1.9 Join Game byte dimension and subsequent i32 dimensions. Raw unknown state 8191 deliberately tests lossless numeric observation."
-        if FORMATS[protocol].masked != "bitset":
-            fixture["partial"] = chunk_packet(protocol, partial=True)[0].hex()
-        if FORMATS[protocol].masked == "embedded":
-            fixture["chunk_nether"] = chunk_packet(protocol, skylight=False)[0].hex()
-            fixture["partial_nether"] = chunk_packet(protocol, partial=True, skylight=False)[0].hex()
-        light = varint(3) + varint(5) + (b"" if FORMATS[protocol].numeric_dimension else b"\x01")
-        masks = (3, 2, 4, 4)
-        if FORMATS[protocol].masked == "bitset":
-            light += b"".join(varint(1) + struct.pack(">Q", mask) for mask in masks)
+def chunk_packet(protocol, minimum_y=-64, height=384, partial=False, offsets=None, skylight=True):
+    layout = FORMATS[protocol]
+
+    if layout.masked:
+        minimum_y, height = 0, 256
+
+    section_mask = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 15)
+
+    if partial:
+        section_mask = 1 << 1
+
+    sections = bytearray()
+    non_air = 0
+    section_offsets = []
+    air_states = {0, layout.void_air, layout.cave_air}
+
+    for base in range(minimum_y, minimum_y + height, 16):
+        if layout.masked and not section_mask & (1 << (base // 16)):
+            continue
+
+        section_offsets.append(len(sections))
+        values = [sample(protocol, x, y, z) for y in range(base, base + 16) for z in range(16) for x in range(16)]
+
+        if partial:
+            values = [17 if layout.legacy else 9] * 4096
+
+        count = sum(value not in air_states for value in values)
+        non_air += count
+
+        if layout.masked != "embedded":
+            sections += struct.pack(">h", count)
+
+        if layout.fluid_count:
+            sections += struct.pack(">h", sum(fluid_state(protocol, value) for value in values))
+
+        palette = sorted(set(values))
+
+        if len(palette) == 1 and not layout.masked:
+            bits = 0
         else:
-            light += b"".join(varint(mask) for mask in masks)
-        for count in (2, 1):
-            if FORMATS[protocol].masked == "bitset":
-                light += varint(count)
-            light += b"".join(varint(2048) + bytes([255]) * 2048 for _ in range(count))
-        if FORMATS[protocol].masked != "embedded":
-            fixture["light"] = light.hex()
-    encoded = json.dumps(fixture, separators=(",", ":")).encode()
-    output = Path(__file__).parent / f"{protocol}.json.gz"
-    output.write_bytes(gzip.compress(encoded, mtime=0))
-    print(protocol, len(chunk), len(encoded), output.stat().st_size)
+            bits = max(4, (len(palette) - 1).bit_length())
+
+        if base == 0:
+            bits = layout.direct_bits
+            palette = None
+
+        sections += container(values, bits, palette, layout.word_counts, layout.numeric_dimension, layout.legacy)
+
+        if layout.masked == "embedded":
+            sections += bytes([0x23]) * 2048
+
+            if skylight:
+                sections += bytes([0xef]) * 2048
+
+        if layout.masked:
+            continue
+
+        if base > 64:
+            biome_bits = 0
+        else:
+            biome_bits = 2 if base < 0 else 6
+
+        biomes = [1] * 64 if biome_bits == 0 else [index % (4 if biome_bits == 2 else 60) for index in range(64)]
+        biome_palette = [0, 1, 2, 3] if biome_bits == 2 else None
+        sections += container(biomes, biome_bits, biome_palette, layout.word_counts)
+
+    heights = [max(0, min(height, 61 + (x // 4 + z // 3) % 8 - minimum_y)) for z in range(16) for x in range(16)]
+    height_data = packed(heights, height.bit_length(), layout.numeric_dimension)
+
+    if layout.word_counts:
+        heightmap = compound([
+            named(12, key, struct.pack(">i", len(height_data) // 8) + height_data)
+            for key in ["MOTION_BLOCKING", "WORLD_SURFACE"]
+        ])
+    else:
+        heightmap = varint(2) + b"".join(varint(kind) + varint(len(height_data) // 8) + height_data for kind in [1, 4])
+
+    block_entity_data = compound([
+        named(8, "id", nbt_string("minecraft:chest")),
+        named(9, "Items", b"\x0a\x00\x00\x00\x00"),
+    ])
+
+    if layout.login_registry or layout.numeric_dimension:
+        heightmap = named_root(heightmap)
+        block_entity_data = named_root(block_entity_data)
+
+    if layout.masked == "embedded":
+        heightmap = b""
+
+    if layout.masked:
+        block_entity = named_root(compound([
+            named(8, "id", nbt_string("Chest" if layout.legacy and protocol < 315 else "minecraft:chest")),
+            named(3, "x", struct.pack(">i", -46)),
+            named(3, "y", struct.pack(">i", 63)),
+            named(3, "z", struct.pack(">i", 83)),
+            named(9, "Items", b"\x0a\x00\x00\x00\x00"),
+        ]))
+
+        header = struct.pack(">ii", -3, 5)
+
+        if layout.masked == "bitset":
+            header += varint(1) + struct.pack(">Q", section_mask)
+        else:
+            header += bytes([not partial])
+
+            if layout.masked == "fixed":
+                header += b"\x01"
+            header += varint(section_mask)
+
+        biomes = b""
+
+        if not partial:
+            biome_maximum = (167 if layout.masked == "embedded" else 169) if layout.numeric_dimension else 173
+
+            ids = [1, biome_maximum] * (128 if layout.masked in {"embedded", "2d"} else 512)
+
+            if layout.legacy:
+                biomes = bytes(ids)
+            elif layout.masked in {"fixed", "embedded", "2d", "3d"}:
+                biomes = b"".join(struct.pack(">i", value) for value in ids)
+            else:
+                biomes = varint(1024) + b"".join(varint(value) for value in ids)
+
+        section_bytes = len(sections)
+
+        if layout.masked in {"embedded", "2d"}:
+            sections += biomes
+            biomes = b""
+
+        prefix = header + heightmap + biomes + varint(len(sections))
+
+        if offsets is not None:
+            offsets["biomes"] = len(prefix) + section_bytes if layout.masked in {"embedded", "2d"} else len(header) + len(heightmap)
+            offsets["heightmap"] = len(header)
+            offsets["sections"] = [len(prefix) + position for position in section_offsets]
+            if layout.block_entity_array:
+                offsets["block_entity"] = len(prefix) + len(sections) + 1
+
+        return prefix + sections + (varint(1) + block_entity if layout.block_entity_array else b""), non_air
+
+    block_entity = b"\x23" + struct.pack(">h", max(minimum_y, min(minimum_y + height - 1, 63))) + varint(1) + block_entity_data
+
+    light_sections = height // 16 + 2
+    mask = (1 << light_sections) - 1
+
+    light = varint(1) + struct.pack(">Q", mask) + b"\x00\x00" + varint(1) + struct.pack(">Q", mask)
+
+    sky_light = b"".join(varint(2048) + bytes([255 if index > 6 else 0]) * 2048 for index in range(light_sections))
+    light += varint(light_sections) + sky_light + b"\x00"
+
+    chunk = struct.pack(">ii", -3, 5) + heightmap + varint(len(sections)) + sections
+    chunk += varint(1) + block_entity + (b"\x01" if layout.trust_edges else b"") + light
+
+    return chunk, non_air
 
 
-def main():
-    import sys
-    for protocol in (map(int, sys.argv[1:]) if len(sys.argv) > 1 else FORMATS):
-        make_fixture(protocol)
+def array_packet(protocol, mask=5, full=True, skylight=True, fill=None, x=-3, z=5, unload_bytes=None):
+    layout = FORMATS[protocol]
+    raw, additional = array_data(protocol, mask, full, skylight, fill)
+
+    if unload_bytes is not None:
+        raw = unload_bytes
+
+    header = struct.pack(">iiBH", x, z, full, mask)
+
+    if layout.arrays == "17":
+        header += struct.pack(">H", additional)
+        data = zlib.compress(raw)
+        header += struct.pack(">i", len(data))
+    else:
+        data = raw
+        header += varint(len(data))
+
+    return header + data, len(header), raw
+
+
+def array_bulk(protocol, skylight=True):
+    layout = FORMATS[protocol]
+    entries = [(-3, 5, 5, None), (7, -9, 0x8000, (35 << 4) | 14), (-1, -1, 0, 0)]
+    data = bytearray()
+    metadata = bytearray()
+
+    for x, z, mask, fill in entries:
+        raw, additional = array_data(protocol, mask, skylight=skylight, fill=fill)
+        data += raw
+        metadata += struct.pack(">iiH", x, z, mask)
+
+        if layout.arrays == "17":
+            metadata += struct.pack(">H", additional)
+
+    if layout.arrays == "17":
+        compressed = zlib.compress(data)
+
+        header = struct.pack(">HiB", len(entries), len(compressed), skylight)
+        return header + compressed + metadata, len(header) + len(compressed), len(header)
+
+    header = bytes([skylight]) + varint(len(entries))
+
+    return header + metadata + data, len(header), len(header) + len(metadata)
+
+
+def array_data(protocol, mask, full=True, skylight=True, fill=None):
+    layout = FORMATS[protocol]
+    sections = []
+
+    for section in range(16):
+        if mask & (1 << section):
+            values = [sample(protocol, x, y, z) if fill is None else fill for y in range(section * 16, section * 16 + 16) for z in range(16) for x in range(16)]
+            sections.append((section, values))
+
+    additional = 0
+
+    if layout.arrays == "17":
+        output = b"".join(bytes((value >> 4) & 255 for value in values) for _, values in sections)
+        output += b"".join(bytes((values[index] & 15) | ((values[index + 1] & 15) << 4) for index in range(0, 4096, 2)) for _, values in sections)
+    else:
+        output = b"".join(struct.pack("<4096H", *values) for _, values in sections)
+
+    output += bytes([0x23]) * (len(sections) * 2048)
+
+    if skylight:
+        output += bytes([0xef]) * (len(sections) * 2048)
+
+    if layout.arrays == "17":
+        for section, values in sections:
+            if any(value >> 12 for value in values):
+                additional |= 1 << section
+                output += bytes((values[index] >> 12) | ((values[index + 1] >> 12) << 4) for index in range(0, 4096, 2))
+
+    if full:
+        output += bytes([1, 132]) * 128
+
+    return output, additional
+
+
+def login_packet(protocol, minimum_y=-64, height=384):
+    worlds = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+    layout = FORMATS[protocol]
+
+    if layout.numeric_dimension:
+        result = struct.pack(">i", 42) + b"\x00" + struct.pack(">b" if layout.dimension_byte else ">i", 0)
+
+        if layout.masked == "embedded":
+            result += b"\x02"
+        if layout.masked == "3d":
+            result += struct.pack(">q", 123456789)
+        result += b"\x14" + text("default")
+
+        if layout.masked != "embedded":
+            result += varint(10)
+
+        return result + (b"\x00" if layout.reduced_debug else b"") + (b"\x01" if layout.masked == "3d" else b"")
+
+    if layout.login_registry:
+        result = struct.pack(">i", 42) + (b"\x00\xff" if layout.masked == "fixed" else b"\x00\x00\xff") + varint(len(worlds))
+        result += b"".join(text(name) for name in worlds)
+        result += registry_packet(protocol, minimum_y, height) + historical_spawn(protocol, worlds[0], minimum_y, height) + text(worlds[0])
+        result += struct.pack(">q", 123456789) + (b"\x14" if layout.masked == "fixed" else varint(20)) + varint(10)
+        if not layout.masked:
+            result += varint(10)
+        result += b"\x00\x01\x00\x00"
+
+        if not layout.inline_dimension and not layout.masked:
+            result += b"\x00"
+
+        if protocol == 763:
+            result += varint(0)
+
+        return result
+
+    spawn = spawn_info(protocol, 0, worlds[0])
+    login = struct.pack(">i", 42) + b"\x00" + varint(len(worlds))
+    login += b"".join(text(name) for name in worlds)
+    login += varint(20) + varint(10) + varint(10) + b"\x00\x01\x00" + spawn
+
+    if not layout.registry_codec:
+        login += b"\x00"
+
+    return login + (b"\x00" if protocol >= 776 else b"")
+
+
+def respawn_packet(protocol, index, name, minimum_y=-64, height=384):
+    layout = FORMATS[protocol]
+
+    if layout.numeric_dimension:
+        dimension_id = {"minecraft:overworld": 0, "minecraft:the_nether": -1, "minecraft:the_end": 1}[name]
+        result = struct.pack(">i", dimension_id)
+
+        if layout.masked == "embedded":
+            result += b"\x02"
+        if layout.masked == "3d":
+            result += struct.pack(">q", 123456789)
+
+        return result + b"\x00" + text("default")
+
+    if not layout.login_registry:
+        return spawn_info(protocol, index, name) + b"\x00"
+
+    result = historical_spawn(protocol, name, minimum_y, height) + text(name) + struct.pack(">q", 123456789)
+    result += b"\x00\xff\x00\x00\x00"
+
+    if not layout.inline_dimension and not layout.masked:
+        result += b"\x00"
+
+    if protocol == 763:
+        result += varint(0)
+
+    return result
+
+
+def registry_packet(protocol, minimum_y=-64, height=384):
+    layout = FORMATS[protocol]
+
+    if layout.masked:
+        minimum_y, height = 0, 256
+
+    registry = text("minecraft:dimension_type") + varint(3)
+
+    dimensions = [
+        ("minecraft:overworld", dimension(minimum_y, height, bounds=layout.masked not in {"fixed", "varint"})),
+        ("minecraft:the_nether", dimension(0, 256, True, bounds=layout.masked not in {"fixed", "varint"})),
+        ("minecraft:the_end", dimension(0, 256, bounds=layout.masked not in {"fixed", "varint"})),
+    ]
+
+    if layout.masked == "fixed":
+        entries = [named(8, "name", nbt_string(name)) + data[1:] for name, data in dimensions]
+        return named_root(compound([named(9, "dimension", b"\x0a" + struct.pack(">i", len(entries)) + b"".join(entries))]))
+
+    if layout.registry_codec:
+        biomes = [(f"minecraft:fixture_biome_{index}", compound([])) for index in range(64)]
+
+        if layout.masked:
+            biomes = [(f"minecraft:fixture_biome_{index}", compound([]), index) for index in (0, 1, 173)]
+        result = compound([codec_registry("minecraft:dimension_type", dimensions), codec_registry("minecraft:worldgen/biome", biomes)])
+        return named_root(result) if layout.login_registry else result
+
+    for name, data in dimensions:
+        registry += text(name) + b"\x01" + data
+
+    return registry
+
+
+def spawn_info(protocol, index, name):
+    layout = FORMATS[protocol]
+
+    spawn = (text(name) if layout.registry_codec else varint(index)) + text(name)
+    spawn += struct.pack(">q", 123456789) + b"\x00\xff\x00\x00\x00" + varint(0)
+
+    if layout.sea_level:
+        spawn += varint(63)
+
+    return spawn
+
+
+def historical_spawn(protocol, name, minimum_y=-64, height=384):
+    layout = FORMATS[protocol]
+
+    if layout.masked:
+        minimum_y, height = 0, 256
+
+    if layout.inline_dimension:
+        bounds = (0, 256) if name != "minecraft:overworld" else (minimum_y, height)
+        return named_root(dimension(*bounds, name == "minecraft:the_nether", bounds=layout.masked != "varint"))
+
+    return text(name)
+
+
+def codec_registry(name, entries):
+    values = []
+
+    for index, entry in enumerate(entries):
+        key, data = entry[:2]
+        if len(entry) == 3:
+            index = entry[2]
+
+        values.append(compound([
+            named(8, "name", nbt_string(key)),
+            named(3, "id", struct.pack(">i", index)),
+            named(10, "element", data[1:]),
+        ])[1:])
+
+    return named(10, name, compound([
+        named(8, "type", nbt_string(name)),
+        named(9, "value", b"\x0a" + struct.pack(">i", len(values)) + b"".join(values)),
+    ])[1:])
+
+
+def sample(protocol, x, y, z):
+    layout = FORMATS[protocol]
+
+    if layout.arrays and y < 16:
+        return [0, 17, 18, (53 << 4) | 3, 65535, (0xabc << 4) | 5][(x + z * 3 + y) % 6]
+
+    if layout.legacy:
+        if y < 16:
+            return [0, 17, 18, (53 << 4) | ((x + y + z) % 8), 8191][(x + z * 3 + y) % 5]
+
+        if y < 32:
+            index = (x + z * 3 + y) % 17
+            if index == 0:
+                return 16
+            if index == 1:
+                return 17
+            return (35 << 4) + index - 2
+
+        if y < 48:
+            return (1 + (x + z * 9 + y * 13) % 65) << 4
+
+        surface = 60 + (x // 4 + z // 3) % 8
+
+        if y > surface:
+            return 0
+
+        if y == surface:
+            return 32
+
+        return 48 if y > surface - 3 else 16
+
+    cave_air = layout.cave_air
+
+    if layout.masked:
+        if y < 16:
+            start = 5001 if layout.numeric_dimension else 12001
+            return [0, cave_air, start + (x * 71 + z * 29 + y * 17) % 3000][(x + z + y) % 3]
+
+        if y < 32:
+            return (x * 7 + z * 3 + y) % 17
+
+        if y < 48:
+            return (x + z * 9 + y * 13) % (65 if layout.numeric_dimension else 129)
+
+    if y < -48:
+        return 1
+
+    if y < -32:
+        return [1, 9, 10, 0][(x + z * 3 + y) % 4]
+
+    if y < -16:
+        return (x * 7 + z * 3 + y) % 17
+
+    if y < 0:
+        return (x + z * 9 + y * 13) % 129
+
+    if y < 16:
+        start = 35000 if protocol == 777 else 12001
+        count = 700 if protocol == 777 else 6000
+        states = [0, cave_air, start + (x * 71 + z * 29 + y * 17) % count]
+        return states[(x + z + y) % 3]
+
+    surface = 60 + (x // 4 + z // 3) % 8
+
+    if y > surface:
+        return 0
+
+    if y == surface:
+        return 9
+
+    return 10 if y > surface - 3 else 1
+
+
+def fluid_state(protocol, state):
+    report = next(item for item in BLOCK_REPORT["releases"] if item["protocol"] == protocol)
+    name, properties = BLOCK_REPORT["tables"][report["table"]][state]
+
+    return name in {
+        "minecraft:water",
+        "minecraft:lava",
+        "minecraft:bubble_column",
+        "minecraft:kelp",
+        "minecraft:kelp_plant",
+        "minecraft:seagrass",
+        "minecraft:tall_seagrass",
+    } or properties.get("waterlogged") == "true"
+
+
+def dimension(minimum_y, height, nether=False, bounds=True):
+    fields = [
+        named(3, "min_y", struct.pack(">i", minimum_y)),
+        named(3, "height", struct.pack(">i", height)),
+        named(3, "logical_height", struct.pack(">i", 128 if nether else height)),
+        named(6, "coordinate_scale", struct.pack(">d", 8.0 if nether else 1.0)),
+        named(5, "ambient_light", struct.pack(">f", 0.1 if nether else 0.0)),
+    ]
+
+    if not bounds:
+        fields = fields[2:]
+
+    flags = {
+        "has_skylight": not nether,
+        "has_ceiling": nether,
+        "ultrawarm": nether,
+        "natural": not nether,
+        "bed_works": not nether,
+        "respawn_anchor_works": nether,
+        "piglin_safe": nether,
+        "has_raids": not nether,
+    }
+
+    for key, value in flags.items():
+        fields.append(named(1, key, bytes([value])))
+
+    effects = "minecraft:the_nether" if nether else "minecraft:overworld"
+    infiniburn = "#minecraft:infiniburn_nether" if nether else "#minecraft:infiniburn_overworld"
+    fields.append(named(8, "effects", nbt_string(effects)))
+    fields.append(named(8, "infiniburn", nbt_string(infiniburn)))
+    fields.append(named(3, "monster_spawn_block_light_limit", struct.pack(">i", 15 if nether else 0)))
+    fields.append(named(3, "monster_spawn_light_level", struct.pack(">i", 7)))
+
+    return compound(fields)
+
+
+def container(values, bits, palette, word_counts, spanning=False, legacy=False):
+    output = bytes([bits])
+
+    if bits == 0:
+        return output + varint(values[0]) + (b"\x00" if word_counts else b"")
+
+    if palette:
+        output += varint(len(palette)) + b"".join(varint(value) for value in palette)
+        lookup = {value: index for index, value in enumerate(palette)}
+        indices = [lookup[value] for value in values]
+    else:
+        indices = values
+        if legacy:
+            output += varint(0)
+
+    data = packed(indices, bits, spanning)
+
+    return output + (varint(len(data) // 8) if word_counts else b"") + data
+
+
+def packed(values, bits, spanning=False):
+    if spanning:
+        words = [0] * ((len(values) * bits + 63) // 64)
+
+        for index, value in enumerate(values):
+            word, shift = divmod(index * bits, 64)
+            words[word] |= (value << shift) & ((1 << 64) - 1)
+
+            if shift + bits > 64:
+                words[word + 1] |= value >> (64 - shift)
+
+        return b"".join(struct.pack(">Q", word) for word in words)
+
+    output = bytearray()
+    per_word = 64 // bits
+
+    for offset in range(0, len(values), per_word):
+        word = 0
+        for shift, value in enumerate(values[offset : offset + per_word]):
+            word |= value << (shift * bits)
+
+        output += struct.pack(">Q", word)
+
+    return bytes(output)
+
+
+def varint(value):
+    result = bytearray()
+
+    while value > 127:
+        result.append((value & 127) | 128)
+        value >>= 7
+
+    result.append(value)
+
+    return bytes(result)
+
+
+def text(value):
+    encoded = value.encode()
+
+    return varint(len(encoded)) + encoded
+
+
+def named(kind, name, value):
+    encoded = name.encode()
+
+    return bytes([kind]) + struct.pack(">H", len(encoded)) + encoded + value
+
+
+def compound(fields):
+    return b"\x0a" + b"".join(fields) + b"\x00"
+
+
+def named_root(value):
+    return value[:1] + b"\x00\x00" + value[1:]
+
+
+def nbt_string(value):
+    return struct.pack(">H", len(value)) + value.encode()
 
 
 if __name__ == "__main__":
