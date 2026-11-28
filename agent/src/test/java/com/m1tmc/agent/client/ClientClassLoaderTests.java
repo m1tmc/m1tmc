@@ -14,12 +14,14 @@ public final class ClientClassLoaderTests {
                 if (name.equals("com.m1tmc.agent.client.ClientInputCapture")) {
                     throw new ClassNotFoundException("The game cannot load the agent implementation directly");
                 }
+
                 if (!name.startsWith("com.m1tmc.agent.client.ClientInputTests")) {
                     return super.loadClass(name, resolve);
                 }
 
                 synchronized (getClassLoadingLock(name)) {
                     Class<?> type = findLoadedClass(name);
+
                     if (type == null) {
                         try (InputStream input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
                             if (input == null) {
@@ -32,6 +34,7 @@ public final class ClientClassLoaderTests {
                             throw new ClassNotFoundException(name, failure);
                         }
                     }
+
                     if (resolve) {
                         resolveClass(type);
                     }
@@ -42,11 +45,13 @@ public final class ClientClassLoaderTests {
         };
 
         boolean isolated = false;
+
         try {
             loader.loadClass(ClientInputCapture.class.getName());
         } catch (ClassNotFoundException expected) {
             isolated = true;
         }
+
         if (!isolated) {
             throw new AssertionError("The fixture must reject direct agent access.");
         }
@@ -68,6 +73,7 @@ public final class ClientClassLoaderTests {
         }
 
         suite.getMethod("main", String[].class).invoke(null, (Object)new String[0]);
+
         System.out.println("Isolated classloader: real capture worker, camera, suppression, disarm and stale-control tests passed.");
     }
 }

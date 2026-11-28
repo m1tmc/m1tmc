@@ -9,6 +9,7 @@ public final class IsolatedEncryption {
     public static byte[] encrypt(Key key, byte[] plaintext) throws Exception {
         Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
         cipher.init(Cipher.ENCRYPT_MODE, key);
+
         return cipher.doFinal(plaintext);
     }
 }

@@ -16,20 +16,34 @@ public final class AgentDistributionTests {
         try (JarFile jar = new JarFile(arguments[0])) {
             var attributes = jar.getManifest().getMainAttributes();
             String bootstrap = "com.m1tmc.agent.AgentBootstrap";
+
             if (!bootstrap.equals(attributes.getValue("Premain-Class")) || !bootstrap.equals(attributes.getValue("Agent-Class"))) {
                 throw new AssertionError("Both agent entry points must use the safe bootstrap");
             }
+
             if (jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json") == null) {
                 throw new AssertionError("The single agent JAR must include its exact legacy client identities and mapping provenance");
             }
-            for (String name : new String[] {"META-INF/m1tmc/LICENSE", "META-INF/LICENSE", "META-INF/NOTICE",
-                    "META-INF/licenses/ASM", "META-INF/m1tmc/gson/LICENSE", "META-INF/m1tmc/junixsocket/LICENSE",
-                    "META-INF/m1tmc/junixsocket/NOTICE", "META-INF/m1tmc/junixsocket/UPSTREAM"}) {
+
+            String[] notices = {
+                "META-INF/m1tmc/LICENSE",
+                "META-INF/LICENSE",
+                "META-INF/NOTICE",
+                "META-INF/licenses/ASM",
+                "META-INF/m1tmc/gson/LICENSE",
+                "META-INF/m1tmc/junixsocket/LICENSE",
+                "META-INF/m1tmc/junixsocket/NOTICE",
+                "META-INF/m1tmc/junixsocket/UPSTREAM"
+            };
+
+            for (String name : notices) {
                 var entry = jar.getJarEntry(name);
+
                 if (entry == null || entry.getSize() == 0) {
                     throw new AssertionError("Missing or empty bundled license notice: " + name);
                 }
             }
+
             String extractor = "com/m1tmc/geometry/ExtractGeometry.class";
             String[] requiredClasses = {
                 extractor,
@@ -45,6 +59,7 @@ public final class AgentDistributionTests {
                     throw new AssertionError("Missing packaged entity extraction class: " + required);
                 }
             }
+
             String[] staleClasses = {
                 "com/m1tmc/agent/ClientInputCapture.class",
                 "com/m1tmc/agent/ClientInputCapture$ModernAccess.class",
@@ -60,9 +75,13 @@ public final class AgentDistributionTests {
             }
 
             Path source = Path.of(arguments[1]);
-            var resources = Map.of("META-INF/m1tmc/LICENSE", "LICENSE",
+
+            var resources = Map.of(
+                "META-INF/m1tmc/LICENSE", "LICENSE",
                 "META-INF/m1tmc/LegacyGeometryMappings.json", "data-generation/LegacyGeometryMappings.json",
-                "META-INF/m1tmc/ExtractGeometry.java", "data-generation/ExtractGeometry.java");
+                "META-INF/m1tmc/ExtractGeometry.java", "data-generation/ExtractGeometry.java"
+            );
+
             for (var resource : resources.entrySet()) {
                 try (var input = jar.getInputStream(jar.getJarEntry(resource.getKey()))) {
                     if (!Arrays.equals(input.readAllBytes(), Files.readAllBytes(source.resolve(resource.getValue())))) {
@@ -70,44 +89,62 @@ public final class AgentDistributionTests {
                     }
                 }
             }
+
             try (var input = jar.getInputStream(jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json"))) {
                 JsonObject registry = ArtifactCache.json(input.readAllBytes());
+
                 if (registry.has("license") || !"mixed".equals(registry.get("provenance").getAsString())) {
                     throw new AssertionError("The historical registry must declare provenance per source");
                 }
+
                 for (var release : registry.getAsJsonObject("releases").entrySet()) {
                     JsonObject definition = release.getValue().getAsJsonObject();
-                    if (definition.has("official_selection_bridge") && (definition.has("selection") ||
-                            !definition.has("selection_sha256") || !definition.get("selection_sha256").getAsString().matches("[a-f0-9]{64}"))) {
+
+                    if (
+                        definition.has("official_selection_bridge") &&
+                        (definition.has("selection") ||
+                            !definition.has("selection_sha256") ||
+                            !definition.get("selection_sha256").getAsString().matches("[a-f0-9]{64}"))
+                    ) {
                         throw new AssertionError("Officially bridged selections must be generated locally: " + release.getKey());
                     }
                 }
             }
-            if (jar.getJarEntry("lib/amd64-Linux-clang/jni/libjunixsocket-native-2.11.1.so") == null ||
-                    jar.getJarEntry("lib/amd64-Windows10-clang/jni/junixsocket-native-2.11.1.dll") == null) {
+
+            if (
+                jar.getJarEntry("lib/amd64-Linux-clang/jni/libjunixsocket-native-2.11.1.so") == null ||
+                jar.getJarEntry("lib/amd64-Windows10-clang/jni/junixsocket-native-2.11.1.dll") == null
+            ) {
                 throw new AssertionError("The Java 8 transport must include native libraries for the release platforms");
             }
+
             for (var entries = jar.entries(); entries.hasMoreElements();) {
                 var entry = entries.nextElement();
+
                 if (entry.getName().endsWith(".py")) {
                     throw new AssertionError("Runtime bridge generation must use the packaged Java classes: " + entry.getName());
                 }
+
                 if (!entry.getName().endsWith(".class") || entry.getName().startsWith("META-INF/versions/")) {
                     continue;
                 }
+
                 try (var input = new DataInputStream(jar.getInputStream(entry))) {
                     if (input.readInt() != 0xcafebabe) {
                         throw new AssertionError("Invalid class file: " + entry.getName());
                     }
+
                     input.readUnsignedShort();
                     int major = input.readUnsignedShort();
                     int maximum = extractor.equals(entry.getName()) ? 61 : 52;
+
                     if (major > maximum) {
                         throw new AssertionError("Class exceeds its supported JVM: " + entry.getName() + " (" + major + ")");
                     }
                 }
             }
         }
+
         System.out.println("Packaged agent notices, resources, entry points and Java 8 base classes/dependencies verified.");
     }
 }
