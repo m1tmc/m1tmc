@@ -7,9 +7,10 @@
 #include "LocalEntityReference.hpp"
 #include "protocol/ProtocolVersion.hpp"
 
-#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <set>
+
+#include <nlohmann/json.hpp>
 
 namespace m1tmc {
 
@@ -31,17 +32,21 @@ bool contains_string(const json& values, string_view value) {
 
 const json& entity_data() {
     static const auto data = json::parse(protocol_data::ENTITY_TYPES);
+
     return data;
 }
 
 const json* metadata_layout(int32_t protocol, string_view type) {
     const auto& data = entity_data();
     const auto version = data.at("protocols").find(to_string(protocol));
+
     if (version == data.at("protocols").end()) {
         return nullptr;
     }
+
     const auto& metadata = data.at("registries").at(version->get_ref<const string&>()).at("metadata");
     const auto layout = metadata.find(string(type));
+
     return layout == metadata.end() ? nullptr : &data.at("metadata_layouts").at(layout->get_ref<const string&>());
 }
 
@@ -49,14 +54,18 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};
     }
+
     const auto& data = entity_data();
     const auto& versions = data.at(string(kind) + "_protocols");
     const auto version = versions.find(to_string(protocol));
+
     if (version == versions.end()) {
         return {};
     }
+
     const auto& names = data.at(string(kind) + "_registries").at(version->get_ref<const string&>()).at("names");
     const auto found = names.find(to_string(identifier));
+
     return found == names.end() ? optional<string_view>{} : found->get_ref<const string&>();
 }
 
@@ -64,33 +73,45 @@ optional<string_view> registry_name(int32_t protocol, int32_t identifier, string
 
 optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, string_view type, string_view release) {
     const auto* definition = get_protocol_definition(protocol);
+
     if (!definition) {
         return {};
     }
+
     const auto dimensions_for = [&](string_view version) -> optional<std::array<double, 2>> {
         if (const auto geometry = available_local_geometry(protocol, version)) {
             const auto found = geometry->entities.find(type);
+
             if (found != geometry->entities.end()) {
                 return found->second;
             }
         }
+
         if (const auto reference = local_entity_reference(protocol, version)) {
             const auto found = reference->entities.find(type);
+
             return found != reference->entities.end() ? optional{found->second} : std::nullopt;
         }
+
         return {};
     };
+
     if (!release.empty()) {
         return dimensions_for(release);
     }
+
     optional<std::array<double, 2>> result;
+
     for (const auto version : definition->minecraft_releases) {
         const auto dimensions = dimensions_for(version);
+
         if (!dimensions || (result && *result != *dimensions)) {
             return {};
         }
+
         result = dimensions;
     }
+
     return result;
 }
 
@@ -98,21 +119,29 @@ optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier,
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};
     }
+
     const auto& data = entity_data();
     const auto version = data.at("protocols").find(to_string(protocol));
+
     if (version == data.at("protocols").end()) {
         return {};
     }
+
     const auto& registry = data.at("registries").at(version->get_ref<const string&>());
+
     if (object_spawn && object_data && registry.contains("object_variants")) {
         const auto variants = registry.at("object_variants").find(to_string(identifier));
+
         if (variants != registry.at("object_variants").end()) {
             const auto found = variants->find(to_string(*object_data));
+
             return found == variants->end() ? optional<string_view>{} : found->get_ref<const string&>();
         }
     }
+
     const auto& names = registry.at(object_spawn && !registry.at("objects").empty() ? "objects" : "entities");
     const auto found = names.find(to_string(identifier));
+
     return found == names.end() ? optional<string_view>{} : found->get_ref<const string&>();
 }
 
@@ -123,16 +152,20 @@ bool is_dropped_item_type(int32_t protocol, string_view type) {
 std::vector<string_view> get_entity_type_names(int32_t protocol) {
     const auto& data = entity_data();
     const auto version = data.at("protocols").find(to_string(protocol));
+
     if (!get_protocol_definition(protocol) || version == data.at("protocols").end()) {
         return {};
     }
+
     const auto& registry = data.at("registries").at(version->get_ref<const string&>());
     std::set<string_view> names;
+
     for (const auto kind : {"entities", "objects"}) {
         for (const auto& value : registry.at(kind)) {
             names.insert(value.get_ref<const string&>());
         }
     }
+
     if (registry.contains("object_variants")) {
         for (const auto& variants : registry.at("object_variants")) {
             for (const auto& value : variants) {
@@ -140,34 +173,44 @@ std::vector<string_view> get_entity_type_names(int32_t protocol) {
             }
         }
     }
+
     return {names.begin(), names.end()};
 }
 
 std::map<int32_t, string_view> get_entity_type_registry(int32_t protocol) {
     const auto& data = entity_data();
     const auto version = data.at("protocols").find(to_string(protocol));
+
     if (!get_protocol_definition(protocol) || version == data.at("protocols").end()) {
         return {};
     }
+
     std::map<int32_t, string_view> result;
+
     for (const auto& [id, name] : data.at("registries").at(version->get_ref<const string&>()).at("entities").items()) {
         result.emplace(std::stoi(id), name.get_ref<const string&>());
     }
+
     return result;
 }
 
 optional<string_view> get_entity_metadata_name(int32_t protocol, string_view type, int32_t index) {
     const auto* definition = get_protocol_definition(protocol);
+
     if (index < 0 || !definition) {
         return {};
     }
+
     if (is_dropped_item_type(protocol, type) && definition->entity_metadata.legacy_item_index == index) {
         return "item";
     }
+
     const auto* names = metadata_layout(protocol, type);
+
     if (!names || static_cast<size_t>(index) >= names->size() || !(*names)[index].is_string()) {
         return {};
     }
+
     return (*names)[index].get_ref<const string&>();
 }
 
@@ -183,40 +226,52 @@ const json* get_entity_metadata_semantics(int32_t protocol, string_view type, st
     if (!get_protocol_definition(protocol) || !entity_data().contains("metadata_semantics")) {
         return nullptr;
     }
+
     const auto* layout = metadata_layout(protocol, type);
+
     if (!layout || !contains_string(*layout, field)) {
         return nullptr;
     }
+
     const auto& semantics = entity_data().at("metadata_semantics");
     const auto rules = semantics.at("fields").find(string(field));
+
     if (rules == semantics.at("fields").end()) {
         return nullptr;
     }
+
     for (const auto& rule : *rules) {
         if (protocol < rule.at("minimum_protocol").get<int32_t>() || protocol > rule.at("maximum_protocol").get<int32_t>()) {
             continue;
         }
+
         const auto& serializers = rule.at("serializers");
         const auto& entities = rule.at("entities");
+
         if (contains_string(serializers, serializer) && (entities.empty() || contains_string(entities, type))) {
             return &rule;
         }
     }
+
     return nullptr;
 }
 
 optional<string_view> get_entity_metadata_enum(string_view name, std::int64_t value) {
     const auto& enums = entity_data().at("metadata_semantics").at("enums");
     const auto entries = enums.find(string(name));
+
     if (entries == enums.end()) {
         return {};
     }
+
     const auto found = entries->find(to_string(value));
+
     return found == entries->end() ? optional<string_view>{} : found->get_ref<const string&>();
 }
 
 bool is_entity_metadata_registry(string_view name) {
     const auto& registries = entity_data().at("metadata_semantics").at("registries");
+
     return contains_string(registries, name);
 }
 

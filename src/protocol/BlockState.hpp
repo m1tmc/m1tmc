@@ -15,13 +15,16 @@ namespace m1tmc {
 struct BlockStateIdentity {
     std::string name;
     std::map<std::string, std::string> properties;
+
     bool operator==(const BlockStateIdentity&) const = default;
 };
 
 struct BlockStateMapping {
     using States = std::vector<BlockStateIdentity>;
+
     std::map<std::pair<std::int32_t, std::string>, std::shared_ptr<const States>> releases;
     std::map<std::int32_t, std::shared_ptr<const States>> protocols;
+
     const States* states(std::int32_t protocol, std::string_view release = {}) const;
     const BlockStateIdentity* find(std::int32_t protocol, std::uint16_t state, std::string_view release = {}) const;
 };

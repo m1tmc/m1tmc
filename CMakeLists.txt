@@ -122,10 +122,12 @@ add_library(m1tmc_core STATIC
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
     src/protocol/LocalEntityReference.cpp
+    src/protocol/GeometryData.cpp
     src/protocol/LocalGeometry.cpp
     src/protocol/BlockGeometry.cpp
     src/protocol/BlockState.cpp
     src/protocol/ChunkPacketDecoder.cpp
+    src/protocol/WorldRegistryDecoder.cpp
     src/protocol/CustomPayloadSchemas.cpp
     src/protocol/EntityType.cpp
     src/protocol/HandshakePacketDecoder.cpp

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+
 #include <nlohmann/json_fwd.hpp>
 
 namespace m1tmc {
@@ -18,6 +19,7 @@ std::optional<std::array<double, 2>> get_entity_type_dimensions(std::int32_t pro
 std::optional<std::string_view> get_entity_type_name(std::int32_t protocol, std::int32_t identifier, bool object_spawn = false, std::optional<std::int32_t> object_data = {});
 std::vector<std::string_view> get_entity_type_names(std::int32_t protocol);
 std::map<std::int32_t, std::string_view> get_entity_type_registry(std::int32_t protocol);
+
 std::optional<std::string_view> get_entity_metadata_name(std::int32_t protocol, std::string_view type, std::int32_t index);
 bool is_dropped_item_type(std::int32_t protocol, std::string_view type);
 std::optional<std::string_view> get_entity_item_name(std::int32_t protocol, std::int32_t identifier);

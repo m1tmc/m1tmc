@@ -21,15 +21,12 @@ struct LocalEntityReference {
     geometry_data::EntityDimensions entities;
 };
 
-std::expected<void, std::string> write_entity_reference_request(
-    const std::filesystem::path& file, std::int32_t protocol, std::string_view release);
-std::expected<void, std::string> publish_prepared_entity_reference(
-    const std::filesystem::path& report, std::int32_t protocol, std::string_view release);
+std::expected<void, std::string> write_entity_reference_request(const std::filesystem::path& file, std::int32_t protocol, std::string_view release);
+std::expected<void, std::string> publish_prepared_entity_reference(const std::filesystem::path& report, std::int32_t protocol, std::string_view release);
+std::expected<void, std::string> publish_local_entity_reference(const std::filesystem::path& generated_report, std::string_view extractor_sha256);
+
 std::shared_ptr<const LocalEntityReference> local_entity_reference(std::int32_t protocol, std::string_view release);
-std::expected<std::shared_ptr<const LocalEntityReference>, std::string> reload_local_entity_reference(
-    std::int32_t protocol, std::string_view release);
-std::expected<void, std::string> publish_local_entity_reference(const std::filesystem::path& generated_report,
-    std::string_view extractor_sha256);
+std::expected<std::shared_ptr<const LocalEntityReference>, std::string> reload_local_entity_reference(std::int32_t protocol, std::string_view release);
 
 namespace geometry_data {
 
