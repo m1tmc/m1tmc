@@ -135,9 +135,11 @@ add_library(m1tmc_core STATIC
     src/protocol/MinecraftPacketDecoder.cpp
     src/protocol/MinecraftPacketEncoder.cpp
     src/protocol/PacketCatalog.cpp
+    src/protocol/NbtDocument.cpp
     src/protocol/PacketDocumentEditor.cpp
     src/protocol/PacketFieldEditor.cpp
     src/protocol/PacketFieldMap.cpp
+    src/protocol/PacketFields.cpp
     src/protocol/PacketJsonEditor.cpp
     src/protocol/PacketValidation.cpp
     src/protocol/ProtocolCoverage.cpp

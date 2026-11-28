@@ -11,7 +11,12 @@
 
 namespace m1tmc {
 
-enum class PacketDocumentFormat { Nbt, Json, String, NbtString };
+enum class PacketDocumentFormat {
+    Nbt,
+    Json,
+    String,
+    NbtString
+};
 
 struct PacketDocument {
     PacketDocumentFormat format;
@@ -21,7 +26,6 @@ struct PacketDocument {
 std::expected<nlohmann::json, std::string> read_packet_text_value(const PacketField& field, const std::vector<std::byte>& payload);
 std::expected<std::vector<std::string>, std::string> packet_document_paths(const MinecraftPacket& packet, const PacketContext& context);
 std::expected<PacketDocument, std::string> read_packet_document(const MinecraftPacket& packet, const PacketContext& context, std::string_view path);
-std::expected<std::vector<std::byte>, std::string> edit_packet_document(
-    const MinecraftPacket& packet, const PacketContext& context, std::string_view path, std::string_view text);
+std::expected<std::vector<std::byte>, std::string> edit_packet_document(const MinecraftPacket& packet, const PacketContext& context, std::string_view path, std::string_view text);
 
 }
