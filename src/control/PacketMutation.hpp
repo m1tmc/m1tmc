@@ -5,6 +5,8 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -21,9 +23,18 @@ inline constexpr std::string_view PACKET_MUTATION_GENERATOR = "m19.1-1";
 inline constexpr std::size_t MAXIMUM_MUTATION_CASES = 64;
 inline constexpr std::size_t MAXIMUM_MUTATION_PAYLOAD = 4096;
 
-enum class PacketMutationMode { FieldValues, FieldBoundaries, ByteXor };
+enum class PacketMutationMode {
+    FieldValues,
+    FieldBoundaries,
+    ByteXor
+};
 
-enum class PacketMutationStatus { Validated, Opaque, Rejected, Unchanged };
+enum class PacketMutationStatus {
+    Validated,
+    Opaque,
+    Rejected,
+    Unchanged
+};
 
 struct PacketMutationRecipe {
     PacketMutationMode mode = PacketMutationMode::FieldValues;
@@ -57,10 +68,12 @@ struct PacketMutationBatch {
 };
 
 std::expected<PacketMutationRecipe, std::string> parse_packet_mutation_recipe(std::string_view text);
+std::string packet_mutation_recipe_text(const PacketMutationRecipe& recipe);
+
 std::expected<PacketMutationBatch, std::string> generate_packet_mutations(const PacketMutationSource& source, const PacketMutationRecipe& recipe);
 std::expected<void, std::string> validate_packet_mutations(const PacketMutationBatch& batch);
+
 std::string_view packet_mutation_status_name(PacketMutationStatus status);
-std::string packet_mutation_recipe_text(const PacketMutationRecipe& recipe);
 bool packet_mutation_can_stage(const PacketMutationCase& item);
 
 }

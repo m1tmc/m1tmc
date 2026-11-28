@@ -207,8 +207,6 @@ target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 add_library(m1tmc_workbench STATIC
     src/control/DraftWorkspace.cpp
     src/control/EntityAliases.cpp
-    src/control/FingerprintFiles.cpp
-    src/control/FingerprintInspection.cpp
     src/control/InterceptionWorkspace.cpp
     src/control/MutationWorkspace.cpp
     src/control/PacketDraftStore.cpp
@@ -217,9 +215,6 @@ add_library(m1tmc_workbench STATIC
     src/control/PacketInjection.cpp
     src/control/PacketInspection.cpp
     src/control/PacketInterception.cpp
-    src/control/PacketMutation.cpp
-    src/control/PacketMutationArchive.cpp
-    src/control/PacketMutationInspection.cpp
     src/control/PacketReplacement.cpp
     src/control/ProxyConnection.cpp
     src/control/campaigns/PacketCampaign.cpp
@@ -233,6 +228,11 @@ add_library(m1tmc_workbench STATIC
     src/control/experiments/ExperimentScript.cpp
     src/control/experiments/ExperimentTrace.cpp
     src/control/experiments/ExperimentValue.cpp
+    src/control/fingerprints/FingerprintCommands.cpp
+    src/control/fingerprints/FingerprintInspection.cpp
+    src/control/mutations/PacketMutation.cpp
+    src/control/mutations/PacketMutationArchive.cpp
+    src/control/mutations/PacketMutationInspection.cpp
     src/capture/CaptureAnalysis.cpp
     src/capture/CaptureComparison.cpp
     src/capture/CaptureEntities.cpp

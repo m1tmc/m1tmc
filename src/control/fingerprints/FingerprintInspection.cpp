@@ -47,6 +47,7 @@ string_view state_name(ProtocolState state) {
     if (state == ProtocolState::Configuration) {
         return "configuration";
     }
+
     return "play";
 }
 
@@ -54,9 +55,11 @@ void describe_source(ostringstream& output, string_view label, const Fingerprint
     output << "  " << label << ": session=" << source.session << " state=" << state_name(source.context.state)
            << (source.context.direction == PacketDirection::ClientToServer ? " c2s protocol=" : " s2c protocol=") << source.context.protocol_version;
     output << " id=0x" << hex << source.packet_id << dec << " timestamp_unix_us=" << source.timestamp_unix_us;
+
     if (source.play_sequence) {
         output << " play-sequence=" << *source.play_sequence;
     }
+
     output << '\n';
 }
 
@@ -64,6 +67,7 @@ bool bounded_document(string_view text) {
     size_t depth = 0;
     bool quoted = false;
     bool escaped = false;
+
     for (const char value : text) {
         if (quoted) {
             if (escaped) {
@@ -83,6 +87,7 @@ bool bounded_document(string_view text) {
             --depth;
         }
     }
+
     return true;
 }
 
@@ -104,9 +109,11 @@ void describe_document(ostringstream& output, string_view text) {
         output << "JSON display exceeds 32 KiB; the original payload remains retained.\n";
         return;
     }
+
     const auto document = bounded_document(text) ? json::parse(text, nullptr, false) : json(json::value_t::discarded);
     const auto formatted = document.is_discarded() ? escaped_value(text) : document.dump(2, ' ', true, json::error_handler_t::replace);
     output << formatted.substr(0, MAXIMUM_JSON_DISPLAY_CHARACTERS) << '\n';
+
     if (formatted.size() > MAXIMUM_JSON_DISPLAY_CHARACTERS) {
         output << "Formatted JSON display limited to 32 KiB; the original payload remains retained.\n";
     }
@@ -115,6 +122,7 @@ void describe_document(ostringstream& output, string_view text) {
 void describe_status_packet(ostringstream& output, const FingerprintEvidence& evidence) {
     PacketReader reader(evidence.sample.payload);
     const auto document = reader.read_string(MAXIMUM_INSPECTED_EVIDENCE_BYTES);
+
     output << "Name: status_response\n";
     if (document && !reader.has_remaining_data()) {
         output << "Original Status JSON:\n";
@@ -127,35 +135,45 @@ void describe_status_packet(ostringstream& output, const FingerprintEvidence& ev
 void describe_command_packet(ostringstream& output, const FingerprintEvidence& evidence) {
     const bool tree = is_play_packet(evidence.sample.identifier, "declare_commands", evidence.first.context);
     output << "Name: " << (tree ? "declare_commands" : "tab_complete") << '\n';
+
     const auto decoded = decode_command_evidence(evidence.sample, evidence.first.context);
+
     if (decoded.status != CommandEvidenceStatus::Complete) {
         output << "Command inspection unavailable: " << escaped_value(decoded.message) << '\n';
         return;
     }
+
     if (tree) {
         output << "Nodes: " << decoded.nodes << " | root index: " << decoded.root_index << " | root commands: " << decoded.roots.size() << '\n';
         output << "Advertised root literals; execution and plugin ownership are unverified.\n";
+
         for (size_t index = 0; index < min(decoded.roots.size(), MAXIMUM_DISPLAYED_COMMAND_ENTRIES); ++index) {
             output << "  /" << escaped_value(decoded.roots[index]) << '\n';
         }
+
         if (decoded.roots.size() > MAXIMUM_DISPLAYED_COMMAND_ENTRIES) {
             output << "First 64 roots displayed; use command.root findings or the retained original packet.\n";
         }
+
         return;
     }
+
     if (decoded.transaction_id) {
         output << "Transaction: " << *decoded.transaction_id << " | replacement start: " << decoded.start << " | length: " << decoded.length << '\n';
     } else {
         output << "Legacy completion: no transaction ID or replacement range was sent.\n";
     }
+
     if (evidence.request) {
         output << "Replacement ranges use UTF-16 positions in the first matched input. Tooltips remain in the original payload.\n";
     } else {
         output << "Input context is undetermined; suggestions may be commands, arguments or player names. Tooltips remain in the original payload.\n";
     }
+
     for (size_t index = 0; index < min(decoded.suggestions.size(), MAXIMUM_DISPLAYED_COMMAND_ENTRIES); ++index) {
         output << "  " << escaped_value(decoded.suggestions[index]) << '\n';
     }
+
     if (decoded.suggestions.size() > MAXIMUM_DISPLAYED_COMMAND_ENTRIES) {
         output << "First 64 suggestions displayed; the complete original packet remains retained.\n";
     }
@@ -163,10 +181,13 @@ void describe_command_packet(ostringstream& output, const FingerprintEvidence& e
 
 void describe_gameplay_packet(ostringstream& output, const FingerprintEvidence& evidence) {
     output << "Name: " << (evidence.signal == FingerprintSignal::SystemMessage ? "system_chat" : "open_window") << '\n';
+
     const auto value = fingerprint_gameplay_value(evidence.sample, evidence.first.context, evidence.signal);
+
     if (value) {
         output << "Component text: " << escaped_value(*value) << '\n';
     }
+
     output << "Literal text and untranslated keys; hover/click metadata is not included in this observation.\n";
     output << describe_packet_structure(decode_packet_structure(evidence.sample, evidence.first.context), evidence.sample.payload.size());
 }
@@ -175,16 +196,20 @@ void describe_custom_payload(ostringstream& output, const FingerprintEvidence& e
     const auto& payload = evidence.sample.payload;
     PacketReader reader(payload);
     const auto channel = reader.read_string(MAXIMUM_CHANNEL_CHARACTERS);
+
     output << "Name: custom_payload\n";
     if (!channel) {
         output << "Malformed channel envelope; inspect the original bytes.\n";
         return;
     }
+
     const auto length = decode_varint(payload);
     const size_t offset = (**length).encoded_byte_count + channel->size();
     output << "Channel: " << escaped_value(*channel) << " | data: " << payload.size() - offset << " bytes\n";
+
     if (*channel == "minecraft:brand") {
         const auto brand = reader.read_string(MAXIMUM_CHANNEL_CHARACTERS);
+
         if (brand && !reader.has_remaining_data() && valid_text(*brand)) {
             output << "Brand: " << escaped_value(*brand) << '\n';
         } else {
@@ -205,11 +230,14 @@ void describe_request(ostringstream& output, const FingerprintEvidence& evidence
     if (!evidence.request) {
         return;
     }
+
     const auto context = completion_context(evidence);
+
     if (!context) {
         output << "Retained request context failed validation; no completion classification is available.\n";
         return;
     }
+
     describe_source(output, "first matched request", evidence.request->source);
     output << "Input: " << escaped_value(context->input) << " | replacement target: " << completion_target_name(context->target) << '\n';
     output << "Request payload: " << evidence.request->sample.payload.size() << " bytes, retained separately from the original server response.\n";
@@ -217,15 +245,18 @@ void describe_request(ostringstream& output, const FingerprintEvidence& evidence
 
 void describe_payload_hex(ostringstream& output, const vector<std::byte>& payload) {
     output << "Hex: ";
+
     for (size_t index = 0; index < min(payload.size(), MAXIMUM_DISPLAYED_PAYLOAD_BYTES); ++index) {
         output << hex << setfill('0') << setw(2) << to_integer<unsigned int>(payload[index]);
     }
+
     if (payload.empty()) {
         output << '-';
     }
     if (payload.size() > MAXIMUM_DISPLAYED_PAYLOAD_BYTES) {
         output << " ... (first 256 bytes; full original payload retained)";
     }
+
     output << '\n';
 }
 
@@ -235,12 +266,14 @@ string describe_fingerprint_report(const FingerprintReport& report) {
     if (!report.enabled) {
         return "Fingerprint collection is disabled. Start with --tui on before connecting.";
     }
+
     ostringstream output;
     output << "Passive fingerprint findings; confidence describes inference strength, not verified installation.\n";
     if (!report.signature_catalog.empty()) {
         output << "Signature catalog: " << report.signature_catalog
                << ". Exact matches only; repeats do not raise confidence. No plugin versions or vulnerabilities are inferred.\n";
     }
+
     output << report.findings.size() << " findings from " << report.analyzed_evidence
            << " evidence rows. Exact plugin inventory and versions are undetermined.\n";
     output << "Collector totals: relevant=" << report.stats.relevant_packets << " malformed=" << report.stats.malformed_packets
@@ -248,34 +281,50 @@ string describe_fingerprint_report(const FingerprintReport& report) {
            << " rejected signals=" << report.stats.rejected_signals << ".\n";
     output << "Autocomplete requests=" << report.stats.requests_observed << " expired/evicted=" << report.stats.requests_evicted
            << " unmatched replies=" << report.stats.responses_unmatched << ".\n";
-    if (report.omitted_evidence || report.omitted_findings || report.stats.malformed_packets || report.stats.skipped_packets || report.stats.evicted_evidence ||
+
+    if (report.omitted_evidence ||
+        report.omitted_findings ||
+        report.stats.malformed_packets ||
+        report.stats.skipped_packets ||
+        report.stats.evicted_evidence ||
         report.stats.rejected_signals) {
         output << "Evidence coverage is partial; analysis omitted " << report.omitted_evidence << " rows and " << report.omitted_findings
                << " findings. Collector totals cover all sessions; absent evidence does not prove absence of software.\n";
     }
+
     for (const auto& finding : report.findings) {
         output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '='
                << json(finding.value).dump();
+
         if (finding.confidence) {
             output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
         }
+
         output << " evidence=";
+
         for (size_t index = 0; index < finding.evidence_ids.size(); ++index) {
             output << (index ? "," : "") << finding.evidence_ids[index];
         }
+
         output << '\n' << "  " << finding.reason << '\n';
+
         for (const auto& match : finding.signature_matches) {
             output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << " evidence=";
+
             for (size_t index = 0; index < match.evidence_ids.size(); ++index) {
                 output << (index ? "," : "") << match.evidence_ids[index];
             }
+
             output << '\n' << "  Reference: " << match.source << '\n';
         }
     }
+
     if (report.findings.empty()) {
         output << "No retained evidence matches. Status evidence requires a server-list ping through this proxy.\n";
     }
+
     output << "Use fingerprint-evidence [session] for the original claims and packet provenance.\n";
+
     return output.str();
 }
 
@@ -283,20 +332,27 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
     ostringstream output;
     output << "Evidence " << evidence.id << " | original received server packet | session " << evidence.first.session << '\n';
     output << fingerprint_signal_name(evidence.signal) << '=' << escaped_value(evidence.value) << " | observations=" << evidence.observations << '\n';
+
     describe_source(output, "first", evidence.first);
     if (evidence.observations > 1) {
         describe_source(output, "last", evidence.last);
     }
+
     describe_request(output, evidence);
     output << "Sample belongs to the first observation; later observations may have different payloads.\n";
+
     const auto& payload = evidence.sample.payload;
     output << "Payload: " << payload.size() << " bytes | packet ID 0x" << hex << evidence.sample.identifier << dec << '\n';
+
     if (payload.size() > MAXIMUM_INSPECTED_EVIDENCE_BYTES) {
         return output.str() + "Packet exceeds the 128 KiB evidence inspection limit.\n";
     }
+
     const auto state = evidence.first.context.state;
-    const bool commands = is_play_packet(evidence.sample.identifier, "declare_commands", evidence.first.context) ||
+    const bool commands =
+        is_play_packet(evidence.sample.identifier, "declare_commands", evidence.first.context) ||
         is_play_packet(evidence.sample.identifier, "tab_complete", evidence.first.context);
+
     if (state == ProtocolState::Status) {
         describe_status_packet(output, evidence);
     } else if (state == ProtocolState::Play && commands) {
@@ -308,7 +364,9 @@ string describe_fingerprint_packet(const FingerprintEvidence& evidence) {
     } else {
         output << "No fingerprint packet decoder for this state.\n";
     }
+
     describe_payload_hex(output, payload);
+
     return output.str();
 }
 
