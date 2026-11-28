@@ -7,6 +7,10 @@ import static net.bytebuddy.matcher.ElementMatchers.isStatic;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
 
+import com.m1tmc.agent.client.ClientInputCapture;
+import com.m1tmc.agent.client.ClientInstrumentation;
+import com.m1tmc.agent.client.ClientMappingProvisioner;
+import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
@@ -17,27 +21,32 @@ import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.matcher.ElementMatcher;
 
 public final class M1tmcAgent {
-    private M1tmcAgent() {}
+    private M1tmcAgent() {
+    }
 
-    public static void premain(String arguments, Instrumentation instrumentation) { install(instrumentation, null); }
+    public static void premain(String arguments, Instrumentation instrumentation) {
+        install(instrumentation, null);
+    }
 
-    public static void agentmain(String arguments, Instrumentation instrumentation) { install(instrumentation, null); }
+    public static void agentmain(String arguments, Instrumentation instrumentation) {
+        install(instrumentation, null);
+    }
 
-    static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
+    public static ElementMatcher.Junction<MethodDescription> secretEncryptionMethods() {
         return isStatic().and(takesArguments(Key.class, byte[].class)).and(returns(byte[].class));
     }
 
-    static void install(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
-        try (SocketChannel socket = LocalSocket.open();
-                Selector selector = socket.provider().openSelector()) {
+    public static void install(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
+        try (SocketChannel socket = LocalSocket.open(); Selector selector = socket.provider().openSelector()) {
             if (!socket.isOpen() || !selector.isOpen()) {
-                throw new java.io.IOException("Local socket transport did not initialize");
+                throw new IOException("Local socket transport did not initialize");
             }
         } catch (Throwable failure) {
             ClientInputCapture.hookFailed();
             System.err.println("[m1tmc-agent] Disabled: local socket transport unavailable: " + failure);
             return;
         }
+
         ElementMatcher.Junction<MethodDescription> encryptSecretKey = secretEncryptionMethods();
 
         new AgentBuilder.Default()
@@ -55,6 +64,7 @@ public final class M1tmcAgent {
             ClientInputCapture.mappingFailed();
             System.err.println("[m1tmc-agent] Automatic mouse capture unavailable: " + failure.getMessage());
         }
+
         System.err.println("[m1tmc-agent] Installed M1K2 login correlation.");
     }
 }

@@ -2,6 +2,8 @@
 
 package com.m1tmc.agent;
 
+import com.m1tmc.agent.client.ClientInputTestAgent;
+import com.m1tmc.agent.client.ClientMappingProvisioner;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

@@ -6,7 +6,8 @@ import java.security.Key;
 import net.bytebuddy.asm.Advice;
 
 public final class SecretKeyAdvice {
-    private SecretKeyAdvice() {}
+    private SecretKeyAdvice() {
+    }
 
     @Advice.OnMethodExit(suppress = Throwable.class)
     public static void onExit(@Advice.Argument(0) Key key, @Advice.Argument(1) byte[] plaintext, @Advice.Return byte[] ciphertext) throws Throwable {

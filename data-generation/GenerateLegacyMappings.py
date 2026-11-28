@@ -113,14 +113,14 @@ def early_glfw_selection(assets, mappings, definitions, release):
                 raise ValueError((release, alias, name, matches))
             seed["members"][alias + ":" + name] = [matches[0][2], matches[0][1]]
     agent = Path(__file__).parent.parent / "agent/build"
-    if not (agent / "classes/java/compatibilityTest/com/m1tmc/agent/EarlyGlfwMappingTests.class").is_file() or not (agent / "libs/m1tmc-agent.jar").is_file():
+    if not (agent / "classes/java/compatibilityTest/com/m1tmc/agent/client/EarlyGlfwMappingTests.class").is_file() or not (agent / "libs/m1tmc-agent.jar").is_file():
         raise ValueError("Build agent jar and compatibilityTestClasses before generating early GLFW bindings")
     classpath = os.pathsep.join(str(path) for path in [agent / "classes/java/compatibilityTest", agent / "libs/m1tmc-agent.jar"])
     with tempfile.TemporaryDirectory(prefix="m1tmc-early-glfw-") as temporary:
         source = Path(temporary) / "seed.json"
         output = Path(temporary) / "selection.json"
         source.write_text(json.dumps(seed))
-        subprocess.run(["java", "-cp", classpath, "com.m1tmc.agent.EarlyGlfwMappingTests",
+        subprocess.run(["java", "-cp", classpath, "com.m1tmc.agent.client.EarlyGlfwMappingTests",
                         str(assets / release / "client.jar"), str(source), str(output)], check=True)
         return json.loads(output.read_text())
 

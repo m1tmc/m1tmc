@@ -3,6 +3,7 @@
 package com.m1tmc.agent;
 
 import com.google.gson.JsonObject;
+import com.m1tmc.agent.artifact.ArtifactCache;
 import java.io.DataInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,12 +31,34 @@ public final class AgentDistributionTests {
                 }
             }
             String extractor = "com/m1tmc/geometry/ExtractGeometry.class";
-            for (String required : new String[] {extractor, "com/m1tmc/agent/EntityReferenceSetup.class",
-                    "com/m1tmc/agent/EntityMappingBridge.class"}) {
+            String[] requiredClasses = {
+                extractor,
+                "com/m1tmc/agent/reference/EntityReferenceSetup.class",
+                "com/m1tmc/agent/reference/JavaRuntimeDiscovery.class",
+                "com/m1tmc/agent/artifact/ArtifactCache.class",
+                "com/m1tmc/agent/client/EntityMappingBridge.class",
+                "com/m1tmc/agent/client/ModernAccess.class"
+            };
+
+            for (String required : requiredClasses) {
                 if (jar.getJarEntry(required) == null) {
                     throw new AssertionError("Missing packaged entity extraction class: " + required);
                 }
             }
+            String[] staleClasses = {
+                "com/m1tmc/agent/ClientInputCapture.class",
+                "com/m1tmc/agent/ClientInputCapture$ModernAccess.class",
+                "com/m1tmc/agent/ClientMappingProvisioner.class",
+                "com/m1tmc/agent/EntityReferenceSetup.class",
+                "com/m1tmc/agent/EntityMappingBridge.class"
+            };
+
+            for (String stale : staleClasses) {
+                if (jar.getJarEntry(stale) != null) {
+                    throw new AssertionError("Obsolete agent class remains packaged: " + stale);
+                }
+            }
+
             Path source = Path.of(arguments[1]);
             var resources = Map.of("META-INF/m1tmc/LICENSE", "LICENSE",
                 "META-INF/m1tmc/LegacyGeometryMappings.json", "data-generation/LegacyGeometryMappings.json",
@@ -48,7 +71,7 @@ public final class AgentDistributionTests {
                 }
             }
             try (var input = jar.getInputStream(jar.getJarEntry("META-INF/m1tmc/LegacyGeometryMappings.json"))) {
-                JsonObject registry = ClientMappingProvisioner.json(input.readAllBytes());
+                JsonObject registry = ArtifactCache.json(input.readAllBytes());
                 if (registry.has("license") || !"mixed".equals(registry.get("provenance").getAsString())) {
                     throw new AssertionError("The historical registry must declare provenance per source");
                 }
