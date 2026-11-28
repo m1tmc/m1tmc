@@ -16,7 +16,12 @@ using std::string_view;
 
 optional<string_view> get_play_packet_name(int32_t packet_identifier, const PacketContext& context) {
     const auto names = get_play_packet_names(context);
-    if (packet_identifier < 0 || static_cast<size_t>(packet_identifier) >= names.size() || names[packet_identifier].empty()) {
+
+    if (
+        packet_identifier < 0 ||
+        static_cast<size_t>(packet_identifier) >= names.size() ||
+        names[packet_identifier].empty()
+    ) {
         return nullopt;
     }
 
