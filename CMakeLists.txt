@@ -205,7 +205,6 @@ add_library(m1tmc_research STATIC
 target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 
 add_library(m1tmc_workbench STATIC
-    src/capture/CaptureEntities.cpp
     src/control/DraftWorkspace.cpp
     src/control/EntityAliases.cpp
     src/control/ExperimentFlow.cpp
@@ -233,9 +232,13 @@ add_library(m1tmc_workbench STATIC
     src/control/ProxyConnection.cpp
     src/capture/CaptureAnalysis.cpp
     src/capture/CaptureComparison.cpp
+    src/capture/CaptureEntities.cpp
     src/capture/CaptureIndex.cpp
     src/capture/CaptureInspection.cpp
+    src/capture/CaptureInspectionOptions.cpp
+    src/capture/CapturePayload.cpp
     src/capture/CaptureReader.cpp
+    src/capture/CaptureRecord.cpp
     src/capture/PlayPacketCaptureOptions.cpp
     src/capture/PlayPacketCaptureSerializer.cpp
     src/capture/PlayPacketCaptureWriter.cpp

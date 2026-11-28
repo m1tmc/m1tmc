@@ -27,7 +27,6 @@ struct CaptureEntityReplay {
     std::uint64_t drop_records = 0;
 };
 
-std::expected<CaptureEntityReplay, std::string> reconstruct_capture_entities(
-    const CaptureIndex& index, std::size_t row, std::stop_token cancellation = {}, std::uint64_t maximum_bytes = MAXIMUM_CAPTURE_ENTITY_SCAN_BYTES);
+std::expected<CaptureEntityReplay, std::string> reconstruct_capture_entities(const CaptureIndex& index, std::size_t row, std::stop_token cancellation = {}, std::uint64_t maximum_bytes = MAXIMUM_CAPTURE_ENTITY_SCAN_BYTES);
 
 }

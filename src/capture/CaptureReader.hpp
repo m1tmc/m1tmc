@@ -20,6 +20,7 @@ namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_CAPTURE_SESSIONS = 1024;
 inline constexpr std::size_t MAXIMUM_CAPTURE_DIAGNOSTICS = 10;
+inline constexpr std::size_t CAPTURE_LINE_LIMIT = 16 * 1024 * 1024;
 
 struct CapturedPacket {
     std::int32_t identifier = 0;
@@ -54,14 +55,10 @@ struct CaptureRecordLocation {
     std::uint64_t fingerprint = 0;
 };
 
-inline constexpr std::size_t CAPTURE_LINE_LIMIT = 16 * 1024 * 1024;
-
 std::expected<CaptureRecord, std::string> parse_capture_record(std::string_view line);
 std::expected<CaptureRecord, std::string> read_capture_line(std::istream& input, std::uint64_t line);
 std::uint64_t capture_fingerprint(std::string_view bytes);
-CaptureReadStats scan_capture(std::istream& input, const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& record,
-    const std::function<void(std::uint64_t, std::string_view)>& problem, std::stop_token cancellation = {});
-CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, std::uint64_t)>& record,
-    const std::function<void(std::uint64_t, std::string_view)>& problem);
+CaptureReadStats scan_capture(std::istream& input, const std::function<void(const CaptureRecord&, const CaptureRecordLocation&)>& record, const std::function<void(std::uint64_t, std::string_view)>& problem, std::stop_token cancellation = {});
+CaptureReadStats read_capture(std::istream& input, const std::function<void(const CaptureRecord&, std::uint64_t)>& record, const std::function<void(std::uint64_t, std::string_view)>& problem);
 
 }

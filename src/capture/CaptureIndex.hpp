@@ -3,11 +3,10 @@
 #pragma once
 
 #include "capture/CaptureAnalysis.hpp"
-#include "capture/CaptureReader.hpp"
 #include "capture/CaptureInput.hpp"
+#include "capture/CaptureReader.hpp"
 
 #include <filesystem>
-#include <fstream>
 
 namespace m1tmc {
 
@@ -26,6 +25,7 @@ struct CaptureIndexEntry {
     bool has_payload = false;
     CaptureOutcome outcome = CaptureOutcome::None;
     bool written = false;
+
     CaptureObservation observation() const { return {context, identifier, payload_size, event, has_payload, outcome, written}; }
 };
 
@@ -35,16 +35,20 @@ public:
 
 private:
     friend class CaptureIndex;
+
     explicit CaptureIndexReader(const std::filesystem::path& path);
+
     CaptureInput input;
 };
 
 class CaptureIndex {
 public:
     explicit CaptureIndex(std::filesystem::path path, std::size_t maximum_records = 250000);
+
     std::expected<void, std::string> open(std::stop_token cancellation = {});
     std::expected<CaptureRecord, std::string> load(std::size_t index);
     std::expected<CaptureIndexReader, std::string> reader() const;
+
     const std::vector<CaptureIndexEntry>& entries() const { return records; }
     const std::vector<std::string>& sessions() const { return session_ids; }
     const CaptureReadStats& stats() const { return read_stats; }
@@ -52,6 +56,7 @@ public:
     bool limited() const { return limit_reached; }
     const std::filesystem::path& file_path() const { return path; }
     std::string name() const { return path.filename().string(); }
+
     static std::string_view event_name(unsigned int event);
 
 private:

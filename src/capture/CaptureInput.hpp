@@ -16,11 +16,13 @@ public:
     CaptureInput(CaptureInput&& other) noexcept;
     CaptureInput& operator=(CaptureInput&& other) noexcept;
     ~CaptureInput();
+
     void open(const std::filesystem::path& file, std::ios::openmode mode = std::ios::binary);
     void close();
 
 private:
     struct State;
+
     std::unique_ptr<State> state;
 };
 #else
