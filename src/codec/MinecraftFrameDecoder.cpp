@@ -26,14 +26,18 @@ using std::vector;
 
 expected<void, MinecraftFrameDecodeError> MinecraftFrameDecoder::append(span<const byte> received_data) {
     const size_t unread_bytes = buffered_data.size() - read_offset;
+
     if (received_data.size() > MAXIMUM_FRAME_BUFFER_BYTES - unread_bytes) {
         return unexpected(MinecraftFrameDecodeError::BufferLimitReached);
     }
+
     if (read_offset != 0) {
         buffered_data.erase(buffered_data.begin(), buffered_data.begin() + static_cast<ptrdiff_t>(read_offset));
         read_offset = 0;
     }
+
     buffered_data.insert(buffered_data.end(), received_data.begin(), received_data.end());
+
     return {};
 }
 
@@ -75,6 +79,7 @@ expected<optional<MinecraftFrame>, MinecraftFrameDecodeError> MinecraftFrameDeco
     MinecraftFrame decoded_frame{vector<byte>(packet_data.begin(), packet_data.end())};
 
     read_offset += complete_frame_size;
+
     if (read_offset == buffered_data.size()) {
         buffered_data.clear();
         read_offset = 0;
@@ -87,8 +92,10 @@ vector<byte> MinecraftFrameDecoder::take_buffered_data() {
     if (read_offset != 0) {
         buffered_data.erase(buffered_data.begin(), buffered_data.begin() + static_cast<ptrdiff_t>(read_offset));
     }
+
     vector<byte> result = move(buffered_data);
     clear();
+
     return result;
 }
 

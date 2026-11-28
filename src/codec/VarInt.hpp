@@ -2,9 +2,6 @@
 
 #pragma once
 
-#include "codec/DecodedVarInt.hpp"
-#include "codec/VarIntError.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -13,6 +10,13 @@
 #include <vector>
 
 namespace m1tmc {
+
+struct DecodedVarInt {
+    std::int32_t value;
+    std::size_t encoded_byte_count;
+};
+
+enum class VarIntError { TooLong };
 
 std::expected<std::optional<DecodedVarInt>, VarIntError> decode_varint(std::span<const std::byte> encoded_data);
 std::vector<std::byte> encode_varint(std::int32_t value);

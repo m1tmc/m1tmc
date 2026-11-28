@@ -103,28 +103,32 @@ expected<int64_t, PacketReaderError> PacketReader::read_signed_64_bit_integer() 
     return bit_cast<int64_t>(encoded_value);
 }
 
-expected<span<const byte>, PacketReaderError> PacketReader::read_span(size_t byte_count) {
-    if (packet_data.size() - current_position < byte_count) {
+expected<bool, PacketReaderError> PacketReader::read_boolean() {
+    if (packet_data.size() - current_position < 1) {
         return unexpected(PacketReaderError::UnexpectedEndOfData);
     }
-    const auto result = packet_data.subspan(current_position, byte_count);
-    current_position += byte_count;
-    return result;
-}
 
-span<const byte> PacketReader::remaining() const {
-    return packet_data.subspan(current_position);
-}
+    const uint8_t encoded_value = to_integer<uint8_t>(packet_data[current_position]);
+    ++current_position;
 
-bool PacketReader::has_remaining_data() const {
-    return current_position < packet_data.size();
+    if (encoded_value == 0) {
+        return false;
+    }
+
+    if (encoded_value == 1) {
+        return true;
+    }
+
+    return unexpected(PacketReaderError::InvalidBoolean);
 }
 
 expected<vector<byte>, PacketReaderError> PacketReader::read_bytes(size_t byte_count) {
     const auto bytes = read_span(byte_count);
+
     if (!bytes) {
         return unexpected(bytes.error());
     }
+
     return vector<byte>(bytes->begin(), bytes->end());
 }
 
@@ -148,23 +152,23 @@ expected<vector<byte>, PacketReaderError> PacketReader::read_byte_array(size_t m
     return read_bytes(byte_count);
 }
 
-expected<bool, PacketReaderError> PacketReader::read_boolean() {
-    if (packet_data.size() - current_position < 1) {
+expected<span<const byte>, PacketReaderError> PacketReader::read_span(size_t byte_count) {
+    if (packet_data.size() - current_position < byte_count) {
         return unexpected(PacketReaderError::UnexpectedEndOfData);
     }
 
-    const uint8_t encoded_value = to_integer<uint8_t>(packet_data[current_position]);
-    ++current_position;
+    const auto result = packet_data.subspan(current_position, byte_count);
+    current_position += byte_count;
 
-    if (encoded_value == 0) {
-        return false;
-    }
+    return result;
+}
 
-    if (encoded_value == 1) {
-        return true;
-    }
+span<const byte> PacketReader::remaining() const {
+    return packet_data.subspan(current_position);
+}
 
-    return unexpected(PacketReaderError::InvalidBoolean);
+bool PacketReader::has_remaining_data() const {
+    return current_position < packet_data.size();
 }
 
 }

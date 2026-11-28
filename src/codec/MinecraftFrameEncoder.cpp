@@ -23,6 +23,7 @@ expected<vector<byte>, MinecraftFrameEncodeError> encode_minecraft_frame(span<co
     if (packet_data.empty()) {
         return unexpected(MinecraftFrameEncodeError::InvalidPacketLength);
     }
+
     if (packet_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES) {
         return unexpected(MinecraftFrameEncodeError::PacketTooLarge);
     }

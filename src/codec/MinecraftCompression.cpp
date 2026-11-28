@@ -19,6 +19,8 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::int32_t;
+using std::numeric_limits;
+using std::optional;
 using std::size_t;
 using std::span;
 using std::unexpected;
@@ -41,17 +43,19 @@ expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byt
     }
 
     compressed_data.resize(static_cast<size_t>(compressed_size));
+
     return compressed_data;
 }
 
 }
 
-expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(
-    span<const byte> compressed_data, std::optional<size_t> expected_size, size_t maximum_output_bytes) {
-    if (compressed_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES || maximum_output_bytes > std::numeric_limits<uInt>::max() ||
+expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(span<const byte> compressed_data, optional<size_t> expected_size, size_t maximum_output_bytes) {
+    if (compressed_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES ||
+        maximum_output_bytes > numeric_limits<uInt>::max() ||
         (expected_size && *expected_size > maximum_output_bytes)) {
         return unexpected(MinecraftCompressionError::DecompressionFailed);
     }
+
     vector<byte> uncompressed_data(expected_size.value_or(maximum_output_bytes));
     byte empty_output{};
 
@@ -67,8 +71,11 @@ expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(
 
     const int inflate_result = inflate(&stream, Z_FINISH);
 
-    const bool valid_result = inflate_result == Z_STREAM_END && stream.total_out <= maximum_output_bytes &&
-        (!expected_size || stream.total_out == *expected_size) && stream.avail_in == 0;
+    const bool valid_result =
+        inflate_result == Z_STREAM_END &&
+        stream.total_out <= maximum_output_bytes &&
+        (!expected_size || stream.total_out == *expected_size) &&
+        stream.avail_in == 0;
     const auto output_size = stream.total_out;
 
     inflateEnd(&stream);
@@ -78,6 +85,7 @@ expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(
     }
 
     uncompressed_data.resize(output_size);
+
     return uncompressed_data;
 }
 
@@ -85,6 +93,7 @@ expected<vector<byte>, MinecraftCompressionError> decode_compressed_packet(span<
     if (compression_threshold < 0) {
         return unexpected(MinecraftCompressionError::InvalidCompressionThreshold);
     }
+
     if (compressed_packet_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES) {
         return unexpected(MinecraftCompressionError::PacketTooLarge);
     }
@@ -111,6 +120,7 @@ expected<vector<byte>, MinecraftCompressionError> decode_compressed_packet(span<
         if (data.empty()) {
             return unexpected(MinecraftCompressionError::InvalidDataLength);
         }
+
         if (data.size() >= static_cast<size_t>(compression_threshold)) {
             return unexpected(MinecraftCompressionError::UncompressedPacketAtOrAboveThreshold);
         }
@@ -143,6 +153,7 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
     if (packet_data.empty()) {
         return unexpected(MinecraftCompressionError::InvalidDataLength);
     }
+
     if (packet_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES) {
         return unexpected(MinecraftCompressionError::PacketTooLarge);
     }
@@ -151,6 +162,7 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
         if (packet_data.size() == MAXIMUM_MINECRAFT_PACKET_BYTES) {
             return unexpected(MinecraftCompressionError::PacketTooLarge);
         }
+
         vector<byte> encoded_data{byte{0}};
         encoded_data.reserve(1 + packet_data.size());
         encoded_data.insert(encoded_data.end(), packet_data.begin(), packet_data.end());
@@ -165,9 +177,11 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
     }
 
     vector<byte> encoded_data = encode_varint(static_cast<int32_t>(packet_data.size()));
+
     if (compressed_data->size() > MAXIMUM_MINECRAFT_PACKET_BYTES - encoded_data.size()) {
         return unexpected(MinecraftCompressionError::PacketTooLarge);
     }
+
     encoded_data.reserve(encoded_data.size() + compressed_data->size());
     encoded_data.insert(encoded_data.end(), compressed_data->begin(), compressed_data->end());
 
