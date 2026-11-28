@@ -14,6 +14,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -22,140 +24,6 @@
 #include <stdexcept>
 
 namespace m1tmc {
-
-bool ExperimentRegion::contains(const std::array<double, 3>& position) const {
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(position[axis]) || position[axis] < minimum[axis] || position[axis] >= maximum[axis]) {
-            return false;
-        }
-    }
-    return true;
-}
-
-nlohmann::json experiment_region_value(const ExperimentRegion& region) {
-    std::string event;
-    if (region.block_changes) {
-        event = "block_change";
-    } else if (!region.block_action.empty()) {
-        event = "block_" + region.block_action;
-    } else {
-        event = region.entering ? "enter" : "leave";
-    }
-    return {{"minimum", region.minimum}, {"maximum", region.maximum}, {"dimension", region.dimension}, {"event", event}, {"localPlayer", region.local_player}};
-}
-
-std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value) {
-    if (!value.is_object() || value.size() != 5 || !value.contains("minimum") || !value.contains("maximum") || !value.contains("dimension") ||
-        !value["dimension"].is_string() || !value.contains("event") || !value["event"].is_string() || !value.contains("localPlayer") ||
-        !value["localPlayer"].is_boolean()) {
-        return std::unexpected("Choose region bounds, a dimension and an event.");
-    }
-    ExperimentRegion region;
-    region.dimension = value["dimension"].get<std::string>();
-    if (region.dimension.empty() || region.dimension.size() > 512 ||
-        std::any_of(region.dimension.begin(), region.dimension.end(), [](unsigned char ch) { return ch < 32 || ch == 127; }) ||
-        (value["event"] != "enter" && value["event"] != "leave" && value["event"] != "block_change" && value["event"] != "block_interact" &&
-            value["event"] != "block_dig")) {
-        return std::unexpected("Choose an observed dimension and an event.");
-    }
-    if (value["event"] == "block_interact") {
-        region.block_action = "interact";
-    } else if (value["event"] == "block_dig") {
-        region.block_action = "dig";
-    }
-    region.block_changes = value["event"] == "block_change";
-    region.entering = value["event"] == "enter";
-    region.local_player = value["localPlayer"].get<bool>();
-    if (!value["minimum"].is_array() || !value["maximum"].is_array() || value["minimum"].size() != 3 || value["maximum"].size() != 3) {
-        return std::unexpected("Region bounds require three coordinates each.");
-    }
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        if (!value["minimum"][axis].is_number() || !value["maximum"][axis].is_number()) {
-            return std::unexpected("Region coordinates must be finite numbers.");
-        }
-        region.minimum[axis] = value["minimum"][axis].get<double>();
-        region.maximum[axis] = value["maximum"][axis].get<double>();
-        if (!std::isfinite(region.minimum[axis]) || !std::isfinite(region.maximum[axis]) || region.minimum[axis] >= region.maximum[axis] ||
-            region.minimum[axis] < -2147483648.0 || region.maximum[axis] > 2147483648.0) {
-            return std::unexpected("Region minimum must be below its exclusive maximum, within block coordinate bounds.");
-        }
-    }
-    if (region.block_event() && (region.local_player || std::any_of(region.minimum.begin(), region.minimum.end(), [](double v) {
-            return std::floor(v) != v;
-        }) || std::any_of(region.maximum.begin(), region.maximum.end(), [](double v) { return std::floor(v) != v; }))) {
-        return std::unexpected("Block events require whole block bounds and no entity filter.");
-    }
-    return region;
-}
-
-bool experiment_requires_session(const ExperimentScript& script) {
-    if (!script.event_input.empty()) {
-        return true;
-    }
-    for (const auto& [line, observation] : script.observations) {
-        if (experiment_input_requires_live_state(observation.second)) {
-            return true;
-        }
-    }
-    for (const auto& step : script.steps) {
-        if (step.input && experiment_input_requires_live_state(*step.input)) {
-            return true;
-        }
-        switch (step.action) {
-            case ExperimentAction::Packet:
-            case ExperimentAction::Set:
-            case ExperimentAction::SetValue:
-            case ExperimentAction::Let:
-            case ExperimentAction::If:
-            case ExperimentAction::Else:
-            case ExperimentAction::Wait:
-            case ExperimentAction::JavaScript:
-            case ExperimentAction::Store:
-            case ExperimentAction::ForEach:
-            case ExperimentAction::EndForEach:
-            case ExperimentAction::While:
-            case ExperimentAction::EndWhile:
-                break;
-            default:
-                return true;
-        }
-    }
-    return false;
-}
-
-bool experiment_inputs_require_session(const ExperimentInputs& inputs) {
-    return std::any_of(inputs.begin(), inputs.end(), [](const auto& item) { return experiment_entity_reference(item.second); });
-}
-
-std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs) {
-    if (inputs.size() != script.input_types.size()) {
-        return std::unexpected("Bind each declared Script input before running; undeclared inputs are not accepted.");
-    }
-    std::size_t bytes = 0;
-    try {
-        for (const auto& [name, type] : script.input_types) {
-            const auto value = inputs.find(name);
-            if (value == inputs.end() || !experiment_input_matches(value->second, type)) {
-                return std::unexpected("Script input is missing or has the wrong type: " + name);
-            }
-            if (value->second.is_object() && value->second.value("kind", nlohmann::json{}) == "entity_reference" && !experiment_entity_reference(value->second)) {
-                return std::unexpected("Malformed live entity input: " + name);
-            }
-            const auto checked = validate_experiment_native_value(value->second);
-            if (!checked) {
-                return std::unexpected(checked.error() + " Input: " + name);
-            }
-            const auto size = name.size() + value->second.dump().size();
-            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - bytes) {
-                return std::unexpected("Script inputs exceed the shared 1 MiB value budget.");
-            }
-            bytes += size;
-        }
-    } catch (const nlohmann::json::exception&) {
-        return std::unexpected("Script input contains invalid text or unsupported values.");
-    }
-    return {};
-}
 
 using std::expected;
 using std::istringstream;
@@ -194,7 +62,9 @@ bool parse_unsigned_integer(string_view text, uint64_t& value) {
     if (text.empty()) {
         return false;
     }
+
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
 }
 
@@ -204,25 +74,34 @@ expected<PacketTemplate, string> parse_script_packet(string_view text, std::int3
     string identifier;
     string hex;
     string extra;
+
     if (!(input >> direction >> identifier >> hex) || (input >> extra)) {
         return unexpected("Use <c2s|s2c> <packet-id> <hex-payload|->.");
     }
+
     const auto selector = parse_packet_selector(direction, identifier);
+
     if (!selector) {
         return unexpected(selector.error());
     }
+
     const auto payload = parse_packet_hex(hex);
+
     if (!payload) {
         return unexpected(payload.error());
     }
+
     if (payload->size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
         return unexpected("Packet payload exceeds 4 KiB.");
     }
+
     PacketTemplate result{selector->direction, {selector->identifier, *payload}};
     const PacketContext context{protocol_version, ProtocolState::Play, result.direction};
+
     if (!validate_play_packet(result.packet, context)) {
         return unexpected("Known packet payload failed validation.");
     }
+
     return result;
 }
 
@@ -230,151 +109,224 @@ class ScriptParser {
 public:
     expected<ExperimentScript, string> parse(const vector<ExperimentSourceLine>& lines) {
         size_t statements = 0;
+
         for (const auto& source : lines) {
             const string& line = source.text;
             const auto split = line.find_first_of(" \t");
             const auto action = line.substr(0, split);
             string argument;
+
             if (split != string::npos) {
                 argument = line.substr(split + 1);
             }
+
             if (action == "protocol") {
-                if (statements || protocol_declared || !script.observations.empty()) {
+                if (statements ||
+                    protocol_declared ||
+                    !script.observations.empty()) {
                     return unexpected("Line " + to_string(source.number) + ": Protocol must be declared once, before all commands.");
                 }
+
                 istringstream fields(argument);
                 string version;
                 string extra;
+
                 if (!(fields >> version) || (fields >> extra)) {
                     return unexpected("Line " + to_string(source.number) + ": Use protocol <number>.");
                 }
+
                 const auto parsed = std::from_chars(version.data(), version.data() + version.size(), script.protocol_version);
-                if (parsed.ec != std::errc{} || parsed.ptr != version.data() + version.size() || !is_supported_interception_protocol(script.protocol_version)) {
+
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != version.data() + version.size() ||
+                    !is_supported_interception_protocol(script.protocol_version)) {
                     return unexpected("Line " + to_string(source.number) + ": Protocol must select a bundled supported version.");
                 }
+
                 protocol_declared = true;
                 continue;
             }
+
             if (action == "budget") {
                 istringstream fields(argument);
                 string value;
                 string extra;
                 uint64_t budget = 0;
-                if (statements || budget_declared || !script.observations.empty() || !(fields >> value) || (fields >> extra) ||
-                    !parse_unsigned_integer(value, budget) || !budget || budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
+
+                if (statements ||
+                    budget_declared ||
+                    !script.observations.empty() ||
+                    !(fields >> value) ||
+                    (fields >> extra) ||
+                    !parse_unsigned_integer(value, budget) ||
+                    !budget ||
+                    budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
                     return unexpected("Line " + to_string(source.number) + ": budget requires 1..16384 executed steps, once before commands.");
                 }
+
                 script.execution_budget = budget;
                 budget_declared = true;
                 continue;
             }
+
             if (action == "input") {
                 istringstream tokens(argument);
                 string name;
                 string type;
                 string extra;
                 tokens >> name >> type;
+
                 const auto placeholder = experiment_input_placeholder(type);
-                if (statements || !script.observations.empty() || !script.event_input.empty() || !experiment_name(name) || !placeholder ||
-                    inputs.contains(name) || inputs.size() >= maximum_variables || (tokens >> extra)) {
+
+                if (statements ||
+                    !script.observations.empty() ||
+                    !script.event_input.empty() ||
+                    !experiment_name(name) ||
+                    !placeholder ||
+                    inputs.contains(name) ||
+                    inputs.size() >= maximum_variables ||
+                    (tokens >> extra)) {
                     return unexpected("input requires a unique name and native type before commands; external inputs cannot be combined with event handlers.");
                 }
                 script.input_types.emplace(name, type);
+
                 inputs.emplace(name, *placeholder);
                 has_packet_inputs = true;
                 continue;
             }
+
             if (action == "event-packet" || action == "event-region") {
                 istringstream tokens(argument);
                 string name;
                 string extra;
-                if (statements || !script.input_types.empty() || !script.event_input.empty() || !script.observations.empty() || !(tokens >> name) || !experiment_name(name)) {
+
+                if (statements ||
+                    !script.input_types.empty() ||
+                    !script.event_input.empty() ||
+                    !script.observations.empty() ||
+                    !(tokens >> name) ||
+                    !experiment_name(name)) {
                     return unexpected("event-packet requires one named input before all commands.");
                 }
+
                 if (action == "event-region") {
                     std::getline(tokens >> std::ws, extra);
+
                     const auto region = parse_experiment_region(nlohmann::json::parse(extra, nullptr, false));
+
                     if (!region) {
                         return unexpected(region.error());
                     }
+
                     script.region = *region;
                 } else if (tokens >> extra) {
                     return unexpected("event-packet requires one named input before all commands.");
                 }
+
                 script.event_input = name;
+
                 inputs.emplace(name, nlohmann::json::object());
                 has_packet_inputs = true;
                 continue;
             }
+
             if (action == "show-any") {
                 istringstream tokens(argument);
                 string type;
                 string expression;
                 tokens >> type;
                 std::getline(tokens >> std::ws, expression);
+
                 auto value = nlohmann::json::parse(expression, nullptr, false);
+
                 const auto checked = evaluate_experiment_input(value, variables, true, inputs);
-                if (!branches.empty() || !loops.empty() || script.observations.size() == 32 || !checked || !experiment_input_matches(*checked, type)) {
-                    return unexpected("Line " + to_string(source.number) +
-                        ": Show Any requires an available native value after all workflow actions, within 32 observations.");
+
+                if (!branches.empty() ||
+                    !loops.empty() ||
+                    script.observations.size() == 32 ||
+                    !checked ||
+                    !experiment_input_matches(*checked, type)) {
+                    return unexpected("Line " + to_string(source.number) + ": Show Any requires an available native value after all workflow actions, within 32 observations.");
                 }
+
                 script.observations.emplace(source.number, std::pair{type, std::move(value)});
                 continue;
             }
+
             if (!script.observations.empty()) {
                 return unexpected("Show Any observations follow all workflow actions.");
             }
+
             if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
                 return unexpected("Line " + to_string(source.number) + ": Script exceeds 256 statements.");
             }
 
             ExperimentStep step;
             step.line = source.number;
+
             const auto weight = execution_weight;
             const auto sends_before = script.sends;
             const auto duration_before = script.duration_ms;
+
             const auto parsed = parse_command(step, action, argument);
+
             if (!parsed) {
                 return unexpected("Line " + to_string(source.number) + ": " + parsed.error());
             }
+
             if (action == "endif") {
                 continue;
             }
+
             executed_steps += step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
             script.sends += (script.sends - sends_before) * (weight - 1);
             script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
+
             if (executed_steps > script.execution_budget) {
-                return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) +
-                    " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
+                return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) + " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
             }
+
             if (script.sends > maximum_sends) {
                 return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 64 sends/replacements.");
             }
+
             if (script.duration_ms > maximum_duration_ms) {
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
             }
+
             script.steps.push_back(move(step));
         }
-        if (!script.input_types.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
-                return step.action == ExperimentAction::Replace && step.input.has_value();
-            })) {
+
+        const bool inline_interception = std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
+            return step.action == ExperimentAction::Replace && step.input.has_value();
+        });
+
+        if (!script.input_types.empty() && inline_interception) {
             return unexpected("External Script inputs cannot be retained by an interception rule.");
         }
-        if (std::any_of(script.steps.begin(), script.steps.end(),
-                [](const auto& step) { return step.action == ExperimentAction::Replace && step.input.has_value(); }) &&
-            (script.steps.size() != 1 || !script.observations.empty())) {
+
+        if (inline_interception && (script.steps.size() != 1 || !script.observations.empty())) {
             return unexpected("Inline interception must be the only script operation.");
         }
+
         if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs))) {
             return unexpected("Script requires at least one send.");
         }
+
         if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
-                return step.action != ExperimentAction::Store && step.action != ExperimentAction::If && step.action != ExperimentAction::Else &&
-                    step.action != ExperimentAction::ForEach && step.action != ExperimentAction::EndForEach && step.action != ExperimentAction::While &&
-                    step.action != ExperimentAction::EndWhile && step.action != ExperimentAction::Wait && step.action != ExperimentAction::NetworkDelay;
+                return step.action != ExperimentAction::Store &&
+                    step.action != ExperimentAction::If &&
+                    step.action != ExperimentAction::Else &&
+                    step.action != ExperimentAction::ForEach &&
+                    step.action != ExperimentAction::EndForEach &&
+                    step.action != ExperimentAction::While &&
+                    step.action != ExperimentAction::EndWhile &&
+                    step.action != ExperimentAction::Wait &&
+                    step.action != ExperimentAction::NetworkDelay;
             })) {
             return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
+
         return move(script);
     }
 
@@ -395,51 +347,70 @@ private:
     expected<void, string> begin_loop(ExperimentStep& step, const string& argument) {
         istringstream tokens(argument);
         string limit;
+
         const bool conditional = step.action == ExperimentAction::While;
+
         if (conditional) {
             tokens >> limit;
         } else {
             tokens >> step.name >> step.field >> limit;
         }
+
         uint64_t count = 0;
         const auto placeholder = experiment_input_placeholder(conditional ? "boolean" : step.field);
         const auto key = "loop:" + step.name;
-        if (!parse_unsigned_integer(limit, count) || !count || count > (conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
-            return unexpected(
-                conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
+
+        if (!parse_unsigned_integer(limit, count) ||
+            !count ||
+            count > (conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS)) {
+            return unexpected(conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
         }
+
         if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() == maximum_variables)) {
             return unexpected("foreach requires a unique name, element type and an available input binding.");
         }
+
         string source;
         std::getline(tokens >> std::ws, source);
+
         const auto expression = nlohmann::json::parse(source, nullptr, false);
+
         const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+
         if (!checked || !experiment_input_matches(*checked, conditional ? "boolean" : "list")) {
             return unexpected(checked ? (conditional ? "While requires a boolean input." : "For each requires a list input.") : checked.error());
         }
+
         if (execution_weight > script.execution_budget / count) {
             return unexpected("Nested loop bounds exceed the configured " + to_string(script.execution_budget) + "-step execution budget.");
         }
+
         if (!conditional) {
             inputs[key] = nlohmann::json{{"type", step.field}, {"item", *placeholder}, {"index", 0}};
         }
+
         loops.push_back({script.steps.size(), execution_weight, step.name});
         execution_weight *= count;
+
         step.maximum_items = count;
         step.input = expression;
+
         return {};
     }
 
     void end_loop(ExperimentStep& step) {
         const auto loop = loops.back();
         script.steps[loop.start].jump = script.steps.size() + 1;
+
         const bool conditional = script.steps[loop.start].action == ExperimentAction::While;
+
         step.action = conditional ? ExperimentAction::EndWhile : ExperimentAction::EndForEach;
         step.jump = loop.start + (conditional ? 0 : 1);
+
         if (!conditional) {
             inputs.erase("loop:" + loop.name);
         }
+
         execution_weight = loop.weight;
         matched_packet = false;
         loops.pop_back();
@@ -450,13 +421,17 @@ private:
             step.action = action == "foreach" ? ExperimentAction::ForEach : ExperimentAction::While;
             return begin_loop(step, argument);
         }
+
         if (action == "endfor" || action == "endwhile") {
             end_loop(step);
+
             return {};
         }
+
         if (action == "if-input" || action == "set-input" || action == "let-input") {
             return typed_input(step, action, argument);
         }
+
         if (action == "store" || action == "initialize-state") {
             step.initialize = action == "initialize-state";
             if (step.initialize && script.event_input.empty()) {
@@ -464,46 +439,67 @@ private:
             }
             return store(step, argument);
         }
+
         if (action == "javascript") {
             return javascript(step, argument);
         }
+
         if (action == "if") {
             return begin_branch(step, argument);
         }
+
         if (action == "else") {
             begin_alternative(step);
+
             return {};
         }
+
         if (action == "endif") {
             end_branch();
+
             return {};
         }
+
         if (action == "packet") {
             return declare_packet(step, argument);
         }
+
         if (action == "set") {
             return edit_template(step, argument);
         }
+
         if (action == "capture-packet") {
             return capture_packet(step, argument);
         }
-        if (action == "capture" || action == "let" || action == "set-value") {
+
+        if (action == "capture" ||
+            action == "let" ||
+            action == "set-value") {
             return parse_variable_command(step, action, argument);
         }
+
         if (action == "intercept") {
             istringstream tokens(argument);
             string direction;
             string identifier;
             string timeout;
+
             tokens >> direction >> identifier >> timeout;
+
             const auto selector = parse_packet_selector(direction, identifier);
-            if (!selector || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
+
+            if (!selector ||
+                !parse_unsigned_integer(timeout, step.wait_ms) ||
+                step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
                 step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
                 return unexpected("Use intercept <c2s|s2c> <packet-id> <100..10000 timeout-ms> <rule-json>.");
             }
+
             string source;
             std::getline(tokens >> std::ws, source);
+
             nlohmann::json value;
+
             try {
                 value = nlohmann::json::parse(
                     source,
@@ -511,191 +507,278 @@ private:
                         if (depth > 24) {
                             throw std::runtime_error("Interception JSON exceeds its nesting limit.");
                         }
+
                         return true;
                     },
                     false);
             } catch (const std::runtime_error&) {
                 return unexpected("Interception JSON exceeds its nesting limit.");
             }
+
             const auto rule = parse_packet_replacement_rule(value);
+
             if (!rule) {
                 return unexpected(rule.error());
             }
+
             step.action = ExperimentAction::Replace;
             step.direction = selector->direction;
             step.packet.identifier = selector->identifier;
             step.input = value;
+
             ++script.sends;
+
             script.duration_ms += rule->continuous ? 0 : step.wait_ms;
+
             return {};
         }
+
         if (action == "replace-next") {
             return replace_next(step, argument);
         }
+
         if (action == "await-packet") {
             istringstream tokens(argument);
             string rest;
             tokens >> step.name;
             std::getline(tokens >> std::ws, rest);
-            if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || inputs.contains(step.name) || inputs.size() == maximum_variables) {
+
+            if (!branches.empty() ||
+                !loops.empty() ||
+                !experiment_name(step.name) ||
+                inputs.contains(step.name) ||
+                inputs.size() == maximum_variables) {
                 return unexpected("Packet inputs require unique names outside conditionals and loops, within the 32-input limit.");
             }
+
             const auto parsed = await_packet(step, rest);
+
             if (parsed) {
                 inputs.emplace(step.name, nlohmann::json::object());
                 has_packet_inputs = true;
             }
+
             return parsed;
         }
+
         if (action == "await") {
             return await_packet(step, argument);
         }
+
         if (action == "network-delay") {
             const auto configuration = nlohmann::json::parse(argument, nullptr, false);
-            if (!configuration.is_object() || configuration.empty() || configuration.size() > 2) {
+
+            if (!configuration.is_object() ||
+                configuration.empty() ||
+                configuration.size() > 2) {
                 return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
             }
+
             for (const auto& [direction, expression] : configuration.items()) {
                 const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
-                if ((direction != "c2s" && direction != "s2c") || !checked || !checked->is_number()) {
+
+                if ((direction != "c2s" && direction != "s2c") ||
+                    !checked ||
+                    !checked->is_number()) {
                     return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
                 }
+
                 if (expression.is_number()) {
                     const double value = expression.get<double>();
-                    if (!std::isfinite(value) || value < 0 || value > 10000 || std::floor(value) != value) {
+
+                    if (!std::isfinite(value) ||
+                        value < 0 ||
+                        value > 10000 ||
+                        std::floor(value) != value) {
                         return unexpected("Network Delay requires whole milliseconds in 0..10000.");
                     }
                 }
             }
+
             step.action = ExperimentAction::NetworkDelay;
             step.input = configuration;
             has_packet_inputs = true;
+
             return {};
         }
+
         if (action == "wait") {
             return wait(step, argument);
         }
+
         if (action == "send") {
             return send_packet(step, argument);
         }
-        return unexpected(
-            "Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
+
+        return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
     }
 
     expected<void, string> store(ExperimentStep& step, const string& argument) {
         istringstream tokens(argument);
         tokens >> step.name >> step.field;
+
         const auto placeholder = experiment_input_placeholder(step.field);
+
         if (!experiment_name(step.name) || !placeholder) {
             return unexpected("store requires a variable name and supported value type.");
         }
+
         const auto key = "state:" + step.name;
+
         if (!inputs.contains(key) && (!branches.empty() || !loops.empty() || inputs.size() >= maximum_variables)) {
             return unexpected("Initialize run variables outside conditionals and loops, within the shared 32-input limit.");
         }
+
         if (inputs.contains(key) && inputs.at(key).at("type") != step.field) {
             return unexpected("A run variable cannot change type.");
         }
+
         string source;
         std::getline(tokens >> std::ws, source);
+
         const auto expression = nlohmann::json::parse(source, nullptr, false);
+
         const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+
         if (!checked || !experiment_input_matches(*checked, step.field)) {
             return unexpected(checked ? "Run variable input differs from its declared type." : checked.error());
         }
+
         inputs[key] = nlohmann::json{{"type", step.field}, {"value", *placeholder}};
+
         step.action = ExperimentAction::Store;
         step.input = expression;
+
         return {};
     }
 
     expected<void, string> typed_input(ExperimentStep& step, string_view action, const string& argument) {
         istringstream tokens(argument);
+
         if (action != "if-input") {
             tokens >> step.name;
+
             if (!experiment_name(step.name)) {
                 return unexpected("Invalid input target name.");
             }
         }
+
         if (action == "set-input") {
             tokens >> step.field;
+
             if (!templates.contains(step.name) || step.field.empty()) {
                 return unexpected("set-input requires a declared template and field path.");
             }
         }
+
         string source;
         std::getline(tokens >> std::ws, source);
+
         const auto expression = nlohmann::json::parse(source, nullptr, false);
+
         const auto checked = evaluate_experiment_input(expression, variables, true, inputs);
+
         if (!checked) {
             return unexpected(checked.error());
         }
+
         if (action == "if-input") {
             if (!checked->is_boolean()) {
                 return unexpected("if-input requires a boolean input.");
             }
+
             step.action = ExperimentAction::If;
             branches.push_back({script.steps.size(), {}, matched_packet});
         } else {
             if (!checked->is_number()) {
                 return unexpected("Packet and numeric variable inputs require a number.");
             }
+
             step.action = action == "set-input" ? ExperimentAction::SetValue : ExperimentAction::Let;
+
             if (action == "let-input") {
                 if (((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) ||
                     (!variables.contains(step.name) && variables.size() == maximum_variables)) {
                     return unexpected("Initialize input variables outside conditionals and loops, within the 32-variable limit.");
                 }
+
                 variables[step.name] = 0;
             }
         }
         step.input = expression;
+
         return {};
     }
 
     expected<void, string> javascript(ExperimentStep& step, const string& argument) {
         istringstream tokens(argument);
+
         string source;
         tokens >> step.name;
         std::getline(tokens >> std::ws, source);
-        if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || variables.contains(step.name) || variables.size() == maximum_variables) {
+
+        if (!branches.empty() ||
+            !loops.empty() ||
+            !experiment_name(step.name) ||
+            variables.contains(step.name) ||
+            variables.size() == maximum_variables) {
             return unexpected("JavaScript requires a new variable outside conditional and loop blocks, within the 32-variable limit.");
         }
         const auto definition = nlohmann::json::parse(source, nullptr, false);
-        if (!definition.is_object() || definition.size() != 3 || !definition.contains("function") || !definition["function"].is_string() ||
-            definition["function"].get_ref<const string&>().empty() || !definition.contains("output") || !definition["output"].is_string() ||
-            !experiment_name(definition["output"].get<string>()) || !definition.contains("inputs") || !definition["inputs"].is_object() ||
+
+        if (!definition.is_object() ||
+            definition.size() != 3 ||
+            !definition.contains("function") ||
+            !definition["function"].is_string() ||
+            definition["function"].get_ref<const string&>().empty() ||
+            !definition.contains("output") ||
+            !definition["output"].is_string() ||
+            !experiment_name(definition["output"].get<string>()) ||
+            !definition.contains("inputs") ||
+            !definition["inputs"].is_object() ||
             definition["inputs"].size() > 16) {
-            return unexpected(
-                "Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
+            return unexpected("Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
         }
+
         ExperimentJavaScript call{definition["function"].get<string>(), {}, definition["output"].get<string>()};
+
         for (const auto& input : definition["inputs"].items()) {
             if (!experiment_name(input.key()) || !input.value().is_string()) {
                 return unexpected("JavaScript input names must be ASCII names and values must be numeric expressions.");
             }
+
             const auto expression = input.value().get<string>();
+
             const auto checked = evaluate_experiment_value(expression, variables, true);
+
             if (!checked) {
                 return unexpected(checked.error());
             }
+
             call.inputs.emplace(input.key(), expression);
         }
+
         step.action = ExperimentAction::JavaScript;
         step.javascript = std::move(call);
+
         variables[step.name] = 0;
+
         script.duration_ms += SCRIPT_JAVASCRIPT_TIMEOUT_MS;
+
         return {};
     }
 
     expected<void, string> begin_branch(ExperimentStep& step, const string& expression) {
         const auto checked = evaluate_experiment_condition(expression, variables, true);
+
         if (!checked) {
             return unexpected(checked.error());
         }
+
         step.action = ExperimentAction::If;
         step.expression = expression;
         branches.push_back({script.steps.size(), {}, matched_packet});
+
         return {};
     }
 
@@ -705,6 +788,7 @@ private:
         matched_packet = branch.matched_before;
         branch.alternative = script.steps.size();
         script.steps[branch.start].jump = script.steps.size() + 1;
+
         step.action = ExperimentAction::Else;
     }
 
@@ -717,6 +801,7 @@ private:
         } else {
             matched_packet = matched_packet && branch.matched_before;
         }
+
         branches.pop_back();
     }
 
@@ -725,28 +810,38 @@ private:
         string value;
         tokens >> step.name;
         std::getline(tokens >> std::ws, value);
+
         if (!valid_template_name(step.name)) {
-            return unexpected(
-                "Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
         }
+
         if (templates.contains(step.name)) {
             return unexpected("Template already exists: " + step.name);
         }
+
         if (templates.size() == maximum_templates) {
             return unexpected("Script exceeds 32 templates.");
         }
+
         const auto packet = parse_script_packet(value, script.protocol_version);
+
         if (!packet) {
             return unexpected(packet.error());
         }
+
         if (template_bytes + packet->packet.payload.size() > MAXIMUM_SCRIPT_BYTES) {
             return unexpected("Template payloads exceed 64 KiB.");
         }
+
         template_bytes += packet->packet.payload.size();
+
         templates.emplace(step.name, *packet);
+
         step.action = ExperimentAction::Packet;
         step.packet = packet->packet;
+
         step.direction = packet->direction;
+
         return {};
     }
 
@@ -754,40 +849,52 @@ private:
         istringstream tokens(argument);
         tokens >> step.name;
         std::getline(tokens >> std::ws, step.expression);
+
         if (!valid_template_name(step.name)) {
-            return unexpected(
-                "Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
         }
+
         const auto found = templates.find(step.name);
+
         if (found == templates.end()) {
             return unexpected("Unknown template: " + step.name);
         }
+
         step.action = ExperimentAction::Set;
+
         if (captured_templates.contains(step.name)) {
             if (!field_assignment(step.expression)) {
                 return unexpected("Use set <template> <path>=<value>.");
             }
+
             return {};
         }
 
         auto& target = found->second;
         const PacketContext context{script.protocol_version, ProtocolState::Play, target.direction};
         const auto edited = edit_packet_field(target.packet, context, step.expression);
+
         if (!edited) {
             return unexpected(edited.error());
         }
+
         if (edited->size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
             return unexpected("Edited template payload exceeds 4 KiB.");
         }
+
         if (!validate_play_packet({target.packet.identifier, *edited}, context)) {
             return unexpected("Edited known packet payload failed validation.");
         }
+
         const size_t size = template_bytes - target.packet.payload.size() + edited->size();
+
         if (size > MAXIMUM_SCRIPT_BYTES) {
             return unexpected("Template payloads exceed 64 KiB.");
         }
+
         template_bytes = size;
         target.packet.payload = *edited;
+
         return {};
     }
 
@@ -795,46 +902,64 @@ private:
         istringstream tokens(argument);
         string extra;
         tokens >> step.name;
-        if (!matched_packet || !valid_template_name(step.name) || (tokens >> extra)) {
+
+        if (!matched_packet ||
+            !valid_template_name(step.name) ||
+            (tokens >> extra)) {
             return unexpected("Use capture-packet <template> after an await.");
         }
+
         const auto found = templates.find(step.name);
+
         if (found == templates.end()) {
             if (!branches.empty() || !loops.empty()) {
                 return unexpected("Create a template before updating it inside a conditional or loop block.");
             }
+
             if (templates.size() == maximum_templates) {
                 return unexpected("Script exceeds 32 templates.");
             }
+
             templates.emplace(step.name, PacketTemplate{});
         } else {
             template_bytes -= found->second.packet.payload.size();
             found->second = PacketTemplate{};
         }
+
         captured_templates.insert(step.name);
+
         step.action = ExperimentAction::CapturePacket;
+
         return {};
     }
 
     expected<void, string> parse_variable_command(ExperimentStep& step, string_view action, const string& argument) {
         istringstream tokens(argument);
         tokens >> step.name;
+
         if (!experiment_name(step.name)) {
             return unexpected("Invalid variable or template name.");
         }
+
         if (action == "set-value") {
             tokens >> step.field;
+
             if (!templates.contains(step.name) || step.field.empty()) {
                 return unexpected("set-value requires a declared template and field path.");
             }
+
             step.action = ExperimentAction::SetValue;
             std::getline(tokens >> std::ws, step.expression);
         } else if (action == "capture") {
             string extra;
             tokens >> step.field;
-            if (!matched_packet || step.field.empty() || (tokens >> extra)) {
+
+            if (!matched_packet ||
+                step.field.empty() ||
+                (tokens >> extra)) {
                 return unexpected("capture requires a preceding await and one field path.");
             }
+
             step.action = ExperimentAction::Capture;
         } else {
             string equals;
@@ -842,24 +967,31 @@ private:
             if (equals != "=") {
                 return unexpected("Use let <name> = <expression>.");
             }
+
             step.action = ExperimentAction::Let;
             std::getline(tokens >> std::ws, step.expression);
         }
+
         if (action != "capture") {
             const auto checked = evaluate_experiment_value(step.expression, variables, true);
+
             if (!checked) {
                 return unexpected(checked.error());
             }
         }
+
         if (action != "set-value") {
             if ((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) {
                 return unexpected("Initialize variables before using them inside conditional or loop blocks.");
             }
+
             if (!variables.contains(step.name) && variables.size() == maximum_variables) {
                 return unexpected("Script exceeds 32 variables.");
             }
+
             variables[step.name] = 0;
         }
+
         return {};
     }
 
@@ -868,15 +1000,23 @@ private:
         string timeout;
         string extra;
         tokens >> step.name >> timeout;
-        if (!templates.contains(step.name) || !parse_unsigned_integer(timeout, step.wait_ms) || step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
-            step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || (tokens >> extra)) {
+
+        if (!templates.contains(step.name) ||
+            !parse_unsigned_integer(timeout, step.wait_ms) ||
+            step.wait_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
+            step.wait_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS ||
+            (tokens >> extra)) {
             return unexpected("Use replace-next <template> <100..10000 timeout-ms>.");
         }
+
         step.action = ExperimentAction::Replace;
+
         if (++script.sends > maximum_sends) {
             return unexpected("Script exceeds 64 sends/replacements.");
         }
+
         script.duration_ms += step.wait_ms + SCRIPT_SEND_SPACING_MS;
+
         return {};
     }
 
@@ -885,25 +1025,37 @@ private:
         string direction;
         string identifier;
         string timeout;
+
         tokens >> direction >> identifier >> timeout;
+
         uint64_t milliseconds = 0;
-        if (!parse_unsigned_integer(timeout, milliseconds) || !milliseconds || milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
+
+        if (!parse_unsigned_integer(timeout, milliseconds) ||
+            !milliseconds ||
+            milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
             return unexpected("await requires a direction, packet ID and 1..10000 millisecond timeout.");
         }
+
         const auto selector = parse_packet_selector(direction, identifier);
+
         if (!selector) {
             return unexpected(selector.error());
         }
+
         std::getline(tokens >> std::ws, step.condition);
+
         if (!step.condition.empty() && !field_assignment(step.condition)) {
             return unexpected("Condition requires path=value.");
         }
+
         step.action = ExperimentAction::Await;
         step.direction = selector->direction;
         step.packet.identifier = selector->identifier;
         step.await_ms = milliseconds;
         matched_packet = true;
+
         script.duration_ms += milliseconds;
+
         return {};
     }
 
@@ -912,11 +1064,18 @@ private:
         string value;
         string extra;
         tokens >> value;
-        if (!parse_unsigned_integer(value, step.wait_ms) || !step.wait_ms || step.wait_ms > MAXIMUM_SCRIPT_WAIT_MS || (tokens >> extra)) {
+
+        if (!parse_unsigned_integer(value, step.wait_ms) ||
+            !step.wait_ms ||
+            step.wait_ms > MAXIMUM_SCRIPT_WAIT_MS ||
+            (tokens >> extra)) {
             return unexpected("wait requires 1..10000 milliseconds.");
         }
+
         step.action = ExperimentAction::Wait;
+
         script.duration_ms += step.wait_ms;
+
         return {};
     }
 
@@ -925,26 +1084,34 @@ private:
         string name;
         string extra;
         tokens >> name;
+
         if (!(tokens >> extra)) {
             const auto found = templates.find(name);
+
             if (found == templates.end()) {
                 return unexpected("Unknown template: " + name);
             }
+
             step.name = name;
             step.direction = found->second.direction;
             step.packet = found->second.packet;
         } else {
             const auto packet = parse_script_packet(argument, script.protocol_version);
+
             if (!packet) {
                 return unexpected(packet.error());
             }
+
             step.direction = packet->direction;
             step.packet = packet->packet;
         }
+
         if (++script.sends > maximum_sends) {
             return unexpected("Script exceeds 64 sends.");
         }
+
         script.duration_ms += SCRIPT_SEND_SPACING_MS;
+
         return {};
     }
 
@@ -970,12 +1137,100 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     if (text.size() > MAXIMUM_SCRIPT_BYTES) {
         return unexpected("Script exceeds 64 KiB.");
     }
+
     const auto expanded = expand_experiment_repeats(text);
+
     if (!expanded) {
         return unexpected(expanded.error());
     }
+
     ScriptParser parser;
     return parser.parse(*expanded);
+}
+
+bool experiment_requires_session(const ExperimentScript& script) {
+    if (!script.event_input.empty()) {
+        return true;
+    }
+
+    for (const auto& [line, observation] : script.observations) {
+        if (experiment_input_requires_live_state(observation.second)) {
+            return true;
+        }
+    }
+
+    for (const auto& step : script.steps) {
+        if (step.input && experiment_input_requires_live_state(*step.input)) {
+            return true;
+        }
+
+        switch (step.action) {
+            case ExperimentAction::Packet:
+            case ExperimentAction::Set:
+            case ExperimentAction::SetValue:
+            case ExperimentAction::Let:
+            case ExperimentAction::If:
+            case ExperimentAction::Else:
+            case ExperimentAction::Wait:
+            case ExperimentAction::JavaScript:
+            case ExperimentAction::Store:
+            case ExperimentAction::ForEach:
+            case ExperimentAction::EndForEach:
+            case ExperimentAction::While:
+            case ExperimentAction::EndWhile:
+                break;
+            default:
+                return true;
+        }
+    }
+
+    return false;
+}
+
+bool experiment_inputs_require_session(const ExperimentInputs& inputs) {
+    return std::any_of(inputs.begin(), inputs.end(), [](const auto& item) { return experiment_entity_reference(item.second); });
+}
+
+std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs) {
+    if (inputs.size() != script.input_types.size()) {
+        return std::unexpected("Bind each declared Script input before running; undeclared inputs are not accepted.");
+    }
+
+    std::size_t bytes = 0;
+
+    try {
+        for (const auto& [name, type] : script.input_types) {
+            const auto value = inputs.find(name);
+
+            if (value == inputs.end() || !experiment_input_matches(value->second, type)) {
+                return std::unexpected("Script input is missing or has the wrong type: " + name);
+            }
+
+            if (value->second.is_object() &&
+                value->second.value("kind", nlohmann::json{}) == "entity_reference" &&
+                !experiment_entity_reference(value->second)) {
+                return std::unexpected("Malformed live entity input: " + name);
+            }
+
+            const auto checked = validate_experiment_native_value(value->second);
+
+            if (!checked) {
+                return std::unexpected(checked.error() + " Input: " + name);
+            }
+
+            const auto size = name.size() + value->second.dump().size();
+
+            if (size > MAXIMUM_SCRIPT_INPUT_BYTES - bytes) {
+                return std::unexpected("Script inputs exceed the shared 1 MiB value budget.");
+            }
+
+            bytes += size;
+        }
+    } catch (const nlohmann::json::exception&) {
+        return std::unexpected("Script input contains invalid text or unsupported values.");
+    }
+
+    return {};
 }
 
 expected<ExperimentScript, string> load_experiment_script(const std::filesystem::path& path) {

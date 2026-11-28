@@ -2,10 +2,10 @@
 
 #pragma once
 
+#include "control/ExperimentValue.hpp"
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#include "control/ExperimentValue.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -88,13 +88,14 @@ struct ExperimentRegion {
     bool local_player = false;
     bool block_changes = false;
     std::string block_action = {};
-    bool block_event() const { return block_changes || !block_action.empty(); }
+
+    bool block_event() const {
+        return block_changes || !block_action.empty();
+    }
+
     bool operator==(const ExperimentRegion&) const = default;
     bool contains(const std::array<double, 3>& position) const;
 };
-
-std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value);
-nlohmann::json experiment_region_value(const ExperimentRegion& region);
 
 struct ExperimentScript {
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
@@ -107,6 +108,9 @@ struct ExperimentScript {
     std::map<std::size_t, std::pair<std::string, nlohmann::json>> observations;
     std::map<std::string, std::string> input_types;
 };
+
+std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value);
+nlohmann::json experiment_region_value(const ExperimentRegion& region);
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
 bool experiment_requires_session(const ExperimentScript& script);

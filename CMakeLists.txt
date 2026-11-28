@@ -207,18 +207,10 @@ target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 add_library(m1tmc_workbench STATIC
     src/control/DraftWorkspace.cpp
     src/control/EntityAliases.cpp
-    src/control/ExperimentFlow.cpp
-    src/control/ExperimentRunner.cpp
-    src/control/ExperimentScript.cpp
-    src/control/ExperimentTrace.cpp
-    src/control/ExperimentValue.cpp
     src/control/FingerprintFiles.cpp
     src/control/FingerprintInspection.cpp
     src/control/InterceptionWorkspace.cpp
     src/control/MutationWorkspace.cpp
-    src/control/PacketCampaign.cpp
-    src/control/PacketCampaignAnalysis.cpp
-    src/control/PacketCampaignWorkspace.cpp
     src/control/PacketDraftStore.cpp
     src/control/PacketHex.cpp
     src/control/PacketHistory.cpp
@@ -230,6 +222,17 @@ add_library(m1tmc_workbench STATIC
     src/control/PacketMutationInspection.cpp
     src/control/PacketReplacement.cpp
     src/control/ProxyConnection.cpp
+    src/control/campaigns/PacketCampaign.cpp
+    src/control/campaigns/PacketCampaignAnalysis.cpp
+    src/control/campaigns/PacketCampaignDescription.cpp
+    src/control/campaigns/PacketCampaignFiles.cpp
+    src/control/experiments/ExperimentEntityValue.cpp
+    src/control/experiments/ExperimentFlow.cpp
+    src/control/experiments/ExperimentRegion.cpp
+    src/control/experiments/ExperimentRunner.cpp
+    src/control/experiments/ExperimentScript.cpp
+    src/control/experiments/ExperimentTrace.cpp
+    src/control/experiments/ExperimentValue.cpp
     src/capture/CaptureAnalysis.cpp
     src/capture/CaptureComparison.cpp
     src/capture/CaptureEntities.cpp

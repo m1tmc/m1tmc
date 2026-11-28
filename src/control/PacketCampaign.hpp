@@ -32,8 +32,23 @@ struct PacketCampaignOptions {
     std::uint64_t response_ms = 0;
 };
 
-enum class PacketCampaignStatus { Idle, Running, Stopping, Completed, Stopped, Failed };
-enum class PacketCampaignCaseStatus { Pending, Queued, Written, Skipped, Failed, Cancelled, Unconfirmed };
+enum class PacketCampaignStatus {
+    Idle,
+    Running,
+    Stopping,
+    Completed,
+    Stopped,
+    Failed
+};
+enum class PacketCampaignCaseStatus {
+    Pending,
+    Queued,
+    Written,
+    Skipped,
+    Failed,
+    Cancelled,
+    Unconfirmed
+};
 
 struct PacketCampaignCase {
     std::size_t index;
@@ -72,11 +87,14 @@ public:
 
     PacketCampaignRunner(boost::asio::io_context& context, Send send, SessionReader sessions);
     ~PacketCampaignRunner();
+
     PacketCampaignRunner(const PacketCampaignRunner&) = delete;
     PacketCampaignRunner& operator=(const PacketCampaignRunner&) = delete;
+
     std::expected<void, std::string> start(std::uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission = {});
     std::string stop();
     PacketCampaignSnapshot snapshot() const;
+
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
     std::function<void(std::uint64_t)> closed_observer();
 

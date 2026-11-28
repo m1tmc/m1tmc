@@ -43,22 +43,30 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
     std::istringstream input{string(text)};
     string line;
     size_t number = 0;
+
     while (std::getline(input, line)) {
         ++number;
+
         const auto error = [number](const string& reason) {
             return unexpected("Line " + std::to_string(number) + ": " + reason);
         };
+
         if (line.size() > MAXIMUM_SOURCE_LINE_BYTES) {
             return error("Line exceeds 8192 bytes.");
         }
+
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
+
         const auto first = line.find_first_not_of(" \t");
+
         if (first == string::npos) {
             continue;
         }
+
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
+
         if (lines.size() == MAXIMUM_SCRIPT_STATEMENTS) {
             return error("Script exceeds 256 source statements.");
         }
@@ -68,35 +76,57 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         string argument;
         string extra;
         tokens >> action;
+
         const size_t index = lines.size();
         lines.push_back({number, line});
-        if (action == "if" || action == "if-input" || action == "repeat" || action == "foreach" || action == "while-input") {
+
+        if (action == "if" ||
+            action == "if-input" ||
+            action == "repeat" ||
+            action == "foreach" ||
+            action == "while-input") {
             if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
                 return error("Control blocks exceed 8 levels.");
             }
+
             string kind = action;
+
             if (action == "if-input") {
                 kind = "if";
             } else if (action == "while-input") {
                 kind = "while";
             }
+
             SourceBlock block{index, kind};
             if (block.kind == "repeat") {
                 tokens >> argument;
                 const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), block.count);
-                if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size() || block.count < 1 || block.count > MAXIMUM_REPEAT_COUNT ||
+
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != argument.data() + argument.size() ||
+                    block.count < 1 ||
+                    block.count > MAXIMUM_REPEAT_COUNT ||
                     (tokens >> extra)) {
                     return error("repeat requires a literal count from 1 to 16.");
                 }
             }
+
             blocks.push_back(block);
         } else if (action == "else") {
-            if (blocks.empty() || blocks.back().kind != "if" || blocks.back().has_else || (tokens >> extra)) {
+            if (blocks.empty() ||
+                blocks.back().kind != "if" ||
+                blocks.back().has_else ||
+                (tokens >> extra)) {
                 return error("else requires an unmatched if and no arguments.");
             }
+
             blocks.back().has_else = true;
-        } else if (action == "endif" || action == "endrepeat" || action == "endfor" || action == "endwhile") {
+        } else if (action == "endif" ||
+            action == "endrepeat" ||
+            action == "endfor" ||
+            action == "endwhile") {
             string_view kind = "if";
+
             if (action == "endrepeat") {
                 kind = "repeat";
             } else if (action == "endfor") {
@@ -104,52 +134,65 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             } else if (action == "endwhile") {
                 kind = "while";
             }
-            if (blocks.empty() || blocks.back().kind != kind || (tokens >> extra)) {
+
+            if (blocks.empty() ||
+                blocks.back().kind != kind ||
+                (tokens >> extra)) {
                 return error("Mismatched block ending or unexpected arguments.");
             }
+
             const SourceBlock block = blocks.back();
             if (block.kind == "repeat") {
                 repeats.emplace(block.start, RepeatBlock{index, block.count});
             }
+
             blocks.pop_back();
         } else if (action == "packet" && !blocks.empty()) {
             return error("Declare packet templates outside control blocks.");
         }
     }
+
     if (!blocks.empty()) {
         const size_t start_line = lines[blocks.back().start].number;
         return unexpected("Line " + std::to_string(start_line) + ": unclosed control block.");
     }
+
     return {};
 }
 
-bool append_expanded_lines(
-    const vector<ExperimentSourceLine>& lines, const RepeatBlocks& repeats, size_t begin, size_t end, vector<ExperimentSourceLine>& expanded) {
+bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const RepeatBlocks& repeats, size_t begin, size_t end, vector<ExperimentSourceLine>& expanded) {
     for (size_t index = begin; index < end; ++index) {
         const auto found = repeats.find(index);
         if (found == repeats.end()) {
             if (expanded.size() == MAXIMUM_SCRIPT_STATEMENTS) {
                 return false;
             }
+
             expanded.push_back(lines[index]);
             continue;
         }
 
         const RepeatBlock& repeat = found->second;
         const size_t body_start = expanded.size();
+
         if (!append_expanded_lines(lines, repeats, index + 1, repeat.end, expanded)) {
             return false;
         }
+
         const vector<ExperimentSourceLine> body(expanded.begin() + body_start, expanded.end());
         const size_t extra_statements = body.size() * (repeat.count - 1);
+
         if (extra_statements > MAXIMUM_SCRIPT_STATEMENTS - expanded.size()) {
             return false;
         }
+
         for (unsigned iteration = 1; iteration < repeat.count; ++iteration) {
             expanded.insert(expanded.end(), body.begin(), body.end());
         }
+
         index = repeat.end;
     }
+
     return true;
 }
 
@@ -159,58 +202,78 @@ expected<bool, string> evaluate_experiment_condition(string_view expression, con
     if (expression.size() > MAXIMUM_CONDITION_CHARACTERS) {
         return unexpected("Condition exceeds 512 characters.");
     }
+
     const auto start = expression.find_first_of("<>=!");
+
     if (start == string_view::npos) {
         return unexpected("Condition requires ==, !=, <, <=, > or >=.");
     }
+
     size_t count = 1;
     if (start + 1 < expression.size() && expression[start + 1] == '=') {
         count = 2;
     }
+
     const auto operation = expression.substr(start, count);
+
     if (operation == "=" || operation == "!") {
         return unexpected("Use == or != for equality.");
     }
+
     const auto left = evaluate_experiment_value(expression.substr(0, start), variables, validate_only);
     const auto right = evaluate_experiment_value(expression.substr(start + count), variables, validate_only);
+
     if (!left) {
         return unexpected(left.error());
     }
+
     if (!right) {
         return unexpected(right.error());
     }
+
     if (validate_only) {
         return false;
     }
+
     if (operation == "==") {
         return *left == *right;
     }
+
     if (operation == "!=") {
         return *left != *right;
     }
+
     if (operation == "<") {
         return *left < *right;
     }
+
     if (operation == "<=") {
         return *left <= *right;
     }
+
     if (operation == ">") {
         return *left > *right;
     }
+
     return *left >= *right;
 }
 
 expected<vector<ExperimentSourceLine>, string> expand_experiment_repeats(string_view text) {
     vector<ExperimentSourceLine> lines;
     RepeatBlocks repeats;
+
     const auto read = read_source_lines(text, lines, repeats);
+
     if (!read) {
         return unexpected(read.error());
     }
+
     vector<ExperimentSourceLine> expanded;
+
     if (!append_expanded_lines(lines, repeats, 0, lines.size(), expanded)) {
         return unexpected("Expanded script exceeds 256 statements.");
     }
+
     return expanded;
 }
 

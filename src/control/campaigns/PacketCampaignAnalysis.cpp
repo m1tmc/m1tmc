@@ -23,18 +23,29 @@ using std::uint64_t;
 
 PacketCampaignResponseKind packet_campaign_response_kind(const MinecraftPacket& packet, const PacketContext& context) {
     const string name = packet_name(packet, context);
+
     if (name == "kick_disconnect") {
         return PacketCampaignResponseKind::Disconnect;
     }
+
     if (name == "position" || name == "player_rotation") {
         return PacketCampaignResponseKind::PlayerCorrection;
     }
-    static constexpr array<string_view, 5> inventory_names{"window_items", "set_slot", "set_cursor_item", "set_player_inventory", "held_item_slot"};
+
+    static constexpr array<string_view, 5> inventory_names{
+        "window_items",
+        "set_slot",
+        "set_cursor_item",
+        "set_player_inventory",
+        "held_item_slot"
+    };
+
     for (string_view inventory : inventory_names) {
         if (name == inventory) {
             return PacketCampaignResponseKind::InventoryUpdate;
         }
     }
+
     return PacketCampaignResponseKind::Other;
 }
 
@@ -51,6 +62,7 @@ string_view packet_campaign_window_name(PacketCampaignWindowStatus status) {
         case PacketCampaignWindowStatus::Interrupted:
             return "interrupted";
     }
+
     return "invalid";
 }
 
@@ -65,19 +77,28 @@ string_view packet_campaign_response_name(PacketCampaignResponseKind kind) {
         case PacketCampaignResponseKind::Disconnect:
             return "disconnect";
     }
+
     return "invalid";
 }
 
 void record_campaign_response(PacketCampaignResponses& responses, const PlayPacketEvent& event, uint64_t after_write_us) {
     const auto& original = event.original;
-    if (responses.status != PacketCampaignWindowStatus::Open || event.injected || event.delivery || event.interception ||
-        original.context.direction != PacketDirection::ServerToClient || original.context.state != ProtocolState::Play ||
+
+    if (responses.status != PacketCampaignWindowStatus::Open ||
+        event.injected ||
+        event.delivery ||
+        event.interception ||
+        original.context.direction != PacketDirection::ServerToClient ||
+        original.context.state != ProtocolState::Play ||
         !is_supported_interception_protocol(original.context.protocol_version)) {
         return;
     }
+
     const MinecraftPacket packet{original.identifier, {}};
     const auto kind = packet_campaign_response_kind(packet, original.context);
+
     ++responses.observed_packets;
+
     if (kind == PacketCampaignResponseKind::PlayerCorrection) {
         ++responses.player_corrections;
     } else if (kind == PacketCampaignResponseKind::InventoryUpdate) {
@@ -85,37 +106,55 @@ void record_campaign_response(PacketCampaignResponses& responses, const PlayPack
     } else if (kind == PacketCampaignResponseKind::Disconnect) {
         ++responses.disconnect_packets;
     }
+
     if (responses.packets.size() >= MAXIMUM_CAMPAIGN_RESPONSES) {
         ++responses.omitted_packets;
         return;
     }
+
     const size_t available = responses.retained_bytes < MAXIMUM_CAMPAIGN_RESPONSE_BYTES ? MAXIMUM_CAMPAIGN_RESPONSE_BYTES - responses.retained_bytes : 0;
     const size_t retained = min({original.payload.size(), MAXIMUM_CAMPAIGN_RESPONSE_PAYLOAD, available});
-    PacketCampaignResponse response{event.sequence, event.timestamp_unix_us, after_write_us, original.context,
-        {original.identifier, {original.payload.begin(), original.payload.begin() + retained}}, original.payload.size(), retained != original.payload.size(),
-        event.decode_error.has_value(), kind};
+
+    PacketCampaignResponse response{
+        event.sequence,
+        event.timestamp_unix_us,
+        after_write_us,
+        original.context,
+        {original.identifier, {original.payload.begin(), original.payload.begin() + retained}},
+        original.payload.size(),
+        retained != original.payload.size(),
+        event.decode_error.has_value(),
+        kind
+    };
+
     responses.retained_bytes += retained;
     responses.packets.push_back(move(response));
 }
 
 string describe_campaign_responses(const PacketCampaignResponses& responses) {
     string text = "Response window: " + string(packet_campaign_window_name(responses.status)) + "\n";
+
     if (responses.status == PacketCampaignWindowStatus::Completed && responses.observed_packets == 0) {
         text += "No server packets observed in this window.\n";
     }
+
     text += "Observed " + to_string(responses.observed_packets) + " | omitted " + to_string(responses.omitted_packets) +
         "\n"
         "Player correction packets " +
         to_string(responses.player_corrections) + " | inventory packets " + to_string(responses.inventory_updates) + " | disconnect packets " +
         to_string(responses.disconnect_packets) + "\n";
+
     if (responses.session_closed) {
         text += "Session closed during this observation window.\n";
     }
+
     text += "Original server traffic observed after a confirmed write. Timing alone does not establish causation or acceptance.\n";
+
     for (const auto& packet : responses.packets) {
         text += "#" + to_string(packet.sequence) + " +" + to_string(packet.after_write_us) + " us " + packet_name(packet.packet, packet.context) + " | " +
             string(packet_campaign_response_name(packet.kind)) + "\n";
     }
+
     return text;
 }
 
@@ -123,14 +162,17 @@ string describe_campaign_response(const PacketCampaignResponse& response) {
     string text = "Server packet #" + to_string(response.sequence) + " | " + packet_name(response.packet, response.context) + "\n" +
         string(packet_campaign_response_name(response.kind)) + " | +" + to_string(response.after_write_us) + " us after write\n" + "Payload " +
         to_string(response.payload_size) + " bytes | retained " + to_string(response.packet.payload.size()) + "\n";
+
     if (response.payload_truncated) {
         text += "Payload retention limit reached; these bytes are a prefix.\nHex prefix: " + encode_packet_hex(response.packet.payload) + "\n";
     } else {
         text += describe_packet(response.packet, response.context);
     }
+
     if (response.validation_failed) {
         text += "The original event reported a payload validation failure.\n";
     }
+
     return text;
 }
 
