@@ -13,7 +13,16 @@ namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_INTERCEPTION_RULE_CHARACTERS = 96;
 
-enum class InterceptionAction { Arm, Forward, Drop, Disable, Edit, EditField, Reset, ForwardEdited };
+enum class InterceptionAction {
+    Arm,
+    Forward,
+    Drop,
+    Disable,
+    Edit,
+    EditField,
+    Reset,
+    ForwardEdited
+};
 
 struct InterceptionCommand {
     InterceptionAction action;
@@ -35,16 +44,20 @@ struct InterceptionSnapshot {
     bool armed = false;
     PacketDirection direction = PacketDirection::ClientToServer;
     std::int32_t identifier = 0;
+
     std::optional<PacketHistoryEntry> held;
     std::optional<MinecraftPacket> edited;
     std::uint64_t edit_revision = 0;
+
     std::size_t frames = 0;
     std::size_t bytes = 0;
     std::size_t maximum_frames = 0;
     std::size_t maximum_bytes = 0;
     std::int64_t remaining_ms = 0;
+
     std::optional<PlayPacketInterception> last_decision;
     std::optional<PlayPacketDelivery> last_write;
+
     InterceptionHoldMode hold_mode = InterceptionHoldMode::Timed;
     InterceptionPolicy policy = InterceptionPolicy::PreserveOrder;
 };

@@ -31,8 +31,10 @@ struct SessionSnapshot {
     std::size_t delayed_write_bytes = 0;
     std::size_t delayed_writes = 0;
     bool wire_encrypted = false;
+
     std::string phase_label() const {
         const char* phase = "Unknown";
+
         switch (state) {
             case ProtocolState::Handshake:
                 phase = "Handshake";
@@ -50,28 +52,49 @@ struct SessionSnapshot {
                 phase = "Play";
                 break;
         }
+
         return std::string(phase) + (protocol ? " | protocol " + std::to_string(*protocol) : " | negotiating protocol");
     }
+
     std::string connection_label() const {
         return (client_address.empty() ? std::string("Minecraft connection") : "Minecraft " + client_address) + " | " + phase_label();
     }
-    bool can_observe_entities() const { return protocol && state == ProtocolState::Play && inspecting && !identity.empty(); }
-    bool can_process_spatial_event(std::uint64_t observed_generation) const { return can_observe_entities() && protocol_generation == observed_generation; }
-    bool can_run_packet_handler() const {
-        return protocol && inspecting && !identity.empty() &&
-            (state == ProtocolState::Handshake || state == ProtocolState::Status || state == ProtocolState::Login || state == ProtocolState::Configuration ||
-                (state == ProtocolState::Play && ready && encrypted));
+
+    bool can_observe_entities() const {
+        return protocol && state == ProtocolState::Play && inspecting && !identity.empty();
     }
+
+    bool can_process_spatial_event(std::uint64_t observed_generation) const {
+        return can_observe_entities() && protocol_generation == observed_generation;
+    }
+
+    bool can_run_packet_handler() const {
+        if (!protocol || !inspecting || identity.empty()) {
+            return false;
+        }
+
+        return state == ProtocolState::Handshake ||
+            state == ProtocolState::Status ||
+            state == ProtocolState::Login ||
+            state == ProtocolState::Configuration ||
+            (state == ProtocolState::Play && ready && encrypted);
+    }
+
     bool can_process_packet_handler(ProtocolState observed_state, std::uint64_t observed_generation) const {
         if (!protocol || !inspecting || identity.empty()) {
             return false;
         }
+
         if (state == observed_state && protocol_generation == observed_generation) {
             return can_run_packet_handler();
         }
-        const bool successor = (observed_state == ProtocolState::Handshake && (state == ProtocolState::Status || state == ProtocolState::Login)) ||
-            (observed_state == ProtocolState::Login && (state == ProtocolState::Configuration || state == ProtocolState::Play));
-        return successor && protocol_generation > 0 && observed_generation == protocol_generation - 1;
+
+        const bool handshake_successor = observed_state == ProtocolState::Handshake && (state == ProtocolState::Status || state == ProtocolState::Login);
+        const bool login_successor = observed_state == ProtocolState::Login && (state == ProtocolState::Configuration || state == ProtocolState::Play);
+
+        return (handshake_successor || login_successor) &&
+            protocol_generation > 0 &&
+            observed_generation == protocol_generation - 1;
     }
 };
 

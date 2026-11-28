@@ -13,21 +13,29 @@ struct ProxySettings {
     std::string server_port = "25565";
     std::string listen_address = "127.0.0.1";
     std::string listen_port = "25565";
+
     std::string mode = "agent-intercept";
     std::string agent_socket;
+
     bool capture_enabled = false;
     std::string capture_path;
     std::string capture_payload = "full";
     std::string capture_direction = "both";
     std::string capture_packets = "all";
     std::string capture_maximum_bytes = "67108864";
+
     std::string play_log = "important";
+
     bool operator==(const ProxySettings&) const = default;
 };
 
 ProxySettings default_proxy_settings();
 
-enum class ProxyConnectionState { Stopped, Starting, Listening };
+enum class ProxyConnectionState {
+    Stopped,
+    Starting,
+    Listening
+};
 
 struct ProxyConnectionSnapshot {
     ProxyConnectionState state = ProxyConnectionState::Stopped;
@@ -43,11 +51,13 @@ struct ProxyConnectionAccess {
     ProxySettings settings;
     std::string settings_path;
     std::string message;
+
     std::function<ProxyConnectionSnapshot()> snapshot;
     std::function<std::expected<void, std::string>(const ProxySettings&)> start;
     std::function<void()> stop;
     std::function<std::expected<void, std::string>(const ProxySettings&)> save;
     std::function<std::expected<void, std::string>(const ProxySettings&)> validate;
+
     bool settings_saved = false;
 };
 
