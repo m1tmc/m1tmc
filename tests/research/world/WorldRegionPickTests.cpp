@@ -2,6 +2,7 @@
 
 #include "WorldMousePickTestSupport.hpp"
 #include "WorldRegionPickTestSupport.hpp"
+#include "WorldRayTestSupport.hpp"
 
 #include <cstdio>
 

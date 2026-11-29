@@ -29,8 +29,8 @@ using m1tmc::PacketDraft;
 using m1tmc::TuiMutations;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_width;
-using m1tmc::test::campaigns::contains;
-using m1tmc::test::campaigns::type;
+using m1tmc::test::contains_line;
+using m1tmc::test::type_keys;
 #endif
 
 using boost::asio::io_context;
@@ -402,10 +402,10 @@ void test_tui(const path& directory) {
     ui.key('\r');
     ui.key('R');
 
-    require(contains(render_test_page(ui.render(24, 80), 80, 24), "500"), "The run dialog must offer an explicit response window.");
+    require(contains_line(render_test_page(ui.render(24, 80), 80, 24), "500"), "The run dialog must offer an explicit response window.");
 
     ui.key(21);
-    type(ui, "1 2 0 1000");
+    type_keys(ui, "1 2 0 1000");
     ui.key('\r');
     ui.key('\r');
     m1tmc::test::run_until(fixture.context, [&] {
@@ -418,30 +418,30 @@ void test_tui(const path& directory) {
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
 
     require(
-        contains(screen, "Subsequent traffic") &&
-        contains(screen, "#201") &&
-        contains(screen, "set_slot"),
+        contains_line(screen, "Subsequent traffic") &&
+        contains_line(screen, "#201") &&
+        contains_line(screen, "set_slot"),
         "The response view must show original server packet identities for the selected case."
     );
 
     ui.key('r');
 
-    require(!ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "return to cases"), "A response selection must not accidentally become a campaign send selection.");
+    require(!ui.input_active() && contains_line(render_test_page(ui.render(30, 160), 160, 30), "return to cases"), "A response selection must not accidentally become a campaign send selection.");
 
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Complete response evidence must open the existing read-only inspector.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Complete response evidence must open the existing read-only inspector.");
 
     ui.key('u');
     fixture.observe(response("position", vector<byte>(6000, byte{0}), 202));
     ui.key('j');
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "payload is incomplete"), "Truncated evidence must not masquerade as a complete inspectable packet.");
 
     ui.key('E');
     ui.key(21);
-    type(ui, (directory / "tui-evidence.json").string());
+    type_keys(ui, (directory / "tui-evidence.json").string());
     ui.key('\r');
 
     require(exists(directory / "tui-evidence.json"), "The TUI must save current-run evidence through its explicit file dialog.");
@@ -450,7 +450,7 @@ void test_tui(const path& directory) {
     screen = render_test_page(page, 80, 24);
 
     require(
-        contains(screen, "Esc repeater") &&
+        contains_line(screen, "Esc repeater") &&
         std::ranges::any_of(page.actions, [](const auto& action) {
             return action.key == 'E' && action.enabled;
         }),

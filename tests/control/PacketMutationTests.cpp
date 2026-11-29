@@ -39,8 +39,8 @@ using m1tmc::TuiMutations;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::test::campaigns::contains;
-using m1tmc::test::campaigns::type;
+using m1tmc::test::contains_line;
+using m1tmc::test::type_keys;
 #endif
 
 using m1tmc::capture_experiment_value;
@@ -537,15 +537,15 @@ void test_tui(const std::filesystem::path& directory) {
     ui.open(1, *drafts.find(*id));
     ui.key('g');
     ui.key(21);
-    type(ui, "field slotId 0,9");
+    type_keys(ui, "field slotId 0,9");
     ui.key('\r');
     auto screen = render_test_page(ui.render(30, 160), 160, 30);
 
     require(
         generated_count == 1 &&
-        contains(screen, "Packet experiments") &&
-        contains(screen, "Schema valid") &&
-        contains(screen, "Invalid edit"),
+        contains_line(screen, "Packet experiments") &&
+        contains_line(screen, "Schema valid") &&
+        contains_line(screen, "Invalid edit"),
         "TUI must show validators and rejected cases without sending."
     );
 
@@ -554,28 +554,28 @@ void test_tui(const std::filesystem::path& directory) {
     require(
         stage_count == 1 &&
         drafts.snapshot().size() == 2 &&
-        contains(render_test_page(ui.render(30, 160), 160, 30), "Created draft 2"),
+        contains_line(render_test_page(ui.render(30, 160), 160, 30), "Created draft 2"),
         "Copying must create an unsent draft."
     );
 
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Cases must open the existing byte inspector.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "Bytes | Read-only snapshot |"), "Cases must open the existing byte inspector.");
 
     ui.key('e');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Read-only"), "Candidate byte inspection must not edit the batch or source.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "Read-only"), "Candidate byte inspection must not edit the batch or source.");
 
     ui.key('u');
     ui.key('j');
     ui.key('d');
 
-    require(drafts.snapshot().size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "Rejected cases"), "TUI must block promotion of rejected cases.");
+    require(drafts.snapshot().size() == 2 && contains_line(render_test_page(ui.render(30, 160), 160, 30), "Rejected cases"), "TUI must block promotion of rejected cases.");
 
     ui.key('S');
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Saved script"), "Script export must save without execution.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "Saved script"), "Script export must save without execution.");
 
     const auto filename = directory / "scripts" / ("mutations-" + workspace.snapshot()->id.substr(0, 12) + ".m1t");
 
@@ -583,7 +583,7 @@ void test_tui(const std::filesystem::path& directory) {
 
     ui.key('w');
     ui.key(21);
-    type(ui, (directory / "tui.json").string());
+    type_keys(ui, (directory / "tui.json").string());
     ui.key('\r');
 
     require(load_packet_mutations(directory / "tui.json").has_value(), "TUI JSON exports must be reproducible archives.");
@@ -602,11 +602,11 @@ void test_tui(const std::filesystem::path& directory) {
     ui.key('k');
     ui.key('d');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "no longer active") && drafts.snapshot().size() == 2, "Closed sessions must not stage new drafts.");
 
     screen = render_test_page(ui.render(24, 80), 80, 24);
 
-    require(contains(screen, "Esc repeater"), "The exit shortcut must remain visible in a minimum-size terminal.");
+    require(contains_line(screen, "Esc repeater"), "The exit shortcut must remain visible in a minimum-size terminal.");
 
     for (const auto& line : screen) {
         require(screen_width(line) <= 79, "Mutation view must fit a minimum-size terminal.");
@@ -651,22 +651,22 @@ void test_variant_controls() {
     require(
         generations == 1 &&
         !ui.input_active() &&
-        contains(page.primary.lines, "Invalid edit") &&
-        contains(page.primary.lines, "slotId="),
+        contains_line(page.primary.lines, "Invalid edit") &&
+        contains_line(page.primary.lines, "slotId="),
         "The boundary choice must use real engine values, preserving invalid cases for inspection."
     );
-    require(!contains(page.secondary.lines, "Source:") && !contains(page.secondary.lines, "Candidate:"), "Default case details must explain the change without complete packet dumps.");
+    require(!contains_line(page.secondary.lines, "Source:") && !contains_line(page.secondary.lines, "Candidate:"), "Default case details must explain the change without complete packet dumps.");
 
     ui.key('i');
 
-    require(contains(ui.render(30, 160).secondary.lines, "Source:"), "Full original and variant evidence must remain available explicitly.");
+    require(contains_line(ui.render(30, 160).secondary.lines, "Source:"), "Full original and variant evidence must remain available explicitly.");
 
     source = opaque();
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     page = ui.render(24, 80);
 
     require(
-        contains(page.status, "No fully decoded") &&
+        contains_line(page.status, "No fully decoded") &&
         std::ranges::none_of(page.sections, [](const auto& action) {
             return (action.key == '1' || action.key == '2') && action.enabled;
         }),
@@ -675,13 +675,13 @@ void test_variant_controls() {
 
     ui.key('\r');
     ui.key(21);
-    type(ui, "oops");
+    type_keys(ui, "oops");
     ui.key('\r');
 
     require(ui.input_active() && ui.render(24, 80).message.contains("whole number"), "Malformed numeric controls must keep the edit visible with actionable feedback.");
 
     ui.key(21);
-    type(ui, "2");
+    type_keys(ui, "2");
     ui.key('\r');
     ui.key('G');
     page = ui.render(30, 160);
@@ -689,7 +689,7 @@ void test_variant_controls() {
     require(
         generations == 2 &&
         page.primary.lines.size() == 2 &&
-        contains(page.primary.lines, "Raw layout"),
+        contains_line(page.primary.lines, "Raw layout"),
         "Configured raw-byte variants must retain exact opaque payloads and their validation limitations."
     );
 }

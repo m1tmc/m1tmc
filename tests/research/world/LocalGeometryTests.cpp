@@ -2,7 +2,7 @@
 
 #include "EntityReferenceSources.hpp"
 #include "TestSupport.hpp"
-#include "WorldTargetTestSupport.hpp"
+#include "WorldRayTestSupport.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/EntityType.hpp"
 #include "protocol/LocalEntityReference.hpp"

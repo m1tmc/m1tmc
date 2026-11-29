@@ -26,8 +26,8 @@ using m1tmc::TuiMutations;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::test::campaigns::contains;
-using m1tmc::test::campaigns::type;
+using m1tmc::test::contains_line;
+using m1tmc::test::type_keys;
 #endif
 
 using boost::asio::io_context;
@@ -513,7 +513,7 @@ void test_tui_run_controls() {
         ui.paste(value);
     }
 
-    require(runs == 0 && contains(render_test_page(ui.render(24, 80), 80, 24), "Enter reviews selected cases"), "Pasted input must not start a campaign and the dialog must describe its review action.");
+    require(runs == 0 && contains_line(render_test_page(ui.render(24, 80), 80, 24), "Enter reviews selected cases"), "Pasted input must not start a campaign and the dialog must describe its review action.");
 
     ui.key(27);
 
@@ -521,7 +521,7 @@ void test_tui_run_controls() {
 
     ui.key('R');
     ui.key(21);
-    type(ui, "1 4 0");
+    type_keys(ui, "1 4 0");
     ui.key('\r');
 
     require(runs == 0, "Reviewing advanced options must not start the campaign.");
@@ -532,7 +532,7 @@ void test_tui_run_controls() {
     require(
         runs == 1 &&
         fixture.packets.size() == 1 &&
-        contains(render_test_page(ui.render(30, 160), 160, 30), "queued"),
+        contains_line(render_test_page(ui.render(30, 160), 160, 30), "queued"),
         "An explicit Enter must start the selected campaign and show its pending write."
     );
 
@@ -541,7 +541,7 @@ void test_tui_run_controls() {
     ui.key('x');
     fixture.deliver(102);
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains(render_test_page(ui.render(30, 160), 160, 30), "Socket writes: 2"), "Stop must keep per-case write progress visible.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "stopped") && contains_line(render_test_page(ui.render(30, 160), 160, 30), "Socket writes: 2"), "Stop must keep per-case write progress visible.");
 
     ui.key('R');
     ui.key('\r');
@@ -558,7 +558,7 @@ void test_tui_run_controls() {
     const auto screen = render_test_page(page, 80, 24);
 
     require(
-        contains(screen, "Esc repeater") &&
+        contains_line(screen, "Esc repeater") &&
         std::ranges::any_of(page.actions, [](const auto& action) {
             return action.key == 'r' && action.enabled;
         }),
@@ -571,11 +571,11 @@ void test_tui_run_controls() {
 
     ui.key('r');
 
-    require(ui.input_active() && contains(render_test_page(ui.render(30, 160), 160, 30), "Run experiment | settings"), "The common run action must expose structured settings rather than a positional command.");
+    require(ui.input_active() && contains_line(render_test_page(ui.render(30, 160), 160, 30), "Run experiment | settings"), "The common run action must expose structured settings rather than a positional command.");
 
     ui.key('c');
 
-    require(contains(render_test_page(ui.render(30, 160), 160, 30), "Confirm experiment"), "Review must require a separate explicit confirmation.");
+    require(contains_line(render_test_page(ui.render(30, 160), 160, 30), "Confirm experiment"), "Review must require a separate explicit confirmation.");
 
     ui.key(27);
 
@@ -585,7 +585,7 @@ void test_tui_run_controls() {
     fixture.session.reset();
     ui.key('\r');
 
-    require(fixture.packets.size() == 2 && contains(render_test_page(ui.render(30, 160), 160, 30), "no longer active"), "A session lost after review must reject confirmation without sending stale variants.");
+    require(fixture.packets.size() == 2 && contains_line(render_test_page(ui.render(30, 160), 160, 30), "no longer active"), "A session lost after review must reject confirmation without sending stale variants.");
 }
 #endif
 

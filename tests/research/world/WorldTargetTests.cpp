@@ -2,6 +2,7 @@
 
 #include "EntityReferenceTestSupport.hpp"
 #include "WorldTargetTestSupport.hpp"
+#include "WorldRayTestSupport.hpp"
 #include "protocol/BlockGeometry.hpp"
 #include "protocol/BlockState.hpp"
 

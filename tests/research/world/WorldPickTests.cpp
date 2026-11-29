@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "WorldTargetTestSupport.hpp"
+#include "WorldRayTestSupport.hpp"
 
 #include <cstdio>
 

@@ -31,8 +31,8 @@ using m1tmc::TuiMutations;
 using m1tmc::test::render_test_page;
 using m1tmc::test::screen_lines;
 using m1tmc::test::screen_width;
-using m1tmc::test::campaigns::contains;
-using m1tmc::test::campaigns::type;
+using m1tmc::test::contains_line;
+using m1tmc::test::type_keys;
 #endif
 
 using m1tmc::describe_packet_campaign;
@@ -429,33 +429,33 @@ void test_browser(const path& directory) {
     TuiCampaigns ui(directory);
     ui.open();
     ui.key('o');
-    type(ui, (directory / "before-evidence.json").string());
+    type_keys(ui, (directory / "before-evidence.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"), "The browser must open a saved run without any session access.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"), "The browser must open a saved run without any session access.");
 
     ui.key('b');
     ui.key('o');
-    type(ui, (directory / "after-evidence.json").string());
+    type_keys(ui, (directory / "after-evidence.json").string());
     ui.key('\r');
     ui.key('c');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | comparison"), "Pinned and opened runs must be comparable in the TUI.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "Runs | comparison"), "Pinned and opened runs must be comparable in the TUI.");
 
     ui.key('c');
     ui.key('u');
     ui.key('s');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "read-only"), "Saved candidates must open a read-only byte inspector.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "read-only"), "Saved candidates must open a read-only byte inspector.");
 
     ui.key('u');
     ui.key('o');
-    type(ui, (directory / "missing.json").string());
+    type_keys(ui, (directory / "missing.json").string());
     ui.key('\r');
 
     require(
-        contains(render_test_page(ui.render(24, 120), 120, 24), "regular saved file") &&
-        contains(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"),
+        contains_line(render_test_page(ui.render(24, 120), 120, 24), "regular saved file") &&
+        contains_line(render_test_page(ui.render(24, 120), 120, 24), "Saved experiment 1"),
         "Failed loads must leave the current run intact."
     );
     require(ui.input_active(), "Failed paths must stay editable for correction.");
@@ -463,18 +463,18 @@ void test_browser(const path& directory) {
     ui.cancel_input();
 
     ui.key('o');
-    type(ui, (directory / "prefix-evidence.json").string());
+    type_keys(ui, (directory / "prefix-evidence.json").string());
     ui.key('\r');
     ui.key('v');
     ui.key('u');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
 
     ui.key('o');
-    type(ui, (directory / "settings.json").string());
+    type_keys(ui, (directory / "settings.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Runs | experiment settings"), "The saved-file browser must also inspect recipe and timing settings.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "Runs | experiment settings"), "The saved-file browser must also inspect recipe and timing settings.");
 
     for (const auto& line : render_test_page(ui.render(22, 80), 80, 22)) {
         require(screen_width(line) < 80 && line.find('\x1b') == string::npos, "Saved-file pages must fit the minimum terminal and sanitize file content.");
@@ -485,7 +485,7 @@ void test_operational_results(const path& directory) {
     TuiCampaigns browser(directory);
     browser.open();
     browser.key('o');
-    type(browser, (directory / "before-evidence.json").string());
+    type_keys(browser, (directory / "before-evidence.json").string());
     browser.key('\r');
     auto page = browser.render(30, 120);
 
@@ -493,14 +493,14 @@ void test_operational_results(const path& directory) {
         page.primary.heading == "CASE  WRITE STATE        OBSERVED" &&
         page.primary.lines[0].contains("Socket written") &&
         page.status.front().contains("recorded state: completed") &&
-        contains(page.secondary.lines, "Minecraft acceptance"),
+        contains_line(page.secondary.lines, "Minecraft acceptance"),
         "Saved runs must distinguish recorded completion and socket writes from Minecraft acceptance."
     );
-    require(contains(page.secondary.lines, "Inventory updates: 1") && !contains(page.secondary.lines, "#201"), "Saved results must summarize traffic classifications without expanding the retained sequence by default.");
+    require(contains_line(page.secondary.lines, "Inventory updates: 1") && !contains_line(page.secondary.lines, "#201"), "Saved results must summarize traffic classifications without expanding the retained sequence by default.");
 
     browser.key('i');
 
-    require(contains(browser.render(30, 120).secondary.lines, "Saved campaign 1"), "Full historical provenance must remain accessible explicitly.");
+    require(contains_line(browser.render(30, 120).secondary.lines, "Saved campaign 1"), "Full historical provenance must remain accessible explicitly.");
 
     browser.key('i');
     browser.navigate(1);
@@ -528,12 +528,12 @@ void test_operational_results(const path& directory) {
     page = preview.render(30, 120);
 
     require(
-        contains(page.status, "queued: 1 | unconfirmed: 1") &&
+        contains_line(page.status, "queued: 1 | unconfirmed: 1") &&
         page.primary.lines[0].contains("Write unconfirmed") &&
         page.primary.styles[0].back().tone == m1tmc::TuiTone::Modified,
         "Unconfirmed writes must remain separate from packets known to be queued."
     );
-    require(contains(page.secondary.lines, "Write confirmation deadline expired."), "The selected write failure must remain inspectable.");
+    require(contains_line(page.secondary.lines, "Write confirmation deadline expired."), "The selected write failure must remain inspectable.");
     require(std::ranges::none_of(page.actions, [](const auto& action) {
         return (action.key == 'r' || action.key == 'x') && action.enabled;
     }), "Run and stop controls must be unavailable without their execution callbacks.");
@@ -611,9 +611,9 @@ void test_regenerated_variants_start_unexecuted(const path& directory) {
     require(
         generations == 2 &&
         preview.title.contains("Variants") &&
-        contains(preview.status, "Preview cases:") &&
-        contains(preview.primary.lines, "Not run") &&
-        !contains(preview.primary.lines, "Socket written"),
+        contains_line(preview.status, "Preview cases:") &&
+        contains_line(preview.primary.lines, "Not run") &&
+        !contains_line(preview.primary.lines, "Socket written"),
         "Regenerating identical variants must not reattach an earlier run's results to a fresh preview."
     );
 
@@ -621,7 +621,7 @@ void test_regenerated_variants_start_unexecuted(const path& directory) {
     ui.key('c');
     ui.key('\r');
 
-    require(ui.render(30, 120).title.contains("Run 2") && contains(ui.render(30, 120).primary.lines, "Queued"), "A newly confirmed run must display its authoritative results after regeneration.");
+    require(ui.render(30, 120).title.contains("Run 2") && contains_line(ui.render(30, 120).primary.lines, "Queued"), "A newly confirmed run must display its authoritative results after regeneration.");
 }
 
 void test_settings_in_preview(const path& directory) {
@@ -655,7 +655,7 @@ void test_settings_in_preview(const path& directory) {
     ui.key('g');
     ui.key('\r');
     ui.key('l');
-    type(ui, (directory / "settings.json").string());
+    type_keys(ui, (directory / "settings.json").string());
     ui.key('\r');
     ui.key('R');
 
@@ -670,11 +670,11 @@ void test_settings_in_preview(const path& directory) {
     ui.key('\r');
     ui.key('R');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "1 2 250 500"), "The run dialog must offer the saved range and timing explicitly.");
 
     ui.key('\r');
 
-    require(sends == 0 && contains(render_test_page(ui.render(24, 120), 120, 24), "Confirm experiment"), "Advanced run settings must pass through the shared final send confirmation.");
+    require(sends == 0 && contains_line(render_test_page(ui.render(24, 120), 120, 24), "Confirm experiment"), "Advanced run settings must pass through the shared final send confirmation.");
 
     ui.key('\r');
 
@@ -683,10 +683,10 @@ void test_settings_in_preview(const path& directory) {
     active = completed_run();
     active.status = PacketCampaignStatus::Running;
     ui.key('l');
-    type(ui, (directory / "settings.json").string());
+    type_keys(ui, (directory / "settings.json").string());
     ui.key('\r');
 
-    require(contains(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"), "Loading settings during an active run must not discard its preview or execution state.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "Stop the current campaign"), "Loading settings during an active run must not discard its preview or execution state.");
 }
 #endif
 

@@ -2,7 +2,7 @@
 
 #include "EntityReferenceTestSupport.hpp"
 #include "TestSupport.hpp"
-#include "WorldTargetTestSupport.hpp"
+#include "WorldRayTestSupport.hpp"
 #include "app/EntityReferencePreparation.hpp"
 #include "platform/Files.hpp"
 #include "protocol/EntityType.hpp"
