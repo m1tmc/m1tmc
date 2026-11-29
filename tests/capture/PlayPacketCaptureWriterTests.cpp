@@ -35,8 +35,6 @@ using m1tmc::ProtocolState;
 using m1tmc::serialize_play_packet_event_json;
 using nlohmann::json;
 
-constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
-constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 using m1tmc::MinecraftPacket;
 using m1tmc::PlayPacketCaptureError;
 using m1tmc::PlayPacketCaptureWriter;
@@ -47,6 +45,9 @@ using std::ofstream;
 using std::string;
 using std::vector;
 using std::filesystem::path;
+
+constexpr PacketContext CLIENTBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
+constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 
 void test_writer_writes_json_lines() {
     const path capture_path = std::filesystem::temp_directory_path() / "m1tmc-play-packet-capture-writer-test.jsonl";
@@ -89,33 +90,57 @@ void test_writer_writes_json_lines() {
 void test_login_capture_redaction() {
     const path file = std::filesystem::temp_directory_path() / "m1tmc-login-capture-metadata-test.jsonl";
     auto writer = create_play_packet_capture_writer(file);
+
     require(writer.has_value(), "The Login metadata capture fixture must open.");
+
     PlayPacketEventSource source;
     auto payload = m1tmc::test::encode_minecraft_string("PrivateFixture");
     payload.resize(payload.size() + 16);
     const auto event = source.make_received_event({0, payload}, {772, ProtocolState::Login, PacketDirection::ClientToServer});
     const auto local = json::parse(serialize_play_packet_event_json(event));
-    require(local["original"]["payload_hex"].is_string() && local["original"]["name"] == "login_start",
-        "Explicit local serialization must preserve Login raw inspection and known names.");
+
+    require(local["original"]["payload_hex"].is_string() && local["original"]["name"] == "login_start", "Explicit local serialization must preserve Login raw inspection and known names.");
     require((*writer)->write(event).has_value() && (*writer)->flush().has_value(), "A full-mode capture must safely write Login metadata.");
+
     ifstream input(file);
     string line;
     std::getline(input, line);
     const auto saved = json::parse(line);
-    require(saved["payload_mode"] == "metadata" && saved["original"]["payload_size"] == payload.size() && saved["original"]["name"] == "login_start" &&
-            !saved["original"].contains("payload_hex") && !saved["original"].contains("decoded"),
-        "Automatic capture must never persist Login payloads even when full capture was configured before Login observation existed.");
-    require(line.find(local["original"]["payload_hex"].get<string>()) == string::npos && event.original.payload == payload,
-        "Metadata redaction must omit sensitive bytes without mutating the in-memory observation.");
+
+    require(
+        saved["payload_mode"] == "metadata" &&
+        saved["original"]["payload_size"] == payload.size() &&
+        saved["original"]["name"] == "login_start" &&
+        !saved["original"].contains("payload_hex") &&
+        !saved["original"].contains("decoded"),
+        "Automatic capture must never persist Login payloads even when full capture was configured before Login observation existed."
+    );
+    require(line.find(local["original"]["payload_hex"].get<string>()) == string::npos && event.original.payload == payload, "Metadata redaction must omit sensitive bytes without mutating the in-memory observation.");
+
     const auto reopened = m1tmc::parse_capture_record(line);
-    require(reopened && reopened->original && reopened->original->payload_size == payload.size() && !reopened->original->payload &&
-            reopened->result_is_original && !reopened->result && !reopened->replacement,
-        "Reopening a Login capture must not recover redacted bytes through either the original packet or its result alias.");
+
+    require(
+        reopened &&
+        reopened->original &&
+        reopened->original->payload_size == payload.size() &&
+        !reopened->original->payload &&
+        reopened->result_is_original &&
+        !reopened->result &&
+        !reopened->replacement,
+        "Reopening a Login capture must not recover redacted bytes through either the original packet or its result alias."
+    );
+
     for (const auto variant : {m1tmc::CapturePayloadSelection::Original, m1tmc::CapturePayloadSelection::Result}) {
         const auto snapshot = m1tmc::snapshot_capture_packet(*reopened, variant, file.string(), 1);
-        require(snapshot && snapshot->packet.payload_size == payload.size() && !snapshot->packet.payload,
-            "Original and result packet exports must both retain metadata-only Login redaction.");
+
+        require(
+            snapshot &&
+            snapshot->packet.payload_size == payload.size() &&
+            !snapshot->packet.payload,
+            "Original and result packet exports must both retain metadata-only Login redaction."
+        );
     }
+
     input.close();
     writer->reset();
     std::filesystem::remove(file);
@@ -148,32 +173,27 @@ void test_capture_options() {
     PlayPacketCaptureOptions options;
 
     require(options.maximum_bytes == 64 * 1024 * 1024, "Capture must have a bounded default size.");
-    require(apply_capture_option(options, "--capture-packets", "0x34,10,0X34").has_value() && options.packet_ids.size() == 2,
-        "Packet filters must parse decimal and hexadecimal IDs and remove duplicates.");
+    require(apply_capture_option(options, "--capture-packets", "0x34,10,0X34").has_value() && options.packet_ids.size() == 2, "Packet filters must parse decimal and hexadecimal IDs and remove duplicates.");
     require(apply_capture_option(options, "--capture-direction", "c2s").has_value(), "Clientbound/serverbound filters must parse.");
-    require(apply_capture_option(options, "--capture-payload", "metadata").has_value() && options.payload_mode == CapturePayloadMode::Metadata,
-        "Metadata option must parse.");
-    require(
-        apply_capture_option(options, "--capture-max-bytes", "0").has_value() && options.maximum_bytes == 0, "Zero must explicitly disable the file limit.");
+    require(apply_capture_option(options, "--capture-payload", "metadata").has_value() && options.payload_mode == CapturePayloadMode::Metadata, "Metadata option must parse.");
+    require(apply_capture_option(options, "--capture-max-bytes", "0").has_value() && options.maximum_bytes == 0, "Zero must explicitly disable the file limit.");
 
     for (const auto* invalid : {"", "0x", "1,", ",1", "1,,2", "-1", "0x80000000", "2147483648", "1,gg"}) {
-        require(!apply_capture_option(options, "--capture-packets", invalid) && options.packet_ids.size() == 2,
-            "Invalid packet lists must be rejected without partial configuration changes.");
+        require(!apply_capture_option(options, "--capture-packets", invalid) && options.packet_ids.size() == 2, "Invalid packet lists must be rejected without partial configuration changes.");
     }
+
     for (const auto* invalid : {"", "-1", "+1", "1MB", "18446744073709551616"}) {
         require(!apply_capture_option(options, "--capture-max-bytes", invalid), "Invalid byte limits must be rejected.");
     }
 
-    require(!apply_capture_option(options, "--capture-direction", "up") && !apply_capture_option(options, "--capture-payload", "hex"),
-        "Invalid capture modes must be rejected.");
+    require(!apply_capture_option(options, "--capture-direction", "up") && !apply_capture_option(options, "--capture-payload", "hex"), "Invalid capture modes must be rejected.");
     require(!apply_capture_option(options, "--capture-typo", "1"), "Unknown capture options must be rejected.");
 
     PlayPacketEventSource source;
     const auto selected = source.make_event(MinecraftPacket{0x34, {byte{0}, byte{2}}}, SERVERBOUND);
     const auto opposite = source.make_event(MinecraftPacket{0x34, {}}, CLIENTBOUND);
 
-    require(
-        matches_capture_filter(selected, options) && !matches_capture_filter(opposite, options), "Direction and ID filters must combine with AND semantics.");
+    require(matches_capture_filter(selected, options) && !matches_capture_filter(opposite, options), "Direction and ID filters must combine with AND semantics.");
 
     const auto delivery = source.make_delivery_event(selected.sequence, SERVERBOUND, 0x34, true, "");
 
@@ -215,23 +235,31 @@ void test_filtering_and_metadata_output() {
 
     const auto status = (*writer)->status();
 
-    require(status.state == m1tmc::CaptureState::Active && status.records == 2 && status.filtered == 2 && status.bytes > 0,
-        "Capture status must report active records, filtered events and accepted bytes.");
+    require(
+        status.state == m1tmc::CaptureState::Active &&
+        status.records == 2 &&
+        status.filtered == 2 &&
+        status.bytes > 0,
+        "Capture status must report active records, filtered events and accepted bytes."
+    );
 
     ifstream input(capture_path);
     string line;
     std::getline(input, line);
     const json packet = json::parse(line);
 
-    require(packet["sequence"] == selected.sequence && packet["dropped_events_before"] == 7,
-        "Filtering must retain selected sequence and preserve queue loss markers.");
+    require(packet["sequence"] == selected.sequence && packet["dropped_events_before"] == 7, "Filtering must retain selected sequence and preserve queue loss markers.");
     require(packet["payload_mode"] == "metadata" && !packet["original"].contains("payload_hex"), "Writer must apply metadata mode.");
 
     std::getline(input, line);
     const json delivered = json::parse(line);
 
-    require(delivered["event"] == "play_packet_delivery" && delivered["send_sequence"] == selected.sequence && delivered["dropped_events_before"] == 0,
-        "Completion must correlate and not repeat prior loss markers.");
+    require(
+        delivered["event"] == "play_packet_delivery" &&
+        delivered["send_sequence"] == selected.sequence &&
+        delivered["dropped_events_before"] == 0,
+        "Completion must correlate and not repeat prior loss markers."
+    );
     require(!std::getline(input, line), "Only the selected injection and completion should be written.");
 
     input.close();
@@ -254,9 +282,12 @@ void test_file_limit() {
 
     require(!stopped && stopped.error() == PlayPacketCaptureError::SizeLimitReached, "Next record must stop capture before exceeding the budget.");
     require(std::filesystem::file_size(capture_path) == options.maximum_bytes, "Size-limit stop must flush the complete prefix without exceeding the limit.");
-    require((*writer)->status().state == m1tmc::CaptureState::LimitReached && (*writer)->status().records == 1 &&
-            (*writer)->status().bytes == options.maximum_bytes,
-        "Capture status must preserve its stopped state and exact completed prefix.");
+    require(
+        (*writer)->status().state == m1tmc::CaptureState::LimitReached &&
+        (*writer)->status().records == 1 &&
+        (*writer)->status().bytes == options.maximum_bytes,
+        "Capture status must preserve its stopped state and exact completed prefix."
+    );
     require(!(*writer)->write(event), "A stopped capture must not resume writing smaller records.");
 
     ifstream input(capture_path);
@@ -270,13 +301,24 @@ void test_file_limit() {
     options.maximum_bytes = record.size();
     writer = create_play_packet_capture_writer(capture_path, options);
 
-    require(writer && !(*writer)->write(event) && std::filesystem::file_size(capture_path) == 0, "An oversized first record must leave an empty file.");
+    require(
+        writer &&
+        !(*writer)->write(event) &&
+        std::filesystem::file_size(capture_path) == 0,
+        "An oversized first record must leave an empty file."
+    );
 
     writer->reset();
     options.maximum_bytes = 0;
     writer = create_play_packet_capture_writer(capture_path, options);
 
-    require(writer && (*writer)->write(event) && (*writer)->write(event) && (*writer)->flush(), "Explicit unlimited mode must allow multiple records.");
+    require(
+        writer &&
+        (*writer)->write(event) &&
+        (*writer)->write(event) &&
+        (*writer)->flush(),
+        "Explicit unlimited mode must allow multiple records."
+    );
     require(std::filesystem::file_size(capture_path) == 2 * (record.size() + 1), "Unlimited mode must preserve complete records.");
 
     writer->reset();
@@ -298,10 +340,12 @@ void test_concurrent_file_limit() {
     std::atomic<unsigned int> limited{0};
     std::atomic<unsigned int> failed{0};
     vector<std::thread> threads;
+
     for (unsigned int index = 0; index < 4; ++index) {
         threads.emplace_back([writer = *opened, &event, &accepted, &limited, &failed] {
             for (unsigned int attempt = 0; attempt < 16; ++attempt) {
                 const auto result = writer->write(event);
+
                 if (result) {
                     ++accepted;
                 } else if (result.error() == PlayPacketCaptureError::SizeLimitReached) {
@@ -312,21 +356,32 @@ void test_concurrent_file_limit() {
             }
         });
     }
+
     for (auto& thread : threads) {
         thread.join();
     }
 
-    require(accepted == 17 && limited == 47 && failed == 0, "Concurrent writes must consume the file budget exactly once per complete record.");
+    require(
+        accepted == 17 &&
+        limited == 47 &&
+        failed == 0,
+        "Concurrent writes must consume the file budget exactly once per complete record."
+    );
     require((*opened)->flush().has_value(), "The completed prefix must remain flushable after the limit.");
 
     const auto status = (*opened)->status();
 
-    require(status.state == m1tmc::CaptureState::LimitReached && status.records == 17 && status.bytes == options.maximum_bytes,
-        "Published status must retain the exact accepted prefix.");
+    require(
+        status.state == m1tmc::CaptureState::LimitReached &&
+        status.records == 17 &&
+        status.bytes == options.maximum_bytes,
+        "Published status must retain the exact accepted prefix."
+    );
 
     ifstream input(capture_path);
     string line;
     unsigned int lines = 0;
+
     while (std::getline(input, line)) {
         require(line == record, "Concurrent writes must not interleave or truncate JSONL records.");
 
@@ -351,5 +406,6 @@ int main() {
     test_concurrent_file_limit();
     test_writer_rejects_unopenable_path();
     test_writer_reports_stream_failures();
+
     return 0;
 }

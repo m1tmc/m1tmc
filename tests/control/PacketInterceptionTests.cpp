@@ -49,12 +49,22 @@ void test_rules() {
     const auto armed = m1tmc::parse_interception_rule("c2s 0x34 30000");
 
     require(
-        armed && armed->action == m1tmc::InterceptionAction::Arm && armed->direction == C2S.direction && armed->identifier == 52 && armed->timeout_ms == 30000,
-        "Rules must retain the exact selector and timeout without a console session field.");
+        armed &&
+        armed->action == m1tmc::InterceptionAction::Arm &&
+        armed->direction == C2S.direction &&
+        armed->identifier == 52 &&
+        armed->timeout_ms == 30000,
+        "Rules must retain the exact selector and timeout without a console session field."
+    );
 
     const auto defaults = m1tmc::parse_interception_rule("s2c 10");
 
-    require(defaults && defaults->timeout_ms == 5000 && defaults->direction == S2C.direction, "Default timeout must be five seconds.");
+    require(
+        defaults &&
+        defaults->timeout_ms == 5000 &&
+        defaults->direction == S2C.direction,
+        "Default timeout must be five seconds."
+    );
     require(m1tmc::parse_interception_rule("c2s 52 100").has_value(), "The minimum timeout must remain accepted.");
 
     for (const auto* text :
@@ -81,7 +91,11 @@ void test_hold_and_release() {
 
     require(queue.head()->packet.payload == SLOT.payload && queue.head()->sequence == 4, "Held inspection must own the outgoing packet.");
     require(
-        queue.blocks(C2S.direction) && !queue.blocks(S2C.direction) && !queue.armed(), "A hold must block only its direction and consume the one-shot rule.");
+        queue.blocks(C2S.direction) &&
+        !queue.blocks(S2C.direction) &&
+        !queue.armed(),
+        "A hold must block only its direction and consume the one-shot rule."
+    );
     require(!queue.arm(S2C.direction, 10, milliseconds(5000)), "Rearming must not replace a held packet.");
     require(queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW).step == InterceptionStep::Buffered, "Nonmatching followers must wait behind the head.");
     require(queue.offer(SLOT, S2C, 6, {byte{6}}, NOW).output == vector<byte>{byte{6}}, "Opposite traffic must continue while held.");
@@ -90,7 +104,12 @@ void test_hold_and_release() {
     const auto released = queue.release(4, true);
 
     require(released && *released == vector<byte>{byte{5}}, "Drop must remove only the head, retaining followers in order.");
-    require(!queue.head() && !queue.armed() && queue.queued_bytes() == 0, "Release must disarm and reset budgets.");
+    require(
+        !queue.head() &&
+        !queue.armed() &&
+        queue.queued_bytes() == 0,
+        "Release must disarm and reset budgets."
+    );
     require(queue.offer(SLOT, C2S, 7, {byte{7}}, NOW).step == InterceptionStep::Pass, "One-shot release must not intercept the next match.");
     require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "Rearming after release should work.");
 
@@ -98,8 +117,7 @@ void test_hold_and_release() {
 
     require(!queue.release(4, true) && queue.head()->sequence == 8, "An earlier hold command must not affect a newly held packet.");
     require(queue.disable() == vector<byte>{byte{8}} && !queue.head(), "Disable must release unchanged.");
-    require(!queue.arm(C2S.direction, -1, milliseconds(5000)) && !queue.arm(C2S.direction, 52, milliseconds(99)),
-        "Invalid rules must be rejected by the backend too.");
+    require(!queue.arm(C2S.direction, -1, milliseconds(5000)) && !queue.arm(C2S.direction, 52, milliseconds(99)), "Invalid rules must be rejected by the backend too.");
 }
 
 void test_limits_and_deadline() {
@@ -114,37 +132,46 @@ void test_limits_and_deadline() {
 
     const auto timeout = queue.offer({99, {}}, C2S, 3, {byte{3}}, NOW + milliseconds(100));
 
-    require(timeout.step == InterceptionStep::TimeoutForward && timeout.output == vector<byte>{byte{1}, byte{2}, byte{3}},
-        "Timeout must forward the held prefix before the current frame.");
+    require(timeout.step == InterceptionStep::TimeoutForward && timeout.output == vector<byte>{byte{1}, byte{2}, byte{3}}, "Timeout must forward the held prefix before the current frame.");
     require(!queue.head() && !queue.armed(), "Timeout must disarm.");
 
     for (const bool byte_limit : {false, true}) {
         require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Limit test should arm.");
 
         queue.offer(SLOT, C2S, 4, {byte{4}}, NOW);
+
         if (!byte_limit) {
             queue.offer({99, {}}, C2S, 5, {byte{5}}, NOW);
         }
+
         const auto result = queue.offer({99, {}}, C2S, 6, byte_limit ? vector<byte>{byte{5}, byte{6}, byte{7}} : vector<byte>{byte{6}}, NOW);
 
         require(result.step == InterceptionStep::OverflowForward, "Both frame and byte limits must forward on overflow.");
-        require(result.output == (byte_limit ? vector<byte>{byte{4}, byte{5}, byte{6}, byte{7}} : vector<byte>{byte{4}, byte{5}, byte{6}}),
-            "Overflow must preserve the full prefix and current frame in order.");
-        require(!queue.armed() && !queue.head() && queue.queued_bytes() == 0, "Overflow must release all held memory and disarm.");
+        require(result.output == (byte_limit ? vector<byte>{byte{4}, byte{5}, byte{6}, byte{7}} : vector<byte>{byte{4}, byte{5}, byte{6}}), "Overflow must preserve the full prefix and current frame in order.");
+        require(
+            !queue.armed() &&
+            !queue.head() &&
+            queue.queued_bytes() == 0,
+            "Overflow must release all held memory and disarm."
+        );
     }
 
     require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Oversized test should arm.");
 
     const auto oversized = queue.offer({52, vector<byte>(65537)}, C2S, 7, {byte{7}}, NOW);
 
-    require(oversized.step == InterceptionStep::OverflowForward && oversized.output == vector<byte>{byte{7}},
-        "Compressed large payloads must not bypass the inspection payload limit.");
+    require(oversized.step == InterceptionStep::OverflowForward && oversized.output == vector<byte>{byte{7}}, "Compressed large payloads must not bypass the inspection payload limit.");
     require(queue.arm(C2S.direction, 52, milliseconds(100)).has_value(), "Clear test should arm.");
 
     queue.offer(SLOT, C2S, 8, {byte{8}}, NOW);
     queue.clear();
 
-    require(!queue.head() && !queue.blocks(C2S.direction) && queue.disable().empty(), "Session closure must discard retained frames without forwarding.");
+    require(
+        !queue.head() &&
+        !queue.blocks(C2S.direction) &&
+        queue.disable().empty(),
+        "Session closure must discard retained frames without forwarding."
+    );
 }
 
 void test_small_packet_burst() {
@@ -154,6 +181,7 @@ void test_small_packet_burst() {
     require(queue.arm(C2S.direction, 52, milliseconds(30000)).has_value(), "Burst fixture should arm.");
 
     queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
+
     for (std::uint64_t sequence = 2; sequence <= 1000; ++sequence) {
         const auto step = queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(sequence * 20));
 
@@ -165,11 +193,16 @@ void test_small_packet_burst() {
     for (std::uint64_t sequence = 1001; sequence <= 4096; ++sequence) {
         queue.offer({99, {}}, C2S, sequence, {byte{2}}, NOW + milliseconds(20000));
     }
+
     const auto overflow = queue.offer({99, {}}, C2S, 4097, {byte{3}}, NOW + milliseconds(20000));
 
-    require(overflow.step == InterceptionStep::OverflowForward && overflow.output.size() == 4097 && overflow.output.front() == byte{1} &&
-            overflow.output.back() == byte{3},
-        "The larger frame budget must still enforce ordered overflow release.");
+    require(
+        overflow.step == InterceptionStep::OverflowForward &&
+        overflow.output.size() == 4097 &&
+        overflow.output.front() == byte{1} &&
+        overflow.output.back() == byte{3},
+        "The larger frame budget must still enforce ordered overflow release."
+    );
 }
 
 void test_disconnect_and_old_deadline() {
@@ -184,8 +217,14 @@ void test_disconnect_and_old_deadline() {
     const auto old_deadline = queue.deadline();
     queue.clear();
 
-    require(!queue.head() && !queue.edited() && queue.queued_frames() == 0 && queue.queued_bytes() == 0 && queue.revision() == 0,
-        "Close must clear the held frame, edits, followers and revision.");
+    require(
+        !queue.head() &&
+        !queue.edited() &&
+        queue.queued_frames() == 0 &&
+        queue.queued_bytes() == 0 &&
+        queue.revision() == 0,
+        "Close must clear the held frame, edits, followers and revision."
+    );
     require(!queue.expired(*old_deadline) && !queue.forward(1, nullopt), "A delayed timeout or command must not release a closed hold.");
     require(queue.arm(C2S.direction, 52, milliseconds(5000)).has_value(), "A fresh lifecycle must arm independently.");
 
@@ -199,32 +238,64 @@ void test_disconnect_and_old_deadline() {
 void test_unlimited_holds() {
     for (const auto action : {m1tmc::InterceptionAction::Forward, m1tmc::InterceptionAction::Drop, m1tmc::InterceptionAction::Disable}) {
         PacketInterception queue;
+
         require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "An unlimited hold must arm explicitly without a duration.");
+
         queue.offer(SLOT, C2S, 1, {byte{1}}, NOW);
         queue.offer(SLOT, C2S, 2, {byte{2}}, NOW + milliseconds(60000));
-        require(queue.head() && !queue.deadline() && !queue.expired(NOW + std::chrono::hours(24)),
-            "Unlimited holds must have no deadline and remain held beyond the former maximum.");
+
+        require(
+            queue.head() &&
+            !queue.deadline() &&
+            !queue.expired(NOW + std::chrono::hours(24)),
+            "Unlimited holds must have no deadline and remain held beyond the former maximum."
+        );
+
         const auto output = action == m1tmc::InterceptionAction::Disable ? queue.disable() : *queue.release(1, action == m1tmc::InterceptionAction::Drop);
-        require(output == (action == m1tmc::InterceptionAction::Drop ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}) && !queue.head(),
-            "Forward, Drop and Disable must release an unlimited hold and its ordered followers.");
+
+        require(output == (action == m1tmc::InterceptionAction::Drop ? vector<byte>{byte{2}} : vector<byte>{byte{1}, byte{2}}) && !queue.head(), "Forward, Drop and Disable must release an unlimited hold and its ordered followers.");
     }
+
     PacketInterception queue(1, 16);
+
     require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "Overflow fixture must arm without a deadline.");
+
     queue.offer(SLOT, C2S, 3, {byte{3}}, NOW);
+
     require(queue.edit_field(3, "slotId=8").has_value(), "Unlimited holds must support local editing.");
+
     const auto overflow = queue.offer(SLOT, C2S, 4, {byte{4}}, NOW + milliseconds(60000));
-    require(overflow.step == InterceptionStep::OverflowForward && overflow.output == vector<byte>{byte{3}, byte{4}} && !queue.head(),
-        "Buffer overflow must forward original traffic even after an unlimited hold was edited.");
+
+    require(
+        overflow.step == InterceptionStep::OverflowForward &&
+        overflow.output == vector<byte>{byte{3}, byte{4}} &&
+        !queue.head(),
+        "Buffer overflow must forward original traffic even after an unlimited hold was edited."
+    );
     require(queue.arm(C2S.direction, SLOT.identifier, milliseconds(100)).has_value(), "Timed mode must remain available.");
+
     queue.offer(SLOT, C2S, 5, {byte{5}}, NOW);
     const auto old_deadline = queue.deadline();
     queue.disable();
+
     require(queue.arm(C2S.direction, SLOT.identifier, nullopt).has_value(), "A timed hold must be replaceable with an unlimited hold.");
+
     queue.offer(SLOT, C2S, 6, {byte{6}}, NOW);
+
     require(!queue.expired(*old_deadline) && queue.head()->sequence == 6, "An old timed deadline must not expire the later unlimited hold.");
+
     queue.clear();
-    require(!queue.head() && !queue.deadline() && queue.queued_bytes() == 0 && !queue.armed(), "Disconnect cleanup must discard unlimited holds and pending bytes.");
+
+    require(
+        !queue.head() &&
+        !queue.deadline() &&
+        queue.queued_bytes() == 0 &&
+        !queue.armed(),
+        "Disconnect cleanup must discard unlimited holds and pending bytes."
+    );
+
     const auto parsed = m1tmc::parse_interception_rule("s2c 0x34 unlimited");
+
     require(parsed && parsed->hold_mode == m1tmc::InterceptionHoldMode::UntilReleased, "Manual parsing must explicitly represent unlimited mode.");
 }
 
@@ -238,16 +309,29 @@ void test_edit_lifecycle() {
     const auto deadline = queue.deadline();
 
     require(queue.edit_field(42, "slotId=7").has_value(), "Typed held editing must use schema fields.");
-    require(queue.edited() && queue.edited()->payload == vector<byte>{byte{0}, byte{7}} && queue.head()->packet.payload == SLOT.payload,
-        "Edits must preserve the original held packet.");
+    require(
+        queue.edited() &&
+        queue.edited()->payload == vector<byte>{byte{0}, byte{7}} &&
+        queue.head()->packet.payload == SLOT.payload,
+        "Edits must preserve the original held packet."
+    );
 
     const auto revision = queue.revision();
 
-    require(!queue.edit_field(42, "slotId=9") && queue.revision() == revision && queue.edited()->payload[1] == byte{7},
-        "Invalid edits must roll back without changing revision.");
+    require(
+        !queue.edit_field(42, "slotId=9") &&
+        queue.revision() == revision &&
+        queue.edited()->payload[1] == byte{7},
+        "Invalid edits must roll back without changing revision."
+    );
     require(!queue.edit(41, {}) && !queue.edit(42, vector<byte>(65537)), "Stale or oversized edits must fail.");
     require(queue.deadline() == deadline && queue.queued_bytes() == 2, "Editing must not extend the timeout or replace the original wire queue.");
-    require(queue.reset(42).has_value() && !queue.edited() && queue.revision() > revision, "Reset must restore the original working copy.");
+    require(
+        queue.reset(42).has_value() &&
+        !queue.edited() &&
+        queue.revision() > revision,
+        "Reset must restore the original working copy."
+    );
     require(queue.edit(42, {byte{0}, byte{8}}).has_value(), "Valid raw edit must save locally.");
     require(queue.disable() == vector<byte>{byte{1}, byte{2}} && !queue.edited(), "Disable must discard edits and release original frames.");
 
@@ -262,9 +346,9 @@ void test_edit_lifecycle() {
 
         const auto result = bounded.offer({99, {}}, C2S, 2, {byte{2}}, NOW + milliseconds(timeout ? 100 : 0));
 
-        require(result.output == vector<byte>{byte{1}, byte{2}} && !bounded.edited(),
-            "Timeout and overflow must discard unsent edits and preserve original bytes.");
+        require(result.output == vector<byte>{byte{1}, byte{2}} && !bounded.edited(), "Timeout and overflow must discard unsent edits and preserve original bytes.");
     }
+
     PacketInterception budget(2, 4);
 
     require(budget.arm(C2S.direction, 0x7FFF, milliseconds(5000)).has_value(), "Budget fixture must arm.");
@@ -272,52 +356,86 @@ void test_edit_lifecycle() {
     budget.offer({0x7FFF, {}}, C2S, 1, {byte{1}}, NOW);
 
     require(budget.edit(1, vector<byte>(100)).has_value(), "A local edit may exceed the remaining wire budget.");
-    require(!budget.forward(1, nullopt) && budget.head() && budget.edited(), "Oversized edited forwarding must fail atomically with the hold intact.");
+    require(
+        !budget.forward(1, nullopt) &&
+        budget.head() &&
+        budget.edited(),
+        "Oversized edited forwarding must fail atomically with the hold intact."
+    );
     require(budget.disable() == vector<byte>{byte{1}}, "Failed edited forwarding must leave the original queue intact.");
 }
 
 void test_selective_hold_policy() {
     using m1tmc::InterceptionPolicy;
+
     for (const auto timeout : {optional<milliseconds>{milliseconds(100)}, optional<milliseconds>{}}) {
         PacketInterception queue;
+
         require(queue.arm(C2S.direction, SLOT.identifier, timeout, InterceptionPolicy::SelectedOnly).has_value(), "Selective interception must support both duration modes.");
         require(queue.offer(SLOT, C2S, 1, {byte{1}}, NOW).step == InterceptionStep::Held, "The first match must be held.");
+
         for (uint64_t sequence = 2; sequence <= 3; ++sequence) {
             const auto passed = queue.offer(SLOT, C2S, sequence, {static_cast<byte>(sequence)}, NOW + milliseconds(10));
+
             require(passed.step == InterceptionStep::Pass && passed.output == vector<byte>{static_cast<byte>(sequence)}, "Even later matching packets must pass unchanged without followers.");
         }
-        require(queue.queued_frames() == 1 && queue.queued_bytes() == 1 && queue.frame_limit() == 1, "Selective mode must retain only the bounded head frame.");
+
+        require(
+            queue.queued_frames() == 1 &&
+            queue.queued_bytes() == 1 &&
+            queue.frame_limit() == 1,
+            "Selective mode must retain only the bounded head frame."
+        );
+
         if (timeout) {
             const auto expired = queue.offer(SLOT, C2S, 4, {byte{4}}, NOW + milliseconds(100));
+
             require(expired.step == InterceptionStep::TimeoutForward && expired.output == vector<byte>{byte{1}, byte{4}}, "Timed selective holds must fail open once at the current stream position.");
+
         } else {
             require(!queue.expired(NOW + std::chrono::hours(24)), "Unlimited selective holds must not expire.");
             require(queue.release(1, true)->empty() && !queue.release(1, false), "Drop must discard only the selected packet and reject stale release.");
         }
+
         require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, InterceptionPolicy::SelectedOnly).has_value(), "Selective mode must rearm.");
+
         queue.offer(SLOT, C2S, 5, {byte{5}}, NOW);
+
         require(queue.disable() == vector<byte>{byte{5}} && queue.queued_bytes() == 0, "Disable must release only the original head and clean up.");
         require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, InterceptionPolicy::SelectedOnly).has_value(), "Disconnect fixture must arm a new selective hold.");
+
         queue.offer(SLOT, C2S, 6, {byte{6}}, NOW);
         queue.clear();
+
         require(!queue.head() && !queue.armed(), "Disconnect must discard selective state.");
     }
-    require(m1tmc::parse_interception_rule("c2s 0x34 unlimited")->policy == InterceptionPolicy::PreserveOrder &&
-            m1tmc::parse_interception_rule("c2s 0x34 unlimited selected")->policy == InterceptionPolicy::SelectedOnly,
-        "Existing manual consumers must retain order unless the new policy is explicit.");
+
+    require(
+        m1tmc::parse_interception_rule("c2s 0x34 unlimited")->policy == InterceptionPolicy::PreserveOrder &&
+        m1tmc::parse_interception_rule("c2s 0x34 unlimited selected")->policy == InterceptionPolicy::SelectedOnly,
+        "Existing manual consumers must retain order unless the new policy is explicit."
+    );
 }
 
 void test_rejected_edit_forwards_original() {
     PacketInterception queue;
     const auto original = encode_injected_packet(SLOT, C2S, 8);
+
     require(original.has_value(), "The compressed original slot packet must encode.");
-    require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, m1tmc::InterceptionPolicy::SelectedOnly).has_value(),
-        "The rejected-edit fixture must arm a selective hold.");
+    require(queue.arm(C2S.direction, SLOT.identifier, std::nullopt, m1tmc::InterceptionPolicy::SelectedOnly).has_value(), "The rejected-edit fixture must arm a selective hold.");
     require(queue.offer(SLOT, C2S, 1, *original, NOW).step == InterceptionStep::Held, "The original packet must be held.");
+
     const auto revision = queue.revision();
-    require(!queue.edit_field(1, "slotId=9") && !queue.edited() && queue.revision() == revision,
-        "A rejected first edit must leave no replacement or revision change.");
+
+    require(
+        !queue.edit_field(1, "slotId=9") &&
+        !queue.edited() &&
+        queue.revision() == revision,
+        "A rejected first edit must leave no replacement or revision change."
+    );
+
     const auto forwarded = queue.forward(1, 8);
+
     require(forwarded && *forwarded == *original, "Forward after a rejected edit must retain the exact original compressed frame.");
     require(!queue.forward(1, 8), "The original packet must only be released once.");
 }
@@ -363,32 +481,46 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
     const auto buffered = queue.offer(follower, context, 3, frame(follower), NOW);
 
     require(held.output.empty(), "Held packets must not advance the destination cipher.");
+
     const bool selective = policy == m1tmc::InterceptionPolicy::SelectedOnly;
+
     require(selective ? buffered.step == InterceptionStep::Pass : buffered.output.empty(), "Followers must follow the selected holding policy.");
+
     if (selective) {
         write(buffered.output);
     }
 
     const MinecraftPacket edited_target{target.identifier, vector<byte>(17, byte{9})};
+
     if (edit) {
         require(queue.edit(2, edited_target.payload).has_value(), "Stream fixture must save an edit across the compression threshold.");
     }
+
     const auto released = drop ? queue.release(2, true) : queue.forward(2, threshold);
 
     require(released.has_value(), "Stream release should succeed.");
 
     write(*released);
     write(frame(suffix));
-    const vector<MinecraftPacket> expected = drop ? vector<MinecraftPacket>{prefix, follower, suffix}
-        : selective ? vector<MinecraftPacket>{prefix, follower, edit ? edited_target : target, suffix}
-                    : vector<MinecraftPacket>{prefix, edit ? edited_target : target, follower, suffix};
+    vector<MinecraftPacket> expected;
+
+    if (drop) {
+        expected = {prefix, follower, suffix};
+    } else if (selective) {
+        expected = {prefix, follower, edit ? edited_target : target, suffix};
+    } else {
+        expected = {prefix, edit ? edited_target : target, follower, suffix};
+    }
+
     require(!queue.forward(2, threshold), "A released packet must never be transmitted twice.");
+
     for (const auto& packet : expected) {
         const auto next = decoder.next_frame();
 
         require(next && next->has_value(), "Released ciphertext must contain complete ordered frames.");
 
         auto body = (**next).packet_data;
+
         if (threshold) {
             const auto uncompressed = decode_compressed_packet(body, *threshold);
 
@@ -396,10 +528,15 @@ void test_encrypted_stream(bool drop, optional<int32_t> threshold, const PacketC
 
             body = *uncompressed;
         }
+
         const auto decoded = decode_minecraft_packet(body);
 
-        require(decoded && decoded->identifier == packet.identifier && decoded->payload == packet.payload,
-            "Dropping or forwarding the head must preserve prefix, followers, suffix and cipher state.");
+        require(
+            decoded &&
+            decoded->identifier == packet.identifier &&
+            decoded->payload == packet.payload,
+            "Dropping or forwarding the head must preserve prefix, followers, suffix and cipher state."
+        );
     }
 
     require(!decoder.next_frame()->has_value(), "Drop must not leak an extra frame.");
@@ -420,6 +557,7 @@ int main() {
     test_rules();
     test_hold_and_release();
     test_limits_and_deadline();
+
     for (const auto& context : {C2S, S2C}) {
         for (const auto threshold : array<optional<int32_t>, 3>{nullopt, 0, 256}) {
             for (const bool edit : {false, true}) {

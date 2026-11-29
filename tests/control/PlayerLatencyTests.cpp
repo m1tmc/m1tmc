@@ -29,6 +29,7 @@ void varint(vector<byte>& payload, std::int32_t value) {
 std::array<byte, 16> uuid(int value = 1) {
     std::array<byte, 16> result{};
     result.back() = static_cast<byte>(value);
+
     return result;
 }
 
@@ -43,6 +44,7 @@ PlayPacketEvent packet(std::uint64_t sequence, const std::string& name, vector<b
     event.original.context = {protocol, ProtocolState::Play, PacketDirection::ServerToClient};
     event.original.identifier = m1tmc::test::play_packet_identifier(protocol, PacketDirection::ServerToClient, name);
     event.original.payload = std::move(payload);
+
     return event;
 }
 
@@ -51,6 +53,7 @@ PlayPacketEvent latency(std::uint64_t sequence, int milliseconds, int identity =
     const auto id = uuid(identity);
     payload.insert(payload.end(), id.begin(), id.end());
     varint(payload, milliseconds);
+
     return packet(sequence, "player_info", std::move(payload), protocol);
 }
 
@@ -58,21 +61,27 @@ PlayPacketEvent spawn(std::uint64_t sequence, int identity = 1, int protocol = 7
     vector<byte> payload{byte{42}};
     const auto id = uuid(identity);
     payload.insert(payload.end(), id.begin(), id.end());
+
     if (protocol == 47) {
         payload.insert(payload.end(), 16, byte{0});
         payload.push_back(byte{127});
+
         return packet(sequence, "named_entity_spawn", std::move(payload), protocol);
     }
+
     varint(payload, 124);
     payload.insert(payload.end(), 27, byte{0});
     varint(payload, 0);
     payload.insert(payload.end(), 6, byte{0});
+
     return packet(sequence, "spawn_entity", std::move(payload), protocol);
 }
 
 m1tmc::EntityRecord current(const EntityTracker& tracker) {
     const auto snapshot = tracker.snapshot();
+
     require(snapshot.entries.size() == 1, "The fixture must retain one current entity.");
+
     return snapshot.entries.front();
 }
 
@@ -81,28 +90,42 @@ void association_and_lifetimes() {
     tracker.record(latency(1, 82));
     tracker.record(spawn(2));
     auto record = current(tracker);
-    require(record.player_latency && record.player_latency->milliseconds == 82 && record.player_latency->sequence == 1,
-        "Latency-only reports preceding a spawn must join by the observed UUID.");
+
+    require(
+        record.player_latency &&
+        record.player_latency->milliseconds == 82 &&
+        record.player_latency->sequence == 1,
+        "Latency-only reports preceding a spawn must join by the observed UUID."
+    );
     require(!record.name, "A latency report must not invent a player name.");
+
     vector<byte> combined{byte{17}, byte{1}};
     const auto identity = uuid();
     combined.insert(combined.end(), identity.begin(), identity.end());
     combined.push_back(byte{5});
+
     for (const char letter : std::string("Alice")) {
         combined.push_back(static_cast<byte>(letter));
     }
+
     combined.push_back(byte{0});
     combined.push_back(byte{44});
     tracker.record(packet(3, "player_info", combined));
-    require(current(tracker).name == "Alice" && current(tracker).player_latency->milliseconds == 44,
-        "Combined add-player and latency flags must retain both confirmed profile and latency observations.");
+
+    require(current(tracker).name == "Alice" && current(tracker).player_latency->milliseconds == 44, "Combined add-player and latency flags must retain both confirmed profile and latency observations.");
+
     tracker.record(latency(4, 34));
     record = current(tracker);
+
     require(record.player_latency->milliseconds == 34 && record.player_latency->sequence == 4, "Latency-only updates must refresh evidence on the matching lifetime.");
+
     tracker.record(latency(5, 999, 2));
+
     require(current(tracker).player_latency->milliseconds == 34, "Other player UUIDs must never overwrite this report.");
+
     const auto lifetime = record.generation;
     tracker.record(spawn(6, 3));
+
     require(!current(tracker).player_latency && current(tracker).generation != lifetime, "Reused numeric IDs must not inherit another UUID's latency.");
     require(tracker.history(42, lifetime).lifetimes.front().player_latency->milliseconds == 34, "Historical lifetime reports must remain inspectable.");
 }
@@ -113,34 +136,59 @@ void failures_and_typed_values() {
     tracker.record(latency(2, 0));
     auto record = current(tracker);
     auto typed = m1tmc::experiment_entity_value(record);
-    require(typed && (*typed)["serverReportedLatency"]["available"] == true && (*typed)["serverReportedLatency"]["milliseconds"] == 0,
-        "A reported zero must remain a valid typed observation.");
+
+    require(
+        typed &&
+        (*typed)["serverReportedLatency"]["available"] == true &&
+        (*typed)["serverReportedLatency"]["milliseconds"] == 0,
+        "A reported zero must remain a valid typed observation."
+    );
+
     auto injected = latency(3, 99);
     injected.injected = true;
     tracker.record(injected);
+
     require(current(tracker).player_latency->milliseconds == 0, "Injected traffic must not fabricate server measurements.");
+
     auto malformed = latency(4, 100);
     malformed.original.payload.pop_back();
     tracker.record(malformed);
     record = current(tracker);
+
     require(record.player_latency && record.player_latency->stale, "Malformed updates must invalidate prior latency freshness.");
+
     typed = m1tmc::experiment_entity_value(record);
-    require(typed && (*typed)["serverReportedLatency"]["available"] == false && !(*typed)["serverReportedLatency"].contains("milliseconds"),
-        "Stale latency must not be exposed as an available numeric value.");
+
+    require(
+        typed &&
+        (*typed)["serverReportedLatency"]["available"] == false &&
+        !(*typed)["serverReportedLatency"].contains("milliseconds"),
+        "Stale latency must not be exposed as an available numeric value."
+    );
+
     tracker.record(latency(5, 61));
+
     require(!current(tracker).player_latency->stale, "A later complete report must restore valid evidence.");
+
     vector<byte> remove{byte{1}};
     const auto id = uuid();
     remove.insert(remove.end(), id.begin(), id.end());
     tracker.record(packet(6, "player_remove", remove));
+
     require(current(tracker).player_latency->stale, "Removing a player profile must invalidate its report.");
+
     tracker.record(spawn(7));
+
     require(!current(tracker).player_latency, "A removed profile report must not reappear on a new lifetime.");
+
     tracker.record(latency(8, -1));
+
     require(!current(tracker).player_latency, "Negative reports must not become measurements.");
+
     tracker.record(latency(9, 50));
     tracker.record_gap(10, "missing input");
     tracker.record(spawn(11));
+
     require(!current(tracker).player_latency, "Evidence gaps must clear cached UUID report association.");
 }
 
@@ -148,15 +196,18 @@ void legacy_and_bounds() {
     EntityTracker legacy;
     legacy.record(spawn(1, 1, 47));
     legacy.record(latency(2, 73, 1, 47));
+
     require(current(legacy).player_latency && current(legacy).player_latency->milliseconds == 73, "Legacy update_latency actions must use the same retained observation model.");
+
     m1tmc::EntityTrackerLimits limits;
     limits.profiles = 2;
     EntityTracker bounded(limits);
+
     for (int identity = 1; identity <= 8; ++identity) {
         bounded.record(latency(identity, 20, identity));
     }
-    require(bounded.snapshot().stats.profiles == 2 && bounded.snapshot().stats.evicted_profiles == 6,
-        "Latency-only profiles must obey the existing profile memory bound.");
+
+    require(bounded.snapshot().stats.profiles == 2 && bounded.snapshot().stats.evicted_profiles == 6, "Latency-only profiles must obey the existing profile memory bound.");
 }
 
 }

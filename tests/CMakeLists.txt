@@ -90,7 +90,7 @@ m1tmc_add_test(agent_key_store_tests agent/AgentKeyStoreTests.cpp m1tmc_agent)
 m1tmc_add_test(agent_session_tests agent/AgentSessionTests.cpp m1tmc_agent)
 m1tmc_add_test(draft_sending_tests transport/DraftSendingTests.cpp m1tmc_transport)
 m1tmc_add_test(interception_command_tests transport/InterceptionCommandTests.cpp m1tmc_transport)
-m1tmc_add_test(script_input_tests capture/ScriptInputTests.cpp m1tmc_connection)
+m1tmc_add_test(script_input_tests control/ScriptInputTests.cpp m1tmc_connection)
 m1tmc_add_test(experiment_snapshot_tests control/ExperimentSnapshotTests.cpp m1tmc_workbench)
 m1tmc_add_test(packet_injection_tests transport/PacketInjectionTests.cpp m1tmc_transport)
 m1tmc_add_test(packet_history_tests control/PacketHistoryTests.cpp m1tmc_workbench)
@@ -139,6 +139,17 @@ m1tmc_add_test(packet_document_tests protocol/PacketDocumentTests.cpp m1tmc_core
 m1tmc_add_test(nbt_field_tests protocol/NbtFieldEditorTests.cpp m1tmc_core)
 m1tmc_add_test(custom_payload_tests protocol/CustomPayloadTests.cpp m1tmc_core)
 m1tmc_add_test(experiment_tests control/ExperimentTests.cpp m1tmc_workbench)
+if(TARGET m1tmc_experiment_tests)
+    target_sources(m1tmc_experiment_tests PRIVATE
+        control/ExperimentEventTests.cpp
+        control/ExperimentNativeValueTests.cpp
+        control/ExperimentFlowTests.cpp
+        control/ExperimentReplacementTests.cpp
+        control/ExperimentCaptureTests.cpp
+        control/ExperimentRunnerTests.cpp
+        control/ExperimentTestSupport.hpp
+    )
+endif()
 m1tmc_add_test(experiment_dispatch_tests control/ExperimentDispatchTests.cpp m1tmc_workbench)
 if(TARGET m1tmc_javascript)
     m1tmc_add_test(experiment_javascript_tests control/ExperimentJavaScriptTests.cpp m1tmc_workbench)
