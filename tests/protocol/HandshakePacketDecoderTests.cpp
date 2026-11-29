@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstddef>
-#include <stdexcept>
 #include <string>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
@@ -24,8 +23,24 @@ using std::byte;
 using std::string;
 
 void test_status_handshake() {
-    const array packet_data{byte{0x00}, byte{0x84}, byte{0x06}, byte{0x09}, byte{'l'}, byte{'o'}, byte{'c'}, byte{'a'}, byte{'l'}, byte{'h'}, byte{'o'},
-        byte{'s'}, byte{'t'}, byte{0x63}, byte{0xDD}, byte{0x01}};
+    const array packet_data{
+        byte{0x00},
+        byte{0x84},
+        byte{0x06},
+        byte{0x09},
+        byte{'l'},
+        byte{'o'},
+        byte{'c'},
+        byte{'a'},
+        byte{'l'},
+        byte{'h'},
+        byte{'o'},
+        byte{'s'},
+        byte{'t'},
+        byte{0x63},
+        byte{0xDD},
+        byte{0x01}
+    };
 
     const auto result = decode_handshake_packet(packet_data);
 
@@ -37,8 +52,24 @@ void test_status_handshake() {
 }
 
 void test_invalid_handshake_intent() {
-    const array packet_data{byte{0x00}, byte{0x84}, byte{0x06}, byte{0x09}, byte{'l'}, byte{'o'}, byte{'c'}, byte{'a'}, byte{'l'}, byte{'h'}, byte{'o'},
-        byte{'s'}, byte{'t'}, byte{0x63}, byte{0xDD}, byte{0x04}};
+    const array packet_data{
+        byte{0x00},
+        byte{0x84},
+        byte{0x06},
+        byte{0x09},
+        byte{'l'},
+        byte{'o'},
+        byte{'c'},
+        byte{'a'},
+        byte{'l'},
+        byte{'h'},
+        byte{'o'},
+        byte{'s'},
+        byte{'t'},
+        byte{0x63},
+        byte{0xDD},
+        byte{0x04}
+    };
 
     const auto result = decode_handshake_packet(packet_data);
 
@@ -56,8 +87,7 @@ void test_handshake_round_trip() {
         const auto decoded_packet = decode_handshake_packet(*encoded_packet);
 
         require(decoded_packet.has_value(), "Encoded handshake should decode.");
-        require(decoded_packet->protocol_version == original_packet.protocol_version,
-            "Protocol detection must retain the actual handshake version across supported releases.");
+        require(decoded_packet->protocol_version == original_packet.protocol_version, "Protocol detection must retain the actual handshake version across supported releases.");
         require(decoded_packet->server_address == original_packet.server_address, "Server address should survive round trip.");
         require(decoded_packet->server_port == original_packet.server_port, "Server port should survive round trip.");
         require(decoded_packet->intent == original_packet.intent, "Handshake intent should survive round trip.");
@@ -70,5 +100,6 @@ int main() {
     test_status_handshake();
     test_invalid_handshake_intent();
     test_handshake_round_trip();
+
     return 0;
 }

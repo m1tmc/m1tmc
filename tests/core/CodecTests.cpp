@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -38,6 +37,7 @@ using std::vector;
 
 void test_single_byte_varint() {
     const array encoded_data{byte{0x7F}};
+
     const auto result = decode_varint(encoded_data);
 
     require(result.has_value(), "Single-byte VarInt should decode successfully.");
@@ -48,6 +48,7 @@ void test_single_byte_varint() {
 
 void test_multi_byte_varint() {
     const array encoded_data{byte{0xAC}, byte{0x02}};
+
     const auto result = decode_varint(encoded_data);
 
     require(result.has_value(), "Multi-byte VarInt should decode successfully.");
@@ -58,6 +59,7 @@ void test_multi_byte_varint() {
 
 void test_incomplete_varint() {
     const array encoded_data{byte{0x80}};
+
     const auto result = decode_varint(encoded_data);
 
     require(result.has_value(), "Incomplete VarInt should not be treated as malformed.");
@@ -66,6 +68,7 @@ void test_incomplete_varint() {
 
 void test_malformed_varint() {
     const array encoded_data{byte{0x80}, byte{0x80}, byte{0x80}, byte{0x80}, byte{0x10}};
+
     const auto result = decode_varint(encoded_data);
 
     require(!result.has_value(), "Oversized VarInt should fail.");
@@ -102,6 +105,7 @@ void test_coalesced_frames() {
 
     const auto first_result = frame_decoder.next_frame();
     const auto second_result = frame_decoder.next_frame();
+
     const auto third_result = frame_decoder.next_frame();
 
     require(first_result.has_value() && first_result->has_value(), "First coalesced frame should decode.");
@@ -120,9 +124,14 @@ void test_varint_encoding() {
 
 void test_signed_varint_boundaries() {
     const vector<int32_t> values{numeric_limits<int32_t>::min(), -1, 0, 127, 128, numeric_limits<int32_t>::max()};
-    const vector<vector<byte>> encoded_values{{byte{0x80}, byte{0x80}, byte{0x80}, byte{0x80}, byte{0x08}},
-        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}}, {byte{0x00}}, {byte{0x7f}}, {byte{0x80}, byte{0x01}},
-        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x07}}};
+    const vector<vector<byte>> encoded_values{
+        {byte{0x80}, byte{0x80}, byte{0x80}, byte{0x80}, byte{0x08}},
+        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x0f}},
+        {byte{0x00}},
+        {byte{0x7f}},
+        {byte{0x80}, byte{0x01}},
+        {byte{0xff}, byte{0xff}, byte{0xff}, byte{0xff}, byte{0x07}}
+    };
 
     for (size_t index = 0; index < values.size(); ++index) {
         require(encode_varint(values[index]) == encoded_values[index], "Signed VarInt boundaries must have the expected wire bytes.");
@@ -137,6 +146,7 @@ void test_signed_varint_boundaries() {
 
 void test_frame_at_every_fragment_boundary() {
     const vector<byte> payload(200, byte{0x42});
+
     const vector<byte> encoded = encode_minecraft_frame(payload).value();
 
     for (size_t split = 0; split < encoded.size(); ++split) {
@@ -176,6 +186,7 @@ void test_invalid_frame_lengths() {
 
 void test_frame_encoding() {
     const array packet_data{byte{0x00}, byte{0x01}, byte{0x02}};
+
     const auto result = encode_minecraft_frame(packet_data);
 
     require(result.has_value(), "Minecraft frame should encode successfully.");
@@ -205,10 +216,15 @@ void test_take_buffered_frame_data() {
 void test_frame_resource_limits() {
     MinecraftFrameDecoder decoder;
     const vector<byte> oversized_buffer(MAXIMUM_FRAME_BUFFER_BYTES + 1, byte{0});
+
     const auto rejected = decoder.append(oversized_buffer);
 
-    require(!rejected && rejected.error() == MinecraftFrameDecodeError::BufferLimitReached && decoder.take_buffered_data().empty(),
-        "Oversized input must be rejected before any bytes enter the decoder.");
+    require(
+        !rejected &&
+        rejected.error() == MinecraftFrameDecodeError::BufferLimitReached &&
+        decoder.take_buffered_data().empty(),
+        "Oversized input must be rejected before any bytes enter the decoder."
+    );
 
     const vector<byte> full_buffer(MAXIMUM_FRAME_BUFFER_BYTES, byte{0x42});
 
@@ -217,16 +233,17 @@ void test_frame_resource_limits() {
     require(decoder.append(array{byte{1}, byte{7}}).has_value(), "The decoder must be reusable after buffered data is taken.");
 
     decoder.clear();
+
     const auto cleared = decoder.next_frame();
 
     require(cleared && !cleared->has_value(), "Clearing must remove both buffered data and cursor state.");
 
     const auto empty = encode_minecraft_frame({});
 
-    require(!empty && empty.error() == MinecraftFrameEncodeError::InvalidPacketLength,
-        "The encoder must reject zero-length frames that the decoder cannot accept.");
+    require(!empty && empty.error() == MinecraftFrameEncodeError::InvalidPacketLength, "The encoder must reject zero-length frames that the decoder cannot accept.");
 
     const vector<byte> oversized_packet(MAXIMUM_MINECRAFT_PACKET_BYTES + 1, byte{0});
+
     const auto too_large = encode_minecraft_frame(oversized_packet);
 
     require(!too_large && too_large.error() == MinecraftFrameEncodeError::PacketTooLarge, "Encoding must use the same packet-size policy as decoding.");
@@ -234,6 +251,7 @@ void test_frame_resource_limits() {
 
 void test_large_frame_with_coalesced_tail() {
     const vector<byte> payload(MAXIMUM_MINECRAFT_PACKET_BYTES, byte{0x42});
+
     const auto frame = encode_minecraft_frame(payload);
 
     require(frame.has_value(), "A packet at the maximum size must still encode.");
@@ -254,12 +272,14 @@ void test_large_frame_with_coalesced_tail() {
     const auto complete = decoder.next_frame();
 
     require(complete && complete->has_value() && (**complete).packet_data == payload, "The maximum-sized frame must retain every original byte.");
+
     require(decoder.take_buffered_data() == vector<byte>(tail.begin() + 1, tail.end()), "Taking buffered data must return only the unread coalesced tail.");
 }
 
 void test_coalesced_cursor_and_compaction() {
     MinecraftFrameDecoder decoder;
     vector<byte> frames;
+
     for (size_t index = 0; index < 65536; ++index) {
         frames.insert(frames.end(), {byte{1}, static_cast<byte>(index & 255)});
     }
@@ -270,9 +290,9 @@ void test_coalesced_cursor_and_compaction() {
     for (size_t index = 0; index < 65536; ++index) {
         const auto result = decoder.next_frame();
 
-        require(result && result->has_value() && (**result).packet_data == vector<byte>{static_cast<byte>(index & 255)},
-            "Cursor-based decoding must preserve coalesced frame order.");
+        require(result && result->has_value() && (**result).packet_data == vector<byte>{static_cast<byte>(index & 255)}, "Cursor-based decoding must preserve coalesced frame order.");
     }
+
     const auto partial = decoder.next_frame();
 
     require(partial && !partial->has_value(), "The final partial frame must wait after earlier frames are consumed.");
@@ -281,10 +301,15 @@ void test_coalesced_cursor_and_compaction() {
     const auto completed = decoder.next_frame();
     const auto following = decoder.next_frame();
 
-    require(completed && completed->has_value() && (**completed).packet_data == vector<byte>{byte{10}, byte{11}, byte{12}},
-        "Compaction must preserve every partial-frame byte.");
-    require(following && following->has_value() && (**following).packet_data == vector<byte>{byte{13}} && decoder.take_buffered_data().empty(),
-        "The following frame must be decoded once and leave no stale data.");
+    require(completed && completed->has_value() && (**completed).packet_data == vector<byte>{byte{10}, byte{11}, byte{12}}, "Compaction must preserve every partial-frame byte.");
+
+    require(
+        following &&
+        following->has_value() &&
+        (**following).packet_data == vector<byte>{byte{13}} &&
+        decoder.take_buffered_data().empty(),
+        "The following frame must be decoded once and leave no stale data."
+    );
 }
 
 }
@@ -305,5 +330,6 @@ int main() {
     test_frame_resource_limits();
     test_large_frame_with_coalesced_tail();
     test_coalesced_cursor_and_compaction();
+
     return 0;
 }

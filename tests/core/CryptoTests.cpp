@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -52,20 +51,9 @@ void test_sha256_digest() {
     require(encoded == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "The empty-input digest must match its standard reference vector.");
 }
 
-vector<byte> create_byte_vector(const string& value) {
-    vector<byte> result;
-    result.reserve(value.size());
-
-    for (const char character : value) {
-        result.push_back(static_cast<byte>(static_cast<unsigned char>(character)));
-    }
-
-    return result;
-}
-
 void test_aes_cfb8_stream() {
     const MinecraftSharedSecret shared_secret = create_fixed_shared_secret();
-    const vector<byte> plaintext = create_byte_vector("Minecraft stream encryption must continue across TCP chunks.");
+    const vector<byte> plaintext = m1tmc::test::packet_bytes("Minecraft stream encryption must continue across TCP chunks.");
 
     auto encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
 
@@ -103,7 +91,7 @@ void test_aes_cfb8_stream() {
 void test_aes_cfb8_transparent_reencryption() {
     const MinecraftSharedSecret shared_secret = create_fixed_shared_secret();
 
-    const vector<byte> plaintext = create_byte_vector("m1tmc transparent re-encryption stream test");
+    const vector<byte> plaintext = m1tmc::test::packet_bytes("m1tmc transparent re-encryption stream test");
     auto source_encryptor = AesCfb8Cipher::create_encryptor(shared_secret);
 
     require(source_encryptor.has_value(), "Source AES encryptor should initialize.");
@@ -138,13 +126,45 @@ void test_aes_cfb8_transparent_reencryption() {
 void test_aes_cfb8_wire_bytes_at_every_split() {
     const MinecraftSharedSecret secret = create_fixed_shared_secret();
     vector<byte> plaintext(32);
+
     for (size_t index = 0; index < plaintext.size(); ++index) {
         plaintext[index] = static_cast<byte>(index);
     }
 
-    const vector<byte> expected_ciphertext{byte{0x0a}, byte{0x22}, byte{0xf7}, byte{0x96}, byte{0xe1}, byte{0xb9}, byte{0x3e}, byte{0x90}, byte{0x32},
-        byte{0xcf}, byte{0xf8}, byte{0x04}, byte{0x83}, byte{0x8a}, byte{0xdf}, byte{0xc3}, byte{0xa5}, byte{0xe4}, byte{0xb3}, byte{0xff}, byte{0xdd},
-        byte{0x47}, byte{0x10}, byte{0x85}, byte{0x75}, byte{0x53}, byte{0x3e}, byte{0x67}, byte{0x2e}, byte{0xf5}, byte{0xd8}, byte{0xef}};
+    const vector<byte> expected_ciphertext{
+        byte{0x0a},
+        byte{0x22},
+        byte{0xf7},
+        byte{0x96},
+        byte{0xe1},
+        byte{0xb9},
+        byte{0x3e},
+        byte{0x90},
+        byte{0x32},
+        byte{0xcf},
+        byte{0xf8},
+        byte{0x04},
+        byte{0x83},
+        byte{0x8a},
+        byte{0xdf},
+        byte{0xc3},
+        byte{0xa5},
+        byte{0xe4},
+        byte{0xb3},
+        byte{0xff},
+        byte{0xdd},
+        byte{0x47},
+        byte{0x10},
+        byte{0x85},
+        byte{0x75},
+        byte{0x53},
+        byte{0x3e},
+        byte{0x67},
+        byte{0x2e},
+        byte{0xf5},
+        byte{0xd8},
+        byte{0xef}
+    };
 
     for (size_t split = 0; split <= plaintext.size(); ++split) {
         auto encryptor = AesCfb8Cipher::create_encryptor(secret);
@@ -156,6 +176,7 @@ void test_aes_cfb8_wire_bytes_at_every_split() {
         const auto second = encryptor->process(span(plaintext).subspan(split));
 
         require(first && empty && second, "Every AES chunk, including an empty chunk, must encrypt.");
+
         require(first->size() == split && empty->empty(), "CFB8 must preserve byte counts without padding.");
 
         vector<byte> ciphertext = *first;
@@ -187,5 +208,6 @@ int main() {
     test_aes_cfb8_stream();
     test_aes_cfb8_transparent_reencryption();
     test_aes_cfb8_wire_bytes_at_every_split();
+
     return 0;
 }

@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 #include <utility>
 
 using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
@@ -57,35 +56,45 @@ void test_registry_coverage() {
             require(row.status == SchemaCoverage::Supported && row.reasons.empty(), "Simple slot fields must have no schema blockers.");
 
             const PacketContext context{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, row.direction};
+
             const auto decoded = decode_packet_structure({row.identifier, {byte{0}, byte{5}}}, context);
 
             require(decoded.status == StructuredDecodeStatus::Complete, "Representative supported fixture must decode completely.");
         }
+
         if (row.name == "custom_payload") {
             saw_opaque_payload = true;
 
             require(row.status == SchemaCoverage::Gaps, "Opaque channel content must not be advertised as fully understood.");
         }
+
         if (row.name == "kick_disconnect") {
             saw_nbt = true;
 
             require(row.status == SchemaCoverage::Supported, "NBT-only packets must have no static type blockers.");
         }
+
         if (row.name == "profileless_chat") {
             require(row.status == SchemaCoverage::Conditional, "Registry-backed chat types must report their runtime branch, not an unsupported primitive.");
         }
+
         if (row.status == SchemaCoverage::Conditional) {
             saw_runtime_condition = true;
         }
 
         for (const string& reason : row.reasons) {
-            require(
-                reason != "unsupported type: anonymousNbt" && reason != "unsupported type: anonOptionalNbt", "NBT must no longer be reported as unsupported.");
+            require(reason != "unsupported type: anonymousNbt" && reason != "unsupported type: anonOptionalNbt", "NBT must no longer be reported as unsupported.");
         }
     }
 
-    require(saw_held_item_slot && saw_opaque_payload && saw_nbt && saw_runtime_condition,
-        "Audit must cover primitives, opaque payloads, NBT layouts and runtime conditions.");
+    require(
+        saw_held_item_slot &&
+        saw_opaque_payload &&
+        saw_nbt &&
+        saw_runtime_condition,
+        "Audit must cover primitives, opaque payloads, NBT layouts and runtime conditions."
+    );
+
     for (const auto protocol : {773, 774, 775, 776, 777}) {
         for (const auto& row : audit_play_schema(protocol)) {
             if (row.direction == PacketDirection::ServerToClient && (row.name == "spawn_entity" || row.name == "entity_velocity" || row.name == "rel_entity_move" || row.name == "entity_move_look")) {
@@ -101,12 +110,19 @@ void test_cli() {
     const vector<string_view> arguments{"--protocol", "772", "--direction", "c2s", "--name", "held_item_slot"};
 
     require(run_protocol_coverage(arguments, output, errors) == 0 && errors.str().empty(), "Valid filters must succeed.");
-    require(output.str().contains("c2s 0x34 held_item_slot | supported") && output.str().contains("supported=1 conditional=0 gaps=0 missing=0"),
-        "Filters and totals must agree.");
-    require(output.str().contains("not observed decode results") && output.str().contains("128 array/NBT collection entries"),
-        "Static audit must disclose runtime limits.");
+    require(
+        output.str().contains("c2s 0x34 held_item_slot | supported") &&
+        output.str().contains("supported=1 conditional=0 gaps=0 missing=0"),
+        "Filters and totals must agree."
+    );
+    require(
+        output.str().contains("not observed decode results") &&
+        output.str().contains("128 array/NBT collection entries"),
+        "Static audit must disclose runtime limits."
+    );
 
     const vector<vector<string_view>> invalid_arguments{{"--protocol", "999999"}, {"--direction", "bad"}, {"--status", "complete"}, {"--name"}};
+
     for (const auto& invalid : invalid_arguments) {
         require(run_protocol_coverage(invalid, output, errors) == 1, "Invalid CLI arguments must fail.");
     }
@@ -115,8 +131,11 @@ void test_cli() {
     output.clear();
     const vector<string_view> no_match{"--name", "not_a_packet"};
 
-    require(run_protocol_coverage(no_match, output, errors) == 0 && output.str().contains("supported=0 conditional=0 gaps=0 missing=0"),
-        "Empty selection must report zero totals.");
+    require(
+        run_protocol_coverage(no_match, output, errors) == 0 &&
+        output.str().contains("supported=0 conditional=0 gaps=0 missing=0"),
+        "Empty selection must report zero totals."
+    );
 }
 
 }
@@ -124,5 +143,6 @@ void test_cli() {
 int main() {
     test_registry_coverage();
     test_cli();
+
     return 0;
 }

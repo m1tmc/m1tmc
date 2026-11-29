@@ -42,7 +42,7 @@ PacketCatalogEntry find(const vector<PacketCatalogEntry>& entries, PacketDirecti
 
     require(found != entries.end(), "The requested test packet must exist in the catalog.");
 
-    return *found;
+    return* found;
 }
 
 void test_all_protocols() {
@@ -51,56 +51,65 @@ void test_all_protocols() {
         set<tuple<ProtocolState, PacketDirection, int32_t>> identities;
         size_t play_count = 0;
         size_t templates = 0;
+
         for (const auto& entry : entries) {
             require(
-                entry.context.protocol_version == protocol.version && identities.emplace(entry.context.state, entry.context.direction, entry.identifier).second,
-                "Catalog identities must be unique within each protocol, phase and direction.");
+                entry.context.protocol_version == protocol.version &&
+                identities.emplace(entry.context.state, entry.context.direction, entry.identifier).second,
+                "Catalog identities must be unique within each protocol, phase and direction."
+            );
 
             const auto fields = packet_catalog_structure(entry);
 
             require(!fields.empty() && fields.size() <= 257, "Every known type must have bounded layout information.");
 
             const auto packet = make_packet_template(entry);
+
             if (entry.context.state != ProtocolState::Play) {
                 require(!packet, "Catalog browsing must not enable non-Play injection.");
+
                 const auto preview = m1tmc::make_packet_preview(entry);
                 const bool supported = entry.context.state == ProtocolState::Handshake || entry.context.state == ProtocolState::Status ||
-                    entry.name == "set_compression" || (entry.context.state == ProtocolState::Configuration && entry.name == "custom_payload");
+                                       entry.name == "set_compression" || (entry.context.state == ProtocolState::Configuration && entry.name == "custom_payload");
+
                 require(preview.has_value() == supported, "Read-only previews must cover exactly the supported non-Play layouts.");
+
                 if (preview) {
-                    require(decode_packet_structure(*preview, entry.context).status == StructuredDecodeStatus::Complete,
-                        "Every inspection preview must satisfy the real decoder without enabling injection templates.");
+                    require(decode_packet_structure(*preview, entry.context).status == StructuredDecodeStatus::Complete, "Every inspection preview must satisfy the real decoder without enabling injection templates.");
                 }
 
                 continue;
             }
             ++play_count;
 
-            require(m1tmc::get_play_packet_name(entry.identifier, entry.context) == entry.name,
-                "Catalog Play identities must use the selected protocol's name tables.");
+            require(m1tmc::get_play_packet_name(entry.identifier, entry.context) == entry.name, "Catalog Play identities must use the selected protocol's name tables.");
 
             if (m1tmc::is_play_state_transition_packet(entry.identifier, entry.context)) {
                 require(!packet, "State-transition templates must remain unavailable.");
             }
+
             if (packet) {
                 ++templates;
 
                 require(packet->identifier == entry.identifier && packet->payload.size() <= 65536, "Templates must preserve the selected ID and stay bounded.");
-                require(decode_packet_structure(*packet, entry.context).status == StructuredDecodeStatus::Complete &&
-                        m1tmc::validate_play_packet(*packet, entry.context).has_value(),
-                    "Every offered template must fully decode and satisfy existing validation rules.");
+                require(
+                    decode_packet_structure(*packet, entry.context).status == StructuredDecodeStatus::Complete &&
+                    m1tmc::validate_play_packet(*packet, entry.context).has_value(),
+                    "Every offered template must fully decode and satisfy existing validation rules."
+                );
             }
         }
         size_t expected = 0;
+
         for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
             const PacketContext context{protocol.version, ProtocolState::Play, direction};
+
             for (const auto name : get_play_packet_names(context)) {
                 expected += !name.empty();
             }
         }
 
-        require(play_count == expected && templates > 0,
-            "The catalog must include every bundled Play name and offer supported templates for every supported protocol.");
+        require(play_count == expected && templates > 0, "The catalog must include every bundled Play name and offer supported templates for every supported protocol.");
     }
 }
 
@@ -119,32 +128,33 @@ void test_templates_and_unknown_contexts() {
         const auto catalog = packet_catalog(protocol);
         const auto slot = find(catalog, PacketDirection::ClientToServer, "held_item_slot");
         const auto defaults = make_packet_template(slot);
+
         require(defaults && defaults->payload == vector<byte>{byte{0}, byte{0}}, "Held slot defaults must be complete for each version's actual C2S identity.");
-        require(m1tmc::edit_packet_field(*defaults, slot.context, "slotId=4") == vector<byte>{byte{0}, byte{4}},
-            "Defaults must support strict native editing without raw initialization.");
+        require(m1tmc::edit_packet_field(*defaults, slot.context, "slotId=4") == vector<byte>{byte{0}, byte{4}}, "Defaults must support strict native editing without raw initialization.");
     }
+
     const auto legacy = packet_catalog(47);
     const auto chat = find(legacy, PacketDirection::ClientToServer, "chat");
     const auto text = make_packet_template(chat);
+
     require(text && text->payload == vector<byte>{byte{0}}, "A supported string template must include its length prefix, even when empty.");
+
     const auto message = m1tmc::edit_packet_field(*text, chat.context, "message=\"hello\"");
-    require(message && *message == vector<byte>{byte{5}, byte{'h'}, byte{'e'}, byte{'l'}, byte{'l'}, byte{'o'}},
-        "A variable-length default must edit through the shared encoder.");
+
+    require(message && *message == vector<byte>{byte{5}, byte{'h'}, byte{'e'}, byte{'l'}, byte{'l'}, byte{'o'}}, "A variable-length default must edit through the shared encoder.");
     const auto resource = find(legacy, PacketDirection::ClientToServer, "resource_pack_receive");
     auto response = *make_packet_template(resource);
     response.payload.back() = byte{1};
+
     const auto hash = m1tmc::edit_packet_field(response, resource.context, "hash=\"abc\"");
-    require(hash && *hash == vector<byte>{byte{3}, byte{'a'}, byte{'b'}, byte{'c'}, byte{1}},
-        "Changing a variable-length field must preserve the following field exactly.");
+
+    require(hash && *hash == vector<byte>{byte{3}, byte{'a'}, byte{'b'}, byte{'c'}, byte{1}}, "Changing a variable-length field must preserve the following field exactly.");
 
     const auto layout = packet_catalog_structure(held);
 
-    require(std::ranges::any_of(layout, [](const string& line) { return line.contains("slotId: i16"); }),
-        "Structure inspection must show named fields with their schema types.");
-    require(!make_packet_template(find(entries, PacketDirection::ClientToServer, "chat_message")),
-        "Signed and variable chat layouts must require an observed example.");
-    require(!make_packet_template(find(entries, PacketDirection::ServerToClient, "custom_payload")),
-        "Opaque channel content must not be invented by a generic template.");
+    require(std::ranges::any_of(layout, [](const string& line) { return line.contains("slotId: i16"); }), "Structure inspection must show named fields with their schema types.");
+    require(!make_packet_template(find(entries, PacketDirection::ClientToServer, "chat_message")), "Signed and variable chat layouts must require an observed example.");
+    require(!make_packet_template(find(entries, PacketDirection::ServerToClient, "custom_payload")), "Opaque channel content must not be invented by a generic template.");
 
     auto forged = held;
     forged.name = "not_the_selected_packet";

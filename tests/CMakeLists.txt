@@ -136,6 +136,7 @@ m1tmc_add_test(packet_validation_tests control/PacketValidationTests.cpp m1tmc_w
 m1tmc_add_test(protocol_version_tests protocol/ProtocolVersionTests.cpp m1tmc_transport)
 m1tmc_add_test(nbt_inspection_tests protocol/NbtInspectionTests.cpp m1tmc_core)
 m1tmc_add_test(packet_document_tests protocol/PacketDocumentTests.cpp m1tmc_core)
+target_sources(m1tmc_packet_document_tests PRIVATE protocol/PacketJsonTests.cpp protocol/PacketJsonTests.hpp protocol/ProtocolTestSupport.hpp)
 m1tmc_add_test(nbt_field_tests protocol/NbtFieldEditorTests.cpp m1tmc_core)
 m1tmc_add_test(custom_payload_tests protocol/CustomPayloadTests.cpp m1tmc_core)
 m1tmc_add_test(experiment_tests control/ExperimentTests.cpp m1tmc_workbench)

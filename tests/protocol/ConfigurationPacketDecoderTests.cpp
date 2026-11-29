@@ -4,7 +4,6 @@
 #include "protocol/configuration/ConfigurationPacketDecoder.hpp"
 
 #include <cstddef>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -57,5 +56,6 @@ int main() {
     test_finish_configuration();
     test_finish_configuration_rejects_wrong_identifier();
     test_finish_configuration_rejects_trailing_data();
+
     return 0;
 }

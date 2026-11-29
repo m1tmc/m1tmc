@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -120,6 +119,7 @@ void test_reject_negative_threshold() {
 
 void test_reject_inexact_zlib_streams() {
     const vector<byte> payload(32, byte{0x42});
+
     const auto encoded = encode_compressed_packet(payload, 1);
 
     require(encoded.has_value(), "The fixture must produce a valid compressed packet.");
@@ -127,52 +127,68 @@ void test_reject_inexact_zlib_streams() {
     for (const byte declared_size : {byte{31}, byte{33}}) {
         vector<byte> wrong_size = *encoded;
         wrong_size.front() = declared_size;
+
         const auto decoded = decode_compressed_packet(wrong_size, 1);
 
-        require(
-            !decoded && decoded.error() == MinecraftCompressionError::DecompressionFailed, "The declared size must match the complete decompressed payload.");
+        require(!decoded && decoded.error() == MinecraftCompressionError::DecompressionFailed, "The declared size must match the complete decompressed payload.");
     }
 
     vector<byte> trailing_data = *encoded;
     trailing_data.push_back(byte{0});
+
     const auto with_trailing_data = decode_compressed_packet(trailing_data, 1);
 
-    require(!with_trailing_data && with_trailing_data.error() == MinecraftCompressionError::DecompressionFailed,
-        "A zlib stream must consume every compressed input byte.");
+    require(!with_trailing_data && with_trailing_data.error() == MinecraftCompressionError::DecompressionFailed, "A zlib stream must consume every compressed input byte.");
 
     vector<byte> truncated_data = *encoded;
     truncated_data.pop_back();
+
     const auto truncated = decode_compressed_packet(truncated_data, 1);
 
-    require(!truncated && truncated.error() == MinecraftCompressionError::DecompressionFailed,
-        "A truncated zlib stream must fail even when it produces all expected payload bytes.");
+    require(!truncated && truncated.error() == MinecraftCompressionError::DecompressionFailed, "A truncated zlib stream must fail even when it produces all expected payload bytes.");
 }
 
 void test_bounded_payload_decompression() {
     const vector<byte> raw(512, byte{0x43});
+
     const auto encoded = encode_compressed_packet(raw, 1);
+
     require(encoded.has_value(), "The bounded payload fixture must compress.");
+
     const auto data = std::span(*encoded).subspan(encode_varint(raw.size()).size());
-    require(m1tmc::decompress_zlib_payload(data, raw.size(), raw.size()) == raw &&
-            m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size()) == raw,
-        "Payload decoding must support exact sizes and bounded unknown-size streams.");
-    require(!m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size() - 1) &&
-            !m1tmc::decompress_zlib_payload(data, raw.size() - 1, raw.size()) &&
-            !m1tmc::decompress_zlib_payload(data, raw.size(), raw.size() - 1),
-        "Declared and actual output sizes must respect the supplied decompression limit.");
+
+    require(
+        m1tmc::decompress_zlib_payload(data, raw.size(), raw.size()) == raw &&
+        m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size()) == raw,
+        "Payload decoding must support exact sizes and bounded unknown-size streams."
+    );
+    require(
+        !m1tmc::decompress_zlib_payload(data, std::nullopt, raw.size() - 1) &&
+        !m1tmc::decompress_zlib_payload(data, raw.size() - 1, raw.size()) &&
+        !m1tmc::decompress_zlib_payload(data, raw.size(), raw.size() - 1),
+        "Declared and actual output sizes must respect the supplied decompression limit."
+    );
+
     auto suffix = vector<byte>(data.begin(), data.end());
     suffix.push_back(byte{0});
-    require(!m1tmc::decompress_zlib_payload(suffix, std::nullopt, raw.size()) &&
-            !m1tmc::decompress_zlib_payload(data.first(data.size() - 1), std::nullopt, raw.size()),
-        "Unknown-size payloads must still reject suffix bytes and truncated zlib streams.");
+
+    require(
+        !m1tmc::decompress_zlib_payload(suffix, std::nullopt, raw.size()) &&
+        !m1tmc::decompress_zlib_payload(data.first(data.size() - 1), std::nullopt, raw.size()),
+        "Unknown-size payloads must still reject suffix bytes and truncated zlib streams."
+    );
+
     const vector<byte> empty_zlib{byte{0x78}, byte{0x9c}, byte{3}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}};
+
     const auto empty = m1tmc::decompress_zlib_payload(empty_zlib, 0, 0);
+
     require(empty && empty->empty(), "A complete empty zlib stream must validate without an output allocation.");
 }
 
 void test_compression_resource_limits() {
     const int32_t high_threshold = numeric_limits<int32_t>::max();
     const vector<byte> oversized(MAXIMUM_MINECRAFT_PACKET_BYTES + 1, byte{0});
+
     const auto raw = decode_compressed_packet(oversized, high_threshold);
 
     require(!raw && raw.error() == MinecraftCompressionError::PacketTooLarge, "A zero Data Length must not bypass the compression-envelope size limit.");
@@ -180,23 +196,23 @@ void test_compression_resource_limits() {
     const auto declared = encode_varint(static_cast<int32_t>(MAXIMUM_MINECRAFT_PACKET_BYTES + 1));
     const auto inflated = decode_compressed_packet(declared, 1);
 
-    require(
-        !inflated && inflated.error() == MinecraftCompressionError::PacketTooLarge, "Oversized declared decompression must fail before allocating its output.");
+    require(!inflated && inflated.error() == MinecraftCompressionError::PacketTooLarge, "Oversized declared decompression must fail before allocating its output.");
 
     for (const int32_t threshold : {0, 1, high_threshold}) {
         const auto empty = encode_compressed_packet({}, threshold);
 
         require(!empty && empty.error() == MinecraftCompressionError::InvalidDataLength, "Empty packets must not produce unusable compression envelopes.");
     }
+
     const auto missing = decode_compressed_packet(vector<byte>{byte{0}}, high_threshold);
 
     require(!missing && missing.error() == MinecraftCompressionError::InvalidDataLength, "An uncompressed envelope must contain packet bytes.");
 
     const vector<byte> maximum(MAXIMUM_MINECRAFT_PACKET_BYTES, byte{0x42});
+
     const auto oversized_envelope = encode_compressed_packet(maximum, high_threshold);
 
-    require(!oversized_envelope && oversized_envelope.error() == MinecraftCompressionError::PacketTooLarge,
-        "An uncompressed encoding must account for its Data Length byte.");
+    require(!oversized_envelope && oversized_envelope.error() == MinecraftCompressionError::PacketTooLarge, "An uncompressed encoding must account for its Data Length byte.");
 
     const auto compressed = encode_compressed_packet(maximum, 1);
 
@@ -207,22 +223,24 @@ void test_compression_resource_limits() {
     require(restored && *restored == maximum, "The exact decompression limit must retain every payload byte.");
 
     vector<byte> boundary(MAXIMUM_MINECRAFT_PACKET_BYTES - 1, byte{0x42});
+
     const auto uncompressed = encode_compressed_packet(boundary, high_threshold);
 
     require(uncompressed && uncompressed->size() == MAXIMUM_MINECRAFT_PACKET_BYTES, "A raw envelope at the wire-size limit must be accepted.");
     require(decode_compressed_packet(*uncompressed, high_threshold) == boundary, "A boundary-sized raw packet must round-trip exactly.");
 
     std::uint32_t random = 123456;
+
     for (auto& value : boundary) {
         random ^= random << 13;
         random ^= random >> 17;
         random ^= random << 5;
         value = static_cast<byte>(random & 255);
     }
+
     const auto expanded = encode_compressed_packet(boundary, 1);
 
-    require(!expanded && expanded.error() == MinecraftCompressionError::PacketTooLarge,
-        "Zlib expansion must not emit an envelope larger than the frame-size policy.");
+    require(!expanded && expanded.error() == MinecraftCompressionError::PacketTooLarge, "Zlib expansion must not emit an envelope larger than the frame-size policy.");
 }
 
 }
@@ -238,5 +256,6 @@ int main() {
     test_reject_inexact_zlib_streams();
     test_bounded_payload_decompression();
     test_compression_resource_limits();
+
     return 0;
 }
