@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -29,6 +30,7 @@ struct EntityPosition {
     double x = 0;
     double y = 0;
     double z = 0;
+
     std::uint64_t sequence = 0;
     std::uint64_t anchor_sequence = 0;
     std::int64_t elapsed_us = 0;
@@ -92,16 +94,19 @@ struct ViewpointEvidence {
 struct PlayerOrientation {
     std::optional<double> yaw;
     std::optional<double> pitch;
+
     ViewpointEvidence position;
     ViewpointEvidence angles;
     ViewpointEvidence continuity;
     std::chrono::steady_clock::time_point observed_at;
     std::string issue;
+
     bool camera_elsewhere = false;
     bool riding = false;
     bool riding_unknown = false;
     bool crouch_intent = false;
     bool pose_intent_changed = false;
+
     std::optional<std::int32_t> pending_teleport;
     std::optional<std::int32_t> vehicle;
     bool needs_position = false;
@@ -114,6 +119,7 @@ struct EntityRotation {
     std::optional<double> body_yaw;
     std::optional<double> head_yaw;
     std::optional<double> pitch;
+
     ViewpointEvidence body_evidence;
     ViewpointEvidence head_evidence;
     ViewpointEvidence pitch_evidence;
@@ -128,6 +134,7 @@ struct TargetEntity {
     std::uint64_t lifetime = 0;
     std::uint64_t world = 0;
     std::string type;
+
     std::optional<EntityPosition> position;
     std::optional<EntityPose> pose;
     std::optional<std::array<double, 2>> dimensions = {};
@@ -164,6 +171,7 @@ struct EntityRecord {
     std::uint64_t generation = 0;
     std::uint64_t world = 0;
     EntityState state = EntityState::ReferenceOnly;
+
     std::optional<std::string> uuid;
     std::optional<std::string> name;
     std::optional<std::int32_t> type_id;
@@ -176,11 +184,14 @@ struct EntityRecord {
     std::optional<std::string> type_name;
     std::string type_source;
     std::uint64_t type_sequence = 0;
+
     std::optional<EntityPosition> position;
     std::string position_issue;
+
     std::map<std::string, EntityObservation> observations;
     std::map<std::string, std::uint64_t> observation_gaps;
     std::uint64_t omitted_observations = 0;
+
     std::optional<EntitySkin> skin;
     std::optional<EntityPose> pose;
     EntityRotation rotation{};
@@ -244,6 +255,7 @@ struct EntityTrackerStats {
     std::size_t entities = 0;
     std::size_t profiles = 0;
     std::size_t history = 0;
+
     std::uint64_t evicted_entities = 0;
     std::uint64_t evicted_profiles = 0;
     std::uint64_t evicted_history = 0;
@@ -279,14 +291,19 @@ class EntityTracker {
 public:
     explicit EntityTracker(EntityTrackerLimits limits = {});
     void set_local_profile(std::string name, const std::array<std::byte, 16>& uuid);
+
     void record(const PlayPacketEvent& event);
     std::shared_ptr<const EntitySpatialBatch> record_spatial(const PlayPacketEvent& event);
     void record_gap(std::uint64_t sequence, std::string_view reason);
+
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50, std::span<const std::string> named_uuids = {}) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
     EntityTargetSnapshot targeting_snapshot(std::string_view release = {}) const;
     EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const;
-    std::uint64_t world_boundary_sequence() const { return world_sequence; }
+
+    std::uint64_t world_boundary_sequence() const {
+        return world_sequence;
+    }
 
 private:
     struct Profile {
@@ -299,31 +316,40 @@ private:
     static bool is_open(EntityState state) {
         return state == EntityState::Spawned || state == EntityState::ReferenceOnly;
     }
+
     EntityRecord* find_current(std::int32_t id);
     EntityRecord* create(std::int32_t id, const PlayPacketEvent& event);
     EntityRecord* reference(std::int32_t id, const PlayPacketEvent& event);
     void append(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, std::string action, std::string detail);
-    void apply_profile(EntityRecord& entity);
-    void remember_profile(const std::string& uuid, const std::string& name, const std::optional<EntitySkin>& skin, const PlayPacketEvent& event);
-    void invalidate_skins();
-    void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
+
     void record_partial_reference(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet);
+
+    void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+    void reset_world(const PlayPacketEvent& event, std::string_view packet_name);
+    void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
+
     void record_profiles(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_player_latency(const PlayPacketEvent& event, const StructuredPacket& packet);
     void record_profile_removals(const PlayPacketEvent& event, const StructuredPacket& packet);
-    void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
-    void record_spawn(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
-    void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
-    void record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void apply_profile(EntityRecord& entity);
+    Profile& retain_profile(const std::string& uuid);
+    void remember_profile(const std::string& uuid, const std::string& name, const std::optional<EntitySkin>& skin, const PlayPacketEvent& event);
+    void invalidate_skins();
+
     void record_position(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_position(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
+
     void record_viewpoint(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_viewpoint(std::string_view packet_name);
     void record_rotation(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_rotation(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
+
     std::string record_observations(EntityRecord& entity, const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void invalidate_observations(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket* packet);
     void record_metadata_configuration(const PlayPacketEvent& event);
+
     EntityTrackerStats stats() const;
 
     EntitySpatialBatch* spatial = nullptr;
@@ -335,16 +361,20 @@ private:
     std::map<std::string, Profile> profiles;
     std::deque<std::string> profile_order;
     std::deque<EntityHistoryEntry> timeline;
+
     std::uint64_t next_generation = 1;
     std::uint64_t world = 0;
     std::uint64_t world_sequence = 0;
+
     std::optional<std::int32_t> local_id;
     std::optional<std::string> local_uuid;
     std::optional<std::string> local_name;
+
     PlayerOrientation orientation;
     std::string viewpoint_session;
     std::int32_t viewpoint_protocol = 0;
     std::uint64_t viewpoint_generation = 0;
+
     std::map<std::string, std::vector<std::string>> metadata_registries;
     bool metadata_configuration_finished = false;
 };

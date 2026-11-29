@@ -189,12 +189,15 @@ endforeach()
 install(TARGETS m1tmc-geometry RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 add_library(m1tmc_research STATIC
-    src/research/EntityObservations.cpp
-    src/research/EntityMetadata.cpp
-    src/research/EntityViewpoint.cpp
+    src/research/entities/EntityTracker.cpp
+    src/research/entities/EntityLifecycle.cpp
+    src/research/entities/EntityPosition.cpp
+    src/research/entities/EntitySnapshots.cpp
+    src/research/entities/EntityObservations.cpp
+    src/research/entities/EntityMetadata.cpp
+    src/research/entities/EntityGeometry.cpp
+    src/research/entities/EntityViewpoint.cpp
     src/research/ObservedViewpoint.cpp
-    src/research/EntityTracker.cpp
-    src/research/EntityGeometry.cpp
     src/research/WorldChunks.cpp
     src/research/WorldTracker.cpp
     src/research/WorldGeometry.cpp

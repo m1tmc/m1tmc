@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "protocol/EntityType.hpp"
 #include "research/EntityGeometry.hpp"
 
-#include "protocol/EntityType.hpp"
-
-#include <algorithm>
 #include <charconv>
 #include <cmath>
 
@@ -13,15 +11,30 @@ namespace m1tmc {
 std::optional<double> observed_entity_scale(const EntityRecord& entity) {
     const auto found = entity.observations.find("Scale");
     const auto* definition = get_protocol_definition(entity.protocol);
-    if (!definition || !definition->entity_dimensions || found == entity.observations.end() || found->second.stale) {
+
+    if (
+        !definition ||
+        !definition->entity_dimensions ||
+        found == entity.observations.end() ||
+        found->second.stale
+    ) {
         return {};
     }
+
     const auto& text = found->second.value;
     double scale = 1;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), scale);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !std::isfinite(scale) || scale < 0.0625 || scale > 16) {
+
+    if (
+        result.ec != std::errc{} ||
+        result.ptr != text.data() + text.size() ||
+        !std::isfinite(scale) ||
+        scale < 0.0625 ||
+        scale > 16
+    ) {
         return {};
     }
+
     return scale;
 }
 
@@ -29,66 +42,105 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
     if (!entity.type_name) {
         return {};
     }
+
     const auto dimensions = get_entity_type_dimensions(entity.protocol, *entity.type_name, release);
+
     if (!dimensions) {
         return {};
     }
-    ObservedEntityGeometry result{(*dimensions)[0], (*dimensions)[1], false,
-        (release.empty() ? "Verified dimensions shared by supported protocol " + std::to_string(entity.protocol) + " releases" :
-            "Vanilla " + std::string(release)) +
-        " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"};
+
+    const auto reference = release.empty() ? "Verified dimensions shared by supported protocol " + std::to_string(entity.protocol) + " releases" : "Vanilla " + std::string(release);
+    ObservedEntityGeometry result{
+        (*dimensions)[0],
+        (*dimensions)[1],
+        false,
+        reference + " type dimensions; unobserved pose, age and scale use reference defaults, not confirmed hitboxes"
+    };
+
     if (entity.observation_gaps.contains("metadata")) {
         result.targetable = false;
         result.evidence += "; metadata continuity lost, reference defaults cannot establish the hitbox";
     }
+
     const auto attribute_gap = entity.observation_gaps.find("attributes");
     const auto scale_observation = entity.observations.find("Scale");
+
     if (attribute_gap != entity.observation_gaps.end() &&
         (scale_observation == entity.observations.end() || scale_observation->second.sequence <= attribute_gap->second)) {
         result.targetable = false;
     }
-    const auto value = [&](const std::string& key) -> std::optional<double> {
+
+    const auto observation_number = [&](const std::string& key) -> std::optional<double> {
         const auto entry = entity.observations.find(key);
+
         if (entry == entity.observations.end()) {
             return {};
         }
+
         if (entry->second.stale) {
             result.targetable = false;
             return {};
         }
+
         if (entry->second.value == "true") {
             return 1;
         }
+
         if (entry->second.value == "false") {
             return 0;
         }
+
         double number = 0;
         const auto& text = entry->second.value;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(number)) {
             result.targetable = false;
             return {};
         }
+
         return number;
     };
+
     const auto adjust = [&](const std::string& description) {
         result.adjusted = true;
         result.evidence += "; " + description;
     };
+
     const auto& type = *entity.type_name;
+
     if (entity.pose && (entity.pose->stale || (type != "player" && entity.pose->value != 0))) {
         result.targetable = false;
         result.evidence += "; unsupported or stale observed pose";
     }
-    if (type == "painting" || type == "item_frame" || type == "glow_item_frame" || type == "shulker" || type == "ender_dragon" ||
-        type == "Painting" || type == "ItemFrame" || type == "Shulker" || type == "EnderDragon") {
+
+    if (
+        type == "painting" ||
+        type == "item_frame" ||
+        type == "glow_item_frame" ||
+        type == "shulker" ||
+        type == "ender_dragon" ||
+        type == "Painting" ||
+        type == "ItemFrame" ||
+        type == "Shulker" ||
+        type == "EnderDragon"
+    ) {
         result.targetable = false;
         result.evidence += "; specialized hitbox placement is unavailable";
     }
-    if (type == "EntityHorse" || type == "Guardian" || type == "Skeleton" || type == "ArmorStand" || type == "Slime" || type == "LavaSlime") {
+
+    if (
+        type == "EntityHorse" ||
+        type == "Guardian" ||
+        type == "Skeleton" ||
+        type == "ArmorStand" ||
+        type == "Slime" ||
+        type == "LavaSlime"
+    ) {
         result.targetable = false;
         result.evidence += "; historical subtype or size-dependent hitbox is unavailable";
     }
+
     if (type == "player" && entity.pose && !entity.pose->stale) {
         switch (entity.pose->value) {
             case 0:
@@ -110,30 +162,51 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
                 result.evidence += "; unsupported observed pose, reference standing size retained";
                 break;
         }
+
         adjust("pose packet #" + std::to_string(entity.pose->sequence));
     }
-    if (const auto baby = value("Metadata: baby"); baby == 1) {
-        double factor = type == "turtle" ? 0.3 : type == "rabbit" || type == "Rabbit" ? 0.4 : 0.5;
+
+    if (const auto baby = observation_number("Metadata: baby"); baby == 1) {
+        double factor = 0.5;
+
+        if (type == "turtle") {
+            factor = 0.3;
+        } else if (type == "rabbit" || type == "Rabbit") {
+            factor = 0.4;
+        }
+
         result.width *= factor;
         result.height *= factor;
         adjust("observed baby; vanilla age scaling approximation for this type");
     } else if (baby && *baby != 0) {
         result.targetable = false;
     }
+
     if (type == "armor_stand") {
-        if (const auto flags = value("Metadata: client_flags"); flags && *flags >= 0 && *flags <= 255 && *flags == std::floor(*flags)) {
+        if (const auto flags = observation_number("Metadata: client_flags");
+            flags &&
+            *flags >= 0 &&
+            *flags <= 255 &&
+            *flags == std::floor(*flags)
+        ) {
             if (static_cast<unsigned>(*flags) & 16) {
                 result.width = result.height = 0;
             } else if (static_cast<unsigned>(*flags) & 1) {
                 result.width *= 0.5;
                 result.height *= 0.5;
             }
+
             adjust("observed armor stand flags");
         } else if (flags) {
             result.targetable = false;
         }
     } else if (type == "slime" || type == "magma_cube") {
-        if (const auto size = value("Metadata: size"); size && *size >= 1 && *size <= 127 && *size == std::floor(*size)) {
+        if (const auto size = observation_number("Metadata: size");
+            size &&
+            *size >= 1 &&
+            *size <= 127 &&
+            *size == std::floor(*size)
+        ) {
             result.width *= *size;
             result.height *= *size;
             adjust("observed slime size");
@@ -141,9 +214,17 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
             result.targetable = false;
         }
     } else if (type == "interaction") {
-        const auto width = value("Metadata: width");
-        const auto height = value("Metadata: height");
-        if (width && height && *width >= 0 && *height >= 0 && *width <= 128 && *height <= 128) {
+        const auto width = observation_number("Metadata: width");
+        const auto height = observation_number("Metadata: height");
+
+        if (
+            width &&
+            height &&
+            *width >= 0 &&
+            *height >= 0 &&
+            *width <= 128 &&
+            *height <= 128
+        ) {
             result.width = *width;
             result.height = *height;
             adjust("observed interaction dimensions");
@@ -151,25 +232,38 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
             result.targetable = false;
         }
     } else if (type == "area_effect_cloud") {
-        if (const auto radius = value("Metadata: radius"); radius && *radius >= 0 && *radius <= 32) {
+        if (const auto radius = observation_number("Metadata: radius"); radius && *radius >= 0 && *radius <= 32) {
             result.width = *radius * 2;
             adjust("observed cloud radius");
         } else if (radius) {
             result.targetable = false;
         }
     }
-    if (entity.observations.contains("Scale") && !observed_entity_scale(entity)) {
+
+    const auto scale = observed_entity_scale(entity);
+
+    if (entity.observations.contains("Scale") && !scale) {
         result.targetable = false;
     }
-    if (const auto scale = observed_entity_scale(entity)) {
+
+    if (scale) {
         result.scale = scale;
         result.width *= *scale;
         result.height *= *scale;
         adjust("observed scale attribute and modifiers");
     }
-    if (!std::isfinite(result.width) || !std::isfinite(result.height) || result.width < 0 || result.height < 0 || result.width > 512 || result.height > 512) {
+
+    if (
+        !std::isfinite(result.width) ||
+        !std::isfinite(result.height) ||
+        result.width < 0 ||
+        result.height < 0 ||
+        result.width > 512 ||
+        result.height > 512
+    ) {
         return {};
     }
+
     return result;
 }
 
