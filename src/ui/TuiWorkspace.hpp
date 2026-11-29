@@ -5,7 +5,7 @@
 #include "ui/TuiModel.hpp"
 #include "ui/TuiPreferences.hpp"
 #include "ui/components/TuiTextInput.hpp"
-#include "ui/terminal/TerminalLog.hpp"
+#include "ui/terminal/TerminalLogView.hpp"
 #include "ui/workspaces/TuiCampaigns.hpp"
 #include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiFingerprint.hpp"

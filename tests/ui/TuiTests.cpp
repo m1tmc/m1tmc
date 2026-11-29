@@ -8,7 +8,7 @@
 #include "control/PacketInterception.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
-#include "ui/terminal/TerminalLog.hpp"
+#include "ui/terminal/TerminalLogView.hpp"
 #include "ui/terminal/TerminalUi.hpp"
 #include "ui/components/TuiByteInspector.hpp"
 #include "ui/workspaces/TuiScripts.hpp"

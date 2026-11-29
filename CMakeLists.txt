@@ -314,6 +314,7 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/CaptureBrowser.cpp
         src/ui/workspaces/TuiCaptureFiles.cpp
         src/ui/terminal/TerminalLog.cpp
+        src/ui/terminal/TerminalLogView.cpp
         src/ui/terminal/TerminalUi.cpp
         src/ui/workspaces/TuiConnection.cpp
         src/ui/components/TuiLayout.cpp

@@ -3,17 +3,23 @@
 #pragma once
 
 #include "control/ProxyConnection.hpp"
+#include "ui/TuiModel.hpp"
 #include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiFingerprint.hpp"
 #include "ui/workspaces/TuiInterception.hpp"
-#include "ui/TuiModel.hpp"
 #include "ui/workspaces/TuiMutations.hpp"
 #include "ui/workspaces/TuiRepeater.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
 
 #include <boost/asio/io_context.hpp>
 
+#include <cstddef>
+#include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace m1tmc {
 
@@ -31,17 +37,19 @@ class TerminalUi {
 public:
     using StatusReader = std::function<std::vector<std::string>()>;
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
-    TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {},
-        StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {}, ProxyConnectionAccess connection = {});
+
+    TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {}, StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {}, ProxyConnectionAccess connection = {});
     TerminalUi(boost::asio::io_context& context, TerminalView view);
     ~TerminalUi();
+
+    static bool supported();
+    void start();
+    void stop();
+
     void set_entity_workspace(EntityWorkspaceAccess access);
     void set_fingerprint_workspace(FingerprintWorkspaceAccess access);
     void set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory = {});
     void reset_workspaces();
-    void start();
-    void stop();
-    static bool supported();
 
 private:
     struct State;
