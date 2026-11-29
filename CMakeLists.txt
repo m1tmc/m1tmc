@@ -312,11 +312,13 @@ if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC
         ${M1TMC_TERMINAL_SOURCE}
         src/ui/workspaces/CaptureBrowser.cpp
+        src/ui/workspaces/CaptureBrowserView.cpp
         src/ui/workspaces/TuiCaptureFiles.cpp
         src/ui/terminal/TerminalLog.cpp
         src/ui/terminal/TerminalLogView.cpp
         src/ui/terminal/TerminalUi.cpp
         src/ui/workspaces/TuiConnection.cpp
+        src/ui/workspaces/TuiConnectionView.cpp
         src/ui/components/TuiLayout.cpp
         src/ui/components/TuiExperimentStyle.cpp
         src/ui/components/TuiListViewports.cpp
@@ -325,7 +327,9 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/TuiCampaigns.cpp
         src/ui/components/TuiDocumentEditor.cpp
         src/ui/workspaces/TuiEntities.cpp
+        src/ui/workspaces/TuiEntitiesView.cpp
         src/ui/workspaces/TuiFingerprint.cpp
+        src/ui/workspaces/TuiFingerprintView.cpp
         src/ui/TuiHelp.cpp
         src/ui/workspaces/TuiInterception.cpp
         src/ui/TuiModel.cpp

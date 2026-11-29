@@ -28,12 +28,15 @@ public:
     void refresh(std::optional<SessionSnapshot> session = {}, std::size_t connections = 0);
     bool workspace_visible() const;
     bool quit_requested() const;
+
     void home();
     void configure();
     void stop();
+
     bool key(unsigned char value);
     void paste(unsigned char value);
     void escape(std::string_view sequence);
+
     std::string render(std::size_t columns, std::size_t rows);
     std::string render_navigation(std::size_t columns);
 
@@ -44,22 +47,31 @@ private:
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
 
+    static constexpr std::size_t MAXIMUM_INPUT_CHARACTERS = 4096;
+
+    static bool active_settings_match(const ProxySettings& left, const ProxySettings& right);
+    static std::string endpoint(const std::string& host, const std::string& port);
+
     bool input_event(const ftxui::Component& component, std::string& contents, TuiTextInput& state, ftxui::Event event);
     bool inputs_ready(bool appearance = false);
+
     void build_components();
     void build_navigation();
     void build_home();
     void build_settings();
     ftxui::Component navigation_button(std::string label, Page destination);
     ftxui::Component input(std::string& value, std::string placeholder, SettingsCategory category = Connection);
+
     std::string server_endpoint() const;
     ftxui::Element navigation_view();
     ftxui::Element home_view();
     ftxui::Element help_view();
     ftxui::Element settings_view();
     ftxui::Element screen_view();
+
     void select_page(Page destination);
     bool workbench_available() const;
+
     void start();
     void save();
     bool validate_settings();
@@ -69,6 +81,7 @@ private:
     void settings_edited();
     void discard_settings();
     void reset_category();
+
     void load_preferences();
     void load_pane();
     bool store_pane();
@@ -77,6 +90,7 @@ private:
     bool preferences_edited() const;
     bool category_pending(int selected) const;
     bool can_discard() const;
+
     void move_focus(bool reverse);
     void mouse_event(std::string_view sequence);
 
@@ -101,6 +115,7 @@ private:
     std::vector<std::string> pane_labels;
     std::vector<TuiPaneView> pane_views;
     ProxyConnectionSnapshot current;
+
     std::optional<SessionSnapshot> session;
     std::size_t connections = 0;
     std::optional<ProxySettings> saved_settings;

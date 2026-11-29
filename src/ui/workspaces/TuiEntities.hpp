@@ -29,6 +29,7 @@ public:
     void open(std::optional<std::uint64_t> session);
     void refresh(std::optional<std::uint64_t> session);
     void close();
+
     void key(unsigned char value);
     bool go_back();
     void escape(std::string_view sequence);
@@ -36,39 +37,52 @@ public:
     void navigate(int offset);
     void cancel_input();
     bool input_active() const;
+
     const EntityRecord* selected_entity() const;
     const EntityHistoryEntry* selected_event() const;
     std::optional<PacketHistoryEntry> packet_for_draft();
     void report(std::string message);
+
     void scroll_to(std::size_t offset);
     TuiPage render(std::size_t rows, std::size_t columns, const TuiPaneSize& byte_pane = {}, bool toolbar = false);
+
     bool select_bytes(const TuiPage& page, const TuiPageAreas& areas, int x, int y, bool extend);
     bool byte_mouse(const TuiPageAreas& areas, const ftxui::Mouse& mouse);
     void cancel_byte_drag();
     bool inspecting_bytes() const { return inspector.visible; }
+
     bool visible = false;
 
 private:
-    TuiTextInput text_input;
+    enum class Sort { Id, Name, Distance };
+
+    static std::string entity_type_label(const EntityRecord& entity);
+    static std::string entity_label(const EntityRecord& entity);
+
     void filter_key(unsigned char value);
     void alias_key(unsigned char value);
     void edit_alias();
     std::optional<std::string> alias(const EntityRecord& entity) const;
     void packet_key(unsigned char value);
+
     void reload();
     void sort_entities();
     std::optional<double> distance(const EntityRecord& entity) const;
-    enum class Sort { Id, Name, Distance };
-    Sort sort = Sort::Distance;
-    bool descending = false;
+
     void reload_history();
     void open_history();
     void change_lifetime(int offset);
+
     void clear_selection();
     void clear_packet();
     bool retain_packet();
     void open_packet(bool bytes);
+
     std::vector<std::string> details() const;
+
+    TuiTextInput text_input;
+    Sort sort = Sort::Distance;
+    bool descending = false;
 
     TuiByteInspector inspector;
     std::optional<PacketHistoryEntry> packet;
