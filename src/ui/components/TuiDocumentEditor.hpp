@@ -26,10 +26,11 @@ public:
     std::string message;
 
 private:
-    TuiTextInput text_input;
     void insert(unsigned char value);
     void load();
     void render_editor(TuiPage& page, std::size_t width) const;
+
+    TuiTextInput text_input;
     std::vector<std::string> paths;
     std::vector<std::string> details;
     std::size_t selected = 0;

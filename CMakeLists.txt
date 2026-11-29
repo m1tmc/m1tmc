@@ -317,7 +317,10 @@ if(M1TMC_BUILD_TUI)
         src/ui/terminal/TerminalUi.cpp
         src/ui/workspaces/TuiConnection.cpp
         src/ui/components/TuiLayout.cpp
+        src/ui/components/TuiExperimentStyle.cpp
+        src/ui/components/TuiListViewports.cpp
         src/ui/components/TuiByteInspector.cpp
+        src/ui/components/TuiByteInspectorView.cpp
         src/ui/workspaces/TuiCampaigns.cpp
         src/ui/components/TuiDocumentEditor.cpp
         src/ui/workspaces/TuiEntities.cpp
@@ -325,8 +328,9 @@ if(M1TMC_BUILD_TUI)
         src/ui/TuiHelp.cpp
         src/ui/workspaces/TuiInterception.cpp
         src/ui/TuiModel.cpp
+        src/ui/TuiModelView.cpp
         src/ui/workspaces/TuiMutations.cpp
-        src/ui/components/TuiPacketStyle.cpp
+        src/ui/components/TuiPacketPresentation.cpp
         src/ui/TuiPreferences.cpp
         src/ui/workspaces/TuiPacketCatalog.cpp
         src/ui/workspaces/TuiRepeater.cpp
@@ -334,6 +338,9 @@ if(M1TMC_BUILD_TUI)
         src/ui/components/TuiFieldInput.cpp
         src/ui/components/TuiTextInput.cpp
         src/ui/TuiWorkspace.cpp
+        src/ui/TuiWorkspaceInput.cpp
+        src/ui/TuiWorkspaceMouse.cpp
+        src/ui/TuiWorkspaceView.cpp
     )
     target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
 

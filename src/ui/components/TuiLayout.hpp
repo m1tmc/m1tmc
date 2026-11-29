@@ -11,8 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,16 +74,6 @@ enum class TuiTone { Data, Muted, Accent, Field, Type, Value, Modified, Error, O
 
 ftxui::Color tui_tone_color(TuiTone tone);
 std::string tui_timestamp(std::int64_t unix_us, bool include_date = true);
-
-enum class PacketCampaignCaseStatus;
-std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);
-TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status);
-struct PacketCampaignSnapshot;
-struct PacketCampaignCase;
-struct PacketCampaignResponses;
-std::vector<std::string> tui_experiment_summary(const PacketCampaignSnapshot& experiment);
-std::string tui_observation_summary(const PacketCampaignResponses& observations);
-std::string tui_experiment_case_summary(const PacketCampaignCase& item);
 
 struct TuiStyledRange {
     std::size_t offset;
@@ -188,8 +178,6 @@ struct TuiPageAreas {
     bool divider_at(int x, int y) const;
 };
 
-
-
 struct TuiPage {
     bool investigation = false;
     bool byte_inspector = false;
@@ -260,8 +248,19 @@ void tui_highlight_packet(TuiPanel& panel, std::size_t row, std::string_view nam
 
 struct MinecraftPacket;
 struct PacketContext;
+std::vector<TuiStyledRange> tui_packet_field_styles(std::string_view line, TuiTone name_tone = TuiTone::Field);
 TuiPanel tui_packet_details(const MinecraftPacket& packet, const PacketContext& context);
 TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftPacket& edited, const PacketContext& context);
+
+enum class PacketCampaignCaseStatus;
+std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);
+TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status);
+struct PacketCampaignSnapshot;
+struct PacketCampaignCase;
+struct PacketCampaignResponses;
+std::vector<std::string> tui_experiment_summary(const PacketCampaignSnapshot& experiment);
+std::string tui_observation_summary(const PacketCampaignResponses& observations);
+std::string tui_experiment_case_summary(const PacketCampaignCase& item);
 
 std::string terminal_text(std::string_view text, std::size_t maximum);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);

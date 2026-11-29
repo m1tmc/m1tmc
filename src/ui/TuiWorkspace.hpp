@@ -2,18 +2,18 @@
 
 #pragma once
 
+#include "ui/TuiModel.hpp"
+#include "ui/TuiPreferences.hpp"
+#include "ui/components/TuiTextInput.hpp"
 #include "ui/terminal/TerminalLog.hpp"
 #include "ui/workspaces/TuiCampaigns.hpp"
 #include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiFingerprint.hpp"
 #include "ui/workspaces/TuiInterception.hpp"
-#include "ui/TuiModel.hpp"
 #include "ui/workspaces/TuiMutations.hpp"
 #include "ui/workspaces/TuiPacketCatalog.hpp"
-#include "ui/TuiPreferences.hpp"
 #include "ui/workspaces/TuiRepeater.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
-#include "ui/components/TuiTextInput.hpp"
 
 #include <chrono>
 
@@ -23,10 +23,11 @@ class TuiWorkspace {
 public:
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
     using StatusReader = std::function<std::vector<std::string>()>;
-    TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status,
-        InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs);
+
+    TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs);
     TuiWorkspace(const TuiWorkspace&) = delete;
     TuiWorkspace& operator=(const TuiWorkspace&) = delete;
+
     void set_entities(EntityWorkspaceAccess access);
     void set_fingerprint(FingerprintWorkspaceAccess access);
     void set_mutations(MutationWorkspaceAccess access, std::filesystem::path script_directory);
@@ -49,8 +50,18 @@ public:
     std::optional<TuiTextCursor> caret() const;
 
 private:
-    TuiTextInput text_input;
-    enum class Page { Packets, Repeater, Intercept, Entities, Server, Scripts, Campaigns, Status, Logs };
+    enum class Page {
+        Packets,
+        Repeater,
+        Intercept,
+        Entities,
+        Server,
+        Scripts,
+        Campaigns,
+        Status,
+        Logs
+    };
+
     struct FileClick {
         std::chrono::steady_clock::time_point time;
         std::string filename;
@@ -59,6 +70,7 @@ private:
         int y;
         bool released = false;
     };
+
     struct PaneDrag {
         std::string view;
         std::optional<TuiPaneSize> original;
@@ -69,6 +81,7 @@ private:
         int grab_offset;
         bool changed = false;
     };
+
     struct ContextBinding {
         Page page;
         std::optional<std::uint64_t> session;
@@ -78,15 +91,13 @@ private:
         std::optional<std::size_t> selected;
         std::optional<PacketHistoryEntry> packet;
     };
+
     std::vector<TuiAction> context_actions(const TuiPage& view) const;
     ContextBinding context_binding(const TuiPage& view) const;
     bool context_matches(const TuiPage& view) const;
     void open_context_menu(int x, int y);
     void activate_context_action(unsigned char value);
     void copy_packet_details();
-    TuiContextMenu context_menu;
-    std::optional<ContextBinding> menu_binding;
-    std::string clipboard_request;
     std::string layout_key(bool byte_view) const;
     bool packet_colors_enabled() const;
     void apply_preferences(TuiPage& result, std::size_t columns, std::size_t rows) const;
@@ -117,11 +128,20 @@ private:
     void scroll_details_to(std::size_t offset);
     void click_row(const ftxui::Mouse& mouse, std::size_t row);
     ftxui::Element screen_view();
+    void pause_following();
+    std::string list_context(bool secondary = false) const;
+
+    TuiTextInput text_input;
+    TuiContextMenu context_menu;
+    std::optional<ContextBinding> menu_binding;
+    std::string clipboard_request;
+
     SessionReader sessions;
     HistorySnapshotReader history;
     DraftWorkspaceAccess drafts;
     StatusReader status;
     TerminalLog& logs;
+
     TuiModel model;
     TuiPacketCatalog catalog;
     TuiRepeater repeater;
@@ -133,6 +153,7 @@ private:
     TuiCampaigns campaigns;
     TuiByteInspector inspector;
     TerminalLogView log_view;
+
     Page page = Page::Packets;
     bool help = false;
     int help_section = 0;
@@ -148,8 +169,7 @@ private:
     unsigned char filter_kind = 0;
     std::string filter_text;
     std::string notice;
-    void pause_following();
-    std::string list_context(bool secondary = false) const;
+
     TuiListViewports list_viewports;
     TuiPage displayed;
     TuiPageAreas areas;

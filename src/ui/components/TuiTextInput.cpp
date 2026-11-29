@@ -24,35 +24,47 @@ size_t character_bytes(unsigned char lead) {
     if (lead < 0x80) {
         return 1;
     }
+
     if (lead >= 0xc2 && lead <= 0xdf) {
         return 2;
     }
+
     if (lead >= 0xe0 && lead <= 0xef) {
         return 3;
     }
+
     if (lead >= 0xf0 && lead <= 0xf4) {
         return 4;
     }
+
     return 0;
 }
 
 bool valid_character(string_view text) {
     const size_t length = character_bytes(static_cast<unsigned char>(text.front()));
+
     if (length == 0 || length != text.size()) {
         return false;
     }
+
     uint32_t codepoint = static_cast<unsigned char>(text.front()) & (0x7f >> length);
+
     for (size_t index = 1; index < length; ++index) {
         const auto value = static_cast<unsigned char>(text[index]);
+
         if ((value & 0xc0) != 0x80) {
             return false;
         }
+
         codepoint = (codepoint << 6) | (value & 0x3f);
     }
+
     if (length == 1) {
         return true;
     }
+
     const uint32_t minimum = length == 2 ? 0x80 : (length == 3 ? 0x800 : 0x10000);
+
     return codepoint >= minimum && codepoint <= 0x10ffff && (codepoint < 0xd800 || codepoint > 0xdfff);
 }
 
@@ -62,63 +74,81 @@ string TuiTextInput::character(unsigned char value, TuiTextLines lines) {
     if (failed()) {
         return {};
     }
+
     if (!pending.empty()) {
         if ((value & 0xc0) != 0x80) {
             invalid = true;
             pending.clear();
             return {};
         }
+
         pending.push_back(static_cast<char>(value));
+
         if (pending.size() < character_bytes(static_cast<unsigned char>(pending.front()))) {
             return {};
         }
+
         if (!valid_character(pending)) {
             invalid = true;
             pending.clear();
             return {};
         }
+
         string result = pending;
         pending.clear();
         return result;
     }
+
     if (value >= 0x80) {
         carriage_return = false;
+
         if (character_bytes(value) == 0) {
             invalid = true;
         } else {
             pending.push_back(static_cast<char>(value));
         }
+
         return {};
     }
+
     const bool previous_return = carriage_return;
     carriage_return = value == '\r';
+
     if (value == '\n' && previous_return) {
         return {};
     }
+
     if (value == '\r' || value == '\n' || value == '\t') {
         if (lines == TuiTextLines::Single) {
             return {};
         }
+
         if (lines == TuiTextLines::Whitespace) {
             return " ";
         }
+
         return string(1, value == '\r' ? '\n' : static_cast<char>(value));
     }
+
     if (value < ' ' || value == 0x7f) {
         return {};
     }
+
     return string(1, static_cast<char>(value));
 }
 
 void TuiTextInput::insert(string& text, size_t& cursor, unsigned char value, size_t limit, TuiTextLines lines) {
     const auto decoded = character(value, lines);
+
     if (decoded.empty()) {
         return;
     }
+
     if (text.size() > limit || decoded.size() > limit - text.size()) {
         reject_overflow();
         return;
     }
+
     cursor = min(cursor, text.size());
     text.insert(cursor, decoded);
     cursor += decoded.size();
@@ -131,6 +161,7 @@ void TuiTextInput::append(string& text, unsigned char value, size_t limit, TuiTe
 
 void TuiTextInput::backspace(string& text, size_t& cursor) {
     carriage_return = false;
+
     if (!pending.empty()) {
         pending.clear();
     } else if (cursor) {
@@ -164,12 +195,15 @@ string TuiTextInput::error() const {
     if (overflow) {
         return "Input exceeds its byte limit. Ctrl+U clears; Esc cancels.";
     }
+
     if (invalid) {
         return "Invalid UTF-8 input. Ctrl+U clears; Esc cancels.";
     }
+
     if (!pending.empty()) {
         return "Incomplete UTF-8 character. Finish it or use Backspace.";
     }
+
     return {};
 }
 
@@ -179,6 +213,7 @@ void TuiTextInput::reject_overflow() {
 
 bool tui_edit_text(string& text, size_t& cursor, string_view sequence, TuiTextLines lines) {
     cursor = std::min(cursor, text.size());
+
     if (sequence == "\x1b[D" || sequence == "\x1bOD") {
         cursor = tui_previous_character(text, cursor);
     } else if (sequence == "\x1b[C" || sequence == "\x1bOC") {
@@ -197,63 +232,78 @@ bool tui_edit_text(string& text, size_t& cursor, string_view sequence, TuiTextLi
     } else {
         return false;
     }
+
     return true;
 }
 
 size_t tui_line_start(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
     const auto newline = cursor ? text.rfind('\n', cursor - 1) : string_view::npos;
+
     return newline == string_view::npos ? 0 : newline + 1;
 }
 
 size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
     cursor = min(cursor, text.size());
+
     while (amount != 0) {
         const size_t begin = tui_line_start(text, cursor);
         const size_t column = tui_character_column(text.substr(begin), cursor - begin);
         size_t target_begin;
         size_t target_end;
+
         if (amount < 0) {
             if (begin == 0) {
                 break;
             }
+
             target_end = begin - 1;
             target_begin = tui_line_start(text, target_end);
             ++amount;
         } else {
             const auto end = text.find('\n', cursor);
+
             if (end == string_view::npos) {
                 break;
             }
+
             target_begin = end + 1;
             const auto next = text.find('\n', target_begin);
             target_end = next == string_view::npos ? text.size() : next;
             --amount;
         }
+
         cursor = target_begin + tui_character_at_column(text.substr(target_begin, target_end - target_begin), column);
     }
+
     return cursor;
 }
 
 size_t tui_previous_character(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
+
     if (cursor) {
         --cursor;
+
         while (cursor && (static_cast<unsigned char>(text[cursor]) & 0xc0) == 0x80) {
             --cursor;
         }
     }
+
     return cursor;
 }
 
 size_t tui_next_character(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
+
     if (cursor < text.size()) {
         ++cursor;
+
         while (cursor < text.size() && (static_cast<unsigned char>(text[cursor]) & 0xc0) == 0x80) {
             ++cursor;
         }
     }
+
     return cursor;
 }
 
@@ -261,61 +311,78 @@ size_t tui_character_column(string_view text, size_t cursor) {
     text = text.substr(0, min(cursor, text.size()));
     size_t width = 0;
     size_t first = 0;
+
     while (first < text.size()) {
         const auto tab = text.find('\t', first);
         const auto part = text.substr(first, tab == string_view::npos ? text.size() - first : tab - first);
         width += static_cast<size_t>(std::max(0, string_width(part)));
+
         if (tab == string_view::npos) {
             break;
         }
+
         width += EDITOR_TAB_COLUMNS - width % EDITOR_TAB_COLUMNS;
         first = tab + 1;
     }
+
     return width;
 }
 
 size_t tui_character_at_column(string_view text, size_t column) {
     size_t cursor = 0;
     size_t width = 0;
+
     while (cursor < text.size()) {
         const size_t next = tui_next_character(text, cursor);
         const size_t glyph_width =
             text[cursor] == '\t' ? EDITOR_TAB_COLUMNS - width % EDITOR_TAB_COLUMNS : tui_character_column(text.substr(cursor, next - cursor), next - cursor);
+
         if (width + glyph_width > column) {
             break;
         }
+
         width += glyph_width;
         cursor = next;
     }
+
     return cursor;
 }
 
 size_t tui_text_position(string_view text, size_t row, size_t column) {
     size_t begin = 0;
+
     for (size_t line = 0; line < row; ++line) {
         const auto end = text.find('\n', begin);
+
         if (end == string_view::npos) {
             return text.size();
         }
+
         begin = end + 1;
     }
+
     const auto end = text.find('\n', begin);
     const auto value = text.substr(begin, end == string_view::npos ? text.size() - begin : end - begin);
+
     return begin + tui_character_at_column(value, column);
 }
 
 string tui_text_tail(string_view text, size_t columns) {
     size_t first = text.size();
     size_t width = 0;
+
     while (first) {
         const size_t previous = tui_previous_character(text, first);
         const size_t glyph_width = tui_character_column(text.substr(previous, first - previous), first - previous);
+
         if (width + glyph_width > columns) {
             break;
         }
+
         width += glyph_width;
         first = previous;
     }
+
     return string(text.substr(first));
 }
 
@@ -323,30 +390,37 @@ string tui_editor_line(string_view text) {
     string result;
     size_t width = 0;
     size_t first = 0;
+
     while (first < text.size()) {
         const auto tab = text.find('\t', first);
         const auto part = text.substr(first, tab == string_view::npos ? text.size() - first : tab - first);
         result += part;
         width += static_cast<size_t>(std::max(0, string_width(part)));
+
         if (tab == string_view::npos) {
             break;
         }
+
         const size_t spaces = EDITOR_TAB_COLUMNS - width % EDITOR_TAB_COLUMNS;
         result.append(spaces, ' ');
         width += spaces;
         first = tab + 1;
     }
+
     return result;
 }
 
 bool valid_tui_utf8(string_view text) {
     for (size_t index = 0; index < text.size();) {
         const size_t length = character_bytes(static_cast<unsigned char>(text[index]));
+
         if (length == 0 || length > text.size() - index || !valid_character(text.substr(index, length))) {
             return false;
         }
+
         index += length;
     }
+
     return true;
 }
 

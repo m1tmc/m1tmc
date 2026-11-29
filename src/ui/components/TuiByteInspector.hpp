@@ -44,8 +44,13 @@ public:
     bool field_mode = false;
 
 private:
-    TuiTextInput text_input;
-    TuiScrollbarDrag scrollbar_drag;
+    struct ByteCell {
+        std::size_t row;
+        std::size_t column;
+        std::size_t length;
+        std::size_t offset;
+    };
+
     void select_field(std::size_t index);
     void move_field(int amount);
     void follow_bytes();
@@ -62,13 +67,15 @@ private:
     unsigned int selection_mask(std::size_t index, std::size_t selected_bytes) const;
     void render_header(TuiPage& page) const;
     TuiPanel detail_panel(const std::vector<std::size_t>& overlaps, std::size_t selected_bytes, std::size_t screen_rows);
-    std::string hex_row(std::size_t start, std::size_t selected_bytes, std::vector<TuiTextRange>& highlights,
-        std::vector<TuiStyledRange>& styles, std::span<const TuiTone> tones, std::size_t row, std::size_t padding);
+    std::string hex_row(std::size_t start, std::size_t selected_bytes, std::vector<TuiTextRange>& highlights, std::vector<TuiStyledRange>& styles, std::span<const TuiTone> tones, std::size_t row, std::size_t padding);
     void render_footer(TuiPage& page, std::size_t width, std::size_t selected_bytes) const;
     std::size_t payload_extent() const;
     std::size_t selection_size() const;
     std::optional<PacketDraft> current_draft() const;
     std::vector<std::string> field_details(const PacketFieldRange& field) const;
+
+    TuiTextInput text_input;
+    TuiScrollbarDrag scrollbar_drag;
     InterceptionWorkspaceAccess held_access;
     std::optional<InterceptionSnapshot> held;
     std::vector<std::byte> initial_payload;
@@ -95,12 +102,6 @@ private:
     std::size_t cursor = 0;
     std::size_t row_bytes = 8;
     std::size_t detail_offset = 0;
-    struct ByteCell {
-        std::size_t row;
-        std::size_t column;
-        std::size_t length;
-        std::size_t offset;
-    };
     std::vector<ByteCell> byte_cells;
     std::vector<std::pair<std::size_t, std::size_t>> field_rows;
 };

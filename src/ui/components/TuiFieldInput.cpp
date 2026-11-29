@@ -13,13 +13,18 @@ std::expected<string, string> tui_field_input(const MinecraftPacket& packet, con
     if (!field.encoding || packet_field_value_type(*field.encoding).empty()) {
         return std::unexpected("This structural or opaque field has no supported encoder. Use raw hex editing if needed.");
     }
+
     string input = field.value;
+
     if (field.encoding->kind == "string" || field.encoding->kind == "nbt_string") {
         const auto text = read_packet_document(packet, context, field.path);
+
         if (!text) {
             return std::unexpected(text.error());
         }
+
         const auto decoded = nlohmann::json::parse(text->text, nullptr, false);
+
         if (text->format == PacketDocumentFormat::Json) {
             input = text->text;
         } else if (decoded.is_string()) {
@@ -34,12 +39,14 @@ std::expected<string, string> tui_field_input(const MinecraftPacket& packet, con
             }
         }
     }
+
     return input;
 }
 
 string tui_field_expression(const PacketFieldRange& field, std::string_view input) {
     const bool text = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
     const auto value = text ? nlohmann::json(input).dump() : string(input);
+
     return field.path + "=" + value;
 }
 

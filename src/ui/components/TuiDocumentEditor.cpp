@@ -37,10 +37,13 @@ void TuiDocumentEditor::open(const PacketDraft& draft) {
     active = true;
     editing = false;
     whole_packet = false;
+
     const auto choices = packet_document_paths(source.packet, source.context);
+
     if (choices) {
         paths = *choices;
     }
+
     if (choices && paths.size() <= 1) {
         load();
     } else if (choices) {
@@ -48,9 +51,11 @@ void TuiDocumentEditor::open(const PacketDraft& draft) {
     } else {
         message = choices.error();
     }
+
     if (paths.empty() && !editing) {
         std::istringstream input(describe_packet_structure(decode_packet_structure(source.packet, source.context), source.packet.payload.size()));
         string line;
+
         while (std::getline(input, line)) {
             details.push_back(line);
         }
@@ -60,10 +65,12 @@ void TuiDocumentEditor::open(const PacketDraft& draft) {
 void TuiDocumentEditor::load() {
     if (paths.empty()) {
         const auto document = read_packet_json(source.packet, source.context);
+
         if (!document) {
             message = document.error();
             return;
         }
+
         whole_packet = true;
         path = "packet";
         original = *document;
@@ -75,12 +82,15 @@ void TuiDocumentEditor::load() {
         message = "Edit values; keep field names and array sizes. Ctrl+S applies changes.";
         return;
     }
+
     path = paths[selected];
     const auto document = read_packet_document(source.packet, source.context, path);
+
     if (!document) {
         message = document.error();
         return;
     }
+
     original = document->text;
     text = original;
     format = document->format;
@@ -102,13 +112,17 @@ void TuiDocumentEditor::cancel() {
 }
 
 bool TuiDocumentEditor::matches(const PacketDraft& draft) const {
-    return source.id == draft.id && source.packet.identifier == draft.packet.identifier && source.packet.payload == draft.packet.payload &&
-        source.context.protocol_version == draft.context.protocol_version && source.context.direction == draft.context.direction &&
+    return source.id == draft.id &&
+        source.packet.identifier == draft.packet.identifier &&
+        source.packet.payload == draft.packet.payload &&
+        source.context.protocol_version == draft.context.protocol_version &&
+        source.context.direction == draft.context.direction &&
         source.context.state == draft.context.state;
 }
 
 void TuiDocumentEditor::insert(unsigned char value) {
     text_input.insert(text, cursor, value, MAXIMUM_EDITOR_DOCUMENT_BYTES, TuiTextLines::Multiple);
+
     if (text_input.failed()) {
         message = text_input.error();
     }
@@ -118,6 +132,7 @@ void TuiDocumentEditor::paste(unsigned char value) {
     if (!active) {
         return;
     }
+
     if (editing) {
         insert(value);
     }
@@ -127,10 +142,12 @@ void TuiDocumentEditor::key(unsigned char value) {
     if (!active) {
         return;
     }
+
     if (value == TERMINAL_KEY_ESCAPE) {
         cancel();
         return;
     }
+
     if (!editing) {
         if (value == '\n' || value == '\r') {
             load();
@@ -139,11 +156,14 @@ void TuiDocumentEditor::key(unsigned char value) {
         } else if (value == 'k' && selected) {
             --selected;
         }
+
         return;
     }
+
     if (value == TERMINAL_KEY_SAVE) {
         return;
     }
+
     if (value == TERMINAL_KEY_CLEAR) {
         text.clear();
         text_input.reset();
@@ -167,7 +187,9 @@ bool TuiDocumentEditor::place_cursor(size_t line, size_t column) {
     if (!active || !editing) {
         return false;
     }
+
     cursor = tui_text_position(text, line, column);
+
     return true;
 }
 
@@ -175,14 +197,17 @@ void TuiDocumentEditor::escape(string_view sequence) {
     if (!active) {
         return;
     }
+
     if (!editing) {
         if (sequence == "\x1b[A" || sequence == "\x1bOA") {
             key('k');
         } else if (sequence == "\x1b[B" || sequence == "\x1bOB") {
             key('j');
         }
+
         return;
     }
+
     if (sequence == "\x1b[5~") {
         cursor = 0;
     } else if (sequence == "\x1b[6~") {
@@ -196,22 +221,26 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
     if (!active || !editing) {
         return std::unexpected("Open a document before applying edits.");
     }
+
     if (!text_input.ready()) {
         return std::unexpected(text_input.error());
     }
+
     if (text == original) {
         return source.packet.payload;
     }
+
     if (whole_packet) {
         return edit_packet_json(source.packet, source.context, text);
     }
+
     return edit_packet_document(source.packet, source.context, path, text);
 }
 
 void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     const auto position = tui_editor_panel(page.primary, text, cursor, width, first_column, true);
-    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) +
-        ", column " + to_string(position.column + 1));
+    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+
     if (first_column) {
         page.status.back() += " | view from column " + to_string(first_column + 1);
     }
@@ -221,13 +250,16 @@ bool TuiDocumentEditor::select_row(size_t row) {
     if (!active || editing || row >= paths.size()) {
         return false;
     }
+
     selected = row;
+
     return true;
 }
 
 TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
     TuiPage page;
     string kind = "Packet JSON";
+
     if (!whole_packet) {
         if (format == PacketDocumentFormat::Nbt) {
             kind = "NBT typed JSON";
@@ -237,20 +269,25 @@ TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
             kind = "JSON quoted string";
         }
     }
+
     string title = paths.empty() ? "no document" : "choose value";
+
     if (editing) {
         title = path + " | " + kind;
     }
+
     page.title = "Document editor | draft " + to_string(source.id) + " | " + title;
-    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") +
-        " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " +
-        to_string(source.packet.payload.size()) + " bytes");
+    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " + to_string(source.packet.payload.size()) + " bytes");
+
     page.primary.title = "Document values";
+
     if (editing) {
         page.primary.title = kind + " | local edits";
         render_editor(page, columns);
-        page.shortcuts = {"Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
-            "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"};
+        page.shortcuts = {
+            "Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
+            "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"
+        };
         page.actions = {{"Ctrl+S Apply", TERMINAL_KEY_SAVE}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
     } else if (paths.empty()) {
         page.status.push_back("Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.");
@@ -267,7 +304,9 @@ TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
         page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document"};
         page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
     }
+
     page.message = message;
+
     return page;
 }
 

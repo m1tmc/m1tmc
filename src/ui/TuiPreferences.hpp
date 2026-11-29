@@ -18,8 +18,22 @@ inline constexpr std::size_t MINIMUM_PANE_PERCENT = 10;
 inline constexpr std::size_t MAXIMUM_PANE_PERCENT = 90;
 
 enum class TuiLayoutView {
-    Packets, Repeater, Interception, Entities, Server, Scripts, Runs, Status, Logs,
-    Catalog, Hidden, Watched, Watchlist, Pins, Filters, Bytes
+    Packets,
+    Repeater,
+    Interception,
+    Entities,
+    Server,
+    Scripts,
+    Runs,
+    Status,
+    Logs,
+    Catalog,
+    Hidden,
+    Watched,
+    Watchlist,
+    Pins,
+    Filters,
+    Bytes
 };
 
 struct TuiPaneView {
@@ -29,11 +43,22 @@ struct TuiPaneView {
 };
 
 inline constexpr std::array<TuiPaneView, 16> TUI_PANE_VIEWS{{
-    {"packets.live", "Packets: live"}, {"repeater", "Repeater"}, {"intercept", "Interception"},
-    {"entities", "Entities"}, {"server", "Server"}, {"scripts", "Scripts"}, {"runs", "Runs"},
-    {"status", "Status", false}, {"logs", "Logs"}, {"packets.catalog", "Packets: catalog"},
-    {"packets.hidden", "Packets: hidden types"}, {"packets.watched", "Packets: watched traffic"},
-    {"packets.watchlist", "Packets: watchlist"}, {"packets.pins", "Packets: pins"}, {"packets.filters", "Packets: filters"}, {"bytes", "Byte inspector"}
+    {"packets.live", "Packets: live"},
+    {"repeater", "Repeater"},
+    {"intercept", "Interception"},
+    {"entities", "Entities"},
+    {"server", "Server"},
+    {"scripts", "Scripts"},
+    {"runs", "Runs"},
+    {"status", "Status", false},
+    {"logs", "Logs"},
+    {"packets.catalog", "Packets: catalog"},
+    {"packets.hidden", "Packets: hidden types"},
+    {"packets.watched", "Packets: watched traffic"},
+    {"packets.watchlist", "Packets: watchlist"},
+    {"packets.pins", "Packets: pins"},
+    {"packets.filters", "Packets: filters"},
+    {"bytes", "Byte inspector"}
 }};
 
 inline std::string_view tui_layout_key(TuiLayoutView view) {

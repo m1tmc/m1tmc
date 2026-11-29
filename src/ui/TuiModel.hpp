@@ -47,11 +47,11 @@ public:
     std::vector<std::string> status_lines() const;
     std::vector<std::string> operational_status() const;
     std::vector<std::string> connection_status() const;
+    TuiPage render(std::size_t columns, std::size_t rows) const;
+
     bool bookmarks_only = false;
     bool filters_visible = false;
     TuiPacketView packet_view = TuiPacketView::Live;
-    TuiPage render(std::size_t columns, std::size_t rows) const;
-
     std::vector<SessionSnapshot> sessions;
     std::optional<std::uint64_t> session;
     PacketHistorySnapshot history;
@@ -62,15 +62,19 @@ public:
     std::string message;
 
 private:
+    static constexpr std::size_t MAXIMUM_SIZE_FILTER_BYTES = 64 * 1024;
+
     struct BookmarkKey {
         std::uint64_t session;
         std::uint64_t sequence;
+
         bool operator<(const BookmarkKey& other) const;
     };
 
     const SessionSnapshot* find_session(std::uint64_t number) const;
     std::string packet_row(const PacketHistoryEntry& entry, bool current, std::size_t sequence_width, std::size_t identifier_width, std::size_t size_width) const;
     std::vector<std::string> packet_details() const;
+    std::string size_filter_text() const;
     std::string filter_summary() const;
     std::vector<std::string> filter_details() const;
     TuiPage render_packet_types(std::size_t rows) const;
@@ -79,6 +83,7 @@ private:
     void reset_view();
     void refresh_bookmarks();
     bool is_bookmarked(std::uint64_t sequence) const;
+
     std::map<BookmarkKey, PacketHistoryEntry> bookmarks;
     std::size_t bookmark_bytes = 0;
     std::vector<PacketHistoryExclusion> watches;
