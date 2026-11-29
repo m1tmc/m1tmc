@@ -83,30 +83,47 @@ struct WindowsHandle {
 
 string current_user_sid() {
     WindowsHandle token;
+
     require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "The fixture must read the current user token.");
+
     DWORD bytes = 0;
     GetTokenInformation(token.value, TokenUser, nullptr, 0, &bytes);
+
     require(bytes > 0, "The current user token must have a SID.");
+
     vector<byte> user(bytes);
+
     require(GetTokenInformation(token.value, TokenUser, user.data(), bytes, &bytes), "The fixture must read the current user SID.");
+
     LPSTR text = nullptr;
+
     require(ConvertSidToStringSidA(reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, &text), "The fixture must encode the user SID.");
+
     const std::unique_ptr<void, decltype(&LocalFree)> encoded(text, LocalFree);
+
     return text;
 }
 
 void set_directory_acl(const path& directory, const string& sddl) {
     PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
-    require(ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl.c_str(), SDDL_REVISION_1, &raw_descriptor, nullptr),
-        "The fixture must create its directory ACL.");
+
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl.c_str(), SDDL_REVISION_1, &raw_descriptor, nullptr), "The fixture must create its directory ACL.");
+
     const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
     BOOL present = FALSE;
     BOOL defaulted = FALSE;
     PACL acl = nullptr;
-    require(GetSecurityDescriptorDacl(descriptor.get(), &present, &acl, &defaulted) && present && acl,
-        "The fixture must expose its directory ACL.");
+
+    require(
+        GetSecurityDescriptorDacl(descriptor.get(), &present, &acl, &defaulted) &&
+        present &&
+        acl,
+        "The fixture must expose its directory ACL."
+    );
+
     const DWORD result = SetNamedSecurityInfoW(const_cast<wchar_t*>(directory.c_str()), SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+
     require(result == ERROR_SUCCESS, "The fixture must apply its directory ACL.");
 }
 
@@ -114,68 +131,60 @@ void verify_private_socket(const path& file) {
     WindowsHandle handle;
     handle.value = CreateFileW(file.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+
     require(handle.value != INVALID_HANDLE_VALUE, "The socket reparse point must allow security inspection without ACL write access.");
+
     PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
     const auto result = GetSecurityInfo(handle.value, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         nullptr, nullptr, nullptr, nullptr, &raw_descriptor);
     const std::unique_ptr<void, decltype(&LocalFree)> descriptor(raw_descriptor, LocalFree);
+
     require(result == ERROR_SUCCESS, "The bound socket's actual security descriptor must be readable.");
 
     WindowsHandle process_token;
     WindowsHandle client_token;
     WindowsHandle restricted_token;
+
     require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token.value), "The current user token must be available.");
-    require(DuplicateTokenEx(process_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, nullptr,
-                SecurityImpersonation, TokenImpersonation, &client_token.value),
-        "The access check must use an impersonation token that can be restricted.");
+    require(DuplicateTokenEx(process_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, &client_token.value), "The access check must use an impersonation token that can be restricted.");
+
     SID world{SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, {SECURITY_WORLD_RID}};
     SID_AND_ATTRIBUTES restriction{&world, 0};
-    require(CreateRestrictedToken(client_token.value, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr, 1, &restriction, &restricted_token.value),
-        "The security fixture must create a token restricted to public access.");
+
+    require(CreateRestrictedToken(client_token.value, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr, 1, &restriction, &restricted_token.value), "The security fixture must create a token restricted to public access.");
+
     const auto can_write = [&](HANDLE token) {
         GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
         PRIVILEGE_SET privileges{};
         DWORD privilege_size = sizeof(privileges);
         DWORD granted = 0;
         BOOL allowed = FALSE;
-        require(AccessCheck(descriptor.get(), token, FILE_WRITE_DATA, &mapping, &privileges, &privilege_size, &granted, &allowed),
-            "The effective socket permissions must support an access check.");
+
+        require(AccessCheck(descriptor.get(), token, FILE_WRITE_DATA, &mapping, &privileges, &privilege_size, &granted, &allowed), "The effective socket permissions must support an access check.");
+
         return allowed != FALSE;
     };
-    require(can_write(client_token.value) && !can_write(restricted_token.value),
-        "The actual socket ACL must grant user write access and deny a token restricted to public access.");
+
+    require(can_write(client_token.value) && !can_write(restricted_token.value), "The actual socket ACL must grant user write access and deny a token restricted to public access.");
     require(is_agent_socket(file), "The secured endpoint must remain an AF_UNIX reparse point.");
 }
 #else
 void verify_private_socket(const path& file) {
-    require((std::filesystem::status(file).permissions() & perms::all) == (perms::owner_read | perms::owner_write),
-        "Agent socket must be owner-only.");
+    require((std::filesystem::status(file).permissions() & perms::all) == (perms::owner_read | perms::owner_write), "Agent socket must be owner-only.");
 }
 #endif
 
-class SocketDirectory {
-public:
-    SocketDirectory() : directory(m1tmc::test::temporary_directory("m1r-")) {}
-
-    ~SocketDirectory() {
-        std::error_code ignored;
-        std::filesystem::remove_all(directory, ignored);
-    }
-
-    path socket_path() const { return directory / "agent.sock"; }
-
-private:
-    path directory;
-};
-
 Message message_for(uint64_t pid) {
     Message message{byte{'M'}, byte{'1'}, byte{'K'}, byte{'2'}};
+
     for (size_t index = 0; index < 8; ++index) {
         message[4 + index] = static_cast<byte>((pid >> ((7 - index) * 8)) & 0xFF);
     }
+
     for (size_t index = 12; index < message.size(); ++index) {
         message[index] = static_cast<byte>(index);
     }
+
     return message;
 }
 
@@ -190,24 +199,29 @@ void require_connection_closed(io_context& context, stream_protocol::socket& cli
     array<byte, 1> response{};
     error_code error;
     size_t count = 0;
+
     while (true) {
         count = client.read_some(buffer(response), error);
+
         if (count != 0 || (error != boost::asio::error::would_block && error != boost::asio::error::try_again)) {
             break;
         }
+
         if (steady_clock::now() >= deadline) {
             break;
         }
+
         pump(context, milliseconds(5));
     }
+
     bool closed = error == boost::asio::error::eof;
 #ifdef _WIN32
     closed = closed || error == boost::asio::error::connection_reset;
     std::cerr << "Expired agent connection read: bytes=" << count << ", error=" << error.category().name() << ':' << error.value()
               << " (" << error.message() << ")\n";
 #endif
-    require(count == 0 && closed, string(message) + " Read bytes=" + std::to_string(count) + ", error=" + error.category().name() + ':' +
-            std::to_string(error.value()) + " (" + error.message() + ").");
+
+    require(count == 0 && closed, string(message) + " Read bytes=" + std::to_string(count) + ", error=" + error.category().name() + ':' + std::to_string(error.value()) + " (" + error.message() + ").");
 }
 
 void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = AGENT_REGISTRATION_BYTE_COUNT) {
@@ -218,11 +232,12 @@ void send_message(io_context& context, const path& socket_path, const Message& m
 }
 
 void test_fragmented_message_and_repeated_start() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     vector<pair<uint64_t, MinecraftSharedSecret>> received;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
         received.emplace_back(key.process_identifier, key.shared_secret);
+
         return true;
     });
 
@@ -246,6 +261,7 @@ void test_fragmented_message_and_repeated_start() {
     for (size_t index = 0; index < received.front().second.size(); ++index) {
         require(received.front().second[index] == message[44 + index], "Received secret bytes must remain unchanged.");
     }
+
     array<byte, 1> acknowledgement{};
     read(client, buffer(acknowledgement));
 
@@ -266,11 +282,12 @@ void test_fragmented_message_and_repeated_start() {
 }
 
 void test_invalid_and_truncated_messages() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     vector<uint64_t> received;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
         received.push_back(key.process_identifier);
+
         return true;
     });
     receiver.start();
@@ -289,13 +306,14 @@ void test_invalid_and_truncated_messages() {
 
 void test_idle_and_partial_connections_expire() {
     for (const size_t partial_bytes : {size_t{0}, size_t{12}}) {
-        SocketDirectory directory;
+        m1tmc::test::AgentSocketDirectory directory("m1r-");
         io_context context;
         vector<uint64_t> received;
         AgentKeyReceiver receiver(
             context, directory.socket_path(),
             [&](AgentKey key) {
                 received.push_back(key.process_identifier);
+
                 return true;
             },
             milliseconds(40), 1);
@@ -303,9 +321,11 @@ void test_idle_and_partial_connections_expire() {
         stream_protocol::socket stalled(context);
         stalled.connect(stream_protocol::endpoint(directory.socket_path().string()));
         const auto partial = message_for(1);
+
         if (partial_bytes != 0) {
             write(stalled, buffer(partial.data(), partial_bytes));
         }
+
         context.poll();
         send_message(context, directory.socket_path(), message_for(2));
         pump(context, milliseconds(120));
@@ -317,13 +337,14 @@ void test_idle_and_partial_connections_expire() {
 }
 
 void test_connection_limit_waits_for_a_slot() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     vector<uint64_t> received;
     AgentKeyReceiver receiver(
         context, directory.socket_path(),
         [&](AgentKey key) {
             received.push_back(key.process_identifier);
+
             return true;
         },
         milliseconds(2000), 1);
@@ -343,11 +364,12 @@ void test_connection_limit_waits_for_a_slot() {
 }
 
 void test_destroy_with_pending_operations_and_rebind() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
+
         return true;
     });
     receiver->start();
@@ -362,6 +384,7 @@ void test_destroy_with_pending_operations_and_rebind() {
 
     AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
+
         return true;
     });
     replacement.start();
@@ -373,7 +396,7 @@ void test_destroy_with_pending_operations_and_rebind() {
 }
 
 void test_rejected_registration_acknowledgement() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
@@ -395,11 +418,12 @@ void test_rejected_registration_acknowledgement() {
 }
 
 void test_stop_with_ready_message() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     auto receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
+
         return true;
     });
     receiver->start();
@@ -414,13 +438,14 @@ void test_stop_with_ready_message() {
 }
 
 void test_message_dispatched_after_deadline() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(
         context, directory.socket_path(),
         [&](AgentKey) {
             ++callbacks;
+
             return true;
         },
         milliseconds(40));
@@ -440,7 +465,7 @@ void test_message_dispatched_after_deadline() {
 }
 
 void test_handler_finishes_after_deadline() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver receiver(
@@ -448,6 +473,7 @@ void test_handler_finishes_after_deadline() {
         [&](AgentKey) {
             ++callbacks;
             sleep_for(milliseconds(80));
+
             return true;
         },
         milliseconds(40));
@@ -456,17 +482,20 @@ void test_handler_finishes_after_deadline() {
     client.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(client, buffer(message_for(1)));
     pump(context, milliseconds(120));
+
     require(callbacks == 1, "The slow handler must run exactly once.");
+
     require_connection_closed(context, client,
         "A slow registration handler must not send success after the absolute acknowledgement deadline.");
 }
 
 void test_shutdown_preserves_replaced_path() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     size_t callbacks = 0;
     const auto handler = [&](AgentKey) {
         ++callbacks;
+
         return true;
     };
     {
@@ -479,6 +508,7 @@ void test_shutdown_preserves_replaced_path() {
         stream_protocol::socket connection(context);
         replacement.async_accept(connection, [&](const error_code& error) {
             require(!error, "The replacement socket must accept the connection.");
+
             ++callbacks;
         });
         old_receiver.stop();
@@ -496,10 +526,13 @@ void test_shutdown_preserves_replaced_path() {
         } catch (const boost::system::system_error&) {
             rejected = true;
         }
+
         require(rejected && is_agent_socket(directory.socket_path()), "An obsolete ownership record must not reclaim a replacement socket.");
 #endif
     }
+
     require(std::filesystem::remove(directory.socket_path()), "The raw replacement fixture must remove its endpoint after closing.");
+
     {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
 
@@ -509,6 +542,7 @@ void test_shutdown_preserves_replaced_path() {
             ofstream replacement(directory.socket_path());
             replacement << "preserve";
         }
+
         receiver.stop();
 
         require(std::filesystem::is_regular_file(directory.socket_path()), "Receiver cleanup must preserve a regular file that replaced its socket.");
@@ -516,17 +550,19 @@ void test_shutdown_preserves_replaced_path() {
 }
 
 void test_invalid_configuration_and_existing_path() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     auto handler = [](AgentKey) {
         return true;
     };
+
     for (int invalid = 0; invalid < 3; ++invalid) {
         bool rejected = false;
         try {
             AgentKeyReceiver::KeyHandler key_handler = handler;
             milliseconds timeout(100);
             size_t connection_limit = 1;
+
             if (invalid == 0) {
                 key_handler = {};
             } else if (invalid == 1) {
@@ -534,6 +570,7 @@ void test_invalid_configuration_and_existing_path() {
             } else {
                 connection_limit = 0;
             }
+
             AgentKeyReceiver receiver(context, directory.socket_path(), key_handler, timeout, connection_limit);
         } catch (const invalid_argument&) {
             rejected = true;
@@ -541,10 +578,12 @@ void test_invalid_configuration_and_existing_path() {
 
         require(rejected && !agent_socket_path_exists(directory.socket_path()), "Invalid configuration must fail without leaving a socket.");
     }
+
     {
         ofstream existing(directory.socket_path());
         existing << "preserve";
     }
+
     bool rejected = false;
     try {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
@@ -570,21 +609,29 @@ void test_invalid_configuration_and_existing_path() {
 
 #ifndef _WIN32
 void test_abnormal_termination_recovery() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     int ready[2];
+
     require(::pipe(ready) == 0, "The crash fixture needs a readiness pipe.");
+
     const auto child = ::fork();
+
     require(child >= 0, "The crash fixture must fork its receiver.");
+
     if (child == 0) {
         ::close(ready[0]);
         try {
             io_context context;
-            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
+                return true;
+            });
             receiver.start();
             const char started = '1';
+
             if (::write(ready[1], &started, 1) != 1) {
                 ::_exit(2);
             }
+
             for (;;) {
                 ::pause();
             }
@@ -592,35 +639,44 @@ void test_abnormal_termination_recovery() {
             ::_exit(1);
         }
     }
+
     ::close(ready[1]);
     char started = 0;
     const auto count = ::read(ready[0], &started, 1);
     ::close(ready[0]);
     try {
         require(count == 1 && started == '1', "The child receiver must bind before testing ownership.");
+
         io_context context;
         bool rejected = false;
         try {
-            AgentKeyReceiver contender(context, directory.socket_path(), [](AgentKey) { return true; });
+            AgentKeyReceiver contender(context, directory.socket_path(), [](AgentKey) {
+                return true;
+            });
         } catch (const std::system_error&) {
             rejected = true;
         }
+
         require(rejected && is_agent_socket(directory.socket_path()), "A live process must retain its endpoint and ownership lock.");
-        AgentKeyReceiver independent(context, directory.socket_path().parent_path() / "other.sock", [](AgentKey) { return true; });
+
+        AgentKeyReceiver independent(context, directory.socket_path().parent_path() / "other.sock", [](AgentKey) {
+            return true;
+        });
         independent.start();
     } catch (...) {
         ::kill(child, SIGKILL);
         ::waitpid(child, nullptr, 0);
         throw;
     }
-    require(::kill(child, SIGKILL) == 0 && ::waitpid(child, nullptr, 0) == child,
-        "The fixture must terminate the receiver without running cleanup.");
+
+    require(::kill(child, SIGKILL) == 0 && ::waitpid(child, nullptr, 0) == child, "The fixture must terminate the receiver without running cleanup.");
     require(is_agent_socket(directory.socket_path()), "Abnormal termination must leave an actual abandoned endpoint.");
 
     io_context context;
     size_t callbacks = 0;
     AgentKeyReceiver recovered(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
+
         return true;
     });
     recovered.start();
@@ -630,44 +686,56 @@ void test_abnormal_termination_recovery() {
     pump(context);
     array<byte, 1> acknowledgement{};
     read(client, buffer(acknowledgement));
+
     require(callbacks == 1 && acknowledgement[0] == byte{1}, "The recovered endpoint must retain registration and acknowledgement semantics.");
+
     client.close();
     recovered.stop();
+
     require(!agent_socket_path_exists(directory.socket_path()), "The recovered receiver must clean up normally.");
 }
 
 void test_unrecorded_socket_is_preserved() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     stream_protocol::acceptor bound(context);
     bound.open();
     bound.bind(stream_protocol::endpoint(directory.socket_path().string()));
+
     for (const bool listening : {false, true}) {
         if (listening) {
             bound.listen();
         }
+
         bool rejected = false;
         try {
-            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+            AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
+                return true;
+            });
         } catch (const boost::system::system_error&) {
             rejected = true;
         }
+
         require(rejected && is_agent_socket(directory.socket_path()), "Unrecorded live sockets must survive, including before listen.");
     }
+
     bound.close();
     bool rejected = false;
     try {
-        AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+        AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
+            return true;
+        });
     } catch (const boost::system::system_error&) {
         rejected = true;
     }
+
     require(rejected && is_agent_socket(directory.socket_path()), "Unrecorded leftovers must remain untouched without proof of ownership.");
 }
 #endif
 
 #ifdef _WIN32
 void test_privileged_inherited_socket_acl() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     const auto parent = directory.socket_path().parent_path();
     const auto user = current_user_sid();
     const auto allowed_acl = "D:P(D;OICI;FW;;;AN)(A;OICI;FA;;;" + user + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;WD)";
@@ -676,6 +744,7 @@ void test_privileged_inherited_socket_acl() {
     size_t callbacks = 0;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey) {
         ++callbacks;
+
         return true;
     });
     verify_private_socket(directory.socket_path());
@@ -686,39 +755,50 @@ void test_privileged_inherited_socket_acl() {
     pump(context);
     array<byte, 1> acknowledgement{};
     read(client, buffer(acknowledgement));
+
     require(callbacks == 1 && acknowledgement[0] == byte{1}, "Inherited system/admin ACEs must preserve registration and acknowledgement.");
+
     client.close();
     receiver.stop();
+
     require(!agent_socket_path_exists(directory.socket_path()), "The initial receiver must remove its endpoint before applying the deny.");
 
     try {
         set_directory_acl(parent, "D:P(D;OICI;0x2;;;" + user + ")(A;OICI;FA;;;" + user + ")");
         string failure;
         try {
-            AgentKeyReceiver denied(context, directory.socket_path(), [](AgentKey) { return true; });
+            AgentKeyReceiver denied(context, directory.socket_path(), [](AgentKey) {
+                return true;
+            });
             denied.start();
         } catch (const std::runtime_error& error) {
             failure = error.what();
         }
-        require(failure.starts_with("Agent socket directory: Current user has no effective write access;"),
-            "An effective deny must prevent startup: " + failure);
+
+        require(failure.starts_with("Agent socket directory: Current user has no effective write access;"), "An effective deny must prevent startup: " + failure);
         require(!agent_socket_path_exists(directory.socket_path()), "Denied startup must not leave a socket endpoint.");
+
     } catch (...) {
         set_directory_acl(parent, allowed_acl);
         throw;
     }
+
     set_directory_acl(parent, allowed_acl);
-    AgentKeyReceiver restored(context, directory.socket_path(), [](AgentKey) { return true; });
+    AgentKeyReceiver restored(context, directory.socket_path(), [](AgentKey) {
+        return true;
+    });
     restored.start();
     verify_private_socket(directory.socket_path());
     restored.stop();
+
     require(!agent_socket_path_exists(directory.socket_path()), "The restored receiver must clean up its endpoint.");
 }
 
 void test_insecure_inherited_socket_acl() {
     const auto user = current_user_sid();
+
     for (const auto* grant : {"(A;OICI;FA;;;WD)", "(A;OICI;WD;;;BU)", "(A;OICI;FW;;;LS)"}) {
-        SocketDirectory directory;
+        m1tmc::test::AgentSocketDirectory directory("m1r-");
         m1tmc::AgentSocketFile socket_file(directory.socket_path());
         socket_file.prepare();
         set_directory_acl(directory.socket_path().parent_path(), "D:P(A;OICI;FA;;;" + user + ")" + grant);
@@ -733,51 +813,69 @@ void test_insecure_inherited_socket_acl() {
         } catch (const std::runtime_error& error) {
             failure = error.what();
         }
+
         require(failure.contains("Unsafe access grant"), "Claim must reject an unsafe inherited grant: " + failure);
-        require(failure.contains("current_user_sid=" + user) && failure.contains("owner_sid=S-") &&
-                failure.contains("acl_sddl=") && !failure.contains("unavailable"),
-            "ACL rejection must retain user/owner SIDs and ACE trustees, permissions and flags: " + failure);
+        require(
+            failure.contains("current_user_sid=" + user) &&
+            failure.contains("owner_sid=S-") &&
+            failure.contains("acl_sddl=") &&
+            !failure.contains("unavailable"),
+            "ACL rejection must retain user/owner SIDs and ACE trustees, permissions and flags: " + failure
+        );
+
         acceptor.close();
         socket_file.remove();
+
         require(!agent_socket_path_exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
     }
 }
 #endif
 
 void test_input_protocol_on_existing_endpoint() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
+        return true;
+    });
     std::vector<std::uint64_t> sequences;
     receiver.set_input_handler([&](const m1tmc::AgentInput& input) {
         require(input.release == "1.21.8", "Input capability must identify its exact Minecraft release.");
+
         sequences.push_back(input.sequence);
+
         return m1tmc::AgentInputControl{9, 0x0102030405060708};
     });
     receiver.start();
+
     for (const auto sequence : {0, 1, 2}) {
         std::array<byte, m1tmc::AGENT_INPUT_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'I'}, byte{'2'}};
         message[83] = static_cast<byte>(sequence);
         const std::string release = "1.21.8";
+
         for (size_t index = 0; index < release.size(); ++index) {
             message[140 + index] = static_cast<byte>(release[index]);
         }
+
         stream_protocol::socket client(context);
         client.connect(stream_protocol::endpoint(directory.socket_path().string()));
         write(client, buffer(message.data(), 3));
         pump(context);
+
         require(sequences.size() == static_cast<size_t>(sequence), "Partial headers must not publish input.");
+
         write(client, buffer(message.data() + 3, message.size() - 3));
         pump(context);
         std::array<byte, 16> response{};
         read(client, buffer(response));
-        require(response == std::array<byte, 16>{byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{9},
-                    byte{1}, byte{2}, byte{3}, byte{4}, byte{5}, byte{6}, byte{7}, byte{8}},
-            "Agent controls must retain both the monotonic revision and exact big-endian request identity.");
+
+        require(response == std::array<byte, 16>{byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{9}, byte{1}, byte{2}, byte{3}, byte{4}, byte{5}, byte{6}, byte{7}, byte{8}}, "Agent controls must retain both the monotonic revision and exact big-endian request identity.");
     }
+
     require(sequences == std::vector<std::uint64_t>{0, 1, 2}, "The bounded existing local endpoint must accept polling and repeated distinct clicks.");
+
     receiver.set_input_handler([](const m1tmc::AgentInput& input) {
         require(input.target.has_value(), "The existing endpoint must deliver the client-target extension.");
+
         return m1tmc::AgentInputControl{9, 7, 0x1020304050607080, 0x1122334455667788};
     });
     std::array<byte, m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT> extended{byte{'M'}, byte{'1'}, byte{'I'}, byte{'3'}};
@@ -789,28 +887,60 @@ void test_input_protocol_on_existing_endpoint() {
     std::array<byte, 32> response{};
     read(client, buffer(response));
     const array<byte, 32> expected{
-        byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{9},
-        byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{7},
-        byte{0x10}, byte{0x20}, byte{0x30}, byte{0x40}, byte{0x50}, byte{0x60}, byte{0x70}, byte{0x80},
-        byte{0x11}, byte{0x22}, byte{0x33}, byte{0x44}, byte{0x55}, byte{0x66}, byte{0x77}, byte{0x88}
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{9},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{0},
+        byte{7},
+        byte{0x10},
+        byte{0x20},
+        byte{0x30},
+        byte{0x40},
+        byte{0x50},
+        byte{0x60},
+        byte{0x70},
+        byte{0x80},
+        byte{0x11},
+        byte{0x22},
+        byte{0x33},
+        byte{0x44},
+        byte{0x55},
+        byte{0x66},
+        byte{0x77},
+        byte{0x88}
     };
-    require(response == expected,
-        "Extended acknowledgements must bind world sequence and entity lifetime on the same bounded socket.");
+
+    require(response == expected, "Extended acknowledgements must bind world sequence and entity lifetime on the same bounded socket.");
 }
 
 void test_input_status_acknowledgements() {
-    SocketDirectory directory;
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
     vector<uint64_t> received;
-    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) { return true; });
+    AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
+        return true;
+    });
     receiver.set_input_status_handler([&](const m1tmc::AgentInputStatus& status) {
         received.push_back(status.sequence);
+
         return status.sequence == 1;
     });
     receiver.start();
 
     const stream_protocol::endpoint endpoint(directory.socket_path().string());
     const size_t sequence_last_byte = 4 + m1tmc::AgentKeyFingerprint{}.size() + m1tmc::Sha256Digest{}.size() + sizeof(uint64_t) - 1;
+
     for (const auto sequence : {0, 1, 2}) {
         array<byte, m1tmc::AGENT_INPUT_STATUS_BYTE_COUNT> message{byte{'M'}, byte{'1'}, byte{'S'}, byte{'1'}};
         message[sequence_last_byte] = static_cast<byte>(sequence);
@@ -822,15 +952,20 @@ void test_input_status_acknowledgements() {
         bool completed = false;
         boost::asio::async_read(client, buffer(response), [&](const error_code& error, size_t count) {
             require(!error && count == response.size(), "A complete status message must receive its one-byte acknowledgement.");
+
             completed = true;
         });
         context.restart();
+
         while (!completed) {
             require(context.run_one() == 1, "The acknowledgement exchange must make progress.");
         }
+
         require(response[0] == (sequence == 1 ? byte{1} : byte{0}), "The status acknowledgement must reflect parsing and handler acceptance.");
+
         require_connection_closed(context, client, "The receiver must close the connection after acknowledging a status message.");
     }
+
     require(received == vector<uint64_t>{1, 2}, "The status handler must see each well-formed report exactly once and skip malformed reports.");
 }
 
@@ -861,6 +996,7 @@ int main() {
 #endif
     } catch (const std::exception& error) {
         std::cerr << "Agent receiver tests failed: " << error.what() << '\n';
+
         return 1;
     }
 }
