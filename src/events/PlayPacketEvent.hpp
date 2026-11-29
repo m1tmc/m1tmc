@@ -54,10 +54,12 @@ struct PlayPacketEvent {
     std::optional<std::uint64_t> draft_id;
     std::optional<PlayPacketDelivery> delivery;
     std::optional<PlayPacketInterception> interception;
+
     std::uint64_t sequence = 0;
     std::int64_t timestamp_unix_us = 0;
     std::int64_t elapsed_us = 0;
     std::uint64_t dropped_events_before = 0;
+
     PlayPacketObservation original{};
     std::optional<PacketValidationError> decode_error;
     PlayPacketOrigin origin = PlayPacketOrigin::Synthetic;

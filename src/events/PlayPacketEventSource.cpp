@@ -46,13 +46,17 @@ PlayPacketEventSource::PlayPacketEventSource() : session_id(RUN_ID + "-" + to_st
 PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const PacketContext& context) {
     auto event = make_base_event();
     const auto checked = validate_play_packet(packet, context);
+
     if (!checked) {
         event.decode_error = checked.error();
     }
+
     auto name = get_play_packet_name(packet.identifier, context);
+
     if (const auto identifiers = get_login_packet_identifiers(context)) {
         const auto data = encode_minecraft_packet(packet);
         bool valid = true;
+
         if (context.direction == PacketDirection::ClientToServer) {
             if (packet.identifier == identifiers->start) {
                 name = "login_start";
@@ -74,16 +78,22 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
             name = "login_success";
             valid = data && decode_login_success_packet(*data, context).has_value();
         }
+
         if (!valid) {
             event.decode_error = PacketValidationError::InvalidPacketData;
         }
     }
-    if ((context.state == ProtocolState::Handshake && context.direction == PacketDirection::ClientToServer &&
-            packet.identifier == HANDSHAKE_PACKET_IDENTIFIER) ||
-        (context.state == ProtocolState::Status &&
-            (packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER || packet.identifier == STATUS_PING_PACKET_IDENTIFIER))) {
+
+    const bool handshake = context.state == ProtocolState::Handshake &&
+        context.direction == PacketDirection::ClientToServer &&
+        packet.identifier == HANDSHAKE_PACKET_IDENTIFIER;
+    const bool status = context.state == ProtocolState::Status &&
+        (packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER || packet.identifier == STATUS_PING_PACKET_IDENTIFIER);
+
+    if (handshake || status) {
         const auto data = encode_minecraft_packet(packet);
         bool valid = false;
+
         if (context.state == ProtocolState::Handshake) {
             name = "handshake";
             valid = data && decode_handshake_packet(*data).has_value();
@@ -97,22 +107,67 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
             name = "status_response";
             valid = data && decode_status_response_packet(*data).has_value();
         }
+
         if (!valid) {
             event.decode_error = PacketValidationError::InvalidPacketData;
         }
     }
+
     if (context.state == ProtocolState::Configuration && get_finish_configuration_identifier(context) == packet.identifier) {
         name = "finish_configuration";
         const auto decoded = decode_finish_configuration_packet(packet, context);
+
         if (!decoded) {
-            event.decode_error = decoded.error() == ConfigurationPacketDecodeError::TrailingPacketData ? PacketValidationError::TrailingPacketData
-                                                                                                       : PacketValidationError::InvalidPacketData;
+            if (decoded.error() == ConfigurationPacketDecodeError::TrailingPacketData) {
+                event.decode_error = PacketValidationError::TrailingPacketData;
+            } else {
+                event.decode_error = PacketValidationError::InvalidPacketData;
+            }
         }
     }
+
     if (get_configuration_custom_payload_identifier(context) == packet.identifier) {
         name = "custom_payload";
     }
+
     event.original = {context, packet.identifier, name, move(packet.payload)};
+
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packet, const PacketContext& context) {
+    const auto received_at = steady_clock::now();
+    auto event = make_event(move(packet), context);
+
+    event.received_at = received_at;
+    event.origin = PlayPacketOrigin::Received;
+
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_injected_event(MinecraftPacket packet, const PacketContext& context) {
+    auto event = make_event(move(packet), context);
+    event.origin = PlayPacketOrigin::Injected;
+    event.injected = true;
+
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequence, const PacketContext& context, int32_t identifier, bool written, string error, optional<uint64_t> held_sequence) {
+    auto event = make_base_event();
+    event.original.context = context;
+    event.original.identifier = identifier;
+    event.delivery = PlayPacketDelivery{send_sequence, written, move(error), held_sequence};
+
+    return event;
+}
+
+PlayPacketEvent PlayPacketEventSource::make_interception_event(const PacketContext& context, int32_t identifier, uint64_t held_sequence, string action, size_t frames, size_t bytes) {
+    auto event = make_base_event();
+    event.original.context = context;
+    event.original.identifier = identifier;
+    event.interception = PlayPacketInterception{held_sequence, move(action), frames, bytes};
+
     return event;
 }
 
@@ -122,39 +177,7 @@ PlayPacketEvent PlayPacketEventSource::make_base_event() {
     event.sequence = next_sequence++;
     event.timestamp_unix_us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
     event.elapsed_us = duration_cast<microseconds>(steady_clock::now() - started_at).count();
-    return event;
-}
 
-PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packet, const PacketContext& context) {
-    const auto received_at = steady_clock::now();
-    auto event = make_event(move(packet), context);
-    event.received_at = received_at;
-    event.origin = PlayPacketOrigin::Received;
-    return event;
-}
-
-PlayPacketEvent PlayPacketEventSource::make_injected_event(MinecraftPacket packet, const PacketContext& context) {
-    auto event = make_event(move(packet), context);
-    event.origin = PlayPacketOrigin::Injected;
-    event.injected = true;
-    return event;
-}
-
-PlayPacketEvent PlayPacketEventSource::make_delivery_event(
-    uint64_t send_sequence, const PacketContext& context, int32_t identifier, bool written, string error, optional<uint64_t> held_sequence) {
-    auto event = make_base_event();
-    event.original.context = context;
-    event.original.identifier = identifier;
-    event.delivery = PlayPacketDelivery{send_sequence, written, move(error), held_sequence};
-    return event;
-}
-
-PlayPacketEvent PlayPacketEventSource::make_interception_event(
-    const PacketContext& context, int32_t identifier, uint64_t held_sequence, string action, size_t frames, size_t bytes) {
-    auto event = make_base_event();
-    event.original.context = context;
-    event.original.identifier = identifier;
-    event.interception = PlayPacketInterception{held_sequence, move(action), frames, bytes};
     return event;
 }
 

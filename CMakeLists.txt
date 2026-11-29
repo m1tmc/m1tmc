@@ -114,6 +114,7 @@ configure_file("src/protocol/data/BlockStateData.hpp.in" "generated/BlockStateDa
 
 add_library(m1tmc_core STATIC
     ${M1TMC_FILES_SOURCE}
+    src/platform/Files.cpp
     src/codec/Hex.cpp
     src/codec/MinecraftCompression.cpp
     src/codec/MinecraftFrameDecoder.cpp
