@@ -57,6 +57,7 @@ using std::vector;
 vector<byte> custom(string_view channel, const vector<byte>& data = {}) {
     auto result = encode_minecraft_string(channel);
     result.insert(result.end(), data.begin(), data.end());
+
     return result;
 }
 
@@ -64,13 +65,14 @@ FingerprintSource source(ProtocolState state, uint64_t session = 1, uint64_t seq
     FingerprintSource result;
     result.session = session;
     result.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, state, PacketDirection::ServerToClient};
-    result.packet_id = state == ProtocolState::Status ? m1tmc::STATUS_INFORMATION_PACKET_IDENTIFIER
-        : state == ProtocolState::Configuration       ? CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER
-                                                      : CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+    result.packet_id = state == ProtocolState::Status ? m1tmc::STATUS_INFORMATION_PACKET_IDENTIFIER : state == ProtocolState::Configuration ? CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER : CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
+
     if (state == ProtocolState::Play) {
         result.play_sequence = sequence;
     }
+
     result.timestamp_unix_us = static_cast<std::int64_t>(sequence * 100);
+
     return result;
 }
 
@@ -81,11 +83,14 @@ PlayPacketEvent event(const vector<byte>& payload, uint64_t sequence = 1) {
     result.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
     result.original.identifier = CLIENTBOUND_CUSTOM_PAYLOAD_PACKET_IDENTIFIER;
     result.original.payload = payload;
+
     return result;
 }
 
 FingerprintEvidence entry(const FingerprintSnapshot& snapshot, FingerprintSignal signal, string_view value) {
-    const auto found = std::ranges::find_if(snapshot.entries, [&](const auto& item) { return item.signal == signal && item.value == value; });
+    const auto found = std::ranges::find_if(snapshot.entries, [&](const auto& item) {
+        return item.signal == signal && item.value == value;
+    });
 
     require(found != snapshot.entries.end(), "Expected evidence must be retained.");
 
@@ -93,31 +98,43 @@ FingerprintEvidence entry(const FingerprintSnapshot& snapshot, FingerprintSignal
 }
 
 bool contains(const FingerprintSnapshot& snapshot, FingerprintSignal signal) {
-    return std::ranges::any_of(snapshot.entries, [&](const auto& item) { return item.signal == signal; });
+    return std::ranges::any_of(snapshot.entries, [&](const auto& item) {
+        return item.signal == signal;
+    });
 }
 
 void test_status_claims() {
     FingerprintCollector collector;
-    const auto payload =
-        encode_minecraft_string(R"({"version":{"name":"Paper 1.21.8","protocol":773},"enforcesSecureChat":true,"favicon":"ignored","plugins":["unverified"]})");
+    const auto payload = encode_minecraft_string(R"({"version":{"name":"Paper 1.21.8","protocol":773},"enforcesSecureChat":true,"favicon":"ignored","plugins":["unverified"]})");
+
     collector.record(payload, source(ProtocolState::Status, 1));
+
     auto snapshot = collector.snapshot(1);
 
     require(snapshot.entries.size() == 3, "Status must extract only the supported advertised fields.");
 
     const auto version = entry(snapshot, FingerprintSignal::StatusVersion, "Paper 1.21.8");
 
-    require(version.first.session == 1 && version.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 && !version.first.play_sequence,
-        "Status provenance must retain the handshake version without inventing a Play sequence.");
+    require(
+        version.first.session == 1 &&
+        version.first.context.protocol_version == MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8 &&
+        !version.first.play_sequence,
+        "Status provenance must retain the handshake version without inventing a Play sequence."
+    );
     require(version.sample.identifier == 0 && version.sample.payload == payload, "Status evidence must own the original payload.");
 
     entry(snapshot, FingerprintSignal::StatusProtocol, "773");
     entry(snapshot, FingerprintSignal::SecureChat, "true");
+
     collector.record(
         encode_minecraft_string(R"({"version":{"name":"Other server","protocol":772},"enforcesSecureChat":false})"), source(ProtocolState::Status, 2));
 
-    require(collector.snapshot(1).entries.size() == 3 && collector.snapshot(2).entries.size() == 3 && collector.snapshot().entries.size() == 6,
-        "Separate connections must retain their own claims after the earlier caller disappears.");
+    require(
+        collector.snapshot(1).entries.size() == 3 &&
+        collector.snapshot(2).entries.size() == 3 &&
+        collector.snapshot().entries.size() == 6,
+        "Separate connections must retain their own claims after the earlier caller disappears."
+    );
 
     snapshot.entries.front().sample.payload.clear();
 
@@ -127,21 +144,30 @@ void test_status_claims() {
 void test_brands_and_channels() {
     FingerprintCollector collector;
     const auto brand = custom("minecraft:brand", encode_minecraft_string("Paper"));
+
     collector.record(brand, source(ProtocolState::Configuration, 2));
     collector.record_play(event(brand, 900), 2);
     collector.record_play(event(custom("example:opaque", {byte{255}, byte{0}}), 901), 2);
     const string registrations("example:one\0example:two\0example:one\0", 36);
+
     collector.record(custom("minecraft:register", packet_bytes(registrations)), source(ProtocolState::Configuration, 2, 3));
+
     const auto snapshot = collector.snapshot(2);
 
     require(snapshot.entries.size() == 8, "Configuration, Play, opaque channels and registrations must produce separate evidence.");
 
     entry(snapshot, FingerprintSignal::RegisteredChannel, "example:one");
     entry(snapshot, FingerprintSignal::RegisteredChannel, "example:two");
-    const auto play = std::ranges::find_if(
-        snapshot.entries, [](const auto& item) { return item.signal == FingerprintSignal::ServerBrand && item.first.context.state == ProtocolState::Play; });
-    require(play != snapshot.entries.end() && play->first.play_sequence == 900 && play->sample.payload == brand,
-        "Play evidence must retain the original packet sequence and bytes.");
+    const auto play = std::ranges::find_if(snapshot.entries, [](const auto& item) {
+        return item.signal == FingerprintSignal::ServerBrand && item.first.context.state == ProtocolState::Play;
+    });
+
+    require(
+        play != snapshot.entries.end() &&
+        play->first.play_sequence == 900 &&
+        play->sample.payload == brand,
+        "Play evidence must retain the original packet sequence and bytes."
+    );
     require(snapshot.stats.relevant_packets == 4 && snapshot.stats.malformed_packets == 0, "Each original relevant packet must be counted once.");
 }
 
@@ -169,11 +195,12 @@ void test_originals_and_exclusions() {
     collector.record_play(event(custom("example:channel")), 0);
     auto client = source(ProtocolState::Configuration);
     client.context.direction = PacketDirection::ClientToServer;
+
     collector.record(custom("minecraft:brand", encode_minecraft_string("Client brand")), client);
+
     const auto snapshot = collector.snapshot();
 
-    require(snapshot.entries.size() == 2 && snapshot.stats.relevant_packets == 1,
-        "Injected, client, bookkeeping, unsupported-version and unrelated packets must be excluded.");
+    require(snapshot.entries.size() == 2 && snapshot.stats.relevant_packets == 1, "Injected, client, bookkeeping, unsupported-version and unrelated packets must be excluded.");
 
     entry(snapshot, FingerprintSignal::ServerBrand, "Original server");
 }
@@ -181,36 +208,44 @@ void test_originals_and_exclusions() {
 void test_repetition_and_provenance() {
     FingerprintCollector collector;
     const auto first = custom("example:opaque", {byte{1}});
+
     collector.record(first, source(ProtocolState::Play, 2, 10));
     collector.record(custom("example:opaque", {byte{2}}), source(ProtocolState::Play, 2, 11));
+
     auto snapshot = collector.snapshot(2);
 
     require(snapshot.entries.size() == 1, "Repeated channel observations must coalesce within a session and state.");
 
     const auto retained = snapshot.entries.front();
 
-    require(retained.observations == 2 && retained.first.play_sequence == 10 && retained.last.play_sequence == 11 && retained.sample.payload == first,
-        "Coalescing must preserve first evidence bytes and both source timestamps.");
+    require(
+        retained.observations == 2 &&
+        retained.first.play_sequence == 10 &&
+        retained.last.play_sequence == 11 &&
+        retained.sample.payload == first,
+        "Coalescing must preserve first evidence bytes and both source timestamps."
+    );
 
     collector.record(first, source(ProtocolState::Configuration, 2, 12));
     collector.record(first, source(ProtocolState::Play, 4, 13));
 
-    require(
-        collector.snapshot(2).entries.size() == 2 && collector.snapshot(4).entries.size() == 1, "Evidence must not merge different states or session numbers.");
+    require(collector.snapshot(2).entries.size() == 2 && collector.snapshot(4).entries.size() == 1, "Evidence must not merge different states or session numbers.");
 }
 
 void test_malformed_status() {
     FingerprintCollector collector;
+
     for (const string_view invalid : {"{", "[]", "null", R"({"version":{"name":"bad)"}) {
         collector.record(encode_minecraft_string(invalid), source(ProtocolState::Status));
     }
+
     auto trailing = encode_minecraft_string(R"({"version":{"name":"must not appear"}})");
     trailing.push_back(byte{0});
+
     collector.record(trailing, source(ProtocolState::Status));
     collector.record(vector<byte>{byte{255}, byte{255}, byte{255}, byte{255}, byte{127}}, source(ProtocolState::Status));
 
-    require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets == 6,
-        "Malformed JSON and string envelopes must not create status claims.");
+    require(collector.snapshot().entries.empty() && collector.snapshot().stats.malformed_packets == 6, "Malformed JSON and string envelopes must not create status claims.");
 
     collector.record(
         encode_minecraft_string(R"({"version":{"name":17,"protocol":18446744073709551615},"enforcesSecureChat":"true"})"), source(ProtocolState::Status));
@@ -226,17 +261,18 @@ void test_json_depth_and_escapes() {
     FingerprintLimits limits;
     limits.json_depth = 2;
     FingerprintCollector collector(limits);
+
     collector.record(encode_minecraft_string(R"({"version":{"name":"Paper [{\"quoted\"}]"}})"), source(ProtocolState::Status));
 
     require(collector.snapshot().entries.size() == 1, "Braces and escapes inside JSON strings must not count as nesting.");
 
     collector.record(encode_minecraft_string(R"({"version":{"name":"hidden","extra":[[[0]]]}})"), source(ProtocolState::Status));
 
-    require(collector.snapshot().entries.size() == 1 && collector.snapshot().stats.skipped_packets == 1,
-        "Depth limits must reject the entire over-budget status document before DOM parsing.");
+    require(collector.snapshot().entries.size() == 1 && collector.snapshot().stats.skipped_packets == 1, "Depth limits must reject the entire over-budget status document before DOM parsing.");
 
     string deep(10000, '[');
     deep += string(10000, ']');
+
     collector.record(encode_minecraft_string(deep), source(ProtocolState::Status));
 
     require(collector.snapshot().stats.skipped_packets == 2, "Deep hostile documents must stop at the depth guard.");
@@ -244,20 +280,22 @@ void test_json_depth_and_escapes() {
 
 void test_malformed_custom_payload() {
     FingerprintCollector collector;
+
     collector.record(custom("Invalid:channel"), source(ProtocolState::Configuration));
     collector.record(custom("example:bad:channel"), source(ProtocolState::Configuration));
     collector.record(vector<byte>{byte{255}}, source(ProtocolState::Configuration));
     auto trailing = custom("minecraft:brand", encode_minecraft_string("not valid"));
     trailing.push_back(byte{0});
+
     collector.record(trailing, source(ProtocolState::Configuration));
     collector.record(custom("minecraft:brand", {byte{2}, byte{255}, byte{255}}), source(ProtocolState::Configuration));
     collector.record(custom("minecraft:register", packet_bytes(string("example:ok\0\0example:other", 25))), source(ProtocolState::Configuration));
     collector.record(custom("minecraft:register", packet_bytes(string("example:ok\0Invalid:channel", 26))), source(ProtocolState::Configuration));
+
     const auto snapshot = collector.snapshot();
 
     require(snapshot.stats.malformed_packets == 7, "Malformed channel envelopes, brands and registration lists must be counted.");
-    require(!contains(snapshot, FingerprintSignal::ServerBrand) && !contains(snapshot, FingerprintSignal::RegisteredChannel),
-        "Invalid inner data must not create partial brand or registration claims.");
+    require(!contains(snapshot, FingerprintSignal::ServerBrand) && !contains(snapshot, FingerprintSignal::RegisteredChannel), "Invalid inner data must not create partial brand or registration claims.");
     require(snapshot.entries.size() == 2, "A valid outer channel remains evidence even when its inner data is malformed.");
 }
 
@@ -265,36 +303,49 @@ void test_limits_and_owned_samples() {
     FingerprintLimits limits;
     limits.evidence = 2;
     FingerprintCollector collector(limits);
+
     collector.record(custom("a:one"), source(ProtocolState::Play, 1, 1));
     collector.record(custom("a:two"), source(ProtocolState::Play, 1, 2));
     collector.record(custom("a:three"), source(ProtocolState::Play, 1, 3));
+
     auto snapshot = collector.snapshot();
 
-    require(snapshot.entries.size() == 2 && snapshot.stats.evicted_evidence == 1 && snapshot.entries.front().id == 2,
-        "Row limits must evict oldest evidence with stable monotonic IDs.");
+    require(
+        snapshot.entries.size() == 2 &&
+        snapshot.stats.evicted_evidence == 1 &&
+        snapshot.entries.front().id == 2,
+        "Row limits must evict oldest evidence with stable monotonic IDs."
+    );
 
     limits.evidence = 100;
     limits.payload_bytes = 18;
     collector = FingerprintCollector(limits);
+
     collector.record(custom("a:one", {byte{0}, byte{1}}), source(ProtocolState::Play));
     collector.record(custom("a:two", {byte{0}, byte{1}}), source(ProtocolState::Play));
     collector.record(custom("a:three", {byte{0}, byte{1}}), source(ProtocolState::Play));
+
     snapshot = collector.snapshot();
     size_t total = 0;
+
     for (const auto& item : snapshot.entries) {
         total += item.sample.payload.size();
     }
 
-    require(total == snapshot.stats.payload_bytes && total <= limits.payload_bytes && snapshot.stats.evicted_evidence == 1,
-        "Owned packet samples must obey the total payload byte budget.");
+    require(
+        total == snapshot.stats.payload_bytes &&
+        total <= limits.payload_bytes &&
+        snapshot.stats.evicted_evidence == 1,
+        "Owned packet samples must obey the total payload byte budget."
+    );
 
     collector.record(custom("a:large", vector<byte>(20)), source(ProtocolState::Play));
 
-    require(collector.snapshot().entries.size() == snapshot.entries.size() && collector.snapshot().stats.skipped_packets == 1,
-        "An oversized packet must not evict previously retained evidence.");
+    require(collector.snapshot().entries.size() == snapshot.entries.size() && collector.snapshot().stats.skipped_packets == 1, "An oversized packet must not evict previously retained evidence.");
 
     limits.packet_bytes = 4;
     collector = FingerprintCollector(limits);
+
     collector.record(custom("a:one"), source(ProtocolState::Play));
 
     require(collector.snapshot().entries.empty() && collector.snapshot().stats.skipped_packets == 1, "Per-packet limits must stop decoding and retention.");
@@ -302,6 +353,7 @@ void test_limits_and_owned_samples() {
     limits.packet_bytes = 100;
     limits.evidence = 0;
     collector = FingerprintCollector(limits);
+
     collector.record(custom("a:one"), source(ProtocolState::Play));
 
     require(collector.snapshot().entries.empty() && collector.snapshot().stats.rejected_signals == 1, "Zero evidence capacity must reject new rows safely.");
@@ -312,15 +364,14 @@ void test_channel_and_value_limits() {
     limits.registered_channels = 1;
     limits.value_bytes = 32;
     FingerprintCollector collector(limits);
+
     collector.record(custom("minecraft:register", packet_bytes(string("example:one\0example:two", 23))), source(ProtocolState::Configuration));
 
-    require(!contains(collector.snapshot(), FingerprintSignal::RegisteredChannel) && collector.snapshot().stats.skipped_packets == 1,
-        "Registration limits must reject the entire list, keeping only the outer channel.");
+    require(!contains(collector.snapshot(), FingerprintSignal::RegisteredChannel) && collector.snapshot().stats.skipped_packets == 1, "Registration limits must reject the entire list, keeping only the outer channel.");
 
     collector.record(encode_minecraft_string(R"({"version":{"name":"012345678901234567890123456789012"}})"), source(ProtocolState::Status));
 
-    require(!contains(collector.snapshot(), FingerprintSignal::StatusVersion) && collector.snapshot().stats.rejected_signals == 1,
-        "Long claims must not be truncated into misleading values.");
+    require(!contains(collector.snapshot(), FingerprintSignal::StatusVersion) && collector.snapshot().stats.rejected_signals == 1, "Long claims must not be truncated into misleading values.");
 }
 
 void test_frames_compression_and_encryption() {
@@ -328,6 +379,7 @@ void test_frames_compression_and_encryption() {
     const auto original = custom("minecraft:brand", encode_minecraft_string("Paper"));
     auto packet = encode_varint(CLIENTBOUND_CONFIGURATION_CUSTOM_PAYLOAD_PACKET_IDENTIFIER);
     packet.insert(packet.end(), original.begin(), original.end());
+
     for (const int32_t threshold : {1, 256}) {
         const auto compressed = encode_compressed_packet(packet, threshold);
 
@@ -348,6 +400,7 @@ void test_frames_compression_and_encryption() {
 
         MinecraftFrameDecoder decoder;
         size_t frames = 0;
+
         for (const auto character : *encrypted) {
             const vector<byte> part{character};
             const auto plain = decryptor->process(part);
@@ -362,6 +415,7 @@ void test_frames_compression_and_encryption() {
             if (!decoded->has_value()) {
                 continue;
             }
+
             const auto payload = decode_compressed_packet((**decoded).packet_data, threshold);
 
             require(payload.has_value() && *payload == packet, "Evidence inspection must receive exactly the decrypted, decompressed packet.");
@@ -375,10 +429,10 @@ void test_frames_compression_and_encryption() {
 
         require(frames == 1, "A fragmented encrypted stream must yield exactly one evidence packet.");
     }
+
     const auto snapshot = collector.snapshot();
 
-    require(snapshot.entries.size() == 4 && snapshot.stats.relevant_packets == 2,
-        "Both compressed and uncompressed packet bodies must collect Configuration evidence.");
+    require(snapshot.entries.size() == 4 && snapshot.stats.relevant_packets == 2, "Both compressed and uncompressed packet bodies must collect Configuration evidence.");
 
     collector.record_frame(vector<byte>{byte{128}}, source(ProtocolState::Configuration));
 
@@ -400,9 +454,11 @@ int main() {
         test_channel_and_value_limits();
         test_frames_compression_and_encryption();
         cout << "Fingerprint tests passed.\n";
+
         return 0;
     } catch (const exception& error) {
         cerr << error.what() << '\n';
+
         return 1;
     }
 }
