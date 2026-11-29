@@ -81,6 +81,11 @@ m1tmc_add_test(packet_logging_tests app/PacketLoggingTests.cpp m1tmc_connection)
 m1tmc_add_test(connection_service_tests app/ConnectionServiceTests.cpp m1tmc_connection)
 m1tmc_add_test(connection_tests app/ConnectionTests.cpp m1tmc_app)
 m1tmc_add_test(play_packet_event_tests transport/PlayPacketEventTests.cpp m1tmc_transport)
+target_sources(m1tmc_play_packet_event_tests PRIVATE
+    transport/PlayPacketDispatcherTests.cpp
+    transport/TransportObservationTests.cpp
+    transport/PlayPacketEventTests.hpp
+)
 m1tmc_add_test(play_packet_capture_serializer_tests capture/PlayPacketCaptureSerializerTests.cpp m1tmc_workbench)
 m1tmc_add_test(play_packet_capture_writer_tests capture/PlayPacketCaptureWriterTests.cpp m1tmc_workbench)
 m1tmc_add_test(agent_key_receiver_tests agent/AgentKeyReceiverTests.cpp m1tmc_agent)
@@ -170,6 +175,11 @@ m1tmc_add_test(experiment_trace_tests control/ExperimentTraceTests.cpp m1tmc_wor
 m1tmc_add_test(application_tests app/ApplicationTests.cpp m1tmc_connection)
 add_test(NAME application_options_tests COMMAND m1tmc_application_tests --options-only)
 m1tmc_add_test(proxy_stream_tests transport/ProxyStreamTests.cpp m1tmc_transport)
+target_sources(m1tmc_proxy_stream_tests PRIVATE
+    transport/ProxyWorkspaceTests.cpp
+    transport/ProxyObserverTests.cpp
+    transport/ProxyStreamTests.hpp
+)
 m1tmc_add_test(proxy_lifecycle_tests transport/ProxyLifecycleTests.cpp m1tmc_transport)
 m1tmc_add_test(session_statistics_tests transport/SessionStatisticsTests.cpp m1tmc_transport)
 m1tmc_add_test(concurrent_session_tests transport/ConcurrentSessionTests.cpp m1tmc_transport)

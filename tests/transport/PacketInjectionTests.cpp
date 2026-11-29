@@ -50,8 +50,12 @@ constexpr PacketContext SERVERBOUND{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, Protoco
 void test_selectors() {
     const auto selector = m1tmc::parse_packet_selector("c2s", "0x34");
 
-    require(selector && selector->direction == PacketDirection::ClientToServer && selector->identifier == 52,
-        "Selectors must preserve direction and hexadecimal packet ID.");
+    require(
+        selector &&
+        selector->direction == PacketDirection::ClientToServer &&
+        selector->identifier == 52,
+        "Selectors must preserve direction and hexadecimal packet ID."
+    );
     require(m1tmc::parse_packet_selector("s2c", "10")->identifier == 10, "Packet IDs must also accept decimal notation.");
     require(m1tmc::parse_packet_selector("s2c", "0X7fffffff")->identifier == 2147483647, "Packet IDs must retain the full nonnegative 32-bit range.");
 
@@ -62,9 +66,30 @@ void test_selectors() {
     require(!m1tmc::parse_packet_selector("any", "52"), "Unknown directions must not become clientbound or serverbound traffic.");
 }
 
+void test_cancelled_writes() {
+    PacketWriteQueue queue;
+    int failures = 0;
+    const auto callback = [&failures](const boost::system::error_code& error, std::size_t count) {
+        require(error == boost::asio::error::operation_aborted && count == 0, "Cancellation must report failure without claiming completed bytes.");
+
+        ++failures;
+    };
+    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, callback}));
+    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, callback}));
+    const auto active = queue.begin_write();
+
+    queue.cancel(boost::asio::error::operation_aborted);
+    queue.cancel(boost::asio::error::operation_aborted);
+
+    require(failures == 2 && !queue.begin_write(), "Closing a queue must fail both active and pending writes exactly once.");
+    require(active->data == vector<byte>{byte{1}}, "Cancellation must retain the active async-write buffer until its handler releases it.");
+    require(queue.can_push(64 * 1024 * 1024), "Cancellation must release queue capacity.");
+}
+
 void test_encoding() {
     const MinecraftPacket difficulty{CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{3}, byte{0}}};
     const MinecraftPacket opaque{0x7FFF, vector<byte>(1024, byte{0xAF})};
+
     for (const auto& packet : {difficulty, opaque}) {
         for (const auto threshold : array<optional<int32_t>, 4>{nullopt, 0, 256, 4096}) {
             const auto wire = encode_injected_packet(packet, CLIENTBOUND, threshold);
@@ -72,14 +97,17 @@ void test_encoding() {
             require(wire.has_value(), "Valid packet must encode with and without compression.");
 
             MinecraftFrameDecoder decoder;
+
             for (const auto value : *wire) {
                 require(decoder.append(array<byte, 1>{value}).has_value(), "Injected wire bytes must fit in the frame buffer.");
             }
+
             const auto frame = decoder.next_frame();
 
             require(frame && frame->has_value(), "Injected packet must have a valid frame.");
 
             auto body = (**frame).packet_data;
+
             if (threshold) {
                 const auto uncompressed = decode_compressed_packet(body, *threshold);
 
@@ -87,32 +115,32 @@ void test_encoding() {
 
                 body = *uncompressed;
             }
+
             const auto decoded = decode_minecraft_packet(body);
 
-            require(decoded && decoded->identifier == packet.identifier && decoded->payload == packet.payload,
-                "Injection must preserve the requested ID and payload.");
+            require(
+                decoded &&
+                decoded->identifier == packet.identifier &&
+                decoded->payload == packet.payload,
+                "Injection must preserve the requested ID and payload."
+            );
             require(!decoder.next_frame()->has_value(), "Injection must produce exactly one frame.");
         }
     }
 
-    require(encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{8}}}, SERVERBOUND, nullopt).has_value(),
-        "Valid held slot should encode.");
-    require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt),
-        "Invalid held slot must be rejected.");
-    require(
-        !encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
-    require(!encode_injected_packet(difficulty, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt),
-        "Unsupported versions must be rejected.");
-    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt),
-        "Login injection must be rejected.");
-    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}, nullopt),
-        "Invalid directions must be rejected.");
+    require(encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{8}}}, SERVERBOUND, nullopt).has_value(), "Valid held slot should encode.");
+    require(!encode_injected_packet({SERVERBOUND_HELD_ITEM_SLOT_PACKET_IDENTIFIER, {byte{0}, byte{9}}}, SERVERBOUND, nullopt), "Invalid held slot must be rejected.");
+    require(!encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {byte{4}, byte{0}}}, CLIENTBOUND, nullopt), "Invalid difficulty must be rejected.");
+    require(!encode_injected_packet(difficulty, {m1tmc::test::UNREGISTERED_PROTOCOL, ProtocolState::Play, PacketDirection::ServerToClient}, nullopt), "Unsupported versions must be rejected.");
+    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Login, PacketDirection::ServerToClient}, nullopt), "Login injection must be rejected.");
+    require(!encode_injected_packet(difficulty, {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, static_cast<PacketDirection>(99)}, nullopt), "Invalid directions must be rejected.");
     require(!encode_injected_packet({-1, {}}, CLIENTBOUND, nullopt), "Negative IDs must be rejected.");
     require(!encode_injected_packet({0x7FFF, vector<byte>(1024 * 1024 + 1)}, CLIENTBOUND, nullopt), "Oversized packets must be rejected.");
 }
 
 void test_queue_lifecycle() {
     PacketWriteQueue queue;
+
     auto first = make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, {}});
     auto second = make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, {}});
 
@@ -143,6 +171,7 @@ void test_queue_lifecycle() {
 
 void test_continuous_cipher_order() {
     MinecraftSharedSecret secret{};
+
     auto encryptor = AesCfb8Cipher::create_encryptor(secret);
     auto decryptor = AesCfb8Cipher::create_decryptor(secret);
 
@@ -150,6 +179,7 @@ void test_continuous_cipher_order() {
 
     PacketWriteQueue queue;
     vector<byte> expected;
+
     for (const byte value : {byte{1}, byte{3}, byte{2}}) {
         const auto frame = encode_injected_packet({CLIENTBOUND_DIFFICULTY_PACKET_IDENTIFIER, {value, byte{0}}}, CLIENTBOUND, 256);
 
@@ -161,7 +191,9 @@ void test_continuous_cipher_order() {
 
         expected.insert(expected.end(), frame->begin(), frame->end());
     }
+
     vector<byte> actual;
+
     while (const auto write = queue.begin_write()) {
         for (const byte value : write->data) {
             const auto plaintext = decryptor->process(array<byte, 1>{value});
@@ -170,35 +202,18 @@ void test_continuous_cipher_order() {
 
             actual.insert(actual.end(), plaintext->begin(), plaintext->end());
         }
+
         queue.complete_write();
     }
 
     require(actual == expected, "Insertion between two packets must preserve cipher state and stream ordering.");
 }
 
-void test_cancelled_writes() {
-    PacketWriteQueue queue;
-    int failures = 0;
-    const auto callback = [&failures](const boost::system::error_code& error, std::size_t count) {
-        require(error == boost::asio::error::operation_aborted && count == 0, "Cancellation must report failure without claiming completed bytes.");
-
-        ++failures;
-    };
-    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{1}}, callback}));
-    queue.push(make_shared<PendingPacketWrite>(PendingPacketWrite{{byte{2}}, callback}));
-    const auto active = queue.begin_write();
-    queue.cancel(boost::asio::error::operation_aborted);
-    queue.cancel(boost::asio::error::operation_aborted);
-
-    require(failures == 2 && !queue.begin_write(), "Closing a queue must fail both active and pending writes exactly once.");
-    require(active->data == vector<byte>{byte{1}}, "Cancellation must retain the active async-write buffer until its handler releases it.");
-    require(queue.can_push(64 * 1024 * 1024), "Cancellation must release queue capacity.");
-}
-
 }
 
 int main() {
     test_selectors();
+
     test_cancelled_writes();
     test_encoding();
     test_queue_lifecycle();

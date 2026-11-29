@@ -16,6 +16,7 @@ int main() {
     return m1tmc::test::run([] {
         for (const auto protocol : {771, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, 773}) {
             require(is_supported_interception_protocol(protocol), "Known protocols must support interception.");
+
             for (const auto mode : {ProxyMode::Relay, ProxyMode::OfflineIntercept, ProxyMode::AgentIntercept}) {
                 require(supports_protocol_for_mode(mode, protocol), "Known protocols must support every connection mode.");
             }
@@ -29,6 +30,7 @@ int main() {
         require(!is_inspection_failure_fatal(ProxyMode::Relay), "Relay must tolerate inspection failures.");
         require(is_inspection_failure_fatal(ProxyMode::OfflineIntercept), "Offline inspection failures must be fatal.");
         require(is_inspection_failure_fatal(ProxyMode::AgentIntercept), "Agent inspection failures must be fatal.");
+
         return 0;
     });
 }
