@@ -16,13 +16,17 @@ class ConsoleFixture {
 public:
     ConsoleFixture() {
         input = open(L"CONIN$");
+
         if (input == INVALID_HANDLE_VALUE) {
             require(AllocConsole(), "Native terminal tests must allocate a Windows console.");
+
             allocated = true;
             input = open(L"CONIN$");
         }
         output = open(L"CONOUT$");
+
         require(input != INVALID_HANDLE_VALUE && output != INVALID_HANDLE_VALUE, "Native console handles must open.");
+
         SetStdHandle(STD_INPUT_HANDLE, input);
         SetStdHandle(STD_OUTPUT_HANDLE, output);
     }
@@ -32,6 +36,7 @@ public:
         SetStdHandle(STD_OUTPUT_HANDLE, previous_output);
         CloseHandle(input);
         CloseHandle(output);
+
         if (allocated) {
             FreeConsole();
         }
@@ -57,22 +62,45 @@ int main() {
     const m1tmc::test::TerminalRestoreCheck restoration;
     boost::asio::io_context context;
     m1tmc::TerminalIo terminal(context);
+
     require(m1tmc::TerminalIo::supported(), "Native Windows consoles must be supported without TERM.");
+
     terminal.initialize();
+
     DWORD mode = 0;
     GetConsoleMode(console.input, &mode);
-    require((mode & ENABLE_VIRTUAL_TERMINAL_INPUT) && !(mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)),
-        "Console input must deliver virtual terminal sequences and control bytes without line buffering.");
+
+    require((mode & ENABLE_VIRTUAL_TERMINAL_INPUT) && !(mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)), "Console input must deliver virtual terminal sequences and control bytes without line buffering.");
+
     GetConsoleMode(console.output, &mode);
-    require((mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) && GetConsoleCP() == CP_UTF8 && GetConsoleOutputCP() == CP_UTF8,
-        "Console output and input must support UTF-8 and virtual terminal rendering.");
+
+    require(
+        (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) &&
+        GetConsoleCP() == CP_UTF8 &&
+        GetConsoleOutputCP() == CP_UTF8,
+        "Console output and input must support UTF-8 and virtual terminal rendering."
+    );
+
     const auto size = terminal.dimensions();
-    require(size && size->columns > 0 && size->rows > 0, "Native console dimensions must be available.");
+
+    require(
+        size &&
+        size->columns > 0 &&
+        size->rows > 0,
+        "Native console dimensions must be available."
+    );
+
     std::array<char, 32> input{};
+
     bool read = false;
     bool written = false;
     terminal.async_read(input, [&](auto error, std::size_t count) {
-        require(!error && count == 1 && input[0] == 'x', "Native console input must reach the existing byte parser.");
+        require(
+            !error &&
+            count == 1 &&
+            input[0] == 'x',
+            "Native console input must reach the existing byte parser."
+        );
         read = true;
     });
     terminal.async_write(std::make_shared<std::string>("\x1b[Hnative terminal 商"), [&](auto error) {
@@ -92,12 +120,17 @@ int main() {
     });
     boost::asio::steady_timer deadline(context, std::chrono::seconds(3));
     deadline.async_wait([&](auto) { context.stop(); });
+
     while (!read || !written) {
         require(context.run_one() != 0, "Console input and output must finish before the test deadline.");
     }
+
     terminal.async_read(input, [](auto, auto) {});
+
     const auto stopping = std::chrono::steady_clock::now();
     terminal.stop("\x1b[0m");
+
     require(std::chrono::steady_clock::now() - stopping < std::chrono::seconds(3), "Shutdown must cancel pending native console reads.");
+
     restoration.verify();
 }

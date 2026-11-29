@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "TestSupport.hpp"
+#include "ui/TuiTests.hpp"
+#include "ui/TuiTestSupport.hpp"
+#include "ui/workspaces/TuiScripts.hpp"
+
+#include <fstream>
+#include <iterator>
+
+namespace m1tmc::test::tui {
+
+using m1tmc::test::contains_line;
+using m1tmc::test::render_test_page;
+
+using std::string;
+using std::string_view;
+using std::vector;
+
+void test_script_editing_and_run_feedback() {
+    const auto directory = m1tmc::test::temporary_directory("m1tmc-script-edit-");
+    m1tmc::ExperimentSnapshot run;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    access.snapshot = [&] {
+        return run;
+    };
+    string submitted;
+    access.run = [&](auto, std::string_view source) {
+        submitted = source;
+        ++run.run_id;
+        run.phase = m1tmc::ExperimentPhase::Running;
+
+        return string("Submitted");
+    };
+    m1tmc::TuiScripts scripts(access);
+
+    scripts.open(7);
+    scripts.key('n');
+
+    m1tmc::test::paste_text(scripts, string("protocol 772\n  wait 1"));
+
+    scripts.key('\r');
+
+    m1tmc::test::paste_text(scripts, string("wait 2"));
+    m1tmc::test::paste_text(scripts, string("\nshow-any number 1"));
+
+    const string expected = "protocol 772\n  wait 1\n  wait 2\nshow-any number 1";
+    scripts.key(19);
+
+    m1tmc::test::paste_text(scripts, string("indented"));
+
+    scripts.key('\r');
+
+    const auto file = directory / "indented.m1t";
+    auto read = [&](const auto& path) {
+        std::ifstream input(path);
+
+        return string(std::istreambuf_iterator<char>(input), {});
+    };
+    require(read(file) == expected && scripts.render(24, 120).primary.caret, "Saving must retain editor focus and exact typed/pasted indentation.");
+
+    scripts.key(5);
+    scripts.key('r');
+
+    require(submitted == expected && contains_line(scripts.render(24, 120).status, "Runner: Running"), "Run must submit the exact saved buffer and expose engine state.");
+
+    run.phase = m1tmc::ExperimentPhase::AwaitingPacket;
+
+    require(contains_line(scripts.render(24, 120).status, "Waiting for packet"), "Packet waits must remain distinct from execution.");
+
+    run.phase = m1tmc::ExperimentPhase::AwaitingReplacement;
+
+    require(contains_line(scripts.render(24, 120).status, "Interception armed"), "Replacement arming must use the actual runner phase.");
+
+    run.phase = m1tmc::ExperimentPhase::Completed;
+    run.queued = 1;
+
+    require(contains_line(scripts.render(24, 120).status, "acceptance unknown"), "Completed steps must not imply socket writes or Minecraft acceptance.");
+
+    run.phase = m1tmc::ExperimentPhase::Failed;
+    run.failure_source_line = 2;
+    run.message = "helpers.js:8: test error";
+
+    for (const size_t width : {80, 120, 160}) {
+        const auto page = scripts.render(40, width);
+
+        require(contains_line(page.status, "Submitted run error at line 2"), "Failure feedback must identify the submitted source line.");
+        require(contains_line(page.secondary.lines, "helpers.js:8"), "Detailed runtime errors must remain visible outside the trace log.");
+    }
+
+    scripts.key('e');
+    scripts.paste(' ');
+    scripts.key(18);
+
+    require(scripts.render(24, 120).prompt.contains("Discard"), "Restore must confirm before discarding modifications.");
+
+    scripts.cancel_input();
+
+    require(scripts.render(24, 120).primary.caret.has_value(), "Cancelling restore must keep editor focus and content.");
+
+    scripts.key(18);
+    scripts.key('y');
+    scripts.key(5);
+    std::ofstream(file) << "external update";
+    scripts.key('s');
+    scripts.key('\r');
+
+    require(read(file) == "external update" && scripts.render(24, 120).message.contains("changed externally"), "Save must not overwrite externally modified content.");
+
+    scripts.key(21);
+
+    m1tmc::test::paste_text(scripts, string("copy"));
+
+    scripts.key('\r');
+
+    require(read(directory / "copy.m1t") == expected, "Save under a new name must preserve the reviewed buffer after a conflict.");
+
+    scripts.key('n');
+
+    for (unsigned line = 0; line < 20; ++line) {
+        m1tmc::test::paste_text(scripts, string("# row\n"));
+    }
+    require(scripts.place_cursor(0, 0), "A new editor must accept cursor positioning.");
+
+    scripts.escape("\x1b[6~");
+
+    require(contains_line(scripts.render(24, 80).status, "line 11, column 1"), "Page Down must move through the editable buffer.");
+
+    scripts.escape("\x1b[5~");
+
+    require(contains_line(scripts.render(24, 80).status, "line 1, column 1"), "Page Up must preserve the editing column.");
+
+    std::filesystem::remove_all(directory);
+}
+
+void test_script_workspace() {
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+
+    unsigned runs = 0;
+    unsigned checks = 0;
+    unsigned stops = 0;
+    std::string executed;
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    access.check = [&](std::string_view source) {
+        ++checks;
+
+        return source.empty() ? "Empty" : "Valid";
+    };
+    access.run = [&](auto session, std::string_view source) {
+        const auto parsed = m1tmc::parse_experiment_script(source);
+
+        require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");
+
+        ++runs;
+        executed = source;
+
+        return "Started";
+    };
+    access.stop = [&] {
+        ++stops;
+
+        return "Stopped";
+    };
+    access.status = [] {
+        return "idle";
+    };
+    access.trace = [] {
+        return std::vector<std::string>{"Script line 1: test trace"};
+    };
+    {
+        m1tmc::TuiScripts scripts(access);
+
+        scripts.open(7);
+        scripts.key('n');
+
+        for (const auto value : std::string("send c2s 0x34 0000\n")) {
+            scripts.paste(value);
+        }
+
+        scripts.key(5);
+        scripts.key('v');
+
+        require(checks == 1 && runs == 0, "Validation must not run scripts.");
+
+        scripts.key('r');
+
+        require(runs == 0, "Unsaved scripts must not run.");
+
+        scripts.key(19);
+
+        for (const auto value : std::string("example")) {
+            scripts.paste(value);
+        }
+
+        scripts.key('\r');
+
+        require(std::filesystem::is_regular_file(directory / "example.m1t"), "Save must persist the script.");
+
+        scripts.key('r');
+
+        require(runs == 1 && executed == "send c2s 0x34 0000\n", "Run must use exactly the visible saved buffer.");
+
+        scripts.key('e');
+        scripts.escape("\x1b[H");
+        scripts.paste(' ');
+        scripts.close();
+
+        require(stops == 0, "Leaving scripts must not stop an active run.");
+
+        scripts.open(7);
+        scripts.key('r');
+
+        require(runs == 1, "Dirty state must survive leaving the workspace.");
+
+        scripts.key('d');
+        scripts.key('y');
+        scripts.key('r');
+
+        require(runs == 2, "Discard must restore the saved buffer.");
+
+        scripts.key('x');
+
+        require(stops == 1, "Stop must call the runner explicitly.");
+
+        scripts.key('t');
+
+        const auto screen = render_test_page(scripts.render(24, 120), 120, 24);
+
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("test trace") != std::string::npos; }), "Trace view must show execution messages.");
+    }
+    {
+        m1tmc::TuiScripts reopened(access);
+
+        reopened.open(7);
+        reopened.key('\r');
+        reopened.key('r');
+
+        require(runs == 3, "Saved scripts must reload in a new workspace.");
+
+        std::ofstream external(directory / "example.m1t");
+        external << "invalid externally changed file";
+        external.close();
+        reopened.key('r');
+
+        require(runs == 4 && executed == "send c2s 0x34 0000\n", "External edits must not silently change the visible run snapshot.");
+
+        reopened.key('s');
+        reopened.key(21);
+
+        for (const auto value : std::string("../escape")) {
+            reopened.paste(value);
+        }
+
+        reopened.key('\r');
+
+        const auto screen = render_test_page(reopened.render(24, 120), 120, 24);
+
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }), "Save must reject path traversal.");
+
+        reopened.close();
+        reopened.open(std::nullopt);
+        reopened.key('r');
+
+        require(runs == 4, "Network scripts still require an active connection.");
+    }
+    {
+        m1tmc::TuiScripts scripts(access);
+
+        scripts.open(std::nullopt);
+        scripts.key('n');
+
+        for (const auto value : std::string("protocol 769\nshow-any number 42\n")) {
+            scripts.paste(value);
+        }
+
+        scripts.key(5);
+        scripts.key('s');
+
+        for (const auto value : std::string("local")) {
+            scripts.paste(value);
+        }
+
+        scripts.key('\r');
+
+        const auto page = scripts.render(24, 80);
+
+        require(
+            page.title.contains("local") &&
+            std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.key == 'r' && action.enabled; }),
+            "A saved native calculation must offer Run without a Minecraft connection."
+        );
+
+        scripts.key('r');
+
+        require(runs == 5 && executed == "protocol 769\nshow-any number 42\n", "TUI local execution must submit the exact reviewed source without a fabricated session.");
+    }
+    {
+        m1tmc::TuiScripts scripts(access);
+
+        scripts.open(7);
+        scripts.key('n');
+
+        for (unsigned index = 0; index < 300; ++index) {
+            scripts.paste('a');
+        }
+
+        scripts.escape("\x1b[H");
+        scripts.escape("\x1b[3~");
+        scripts.paste('b');
+        scripts.escape("\x1b[F");
+
+        const auto page = scripts.render(24, 80);
+
+        require(
+            page.primary.caret &&
+            page.primary.caret->column < 80 &&
+            page.primary.first_column > 0 &&
+            !page.primary.lines.front().starts_with("..."),
+            "Long-line editing must keep a terminal caret visible without adding copyable markers."
+        );
+
+        scripts.key(19);
+
+        for (const auto value : std::string("example")) {
+            scripts.paste(value);
+        }
+
+        scripts.key('\r');
+        std::ifstream original(directory / "example.m1t");
+        std::string contents;
+        std::getline(original, contents);
+
+        require(contents == "invalid externally changed file", "Save-as must not overwrite an existing named script.");
+    }
+    std::filesystem::remove_all(directory);
+}
+
+void test_script_page_navigation() {
+    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-pages-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+
+    for (int index = 100; index < 125; ++index) {
+        std::ofstream file(directory / ("script-" + std::to_string(index) + ".m1t"));
+        file << "protocol 772\n";
+    }
+    m1tmc::ScriptWorkspaceAccess access;
+    access.directory = directory;
+    m1tmc::TuiScripts scripts(access);
+
+    scripts.open(1);
+    scripts.escape("\x1b[6~");
+    scripts.key('\r');
+
+    require(contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-110.m1t"), "PgDn must move by a page of saved scripts rather than one row.");
+
+    scripts.key('f');
+    scripts.escape("\x1b[5~");
+    scripts.key('\r');
+
+    require(contains_line(render_test_page(scripts.render(24, 120), 120, 24), "script-100.m1t"), "PgUp must return by the same page size.");
+
+    std::filesystem::remove_all(directory);
+}
+
+}

@@ -21,7 +21,6 @@ namespace {
 
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
-using m1tmc::PacketDraft;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyConnectionAccess;
 using m1tmc::ProxyConnectionSnapshot;
@@ -63,6 +62,7 @@ void append(TuiTextInput& input, string& text, string_view value, size_t limit =
 
 string file_text(const path& file) {
     ifstream stream(file, std::ios::binary);
+
     return string(istreambuf_iterator<char>(stream), istreambuf_iterator<char>());
 }
 
@@ -79,12 +79,140 @@ struct Directory {
     }
 };
 
+void click_save(TuiConnection& connection) {
+    const auto frame = connection.render(120, 40);
+    auto pressed = mouse_at(frame, "Save settings", 0);
+    auto released = pressed;
+    released.back() = 'm';
+    connection.escape(pressed);
+    connection.escape(released);
+}
+
+template <typename Editor>
+void check_multiline_editing(Editor& editor) {
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 0}, "Clearing an editor must reset its caret.");
+
+    m1tmc::test::paste_text(editor, string("abcdef\nx\nabcdef\n\né\t狐😀\n"));
+
+    editor.place_cursor(0, 5);
+    editor.escape("\x1bOB");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 1}, "Down must clamp to a shorter line.");
+
+    editor.escape("\x1b[B");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 1}, "Down must use the reached column after a short line.");
+
+    editor.escape("\x1bOA");
+    editor.escape("\x1b[A");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 1}, "Up must preserve a column that fits every line.");
+
+    editor.place_cursor(4, 6);
+    editor.escape("\x1b[A");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{3, 0}, "Up must land on an empty line.");
+
+    editor.escape("\x1b[A");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 0}, "Leaving an empty line must retain column zero.");
+
+    editor.place_cursor(5, 0);
+    editor.escape("\x1b[A");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 0}, "Up must leave a trailing empty line.");
+
+    editor.escape("\x1b[B");
+    editor.escape("\x1b[B");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{5, 0}, "Down at the final empty line must stop.");
+
+    editor.place_cursor(4, 6);
+    editor.escape("\x1bOD");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 4}, "Left must cross a complete wide character after a tab.");
+
+    editor.escape("\x1bOC");
+    editor.escape("\x1b[3~");
+
+    require(editor.render(24, 80).primary.lines[4] == "é   狐", "Delete must remove a complete supplementary character.");
+
+    editor.escape("\x1b[H");
+    editor.escape("\x1b[C");
+    editor.escape("\x1b[C");
+    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
+
+    require(editor.render(24, 80).primary.lines[4] == "é狐", "Backspace must remove a tab without damaging adjacent UTF-8.");
+
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+
+    m1tmc::test::paste_text(editor, string("ab\ncd"));
+
+    editor.place_cursor(0, 2);
+    editor.escape("\x1b[C");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 0}, "Right must cross a newline.");
+
+    editor.escape("\x1b[D");
+
+    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 2}, "Left must cross back to the preceding line end.");
+
+    editor.escape("\x1b[3~");
+
+    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Delete at a line end must join the lines.");
+
+    editor.paste('\n');
+
+    require(editor.render(24, 80).primary.lines == vector<string>{"ab", "cd"}, "Inserting a newline must split the line at the caret.");
+
+    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
+
+    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Backspace at a line start must join the lines.");
+
+    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
+
+    for (size_t row = 0; row < 30; ++row) {
+        m1tmc::test::paste_text(editor, string(100, 'a') + "é狐😀\n");
+    }
+
+    editor.place_cursor(29, 105);
+
+    auto page = editor.render(24, 79);
+    m1tmc::TuiPageAreas areas;
+
+    const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
+
+    require(
+        page.primary.caret &&
+        page.primary.caret->column < 79 &&
+        page.primary.first_column > 0 &&
+        areas.primary.first_row > 0,
+        "A narrow editor must scroll horizontally and vertically to reveal the caret."
+    );
+    require(areas.primary.row_at(areas.primary.box.x_min, areas.primary.box.y_max) == 29 &&
+                screen[areas.primary.box.y_max].contains("é狐😀"),
+            "The selected Unicode line must remain visible after scrolling in a narrow terminal.");
+
+    editor.place_cursor(0, 0);
+    page = editor.render(24, 79);
+    m1tmc::render_tui_page(page, 79, 24, &areas);
+
+    require(page.primary.first_column == 0 && areas.primary.first_row == 0, "Returning to the first position must reveal the start of the buffer.");
+}
+
 void test_streaming_utf8_and_limits() {
     TuiTextInput input;
     string text;
     input.append(text, 0xc3, 16);
 
-    require(text.empty() && !input.ready() && !input.failed(), "An incomplete character must stay out of the displayed buffer.");
+    require(
+        text.empty() &&
+        !input.ready() &&
+        !input.failed(),
+        "An incomplete character must stay out of the displayed buffer."
+    );
 
     input.append(text, 0xa9, 16);
     append(input, text, "狐😀", 16);
@@ -108,7 +236,12 @@ void test_streaming_utf8_and_limits() {
     text.clear();
     append(input, text, "a😀", 4);
 
-    require(text == "a" && input.failed() && !input.ready(), "A byte limit must reject a whole character and block applying the truncated prefix.");
+    require(
+        text == "a" &&
+        input.failed() &&
+        !input.ready(),
+        "A byte limit must reject a whole character and block applying the truncated prefix."
+    );
 
     input.backspace(text);
 
@@ -120,7 +253,7 @@ void test_streaming_utf8_and_limits() {
     require(text == "é" && input.ready(), "Explicit reset must allow fresh input after overflow.");
 
     for (const string& invalid :
-        {string("\x80"), string("\xc0\xaf"), string("\xe0\x80\xaf"), string("\xed\xa0\x80"), string("\xf4\x90\x80\x80"), string("\xc3x")}) {
+         {string("\x80"), string("\xc0\xaf"), string("\xe0\x80\xaf"), string("\xed\xa0\x80"), string("\xf4\x90\x80\x80"), string("\xc3x")}) {
         input.reset();
         text.clear();
         append(input, text, invalid);
@@ -141,8 +274,7 @@ void test_newlines_controls_and_display() {
     append(input, text, "00\r\n05\tff", 1024, TuiTextLines::Whitespace);
 
     require(text == "00 05 ff", "Formatted hex and expressions must keep whitespace between pasted tokens.");
-    require(
-        m1tmc::parse_draft_hex("00\r\n05\tff") == vector<byte>{byte{0}, byte{5}, byte{0xff}}, "The Repeater hex parser must accept formatted clipboard bytes.");
+    require(m1tmc::parse_draft_hex("00\r\n05\tff") == vector<byte>{byte{0}, byte{5}, byte{0xff}}, "The Repeater hex parser must accept formatted clipboard bytes.");
 
     input.reset();
     text.clear();
@@ -160,10 +292,8 @@ void test_newlines_controls_and_display() {
     require(wrapped == vector<string>{"é狐", "😀z"}, "Wrapping must honor wide characters and terminal cell boundaries.");
     require(tui_text_tail("abé狐😀", 4) == "狐😀", "Long prompts must expose their tail without cutting a multibyte character.");
     require(tui_previous_character("é狐😀", 9) == 5 && tui_next_character("é狐😀", 2) == 5, "Cursor movement must use full UTF-8 character boundaries.");
-    require(tui_character_at_column("é狐😀", 2) == 2 && tui_character_column("é狐😀", 5) == 3,
-        "Vertical movement must land before a wide character when the target column is inside it.");
-    require(m1tmc::tui_editor_line("é\t狐") == "é   狐" && tui_character_at_column("é\t狐", 4) == 3,
-        "Tabs must display as indentation without changing the stored text or cursor boundaries.");
+    require(tui_character_at_column("é狐😀", 2) == 2 && tui_character_column("é狐😀", 5) == 3, "Vertical movement must land before a wide character when the target column is inside it.");
+    require(m1tmc::tui_editor_line("é\t狐") == "é   狐" && tui_character_at_column("é\t狐", 4) == 3, "Tabs must display as indentation without changing the stored text or cursor boundaries.");
 }
 
 void test_document_unicode_editing() {
@@ -175,11 +305,13 @@ void test_document_unicode_editing() {
     require(editor.editing, "A complete text document must open for editing.");
 
     editor.key(21);
+
     const string document = "{\r\n\t\"type\": \"string\",\r\n\t\"value\": \"é狐😀\"\r\n}";
-    for (const unsigned char value : document) {
-        editor.paste(value);
-    }
+
+    m1tmc::test::paste_text(editor, document);
+
     editor.paste(19);
+
     const auto result = editor.apply();
 
     require(result.has_value(), "Multiline Unicode documents must validate after paste.");
@@ -191,23 +323,22 @@ void test_document_unicode_editing() {
     editor.escape("\x1b[6~");
     editor.paste(0xc3);
 
-    require(!editor.apply() && editor.apply().error().contains("Incomplete UTF-8"),
-        "Applying a partial character must preserve the draft and keep a correctable error.");
+    require(!editor.apply() && editor.apply().error().contains("Incomplete UTF-8"), "Applying a partial character must preserve the draft and keep a correctable error.");
 
     editor.key(8);
 
     require(editor.apply() == result, "Cancelling a partial character must restore the complete document.");
 
     editor.key(21);
-    for (const unsigned char value : string("é狐😀")) {
-        editor.key(value);
-    }
+
+    m1tmc::test::type_keys(editor, string("é狐😀"));
+
     editor.escape("\x1b[D");
     editor.escape("\x1b[3~");
+
     auto page = editor.render(24, 80);
 
-    require(page.primary.lines.front() == "é狐" && page.primary.caret == TuiTextCursor{0, 3},
-        "Delete must remove a complete character without drawing a copyable caret into the text.");
+    require(page.primary.lines.front() == "é狐" && page.primary.caret == TuiTextCursor{0, 3}, "Delete must remove a complete character without drawing a copyable caret into the text.");
 
     editor.key(8);
     page = editor.render(24, 80);
@@ -215,20 +346,18 @@ void test_document_unicode_editing() {
     require(page.primary.lines.front() == "é" && page.primary.caret == TuiTextCursor{0, 1}, "Backspace in a document must keep the remaining UTF-8 valid.");
 
     editor.key(21);
-    for (const unsigned char value : string("é狐😀\nabc")) {
-        editor.paste(value);
-    }
+
+    m1tmc::test::paste_text(editor, string("é狐😀\nabc"));
+
     editor.escape("\x1b[A");
     page = editor.render(24, 80);
 
-    require(page.primary.lines.front() == "é狐😀" && page.primary.caret == TuiTextCursor{0, 3},
-        "Up must preserve the visual column without entering a UTF-8 character.");
+    require(page.primary.lines.front() == "é狐😀" && page.primary.caret == TuiTextCursor{0, 3}, "Up must preserve the visual column without entering a UTF-8 character.");
 
     editor.escape("\x1b[B");
     page = editor.render(24, 80);
 
-    require(
-        page.primary.lines[1] == "abc" && page.primary.caret == TuiTextCursor{1, 3}, "Down must use the same terminal column across Unicode and ASCII lines.");
+    require(page.primary.lines[1] == "abc" && page.primary.caret == TuiTextCursor{1, 3}, "Down must use the same terminal column across Unicode and ASCII lines.");
 }
 
 void test_copyable_document_and_cursor_placement() {
@@ -236,20 +365,21 @@ void test_copyable_document_and_cursor_placement() {
     const vector<byte> bytes{byte{0}, byte{5}};
     TuiDocumentEditor editor;
     editor.open({1, 7, context, {0x34, bytes}, bytes});
+
     auto page = editor.render(24, 80);
     string copied;
+
     for (const auto& line : page.primary.lines) {
         copied += line + '\n';
     }
 
-    require(json::parse(copied).at("slotId") == 5 && !copied.contains('|'),
-        "The displayed document must be valid copyable JSON without line numbers or an inserted caret.");
+    require(json::parse(copied).at("slotId") == 5 && !copied.contains('|'), "The displayed document must be valid copyable JSON without line numbers or an inserted caret.");
 
     m1tmc::TuiPageAreas areas;
+
     const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
 
-    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].front() == '{',
-        "The JSON area must start at the left edge without a border or gutter in copied rows.");
+    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].front() == '{', "The JSON area must start at the left edge without a border or gutter in copied rows.");
 
     const auto line = page.primary.lines[1];
     const auto value_column = line.find('5');
@@ -269,13 +399,12 @@ void test_copyable_document_and_cursor_placement() {
     editor.key('\r');
     page = editor.render(24, 80);
 
-    require(
-        page.primary.lines == vector<string>{"", ""} && page.primary.caret == TuiTextCursor{1, 0}, "A trailing newline must expose its empty editable line.");
+    require(page.primary.lines == vector<string>{"", ""} && page.primary.caret == TuiTextCursor{1, 0}, "A trailing newline must expose its empty editable line.");
 
     editor.key(21);
-    for (const unsigned char value : string("é\t狐😀\nlast")) {
-        editor.paste(value);
-    }
+
+    m1tmc::test::paste_text(editor, string("é\t狐😀\nlast"));
+
     editor.place_cursor(0, 5);
     page = editor.render(24, 80);
 
@@ -291,21 +420,24 @@ void test_copyable_document_and_cursor_placement() {
     require(page.primary.caret == TuiTextCursor{1, 4}, "Clicking below the last document line must place the caret at its end.");
 
     editor.key(21);
+
     const string long_line = string(150, 'a') + "é狐😀";
-    for (const unsigned char value : long_line) {
-        editor.paste(value);
-    }
+
+    m1tmc::test::paste_text(editor, long_line);
     page = editor.render(24, 80);
 
-    require(page.primary.first_column > 0 && page.primary.caret->column < 80 && !page.primary.lines.front().starts_with("..."),
-        "Horizontal scrolling must keep the caret visible without adding copyable ellipsis text.");
+    require(
+        page.primary.first_column > 0 &&
+        page.primary.caret->column < 80 &&
+        !page.primary.lines.front().starts_with("..."),
+        "Horizontal scrolling must keep the caret visible without adding copyable ellipsis text."
+    );
 
     const auto first_column = page.primary.first_column;
     editor.place_cursor(0, first_column + 2);
     page = editor.render(24, 80);
 
-    require(
-        page.primary.first_column == first_column && page.primary.caret->column == 2, "Clicking a visible column must keep the horizontal viewport stable.");
+    require(page.primary.first_column == first_column && page.primary.caret->column == 2, "Clicking a visible column must keep the horizontal viewport stable.");
 
     page = editor.render(24, 20);
 
@@ -320,64 +452,71 @@ void test_copyable_script_and_cursor_placement() {
     Directory directory;
     m1tmc::ScriptWorkspaceAccess access;
     access.directory = directory.root;
+
     TuiScripts scripts(access);
+
     scripts.open(1);
     scripts.key('n');
+
     auto page = scripts.render(24, 80);
 
-    require(page.primary.lines == vector<string>{""} && page.primary.caret == TuiTextCursor{0, 0},
-        "An empty script must expose a real caret without a printed line number or bar.");
+    require(page.primary.lines == vector<string>{""} && page.primary.caret == TuiTextCursor{0, 0}, "An empty script must expose a real caret without a printed line number or bar.");
 
     const string source = "# café 狐😀\nwait 1\n";
-    for (const unsigned char value : source) {
-        scripts.paste(value);
-    }
+
+    m1tmc::test::paste_text(scripts, source);
     page = scripts.render(24, 80);
 
-    require(page.primary.lines == vector<string>{"# café 狐😀", "wait 1", ""} && page.primary.caret == TuiTextCursor{2, 0},
-        "Script display must preserve all code lines and the editable trailing newline without a gutter.");
+    require(page.primary.lines == vector<string>{"# café 狐😀", "wait 1", ""} && page.primary.caret == TuiTextCursor{2, 0}, "Script display must preserve all code lines and the editable trailing newline without a gutter.");
 
     m1tmc::TuiPageAreas areas;
+
     auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
 
-    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].starts_with("# café 狐😀"),
-        "Copied script rows must start at the terminal edge without a border or line number.");
+    require(areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].starts_with("# café 狐😀"), "Copied script rows must start at the terminal edge without a border or line number.");
     require(scripts.place_cursor(1, 5), "An active script editor must support click positioning.");
 
     scripts.escape("\x1b[3~");
     scripts.key('2');
     page = scripts.render(24, 80);
 
-    require(page.primary.lines[1] == "wait 2" && page.primary.caret == TuiTextCursor{1, 6},
-        "Mouse placement must edit the script character at the requested column.");
+    require(page.primary.lines[1] == "wait 2" && page.primary.caret == TuiTextCursor{1, 6}, "Mouse placement must edit the script character at the requested column.");
 
     scripts.key(19);
     page = scripts.render(24, 80);
 
-    require(!page.primary.caret && page.primary.text_area && !scripts.place_cursor(0, 0),
-        "A save-name prompt must hide the code caret and reject stale editor clicks.");
+    require(
+        !page.primary.caret &&
+        page.primary.text_area &&
+        !scripts.place_cursor(0, 0),
+        "A save-name prompt must hide the code caret and reject stale editor clicks."
+    );
 
-    for (const unsigned char value : string("copyable")) {
-        scripts.paste(value);
-    }
+    m1tmc::test::paste_text(scripts, string("copyable"));
+
     scripts.key('\r');
 
-    require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n",
-        "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
+    require(file_text(directory.root / "copyable.m1t") == "# café 狐😀\nwait 2\n", "Saving a mouse edit must preserve code bytes without a gutter or caret marker.");
 
     require(scripts.render(24, 80).primary.caret.has_value(), "Saving must retain editor focus.");
+
     scripts.key(m1tmc::TERMINAL_KEY_FINISH);
     page = scripts.render(24, 80);
     screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
 
-    require(!page.primary.caret && page.primary.text_area && areas.primary.box.x_min == 0 && screen[areas.primary.box.y_min].starts_with("# café 狐😀"),
-        "The finished script view must remain borderless and copyable while hiding its edit caret.");
+    require(
+        !page.primary.caret &&
+        page.primary.text_area &&
+        areas.primary.box.x_min == 0 &&
+        screen[areas.primary.box.y_min].starts_with("# café 狐😀"),
+        "The finished script view must remain borderless and copyable while hiding its edit caret."
+    );
 
     scripts.key('e');
     scripts.key(21);
-    for (const unsigned char value : string("é\t狐😀\nlast")) {
-        scripts.paste(value);
-    }
+
+    m1tmc::test::paste_text(scripts, string("é\t狐😀\nlast"));
+
     scripts.place_cursor(0, 5);
     page = scripts.render(24, 80);
 
@@ -392,13 +531,16 @@ void test_copyable_script_and_cursor_placement() {
     require(scripts.render(24, 80).primary.caret == TuiTextCursor{1, 4}, "Clicks below the last script line must clamp to its end.");
 
     scripts.key(21);
-    for (const unsigned char value : string(150, 'a') + "é狐😀") {
-        scripts.paste(value);
-    }
+
+    m1tmc::test::paste_text(scripts, string(150, 'a') + "é狐😀");
     page = scripts.render(24, 80);
 
-    require(page.primary.first_column > 0 && page.primary.caret->column < 80 && !page.primary.lines.front().starts_with("..."),
-        "Long script lines must scroll without adding copyable ellipses.");
+    require(
+        page.primary.first_column > 0 &&
+        page.primary.caret->column < 80 &&
+        !page.primary.lines.front().starts_with("..."),
+        "Long script lines must scroll without adding copyable ellipses."
+    );
 
     const auto first_column = page.primary.first_column;
     scripts.place_cursor(0, first_column + 2);
@@ -425,37 +567,42 @@ void test_script_unicode_persistence_and_overflow() {
     access.directory = directory.root / "scripts-é";
     access.run = [&runs](auto, auto) {
         ++runs;
+
         return string("started");
     };
     TuiScripts scripts(access);
+
     scripts.open(1);
     scripts.key('n');
+
     const string source = "# café 狐😀\r\nwait 1\r\n";
-    for (const unsigned char value : source) {
-        scripts.paste(value);
-    }
+
+    m1tmc::test::paste_text(scripts, source);
+
     scripts.paste(19);
     scripts.paste(5);
     scripts.paste(4);
     scripts.key(19);
-    for (const unsigned char value : string("unicode")) {
-        scripts.paste(value);
-    }
+
+    m1tmc::test::paste_text(scripts, string("unicode"));
+
     scripts.key('\r');
+
     const auto file = access.directory / "unicode.m1t";
 
     require(file_text(file) == "# café 狐😀\nwait 1\n" && runs == 0, "Saving must preserve Unicode, normalize CRLF once, and never run pasted shortcuts.");
 
     scripts.key('e');
     scripts.key(21);
+
     for (size_t index = 0; index <= m1tmc::MAXIMUM_SCRIPT_BYTES; ++index) {
         scripts.paste('a');
     }
+
     scripts.key(19);
     scripts.key('\r');
 
-    require(file_text(file) == "# café 狐😀\nwait 1\n" && scripts.input_active(),
-        "An oversized script paste must not replace an existing saved file with its truncated prefix.");
+    require(file_text(file) == "# café 狐😀\nwait 1\n" && scripts.input_active(), "An oversized script paste must not replace an existing saved file with its truncated prefix.");
 
     scripts.cancel_input();
     scripts.key('e');
@@ -464,17 +611,7 @@ void test_script_unicode_persistence_and_overflow() {
     scripts.key(19);
     scripts.key('\r');
 
-    require(scripts.render(24, 80).primary.caret.has_value() && file_text(file) == "# café 狐😀\nwait 1\n",
-        "Restoring and saving must recover from a rejected paste while retaining editor focus.");
-}
-
-void click_save(TuiConnection& connection) {
-    const auto frame = connection.render(120, 40);
-    auto pressed = mouse_at(frame, "Save settings", 0);
-    auto released = pressed;
-    released.back() = 'm';
-    connection.escape(pressed);
-    connection.escape(released);
+    require(scripts.render(24, 80).primary.caret.has_value() && file_text(file) == "# café 狐😀\nwait 1\n", "Restoring and saving must recover from a rejected paste while retaining editor focus.");
 }
 
 void test_settings_unicode_and_guards() {
@@ -487,11 +624,13 @@ void test_settings_unicode_and_guards() {
     };
     access.start = [&starts](const ProxySettings&) -> expected<void, string> {
         ++starts;
+
         return {};
     };
     access.save = [&saves, &saved](const ProxySettings& settings) -> expected<void, string> {
         ++saves;
         saved = settings;
+
         return {};
     };
     access.stop = [] {
@@ -499,22 +638,28 @@ void test_settings_unicode_and_guards() {
     TuiConnection connection(access);
     connection.configure();
     connection.key(21);
-    for (const unsigned char value : string("café狐😀")) {
-        connection.key(value);
-    }
+
+    m1tmc::test::type_keys(connection, string("café狐😀"));
+
     connection.key(127);
-    for (const unsigned char value : string("-server\r\n")) {
-        connection.paste(value);
-    }
+
+    m1tmc::test::paste_text(connection, string("-server\r\n"));
+
     connection.paste(19);
     connection.paste(4);
     click_save(connection);
 
-    require(saves == 1 && saved.server_address == "café狐-server" && starts == 0 && !connection.quit_requested(),
-        "Settings must accept typed Unicode, delete whole characters, and keep pasted controls inert.");
+    require(
+        saves == 1 &&
+        saved.server_address == "café狐-server" &&
+        starts == 0 &&
+        !connection.quit_requested(),
+        "Settings must accept typed Unicode, delete whole characters, and keep pasted controls inert."
+    );
 
     connection.configure();
     connection.key(21);
+
     for (size_t index = 0; index <= 4096; ++index) {
         connection.paste('a');
     }
@@ -529,9 +674,8 @@ void test_settings_unicode_and_guards() {
     require(saves == 1, "Settings save must reject an incomplete UTF-8 character.");
 
     connection.key(21);
-    for (const unsigned char value : string("localhost")) {
-        connection.paste(value);
-    }
+
+    m1tmc::test::paste_text(connection, string("localhost"));
     click_save(connection);
 
     require(saves == 2 && saved.server_address == "localhost", "Explicit clear must recover the field after rejected input.");
@@ -540,131 +684,89 @@ void test_settings_unicode_and_guards() {
 void test_single_line_cursor_editing() {
     string text = "é狐😀";
     size_t cursor = text.size();
-    require(m1tmc::tui_edit_text(text, cursor, "\x1b[D") && cursor == string("é狐").size(),
-        "Left must move across a complete UTF-8 character in a single-line field.");
-    require(m1tmc::tui_edit_text(text, cursor, "\x1b[3~") && text == "é狐",
-        "Delete must remove the complete character at the field cursor.");
+
+    require(m1tmc::tui_edit_text(text, cursor, "\x1b[D") && cursor == string("é狐").size(), "Left must move across a complete UTF-8 character in a single-line field.");
+    require(m1tmc::tui_edit_text(text, cursor, "\x1b[3~") && text == "é狐", "Delete must remove the complete character at the field cursor.");
+
     m1tmc::tui_edit_text(text, cursor, "\x1b[H");
+
     require(cursor == 0, "Home must move to the start of the field.");
+
     m1tmc::tui_edit_text(text, cursor, "\x1b[C");
+
     require(cursor == string("é").size(), "Right must preserve multibyte character boundaries.");
+
     m1tmc::tui_edit_text(text, cursor, "\x1b[F");
-    require(cursor == text.size() && !m1tmc::tui_edit_text(text, cursor, "\x1b[B"),
-        "End must move to the end; unrelated navigation must remain available to the workspace.");
+
+    require(cursor == text.size() && !m1tmc::tui_edit_text(text, cursor, "\x1b[B"), "End must move to the end; unrelated navigation must remain available to the workspace.");
 }
 
 void test_multiline_cursor_keys() {
     const string source = "abc\n\né\t狐😀\n";
-    for (const string_view sequence : {"\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC", "\x1b[A", "\x1bOA", "\x1b[B", "\x1bOB",
-             "\x1b[H", "\x1b[1~", "\x1bOH", "\x1b[F", "\x1b[4~", "\x1bOF", "\x1b[3~"}) {
+
+    for (const string_view sequence : {
+        "\x1b[D",
+        "\x1bOD",
+        "\x1b[C",
+        "\x1bOC",
+        "\x1b[A",
+        "\x1bOA",
+        "\x1b[B",
+        "\x1bOB",
+        "\x1b[H",
+        "\x1b[1~",
+        "\x1bOH",
+        "\x1b[F",
+        "\x1b[4~",
+        "\x1bOF",
+        "\x1b[3~"
+    }) {
         string text;
         size_t cursor = 0;
-        require(m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) && text.empty() && cursor == 0,
-            "Every supported cursor key must be safe in an empty multiline buffer.");
+
+        require(
+            m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) &&
+            text.empty() &&
+            cursor == 0,
+            "Every supported cursor key must be safe in an empty multiline buffer."
+        );
     }
 
     for (const string_view sequence : {"\x1b[H", "\x1b[1~", "\x1bOH"}) {
         string text = source;
         size_t cursor = text.size() - 1;
         m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+
         require(cursor == 5 && text == source, "All Home encodings must move to the current line start without editing text.");
     }
     for (const string_view sequence : {"\x1b[F", "\x1b[4~", "\x1bOF"}) {
         string text = source;
         size_t cursor = 5;
         m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+
         require(cursor == text.size() - 1 && text == source, "All End encodings must stop before the current line's newline.");
     }
 
     string text = source;
     size_t cursor = 5;
-    require(!m1tmc::tui_edit_text(text, cursor, "\x1b[5~", TuiTextLines::Multiple) && cursor == 5 && text == source,
-        "Page navigation must remain owned by the workspace.");
+
+    require(
+        !m1tmc::tui_edit_text(text, cursor, "\x1b[5~", TuiTextLines::Multiple) &&
+        cursor == 5 &&
+        text == source,
+        "Page navigation must remain owned by the workspace."
+    );
+
     for (const string_view sequence : {"\x1b[1;2D", "\x1b[1;2C", "\x1b[1;2A", "\x1b[1;2B"}) {
-        require(!m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) && cursor == 5 && text == source,
-            "Shift-arrow sequences must retain their existing unhandled behavior without creating an editor selection.");
+        require(
+            !m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple) &&
+            cursor == 5 &&
+            text == source,
+            "Shift-arrow sequences must retain their existing unhandled behavior without creating an editor selection."
+        );
     }
-    require(m1tmc::tui_move_text_lines(source, 3, 20) == source.size() && m1tmc::tui_move_text_lines(source, source.size(), -20) == 0,
-        "Moving beyond either end must stop at the boundary, including consecutive empty and trailing lines.");
-    require(m1tmc::tui_move_text_lines("abcdef\nx\nabcdef", 5, 2) == 10,
-        "A multi-line move must use each reached column, preserving the existing loss of column on short lines.");
-}
-
-template <typename Editor>
-void check_multiline_editing(Editor& editor) {
-    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 0}, "Clearing an editor must reset its caret.");
-    for (const unsigned char value : string("abcdef\nx\nabcdef\n\né\t狐😀\n")) {
-        editor.paste(value);
-    }
-    editor.place_cursor(0, 5);
-    editor.escape("\x1bOB");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 1}, "Down must clamp to a shorter line.");
-    editor.escape("\x1b[B");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 1}, "Down must use the reached column after a short line.");
-    editor.escape("\x1bOA");
-    editor.escape("\x1b[A");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 1}, "Up must preserve a column that fits every line.");
-
-    editor.place_cursor(4, 6);
-    editor.escape("\x1b[A");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{3, 0}, "Up must land on an empty line.");
-    editor.escape("\x1b[A");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{2, 0}, "Leaving an empty line must retain column zero.");
-    editor.place_cursor(5, 0);
-    editor.escape("\x1b[A");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 0}, "Up must leave a trailing empty line.");
-    editor.escape("\x1b[B");
-    editor.escape("\x1b[B");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{5, 0}, "Down at the final empty line must stop.");
-
-    editor.place_cursor(4, 6);
-    editor.escape("\x1bOD");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{4, 4}, "Left must cross a complete wide character after a tab.");
-    editor.escape("\x1bOC");
-    editor.escape("\x1b[3~");
-    require(editor.render(24, 80).primary.lines[4] == "é   狐", "Delete must remove a complete supplementary character.");
-    editor.escape("\x1b[H");
-    editor.escape("\x1b[C");
-    editor.escape("\x1b[C");
-    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
-    require(editor.render(24, 80).primary.lines[4] == "é狐", "Backspace must remove a tab without damaging adjacent UTF-8.");
-
-    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
-    for (const unsigned char value : string("ab\ncd")) {
-        editor.paste(value);
-    }
-    editor.place_cursor(0, 2);
-    editor.escape("\x1b[C");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{1, 0}, "Right must cross a newline.");
-    editor.escape("\x1b[D");
-    require(editor.render(24, 80).primary.caret == TuiTextCursor{0, 2}, "Left must cross back to the preceding line end.");
-    editor.escape("\x1b[3~");
-    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Delete at a line end must join the lines.");
-    editor.paste('\n');
-    require(editor.render(24, 80).primary.lines == vector<string>{"ab", "cd"}, "Inserting a newline must split the line at the caret.");
-    editor.key(m1tmc::TERMINAL_KEY_BACKSPACE);
-    require(editor.render(24, 80).primary.lines == vector<string>{"abcd"}, "Backspace at a line start must join the lines.");
-
-    editor.key(m1tmc::TERMINAL_KEY_CLEAR);
-    for (size_t row = 0; row < 30; ++row) {
-        for (const unsigned char value : string(100, 'a') + "é狐😀\n") {
-            editor.paste(value);
-        }
-    }
-    editor.place_cursor(29, 105);
-    auto page = editor.render(24, 79);
-    m1tmc::TuiPageAreas areas;
-    const auto screen = m1tmc::test::screen_lines(m1tmc::render_tui_page(page, 79, 24, &areas));
-    require(page.primary.caret && page.primary.caret->column < 79 && page.primary.first_column > 0 && areas.primary.first_row > 0,
-        "A narrow editor must scroll horizontally and vertically to reveal the caret.");
-    require(areas.primary.row_at(areas.primary.box.x_min, areas.primary.box.y_max) == 29 &&
-            screen[areas.primary.box.y_max].contains("é狐😀"),
-        "The selected Unicode line must remain visible after scrolling in a narrow terminal.");
-    editor.place_cursor(0, 0);
-    page = editor.render(24, 79);
-    m1tmc::render_tui_page(page, 79, 24, &areas);
-    require(page.primary.first_column == 0 && areas.primary.first_row == 0, "Returning to the first position must reveal the start of the buffer.");
+    require(m1tmc::tui_move_text_lines(source, 3, 20) == source.size() && m1tmc::tui_move_text_lines(source, source.size(), -20) == 0, "Moving beyond either end must stop at the boundary, including consecutive empty and trailing lines.");
+    require(m1tmc::tui_move_text_lines("abcdef\nx\nabcdef", 5, 2) == 10, "A multi-line move must use each reached column, preserving the existing loss of column on short lines.");
 }
 
 void test_shared_multiline_editing() {
@@ -677,79 +779,94 @@ void test_shared_multiline_editing() {
     Directory directory;
     m1tmc::ScriptWorkspaceAccess access;
     access.directory = directory.root;
+
     TuiScripts scripts(access);
+
     scripts.open(1);
     scripts.key('n');
     check_multiline_editing(scripts);
 
     document.key(m1tmc::TERMINAL_KEY_CLEAR);
     scripts.key(m1tmc::TERMINAL_KEY_CLEAR);
+
     for (size_t row = 0; row < 25; ++row) {
         document.paste('x');
         document.paste('\n');
         scripts.paste('x');
         scripts.paste('\n');
     }
+
     document.place_cursor(0, 0);
     scripts.place_cursor(0, 0);
     document.escape("\x1b[6~");
     scripts.escape("\x1b[6~");
-    require(document.render(24, 80).primary.caret == TuiTextCursor{25, 0} &&
-            scripts.render(24, 80).primary.caret == TuiTextCursor{m1tmc::TERMINAL_PAGE_STEP, 0},
-        "Document Page Down must jump to the end while script Page Down moves a fixed number of lines.");
+
+    require(
+        document.render(24, 80).primary.caret == TuiTextCursor{25, 0} &&
+        scripts.render(24, 80).primary.caret == TuiTextCursor{m1tmc::TERMINAL_PAGE_STEP, 0},
+        "Document Page Down must jump to the end while script Page Down moves a fixed number of lines."
+    );
+
     document.escape("\x1b[5~");
     scripts.escape("\x1b[5~");
-    require(document.render(24, 80).primary.caret == TuiTextCursor{0, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{0, 0},
-        "Page Up must use each editor's existing navigation policy.");
+
+    require(document.render(24, 80).primary.caret == TuiTextCursor{0, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{0, 0}, "Page Up must use each editor's existing navigation policy.");
 
     document.key(m1tmc::TERMINAL_KEY_CLEAR);
     scripts.key(m1tmc::TERMINAL_KEY_CLEAR);
+
     for (const unsigned char value : string("\tfoo")) {
         document.paste(value);
         scripts.paste(value);
     }
+
     document.key('\n');
     scripts.key('\n');
-    require(document.render(24, 80).primary.caret == TuiTextCursor{1, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{1, 4},
-        "Typed Enter must retain script auto-indentation and plain document newline insertion.");
+
+    require(document.render(24, 80).primary.caret == TuiTextCursor{1, 0} && scripts.render(24, 80).primary.caret == TuiTextCursor{1, 4}, "Typed Enter must retain script auto-indentation and plain document newline insertion.");
 }
 
 void test_unicode_paths_and_live_filters() {
     Directory directory;
     const auto unicode_directory = directory.root / "captures-é-狐😀";
     std::filesystem::create_directory(unicode_directory);
+
     TuiCampaigns campaigns;
     campaigns.open();
     campaigns.key('D');
     campaigns.key(21);
-    for (const unsigned char value : unicode_directory.string()) {
-        campaigns.paste(value);
-    }
+
+    m1tmc::test::paste_text(campaigns, unicode_directory.string());
+
     campaigns.paste('\n');
     campaigns.key('\r');
 
-    require(!campaigns.input_active() && campaigns.render(24, 120).status.front().contains(unicode_directory.filename().string()),
-        "Saved-run browsing must open Unicode paths without appending clipboard line endings.");
+    require(!campaigns.input_active() && campaigns.render(24, 120).status.front().contains(unicode_directory.filename().string()), "Saved-run browsing must open Unicode paths without appending clipboard line endings.");
+
     campaigns.key('i');
-    require(campaigns.render(24, 120).secondary.lines.front() == "Directory: " + unicode_directory.string(),
-        "Technical details must preserve the exact Unicode directory after pasting.");
+
+    require(campaigns.render(24, 120).secondary.lines.front() == "Directory: " + unicode_directory.string(), "Technical details must preserve the exact Unicode directory after pasting.");
 
     m1tmc::TerminalLog logs;
     m1tmc::TuiWorkspace workspace({}, {}, {}, {}, {}, {}, logs);
+
     workspace.key('/');
-    for (const unsigned char value : string("café狐😀")) {
-        workspace.paste(value);
-    }
+
+    m1tmc::test::paste_text(workspace, string("café狐😀"));
+
     workspace.key(127);
+
     const auto frame = workspace.render(80, 24);
 
     require(frame.contains("café狐") && !frame.contains("😀"), "Live filter editing must display and remove whole Unicode characters.");
 
     workspace.key('\r');
     workspace.key('/');
+
     for (size_t index = 0; index < 65; ++index) {
         workspace.paste('x');
     }
+
     workspace.key('\r');
 
     require(workspace.render(80, 24).contains("Input exceeds"), "Live filter overflow must block applying a truncated filter.");
@@ -761,6 +878,7 @@ void test_unicode_paths_and_live_filters() {
     require(index.open().has_value(), "An empty capture must open for input checks.");
 
     m1tmc::CaptureBrowser browser(index, {});
+
     browser.key('/');
     browser.paste(0x80);
     browser.key('\r');

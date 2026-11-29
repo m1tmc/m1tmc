@@ -23,6 +23,8 @@ using std::filesystem::path;
 
 namespace {
 
+using m1tmc::test::type_keys;
+
 struct Directory {
     path root;
 
@@ -30,30 +32,41 @@ struct Directory {
         root = m1tmc::test::temporary_directory("m1t-");
     }
 
-    ~Directory() { std::filesystem::remove_all(root); }
+    ~Directory() {
+        std::filesystem::remove_all(root);
+    }
 };
 
 string record(unsigned int sequence = 1, unsigned int id = 52) {
-    const nlohmann::json value{{"schema_version", 3}, {"payload_mode", "full"}, {"event", "play_packet_processed"}, {"session_id", "first"},
-        {"sequence", sequence}, {"timestamp_unix_us", 100}, {"elapsed_us", 10}, {"dropped_events_before", 0}, {"protocol", 772}, {"state", "play"},
-        {"direction", "client_to_server"}, {"processing_status", "ok"}, {"transform", {{"action", "pass"}, {"rules", nlohmann::json::array()}}},
-        {"original", {{"id", id}, {"payload_size", 2}, {"payload_hex", "0005"}}}, {"result", {{"ref", "original"}}}};
+    const nlohmann::json value{
+        {"schema_version", 3},
+        {"payload_mode", "full"},
+        {"event", "play_packet_processed"},
+        {"session_id", "first"},
+        {"sequence", sequence},
+        {"timestamp_unix_us", 100},
+        {"elapsed_us", 10},
+        {"dropped_events_before", 0},
+        {"protocol", 772},
+        {"state", "play"},
+        {"direction", "client_to_server"},
+        {"processing_status", "ok"},
+        {"transform", {{"action", "pass"}, {"rules", nlohmann::json::array()}}},
+        {"original", {{"id", id}, {"payload_size", 2}, {"payload_hex", "0005"}}},
+        {"result", {{"ref", "original"}}}
+    };
     return value.dump() + '\n';
 }
 
 bool contains(const string& frame, string_view text) {
     const auto lines = screen_lines(frame);
-    return std::ranges::any_of(lines, [&](const auto& line) { return line.contains(text); });
-}
 
-void type(TuiCaptureFiles& files, string_view value) {
-    for (const unsigned char character : value) {
-        files.key(character);
-    }
+    return m1tmc::test::contains_line(lines, text);
 }
 
 void settle(TuiCaptureFiles& files) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+
     while (files.busy() && std::chrono::steady_clock::now() < deadline) {
         files.refresh();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -65,7 +78,7 @@ void settle(TuiCaptureFiles& files) {
 void open(TuiCaptureFiles& files, const path& file) {
     files.open();
     files.key(21);
-    type(files, file.string());
+    type_keys(files, file.string());
     files.key('\r');
     settle(files);
 }
@@ -74,13 +87,14 @@ void test_open_failures_preserve_the_previous_capture() {
     Directory directory;
     const auto capture = directory.root / "capture é sample.jsonl";
     std::ofstream(capture) << record();
+
     TuiCaptureFiles files;
     open(files, capture);
 
-    require(contains(files.render(120, 40), "OFFLINE CAPTURE") && contains(files.render(120, 40), "capture é sample.jsonl"),
-        "Capture paths with spaces and UTF-8 must open in the shared read-only browser.");
+    require(contains(files.render(120, 40), "OFFLINE CAPTURE") && contains(files.render(120, 40), "capture é sample.jsonl"), "Capture paths with spaces and UTF-8 must open in the shared read-only browser.");
 
     files.key('b');
+
     const auto pinned = files.render(120, 40);
 
     require(contains(pinned, "baseline L1"), "An opening test must retain a known baseline.");
@@ -104,23 +118,25 @@ void test_reload_resets_selection_and_preserves_a_failed_snapshot() {
     Directory directory;
     const auto capture = directory.root / "capture.jsonl";
     std::ofstream(capture) << record();
+
     TuiCaptureFiles files;
     open(files, capture);
     files.key('b');
     std::ofstream(capture, std::ios::app) << record(2);
     files.key('r');
     settle(files);
+
     auto frame = files.render(120, 40);
 
-    require(
-        contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
+    require(contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
 
     files.key('/');
-    type(files, "q");
+    type_keys(files, "q");
 
     require(!files.closed() && contains(files.render(120, 40), "Name contains: q"), "The close shortcut must remain ordinary text inside a browser filter.");
 
     files.back();
+
     const auto moved = directory.root / "moved.jsonl";
     std::filesystem::rename(capture, moved);
     files.key('r');
@@ -145,10 +161,10 @@ void test_empty_and_invalid_captures_report_actionable_diagnostics() {
     std::ofstream(empty) << "not json\n";
     files.key('r');
     settle(files);
+
     const auto frame = files.render(120, 40);
 
-    require(contains(frame, "1 invalid records") && contains(frame, "No supported capture records"),
-        "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
+    require(contains(frame, "1 invalid records") && contains(frame, "No supported capture records"), "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
 
     files.key('?');
 
@@ -164,6 +180,7 @@ void test_cancel_and_initial_filters() {
     m1tmc::CaptureInspectionOptions options;
     options.path = capture;
     options.identifier = 53;
+
     TuiCaptureFiles files(options);
     settle(files);
 
@@ -177,7 +194,7 @@ void test_cancel_and_initial_filters() {
     files.key('b');
     files.open();
     files.key(21);
-    type(files, capture.string());
+    type_keys(files, capture.string());
     files.key('\r');
 
     require(files.busy(), "Indexing must run asynchronously from terminal input handling.");
@@ -186,20 +203,18 @@ void test_cancel_and_initial_filters() {
     settle(files);
     files.back();
 
-    require(
-        contains(files.render(120, 40), "baseline L1"), "Cancelling must not install an already-completed or partial replacement over the previous capture.");
+    require(contains(files.render(120, 40), "baseline L1"), "Cancelling must not install an already-completed or partial replacement over the previous capture.");
 
     files.open();
     files.key(21);
-    type(files, string(4097, 'x'));
+    type_keys(files, string(4097, 'x'));
     files.key('\r');
 
     require(!files.busy() && contains(files.render(120, 40), "Input exceeds"), "Oversized paths must not launch indexing of silently truncated names.");
 
     files.key(21);
-    for (const unsigned char value : string("q\r\n\x1b[21~")) {
-        files.paste(value);
-    }
+
+    m1tmc::test::paste_text(files, string("q\r\n\x1b[21~"));
 
     require(!files.busy() && !files.closed(), "Pasted controls must not open files, close the view, or activate Home.");
 
@@ -214,16 +229,17 @@ void test_cancel_and_initial_filters() {
 
     std::stop_source cancellation;
     std::istringstream stream(data);
+
     const auto stats = m1tmc::scan_capture(stream, [&](const auto&, const auto&) { cancellation.request_stop(); }, [](auto, auto) {}, cancellation.get_token());
 
-    require(stats.cancelled && stats.records == 1,
-        "The scanner must acknowledge cancellation between records without reporting partial bytes as a corrupt record.");
+    require(stats.cancelled && stats.records == 1, "The scanner must acknowledge cancellation between records without reporting partial bytes as a corrupt record.");
 }
 
 void test_home_open_has_no_proxy_side_effects() {
     Directory directory;
     const auto capture = directory.root / "offline.jsonl";
     std::ofstream(capture) << record();
+
     size_t starts = 0;
     size_t stops = 0;
     m1tmc::ProxyConnectionSnapshot snapshot;
@@ -233,6 +249,7 @@ void test_home_open_has_no_proxy_side_effects() {
     };
     access.start = [&](const auto&) -> std::expected<void, string> {
         ++starts;
+
         return {};
     };
     access.stop = [&] {
@@ -242,17 +259,20 @@ void test_home_open_has_no_proxy_side_effects() {
         return {};
     };
     m1tmc::TuiConnection connection(access);
+
     auto frame = connection.render(119, 40);
+
     connection.escape(m1tmc::test::mouse_at(frame, "Open capture", 0));
 
     require(contains(connection.render(119, 40), "Saved captures and folders"), "Home must offer capture browsing without starting a connection.");
+
     connection.key('p');
     connection.key(21);
 
-    for (const unsigned char value : capture.string()) {
-        connection.paste(value);
-    }
+    m1tmc::test::paste_text(connection, capture.string());
+
     connection.key('\r');
+
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     do {
         connection.refresh();
@@ -260,13 +280,17 @@ void test_home_open_has_no_proxy_side_effects() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } while (!contains(frame, "OFFLINE CAPTURE") && std::chrono::steady_clock::now() < deadline);
 
-    require(contains(frame, "OFFLINE CAPTURE") && !starts && !stops && !connection.workspace_visible(),
-        "Opening a capture must use the offline view without starting networking or enabling live Workbench.");
+    require(
+        contains(frame, "OFFLINE CAPTURE") &&
+        !starts &&
+        !stops &&
+        !connection.workspace_visible(),
+        "Opening a capture must use the offline view without starting networking or enabling live Workbench."
+    );
 
     connection.key('q');
 
-    require(!connection.quit_requested() && contains(connection.render(119, 40), "Open capture"),
-        "q in an embedded capture must return to Home and leave the application available.");
+    require(!connection.quit_requested() && contains(connection.render(119, 40), "Open capture"), "q in an embedded capture must return to Home and leave the application available.");
 
     snapshot.state = m1tmc::ProxyConnectionState::Listening;
     connection.refresh();
@@ -274,7 +298,12 @@ void test_home_open_has_no_proxy_side_effects() {
     connection.escape(m1tmc::test::mouse_at(frame, "Open capture", 0));
     connection.home();
 
-    require(!starts && !stops && !connection.quit_requested(), "Leaving a capture must not stop an already-running proxy.");
+    require(
+        !starts &&
+        !stops &&
+        !connection.quit_requested(),
+        "Leaving a capture must not stop an already-running proxy."
+    );
 }
 
 }

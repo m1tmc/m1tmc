@@ -109,11 +109,33 @@ m1tmc_add_test(packet_injection_tests transport/PacketInjectionTests.cpp m1tmc_t
 m1tmc_add_test(packet_history_tests control/PacketHistoryTests.cpp m1tmc_workbench)
 m1tmc_add_test(packet_draft_tests control/PacketDraftTests.cpp m1tmc_workbench)
 m1tmc_add_test(tui_tests ui/TuiTests.cpp m1tmc_ui)
+if(TARGET m1tmc_tui_tests)
+    target_sources(m1tmc_tui_tests PRIVATE
+        ui/TuiModelTests.cpp
+        ui/TerminalLogTests.cpp
+        ui/TuiRepeaterTests.cpp
+        ui/TuiDocumentTests.cpp
+        ui/TuiByteInspectorTests.cpp
+        ui/TuiScriptTests.cpp
+        ui/TerminalUiTests.cpp
+        ui/TuiTests.hpp
+        ui/TuiWorkspaceTestSupport.hpp
+    )
+endif()
 m1tmc_add_test(tui_byte_highlight_tests ui/TuiByteHighlightTests.cpp m1tmc_ui)
 m1tmc_add_test(capture_opening_tests ui/CaptureOpeningTests.cpp m1tmc_ui)
 m1tmc_add_test(tui_text_input_tests ui/TuiTextInputTests.cpp m1tmc_ui)
 m1tmc_add_test(tui_advanced_workflow_tests ui/TuiAdvancedWorkflowTests.cpp m1tmc_ui)
 m1tmc_add_test(tui_navigation_tests ui/TuiNavigationTests.cpp m1tmc_ui)
+if(TARGET m1tmc_tui_navigation_tests)
+    target_sources(m1tmc_tui_navigation_tests PRIVATE
+        ui/TuiPacketNavigationTests.cpp
+        ui/TuiLayoutNavigationTests.cpp
+        ui/TuiFileNavigationTests.cpp
+        ui/TuiWorkspaceActionTests.cpp
+        ui/TuiNavigationTestSupport.hpp
+    )
+endif()
 m1tmc_add_test(packet_structure_tests protocol/StructuredPacketTests.cpp m1tmc_core)
 m1tmc_add_test(packet_field_tests protocol/PacketFieldEditorTests.cpp m1tmc_core)
 m1tmc_add_test(javascript_tests scripting/JavaScriptRuntimeTests.cpp m1tmc_javascript)
