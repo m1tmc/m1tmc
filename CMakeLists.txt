@@ -197,12 +197,16 @@ add_library(m1tmc_research STATIC
     src/research/entities/EntityMetadata.cpp
     src/research/entities/EntityGeometry.cpp
     src/research/entities/EntityViewpoint.cpp
-    src/research/ObservedViewpoint.cpp
-    src/research/WorldChunks.cpp
-    src/research/WorldTracker.cpp
-    src/research/WorldGeometry.cpp
-    src/research/WorldTarget.cpp
-    src/research/WorldActivity.cpp
+    src/research/entities/ObservedViewpoint.cpp
+    src/research/world/WorldChunks.cpp
+    src/research/world/WorldTracker.cpp
+    src/research/world/WorldDimension.cpp
+    src/research/world/WorldTerrain.cpp
+    src/research/world/WorldQueries.cpp
+    src/research/world/WorldGeometry.cpp
+    src/research/world/WorldTarget.cpp
+    src/research/world/WorldActivity.cpp
+    src/research/world/WorldPicking.cpp
     src/research/fingerprints/CommandEvidence.cpp
     src/research/fingerprints/FingerprintAnalysis.cpp
     src/research/fingerprints/FingerprintArchive.cpp

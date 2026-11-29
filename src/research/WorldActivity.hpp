@@ -21,16 +21,19 @@ struct WorldActivityEntry {
     std::string world_source;
     std::string dimension;
     std::string kind;
+
     std::uint64_t sequence = 0;
     std::uint64_t last_sequence = 0;
     std::int64_t elapsed_us = 0;
     std::int64_t last_elapsed_us = 0;
     std::int64_t timestamp_unix_us = 0;
     std::int64_t last_timestamp_unix_us = 0;
+
     PacketDirection direction = PacketDirection::ServerToClient;
     PlayPacketOrigin origin = PlayPacketOrigin::Received;
     std::int32_t packet_id = 0;
     std::string packet_name;
+
     std::optional<std::int32_t> entity;
     std::uint64_t lifetime = 0;
     std::optional<EntityPosition> position;
@@ -41,6 +44,7 @@ struct WorldActivityEntry {
     std::uint64_t loss_epoch = 0;
     nlohmann::json action_details;
     std::uint64_t observations = 1;
+
     bool movement() const { return kind == "position"; }
     std::uint64_t source_sequence() const;
     bool is_source_packet(const PlayPacketEvent& packet) const;
@@ -57,6 +61,7 @@ struct WorldActivitySnapshot {
     std::uint64_t dispatcher_drops = 0;
     std::uint64_t dispatcher_failures = 0;
     std::uint64_t evicted_sessions = 0;
+
     std::vector<WorldActivityEntry> entries;
 };
 
@@ -80,6 +85,7 @@ struct WorldPickBinding {
     std::uint64_t world_sequence = 0;
     std::uint64_t loss_epoch = 0;
     std::uint64_t after_sequence = 0;
+
     bool region = false;
     bool persistent_input = false;
     bool entity = false;
@@ -88,6 +94,7 @@ struct WorldPickBinding {
 struct WorldPickCorner {
     WorldBlockPosition position{};
     std::optional<WorldActivityEntry> interaction;
+
     ViewpointEvidence position_evidence;
     ViewpointEvidence orientation_evidence;
     ViewpointEvidence continuity_evidence;
@@ -123,6 +130,7 @@ struct WorldPickSnapshot {
     std::optional<WorldActivityEntry> target;
     std::string message;
     std::array<std::optional<WorldPickCorner>, 2> corners{};
+
     bool client_input = false;
     bool capture_pending = false;
     std::uint64_t dropped_input = 0;
@@ -136,20 +144,22 @@ struct WorldPickSnapshot {
 class WorldActivity {
 public:
     explicit WorldActivity(WorldActivityLimits limits = {});
+
     void record(const PlayPacketEvent& event);
     void record(const WorldBlockObservation& event);
+    std::shared_ptr<const WorldActivitySnapshot> snapshot(const std::string& session, std::uint64_t protocol_generation, std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
+
     std::expected<void, std::string> arm_pick(WorldPickBinding binding);
     void cancel_pick(std::uint64_t request, const std::string& reason);
     WorldPickSnapshot pick_snapshot() const;
+
     void set_input_status(std::uint64_t request, WorldInputStatus status);
     void set_client_input(std::uint64_t request, bool available, bool pending = false, std::uint64_t dropped = 0);
     void disarm_client_input(std::uint64_t request, const std::string& reason);
     void acknowledge_selections(std::uint64_t request, std::uint64_t through_sequence);
+
     bool capture_client_target(std::uint64_t request, std::uint64_t sequence, WorldTargetResult result);
-    std::expected<void, std::string> capture_look_corner(
-        std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
-    std::shared_ptr<const WorldActivitySnapshot> snapshot(
-        const std::string& session, std::uint64_t protocol_generation, std::uint64_t dispatcher_drops = 0, std::uint64_t dispatcher_failures = 0) const;
+    std::expected<void, std::string> capture_look_corner(std::uint64_t request, const WorldTargetResult& result, std::size_t expected_corners, std::uint64_t after_sequence);
 
 private:
     struct State {
@@ -161,16 +171,21 @@ private:
         std::uint64_t touched = 0;
         mutable std::shared_ptr<const WorldActivitySnapshot> published;
     };
+
     void append(WorldActivityEntry entry);
+
     void consider_pick(const WorldActivityEntry& entry);
     std::expected<void, std::string> capture_corner(WorldPickCorner corner, std::uint64_t after_sequence);
     void cancel_pick_locked(const std::string& reason);
+
     WorldActivityLimits limits;
     std::map<std::string, State> states;
     std::uint64_t next_id = 0;
     std::uint64_t touched = 0;
     std::uint64_t evicted_sessions = 0;
+
     mutable std::mutex mutex;
+
     WorldPickSnapshot pick;
     std::optional<std::int64_t> last_region_attempt;
 };

@@ -15,7 +15,6 @@ struct WorldMeshNeighbors {
     const WorldChunk* south = nullptr;
 };
 
-std::shared_ptr<const WorldMesh> build_world_mesh(
-    const WorldChunk& chunk, const WorldMeshNeighbors& neighbors, const ChunkPacketLayout& layout, std::size_t maximum_faces, std::stop_token stop = {});
+std::shared_ptr<const WorldMesh> build_world_mesh(const WorldChunk& chunk, const WorldMeshNeighbors& neighbors, const ChunkPacketLayout& layout, std::size_t maximum_faces, std::stop_token stop = {});
 
 }

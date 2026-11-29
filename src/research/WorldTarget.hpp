@@ -2,9 +2,9 @@
 
 #pragma once
 
+#include "events/ClientTarget.hpp"
 #include "research/ObservedViewpoint.hpp"
 #include "research/WorldTracker.hpp"
-#include "events/ClientTarget.hpp"
 
 namespace m1tmc {
 
@@ -12,8 +12,6 @@ struct ClientCamera {
     std::array<double, 3> origin{};
     std::array<double, 3> direction{};
 };
-
-bool client_target_dimension_matches(const ClientTarget& target, const WorldSnapshot& source);
 
 struct WorldTargetInput {
     std::shared_ptr<const WorldSnapshot> source;
@@ -38,6 +36,7 @@ struct WorldTargetResult {
     std::shared_ptr<const WorldSnapshot> source;
     std::optional<TargetEntity> player;
     PlayerOrientation orientation;
+
     std::array<double, 3> origin{};
     std::array<double, 3> direction{};
     std::vector<WorldRayHit> intersections;
@@ -46,10 +45,12 @@ struct WorldTargetResult {
     double eye_height = 0;
     std::string eye_evidence;
     std::string message;
+
     bool selectable = false;
     bool client_camera = false;
     bool client_confirmed = false;
     bool cancelled = false;
+
     std::size_t cells = 0;
     std::size_t entities_tested = 0;
     std::size_t entities_unavailable = 0;
@@ -57,9 +58,8 @@ struct WorldTargetResult {
     std::string reference_release = {};
 };
 
-std::array<double, 3> player_look_direction(double yaw, double pitch);
-WorldTargetResult target_observed_world(
-    const WorldTargetInput& input, double maximum_distance = 1024, std::stop_token stop = {}, std::chrono::steady_clock::time_point now = {});
+bool client_target_dimension_matches(const ClientTarget& target, const WorldSnapshot& source);
+WorldTargetResult target_observed_world(const WorldTargetInput& input, double maximum_distance = 1024, std::stop_token stop = {}, std::chrono::steady_clock::time_point now = {});
 std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current, std::chrono::steady_clock::time_point now = {});
 
 }
