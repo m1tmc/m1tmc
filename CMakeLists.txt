@@ -325,6 +325,7 @@ if(M1TMC_BUILD_TUI)
         src/ui/components/TuiByteInspector.cpp
         src/ui/components/TuiByteInspectorView.cpp
         src/ui/workspaces/TuiCampaigns.cpp
+        src/ui/workspaces/TuiCampaignsView.cpp
         src/ui/components/TuiDocumentEditor.cpp
         src/ui/workspaces/TuiEntities.cpp
         src/ui/workspaces/TuiEntitiesView.cpp
@@ -332,14 +333,19 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/TuiFingerprintView.cpp
         src/ui/TuiHelp.cpp
         src/ui/workspaces/TuiInterception.cpp
+        src/ui/workspaces/TuiInterceptionView.cpp
         src/ui/TuiModel.cpp
         src/ui/TuiModelView.cpp
         src/ui/workspaces/TuiMutations.cpp
+        src/ui/workspaces/TuiMutationsControls.cpp
+        src/ui/workspaces/TuiMutationsView.cpp
         src/ui/components/TuiPacketPresentation.cpp
         src/ui/TuiPreferences.cpp
         src/ui/workspaces/TuiPacketCatalog.cpp
         src/ui/workspaces/TuiRepeater.cpp
+        src/ui/workspaces/TuiRepeaterView.cpp
         src/ui/workspaces/TuiScripts.cpp
+        src/ui/workspaces/TuiScriptsView.cpp
         src/ui/components/TuiFieldInput.cpp
         src/ui/components/TuiTextInput.cpp
         src/ui/TuiWorkspace.cpp
