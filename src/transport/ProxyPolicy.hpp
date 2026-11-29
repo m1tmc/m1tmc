@@ -21,7 +21,14 @@ struct ProxyTimeouts {
 
     bool valid() const {
         const auto zero = std::chrono::milliseconds::zero();
-        return connect > zero && handshake > zero && status > zero && login > zero && configuration > zero && inactivity > zero && write > zero;
+
+        return connect > zero &&
+               handshake > zero &&
+               status > zero &&
+               login > zero &&
+               configuration > zero &&
+               inactivity > zero &&
+               write > zero;
     }
 };
 

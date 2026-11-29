@@ -273,12 +273,16 @@ endif()
 
 add_library(m1tmc_transport STATIC
     src/transport/ProxyServer.cpp
+    src/transport/ProxyServerSessions.cpp
     src/transport/ProxySession.cpp
     src/transport/ProxySessionDrafts.cpp
     src/transport/ProxySessionInterception.cpp
     src/transport/ProxySessionLogin.cpp
+    src/transport/ProxySessionObservations.cpp
     src/transport/ProxySessionProtocol.cpp
     src/transport/ProxySessionRelay.cpp
+    src/transport/ProxySessionReplacements.cpp
+    src/transport/ProxySessionWrites.cpp
 )
 target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
