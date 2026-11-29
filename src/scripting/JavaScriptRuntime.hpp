@@ -13,7 +13,9 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace m1tmc {
 
@@ -67,24 +69,30 @@ public:
 
     explicit JavaScriptRuntime(JavaScriptLimits limits = {}, std::uint64_t proxy_generation = 0, SchedulerClock clock = {});
     ~JavaScriptRuntime();
+
     JavaScriptRuntime(const JavaScriptRuntime&) = delete;
     JavaScriptRuntime& operator=(const JavaScriptRuntime&) = delete;
+
     Result start();
     std::future<Result> load(std::string source, std::string filename = "script.js");
     std::future<Result> load_file(std::filesystem::path path);
     std::future<CallResult> invoke(std::string function, nlohmann::json input, std::string filename = "custom-node.js");
+
     bool publish(const PlayPacketEvent& event);
     PacketSink packet_sink() const;
     SessionSink session_sink() const;
     LossSink loss_sink() const;
+
     std::future<Result> synchronize();
     void cancel();
     void close();
+
     std::vector<JavaScriptMessage> take_messages();
     JavaScriptSnapshot snapshot() const;
 
 private:
     struct State;
+
     std::shared_ptr<State> state;
     std::mutex lifecycle_mutex;
     std::thread worker;

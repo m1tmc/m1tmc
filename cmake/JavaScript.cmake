@@ -14,10 +14,19 @@ function(m1tmc_add_quickjs)
 endfunction()
 m1tmc_add_quickjs()
 
-add_library(m1tmc_javascript STATIC src/scripting/JavaScriptRuntime.cpp src/scripting/JavaScriptModules.cpp)
+add_library(m1tmc_javascript STATIC
+    src/scripting/JavaScriptRuntime.cpp
+    src/scripting/JavaScriptEngine.cpp
+    src/scripting/JavaScriptBindings.cpp
+    src/scripting/JavaScriptModules.cpp
+)
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.js" M1TMC_JAVASCRIPT_ASYNC)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.js")
-configure_file("${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.hpp.in" "generated/JavaScriptAsyncSource.hpp" @ONLY)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/ValueTransfer.js" M1TMC_JAVASCRIPT_VALUE_TRANSFER)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/AsyncRuntime.js"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/scripting/ValueTransfer.js"
+)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/../src/scripting/JavaScriptSources.hpp.in" "generated/JavaScriptSources.hpp" @ONLY)
 target_include_directories(m1tmc_javascript PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(m1tmc_javascript PUBLIC m1tmc_events PRIVATE qjs)
 install(FILES "${M1TMC_QUICKJS_SOURCE}/LICENSE" "${M1TMC_QUICKJS_SOURCE}/UNICODE-LICENSE" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/quickjs-ng")
