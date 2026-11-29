@@ -96,32 +96,34 @@ public:
     void record_play(const PlayPacketEvent& event, std::uint64_t session);
     void record(std::span<const std::byte> payload, FingerprintSource source);
     void close_session(std::uint64_t session);
-    FingerprintSnapshot snapshot(std::uint64_t session = 0) const;
     std::optional<FingerprintEvidence> find(std::uint64_t id) const;
+    FingerprintSnapshot snapshot(std::uint64_t session = 0) const;
 
 private:
-    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source,
-        std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
-    void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
-    void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
-    void record_registered_channels(std::span<const std::byte> data, std::span<const std::byte> payload, const FingerprintSource& source);
-    void record_commands(std::span<const std::byte> payload, const FingerprintSource& source);
-    void record_request(std::span<const std::byte> payload, const FingerprintSource& source);
-    void record_gameplay(std::span<const std::byte> payload, const FingerprintSource& source);
-    bool make_room(std::size_t bytes, bool gameplay);
-    void expire_requests(std::int64_t timestamp_unix_us);
-    std::optional<FingerprintRequest> take_request(const CommandEvidence& commands, const FingerprintSource& source);
-
     struct PendingRequest {
         FingerprintRequest request;
         std::int32_t transaction;
         bool ambiguous = false;
     };
 
+    void expire_requests(std::int64_t timestamp_unix_us);
+    bool make_room(std::size_t bytes, bool gameplay);
+    void append(FingerprintSignal signal, std::string value, std::span<const std::byte> payload, const FingerprintSource& source, std::shared_ptr<const CommandEvidence> command_tree = {}, std::optional<FingerprintRequest> request = {});
+
+    void record_status(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_registered_channels(std::span<const std::byte> data, std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_custom_payload(std::span<const std::byte> payload, const FingerprintSource& source);
+
+    std::optional<FingerprintRequest> take_request(const CommandEvidence& commands, const FingerprintSource& source);
+    void record_commands(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_request(std::span<const std::byte> payload, const FingerprintSource& source);
+    void record_gameplay(std::span<const std::byte> payload, const FingerprintSource& source);
+
     FingerprintLimits limits;
     FingerprintStats counters;
     std::deque<FingerprintEvidence> evidence;
     std::deque<PendingRequest> requests;
+
     std::size_t retained_bytes = 0;
     std::uint64_t next_id = 1;
 };

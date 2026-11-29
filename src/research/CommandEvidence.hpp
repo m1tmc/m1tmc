@@ -19,9 +19,11 @@ struct CommandEvidence {
     CommandEvidenceStatus status = CommandEvidenceStatus::Malformed;
     std::size_t nodes = 0;
     std::size_t root_index = 0;
+
     std::optional<std::int32_t> transaction_id;
     std::int32_t start = 0;
     std::int32_t length = 0;
+
     std::vector<std::string> roots;
     std::vector<std::string> suggestions;
     std::string summary;

@@ -17,7 +17,6 @@ struct FingerprintCommandTree {
     CommandEvidence commands;
 };
 
-void append_fingerprint_signatures(FingerprintReport& report, std::span<const FingerprintEvidence* const> evidence,
-    std::span<const FingerprintCommandTree> commands, FingerprintAnalysisLimits limits);
+void append_fingerprint_signatures(FingerprintReport& report, std::span<const FingerprintEvidence* const> evidence, std::span<const FingerprintCommandTree> commands, FingerprintAnalysisLimits limits);
 
 }

@@ -189,7 +189,6 @@ endforeach()
 install(TARGETS m1tmc-geometry RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 add_library(m1tmc_research STATIC
-    src/research/CommandEvidence.cpp
     src/research/EntityObservations.cpp
     src/research/EntityMetadata.cpp
     src/research/EntityViewpoint.cpp
@@ -201,12 +200,14 @@ add_library(m1tmc_research STATIC
     src/research/WorldGeometry.cpp
     src/research/WorldTarget.cpp
     src/research/WorldActivity.cpp
-    src/research/FingerprintAnalysis.cpp
-    src/research/FingerprintArchive.cpp
-    src/research/FingerprintCollector.cpp
-    src/research/FingerprintComparison.cpp
-    src/research/FingerprintContext.cpp
-    src/research/FingerprintSignatures.cpp
+    src/research/fingerprints/CommandEvidence.cpp
+    src/research/fingerprints/FingerprintAnalysis.cpp
+    src/research/fingerprints/FingerprintArchive.cpp
+    src/research/fingerprints/FingerprintCollector.cpp
+    src/research/fingerprints/FingerprintComparison.cpp
+    src/research/fingerprints/FingerprintContext.cpp
+    src/research/fingerprints/FingerprintGameplay.cpp
+    src/research/fingerprints/FingerprintSignatures.cpp
 )
 target_link_libraries(m1tmc_research PUBLIC m1tmc_events)
 
