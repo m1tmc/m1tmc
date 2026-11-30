@@ -41,19 +41,33 @@ jobs:
         run: |
           $vcpkg = "$PWD/build-dependencies/vcpkg"
           & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
           & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static zlib:x64-windows-static --disable-metrics
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
 
       - name: Configure native Windows Community
         run: |
           $arguments = @(
-            '-S', '.', '-B', 'build-windows', '-G', 'Visual Studio 17 2022', '-T', 'ClangCL', '-A', 'x64',
-            "-DCMAKE_TOOLCHAIN_FILE=$PWD/build-dependencies/vcpkg/scripts/buildsystems/vcpkg.cmake",
-            '-DVCPKG_TARGET_TRIPLET=x64-windows-static', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
-            '-DOPENSSL_USE_STATIC_LIBS=ON', '-DM1TMC_BUILD_TUI=ON', '-DM1TMC_BUILD_JAVASCRIPT=ON',
-            '-DBUILD_TESTING=ON', '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
+              '-S', '.',
+              '-B', 'build-windows',
+              '-G', 'Visual Studio 17 2022',
+              '-T', 'ClangCL',
+              '-A', 'x64',
+              "-DCMAKE_TOOLCHAIN_FILE=$PWD/build-dependencies/vcpkg/scripts/buildsystems/vcpkg.cmake",
+              '-DVCPKG_TARGET_TRIPLET=x64-windows-static',
+              '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
+              '-DOPENSSL_USE_STATIC_LIBS=ON',
+              '-DM1TMC_BUILD_TUI=ON',
+              '-DM1TMC_BUILD_JAVASCRIPT=ON',
+              '-DBUILD_TESTING=ON',
+              '-DBUILD_SHARED_LIBS=OFF',
+              '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
           )
+
           cmake @arguments
 
       - name: Build native Community and tests
@@ -63,10 +77,15 @@ jobs:
       - name: Test native Community
         run: |
           ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 120 --parallel 2 --output-junit "$PWD/build-windows/test-results.xml"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+
           [xml]$results = Get-Content build-windows/test-results.xml -Raw
           $skipped = @($results.SelectNodes('//testcase[skipped]'))
-          if ($skipped.Count) { throw "Release qualification requires all tests to run: $($skipped.name -join ', ')" }
+          if ($skipped.Count) {
+              throw "Release qualification requires all tests to run: $($skipped.name -join ', ')"
+          }
 
       - name: Build and test the Java agent on Windows
         working-directory: agent
@@ -80,20 +99,33 @@ jobs:
         run: |
           $bundle = "$PWD/build-windows/distribution/$env:BUNDLE_NAME"
           cmake --install build-windows --config Release --prefix "$bundle"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
           Copy-Item README.md "$bundle/README.md"
           New-Item -ItemType Directory -Force "$bundle/share/m1tmc" | Out-Null
           Copy-Item agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
+
           $revision = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($revision -ne $env:GITHUB_SHA) { throw 'Community source revision does not match the workflow commit' }
-          git diff --exit-code HEAD --
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = & "$bundle/bin/m1tmc.exe" --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($version.Split(' ')[-1])") {
-            throw 'Release tag does not match the application version'
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
           }
+          if ($revision -ne $env:GITHUB_SHA) {
+              throw 'Community source revision does not match the workflow commit'
+          }
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+
+          $version = & "$bundle/bin/m1tmc.exe" --version
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($version.Split(' ')[-1])") {
+              throw 'Release tag does not match the application version'
+          }
+
           $repository = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
           @"
           m1tmc Community source availability
@@ -105,20 +137,25 @@ jobs:
           Original Community source is available under MPL 2.0; see LICENSE.
           Third-party material retains its terms; see THIRD_PARTY_NOTICES.md.
           "@ | Set-Content "$bundle/SOURCE.txt" -Encoding utf8
+
           Get-ChildItem build-dependencies/vcpkg/installed/x64-windows-static/share -Directory | ForEach-Object {
-            $copyright = Join-Path $_.FullName copyright
-            if (Test-Path $copyright) {
-              $destination = "$bundle/share/licenses/m1tmc/$($_.Name)"
-              New-Item -ItemType Directory -Force $destination | Out-Null
-              Copy-Item $copyright $destination
-            }
+              $copyright = Join-Path $_.FullName copyright
+              if (Test-Path $copyright) {
+                  $destination = "$bundle/share/licenses/m1tmc/$($_.Name)"
+                  New-Item -ItemType Directory -Force $destination | Out-Null
+                  Copy-Item $copyright $destination
+              }
           }
+
           $jar = "$bundle/share/m1tmc/m1tmc-agent.jar"
           New-Item -ItemType Directory -Force "$bundle/share/licenses/m1tmc/byte-buddy" | Out-Null
           Push-Location "$bundle/share/licenses/m1tmc/byte-buddy"
           jar xf "$jar" META-INF/LICENSE META-INF/NOTICE
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
           Pop-Location
+
           Compress-Archive -Path "$bundle" -DestinationPath "build-windows/$env:BUNDLE_NAME.zip"
           $hash = (Get-FileHash "build-windows/$env:BUNDLE_NAME.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $env:BUNDLE_NAME.zip" | Set-Content "build-windows/$env:BUNDLE_NAME.zip.sha256" -Encoding ascii
@@ -127,64 +164,152 @@ jobs:
         run: |
           $checksum = (Get-Content "build-windows/$env:BUNDLE_NAME.zip.sha256" -Raw).Trim() -split '\s+', 2
           $hash = (Get-FileHash "build-windows/$env:BUNDLE_NAME.zip" -Algorithm SHA256).Hash
-          if ($checksum.Count -ne 2 -or $checksum[1] -ne "$env:BUNDLE_NAME.zip" -or $hash -ne $checksum[0]) {
-            throw 'Windows archive checksum verification failed'
+          if (
+              $checksum.Count -ne 2 -or
+              $checksum[1] -ne "$env:BUNDLE_NAME.zip" -or
+              $hash -ne $checksum[0]
+          ) {
+              throw 'Windows archive checksum verification failed'
           }
+
           Expand-Archive "build-windows/$env:BUNDLE_NAME.zip" "$env:RUNNER_TEMP/m1tmc-extracted"
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
+
+          $allowedFiles = @(
+              'README.md'
+              'LICENSE'
+              'THIRD_PARTY_NOTICES.md'
+              'SOURCE.txt'
+              'bin/m1tmc.exe'
+              'bin/m1tmc-geometry.exe'
+              'bin/geometry/GeometrySetup.java'
+              'bin/geometry/ExtractGeometry.java'
+              'bin/geometry/LegacyGeometryMappings.json'
+              'share/m1tmc/m1tmc-agent.jar'
+          )
+
           foreach ($file in Get-ChildItem $bundle -Recurse -File -Force) {
-            $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
-            if ($relative -notin @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt', 'bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'bin/geometry/LegacyGeometryMappings.json', 'share/m1tmc/m1tmc-agent.jar') -and $relative -notlike 'share/licenses/m1tmc/*') {
-              throw "Unexpected bundle file: $relative"
-            }
-            if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-              throw "Unexpected bundle reparse point: $relative"
-            }
+              $relative = [System.IO.Path]::GetRelativePath($bundle, $file.FullName).Replace('\', '/')
+              if (
+                  $relative -notin $allowedFiles -and
+                  $relative -notlike 'share/licenses/m1tmc/*'
+              ) {
+                  throw "Unexpected bundle file: $relative"
+              }
+              if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                  throw "Unexpected bundle reparse point: $relative"
+              }
           }
-          foreach ($resource in @('bin/m1tmc.exe', 'bin/m1tmc-geometry.exe', 'bin/geometry/GeometrySetup.java', 'bin/geometry/ExtractGeometry.java', 'bin/geometry/LegacyGeometryMappings.json')) {
-            if (!(Test-Path "$bundle/$resource") -or (Get-Item "$bundle/$resource").Length -eq 0) { throw "Missing or empty runtime resource: $resource" }
+
+          foreach ($resource in @(
+              'bin/m1tmc.exe'
+              'bin/m1tmc-geometry.exe'
+              'bin/geometry/GeometrySetup.java'
+              'bin/geometry/ExtractGeometry.java'
+              'bin/geometry/LegacyGeometryMappings.json'
+          )) {
+              if (!(Test-Path "$bundle/$resource") -or (Get-Item "$bundle/$resource").Length -eq 0) {
+                  throw "Missing or empty runtime resource: $resource"
+              }
           }
+
           Push-Location $bundle
-          if (!(Test-Path README.md) -or !(Test-Path share/m1tmc/m1tmc-agent.jar)) { throw 'Missing bundle instructions or agent' }
+          if (!(Test-Path README.md) -or !(Test-Path share/m1tmc/m1tmc-agent.jar)) {
+              throw 'Missing bundle instructions or agent'
+          }
           foreach ($notice in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt')) {
-            if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0) { throw "Missing or empty notice: $notice" }
+              if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0) {
+                  throw "Missing or empty notice: $notice"
+              }
           }
-          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/LICENSE").Hash) { throw 'Community license differs from source' }
-          if ((Get-FileHash bin/geometry/LegacyGeometryMappings.json).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json").Hash) { throw 'Geometry mappings differ from source' }
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/LICENSE").Hash) {
+              throw 'Community license differs from source'
+          }
+          if ((Get-FileHash bin/geometry/LegacyGeometryMappings.json).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json").Hash) {
+              throw 'Geometry mappings differ from source'
+          }
+
           $sourceNotice = Get-Content SOURCE.txt
+
           $version = & ./bin/m1tmc.exe --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($sourceNotice -notcontains "Version: $version") { throw 'Bundle application version differs from SOURCE.txt' }
-          foreach ($line in @("Commit: $env:GITHUB_SHA", "Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA", "Download: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/archive/$env:GITHUB_SHA.tar.gz")) {
-            if ($sourceNotice -notcontains $line) { throw "Missing source identity: $line" }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
           }
+          if ($sourceNotice -notcontains "Version: $version") {
+              throw 'Bundle application version differs from SOURCE.txt'
+          }
+          foreach ($line in @(
+              "Commit: $env:GITHUB_SHA"
+              "Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
+              "Download: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/archive/$env:GITHUB_SHA.tar.gz"
+          )) {
+              if ($sourceNotice -notcontains $line) {
+                  throw "Missing source identity: $line"
+              }
+          }
+
           $java = "$env:JAVA_HOME/bin/java.exe"
           $entries = & "$env:JAVA_HOME/bin/jar.exe" tf share/m1tmc/m1tmc-agent.jar
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($entry in @('META-INF/MANIFEST.MF', 'META-INF/m1tmc/LICENSE', 'com/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
-            if ($entries -notcontains $entry) { throw "Missing agent JAR entry: $entry" }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
           }
+          foreach ($entry in @('META-INF/MANIFEST.MF', 'META-INF/m1tmc/LICENSE', 'com/m1tmc/agent/M1tmcAgent.class', 'net/bytebuddy/agent/builder/AgentBuilder.class')) {
+              if ($entries -notcontains $entry) {
+                  throw "Missing agent JAR entry: $entry"
+              }
+          }
+
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
           ./bin/m1tmc.exe --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./bin/m1tmc.exe inspect-capture --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $java -javaagent:share/m1tmc/m1tmc-agent.jar -version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($notice in @('ftxui/LICENSE', 'quickjs-ng/LICENSE', 'quickjs-ng/UNICODE-LICENSE', 'minecraft-data/LICENSE', 'byte-buddy/META-INF/LICENSE', 'byte-buddy/META-INF/NOTICE', 'boost-asio/copyright', 'nlohmann-json/copyright', 'openssl/copyright', 'zlib/copyright')) {
-            if (!(Test-Path "share/licenses/m1tmc/$notice") -or (Get-Item "share/licenses/m1tmc/$notice").Length -eq 0) { throw "Missing or empty notice: $notice" }
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
           }
+          ./bin/m1tmc.exe inspect-capture --help
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+          & $java -javaagent:share/m1tmc/m1tmc-agent.jar -version
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+
+          foreach ($notice in @(
+              'ftxui/LICENSE'
+              'quickjs-ng/LICENSE'
+              'quickjs-ng/UNICODE-LICENSE'
+              'minecraft-data/LICENSE'
+              'byte-buddy/META-INF/LICENSE'
+              'byte-buddy/META-INF/NOTICE'
+              'boost-asio/copyright'
+              'nlohmann-json/copyright'
+              'openssl/copyright'
+              'zlib/copyright'
+          )) {
+              if (!(Test-Path "share/licenses/m1tmc/$notice") -or (Get-Item "share/licenses/m1tmc/$notice").Length -eq 0) {
+                  throw "Missing or empty notice: $notice"
+              }
+          }
+
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
           $tools = Get-ChildItem "$vs/VC/Tools/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
           foreach ($executable in @('bin/m1tmc.exe', 'bin/m1tmc-geometry.exe')) {
-            $headers = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /HEADERS $executable
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not ($headers -match '8664 machine \(x64\)')) { throw "Unexpected executable architecture: $executable" }
-            $dependencies = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /DEPENDENTS $executable
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $dependencies
-            if ($dependencies -match '(?i)(vcruntime|msvcp|libcrypto|libssl|zlib).*\.dll') { throw 'Unexpected non-system DLL dependency in the static bundle' }
+              $headers = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /HEADERS $executable
+              if ($LASTEXITCODE -ne 0) {
+                  exit $LASTEXITCODE
+              }
+              if (-not ($headers -match '8664 machine \(x64\)')) {
+                  throw "Unexpected executable architecture: $executable"
+              }
+              $dependencies = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /DEPENDENTS $executable
+              if ($LASTEXITCODE -ne 0) {
+                  exit $LASTEXITCODE
+              }
+              $dependencies
+              if ($dependencies -match '(?i)(vcruntime|msvcp|libcrypto|libssl|zlib).*\.dll') {
+                  throw 'Unexpected non-system DLL dependency in the static bundle'
+              }
           }
+
           Pop-Location
 
       - name: Upload the Windows bundle

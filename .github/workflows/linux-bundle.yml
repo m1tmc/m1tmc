@@ -49,7 +49,9 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           results = ET.parse('build-linux/test-results.xml')
+
           skipped = [case.attrib['name'] for case in results.findall('.//testcase') if case.find('skipped') is not None]
+
           if skipped:
               raise SystemExit('Release qualification requires all tests to run: ' + ', '.join(skipped))
           PY
@@ -68,31 +70,37 @@ jobs:
           cmake --install build-linux --prefix "$bundle" --strip
           install -m644 README.md "$bundle/README.md"
           install -Dm644 agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
+
           revision=$(git rev-parse HEAD)
           test "$revision" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
+
           version=$("$bundle/bin/m1tmc" --version)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$GITHUB_REF_NAME" = "v${version##* }"
+              test "$GITHUB_REF_NAME" = "v${version##* }"
           fi
+
           repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           printf '%s\n' \
-            'm1tmc Community source availability' \
-            'The Community binaries and Java agent in this bundle were built from:' \
-            "Version: $version" \
-            "Commit: $revision" \
-            "Source: $repository/tree/$revision" \
-            "Download: $repository/archive/$revision.tar.gz" \
-            'Original Community source is available under MPL 2.0; see LICENSE.' \
-            'Third-party material retains its terms; see THIRD_PARTY_NOTICES.md.' \
-            > "$bundle/SOURCE.txt"
+              'm1tmc Community source availability' \
+              'The Community binaries and Java agent in this bundle were built from:' \
+              "Version: $version" \
+              "Commit: $revision" \
+              "Source: $repository/tree/$revision" \
+              "Download: $repository/archive/$revision.tar.gz" \
+              'Original Community source is available under MPL 2.0; see LICENSE.' \
+              'Third-party material retains its terms; see THIRD_PARTY_NOTICES.md.' \
+              > "$bundle/SOURCE.txt"
+
           notices="$bundle/share/licenses/m1tmc"
           for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
-            install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
+              install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
           done
+
           install -d "$notices/byte-buddy"
           unzip -p "$bundle/share/m1tmc/m1tmc-agent.jar" META-INF/LICENSE > "$notices/byte-buddy/LICENSE"
           unzip -p "$bundle/share/m1tmc/m1tmc-agent.jar" META-INF/NOTICE > "$notices/byte-buddy/NOTICE"
+
           tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C build-linux/distribution -cf - "$BUNDLE_NAME" | gzip -n > "build-linux/$BUNDLE_NAME.tar.gz"
           cd build-linux
           sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256"
@@ -111,6 +119,7 @@ jobs:
           test -s bin/geometry/ExtractGeometry.java
           test -s bin/geometry/LegacyGeometryMappings.json
           cmp bin/geometry/LegacyGeometryMappings.json "$GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json"
+
           test -s README.md
           test -s LICENSE
           test -s THIRD_PARTY_NOTICES.md
@@ -120,16 +129,31 @@ jobs:
           grep -Fx "Commit: $GITHUB_SHA" SOURCE.txt
           grep -Fx "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" SOURCE.txt
           grep -Fx "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" SOURCE.txt
+
           while IFS= read -r -d '' file; do
-            case "$file" in
-              ./README.md|./LICENSE|./THIRD_PARTY_NOTICES.md|./SOURCE.txt|./bin/m1tmc|./bin/m1tmc-geometry|./bin/geometry/GeometrySetup.java|./bin/geometry/ExtractGeometry.java|./bin/geometry/LegacyGeometryMappings.json|./share/m1tmc/m1tmc-agent.jar|./share/licenses/m1tmc/*) ;;
-              *) printf 'Unexpected bundle file: %s\n' "$file"; exit 1 ;;
-            esac
-            if [[ -L "$file" ]]; then
-              printf 'Unexpected bundle symlink: %s\n' "$file"
-              exit 1
-            fi
+              case "$file" in
+                  ./README.md|\
+                  ./LICENSE|\
+                  ./THIRD_PARTY_NOTICES.md|\
+                  ./SOURCE.txt|\
+                  ./bin/m1tmc|\
+                  ./bin/m1tmc-geometry|\
+                  ./bin/geometry/GeometrySetup.java|\
+                  ./bin/geometry/ExtractGeometry.java|\
+                  ./bin/geometry/LegacyGeometryMappings.json|\
+                  ./share/m1tmc/m1tmc-agent.jar|\
+                  ./share/licenses/m1tmc/*) ;;
+                  *)
+                      printf 'Unexpected bundle file: %s\n' "$file"
+                      exit 1
+                      ;;
+              esac
+              if [[ -L "$file" ]]; then
+                  printf 'Unexpected bundle symlink: %s\n' "$file"
+                  exit 1
+              fi
           done < <(find . \( -type f -o -type l \) -print0)
+
           test -s share/licenses/m1tmc/ftxui/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
@@ -137,25 +161,29 @@ jobs:
           test -s share/licenses/m1tmc/byte-buddy/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/NOTICE
           for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
-            test -s "share/licenses/m1tmc/$package/copyright"
+              test -s "share/licenses/m1tmc/$package/copyright"
           done
+
           unset LD_LIBRARY_PATH LD_PRELOAD
           for executable in bin/m1tmc bin/m1tmc-geometry; do
-            dependencies=$(ldd "$executable")
-            printf '%s\n' "$dependencies"
-            if [[ "$dependencies" == *"not found"* || "$dependencies" == *"$GITHUB_WORKSPACE"* ]]; then
-              printf 'Runtime dependencies must resolve outside the checkout and build directory.\n'
-              exit 1
-            fi
-            readelf --version-info "$executable"
+              dependencies=$(ldd "$executable")
+              printf '%s\n' "$dependencies"
+              if [[ "$dependencies" == *"not found"* || "$dependencies" == *"$GITHUB_WORKSPACE"* ]]; then
+                  printf 'Runtime dependencies must resolve outside the checkout and build directory.\n'
+                  exit 1
+              fi
+              readelf --version-info "$executable"
           done
+
           ./bin/m1tmc --help
           ./bin/m1tmc inspect-capture --help
+
           unzip -tq share/m1tmc/m1tmc-agent.jar
           unzip -p share/m1tmc/m1tmc-agent.jar META-INF/MANIFEST.MF
           unzip -p share/m1tmc/m1tmc-agent.jar com/m1tmc/agent/M1tmcAgent.class > /dev/null
           unzip -p share/m1tmc/m1tmc-agent.jar net/bytebuddy/agent/builder/AgentBuilder.class > /dev/null
           unzip -p share/m1tmc/m1tmc-agent.jar META-INF/m1tmc/LICENSE | cmp - LICENSE
+
           java -javaagent:share/m1tmc/m1tmc-agent.jar -version
 
       - name: Upload the Linux bundle
