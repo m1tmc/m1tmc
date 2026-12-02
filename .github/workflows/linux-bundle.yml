@@ -102,17 +102,17 @@ jobs:
           unzip -p "$bundle/share/m1tmc/m1tmc-agent.jar" META-INF/NOTICE > "$notices/byte-buddy/NOTICE"
 
           tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C build-linux/distribution -cf - "$BUNDLE_NAME" | gzip -n > "build-linux/$BUNDLE_NAME.tar.gz"
-          cd build-linux
+          cd build-linux || exit 1
           sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256"
 
       - name: Verify the extracted bundle
         run: |
-          cd build-linux
+          cd build-linux || exit 1
           sha256sum --check "$BUNDLE_NAME.tar.gz.sha256"
           tar -tzvf "$BUNDLE_NAME.tar.gz"
           install -d "$RUNNER_TEMP/m1tmc-extracted"
           tar -xzf "$BUNDLE_NAME.tar.gz" -C "$RUNNER_TEMP/m1tmc-extracted"
-          cd "$RUNNER_TEMP/m1tmc-extracted/$BUNDLE_NAME"
+          cd "$RUNNER_TEMP/m1tmc-extracted/$BUNDLE_NAME" || exit 1
           test -x bin/m1tmc
           test -x bin/m1tmc-geometry
           test -s bin/geometry/GeometrySetup.java
