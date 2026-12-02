@@ -5,10 +5,12 @@ import copy
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from pathlib import Path
 
 import GenerateLegacyMappings as legacy
@@ -275,40 +277,97 @@ def stage_jar(source, destination, size, sha1, sha256=None):
     return destination
 
 
+def allowed_library(library):
+    if 'rules' not in library:
+        return True
+
+    system = platform.system()
+    if system == 'Darwin':
+        version = platform.mac_ver()[0]
+    elif system == 'Windows':
+        version = platform.version()
+    else:
+        version = platform.release()
+
+    system = {'Windows': 'windows', 'Darwin': 'osx'}.get(system, 'linux')
+    allowed = False
+
+    for rule in library['rules']:
+        if 'features' in rule:
+            continue
+
+        target = rule.get('os', {})
+        if (target.get('name', system) == system and
+            re.fullmatch(target.get('arch', '.*'), platform.machine()) and
+            re.fullmatch(target.get('version', '.*'), version)):
+            allowed = rule['action'] == 'allow'
+
+    return allowed
+
+
 def stage_libraries(release, metadata, destination):
     dependencies = {}
 
     for library in metadata['libraries']:
         artifact = library.get('downloads', {}).get('artifact')
 
-        if artifact and '-natives-' not in artifact['path']:
-            dependencies[Path(artifact['path']).name] = artifact
+        if artifact and '-natives-' not in artifact['path'] and allowed_library(library):
+            dependencies[artifact['path']] = artifact
 
-    classpath = []
+    listed = {}
+    listing = folder(release) / 'classpath.txt'
 
-    if libraries:
-        for artifact in dependencies.values():
-            source = libraries / artifact['path']
+    if not libraries and listing.is_file():
+        for entry in bounded_bytes(listing, 128 * 1024).decode().strip().split(os.pathsep):
+            if not entry:
+                continue
 
-            if source.is_file():
-                classpath.append((source, artifact))
-    else:
-        listing = folder(release) / 'classpath.txt'
-        if listing.is_file():
-            for entry in bounded_bytes(listing, 128 * 1024).decode().strip().split(os.pathsep):
-                if entry:
-                    source = folder(release) / entry
-                    artifact = dependencies.get(source.name)
+            source = folder(release) / entry
+            matches = [path for path in dependencies if Path(path).name == source.name]
 
-                    if not artifact:
-                        raise ValueError(f'Library is absent from pinned release metadata: {source}')
+            if len(matches) != 1:
+                raise ValueError(f'Library is absent or ambiguous in pinned release metadata: {source}')
 
-                    classpath.append((source, artifact))
+            listed[matches[0]] = source
 
-    return [
-        stage_jar(source, destination / f'library-{index}.jar', artifact['size'], artifact['sha1'])
-        for index, (source, artifact) in enumerate(classpath)
-    ]
+    staged = []
+
+    for path, artifact in dependencies.items():
+        relative = Path(path)
+        if relative.is_absolute() or '..' in relative.parts or '\\' in path or ':' in path:
+            raise ValueError(f'Invalid release library path: {path}')
+
+        if not 0 < artifact['size'] <= 128 * 1024 * 1024 or not re.fullmatch('[0-9a-f]{40}', artifact['sha1']):
+            raise ValueError(f'Invalid release library identity or size: {path}')
+
+        source = libraries / path if libraries else listed.get(path, folder(release) / 'libraries' / path)
+        target = destination / f'library-{len(staged)}.jar'
+
+        if source.is_file():
+            staged.append(stage_jar(source, target, artifact['size'], artifact['sha1']))
+            continue
+
+        if not download_libraries:
+            raise ValueError(f'Missing release library: {path}. Supply --libraries or use --download-libraries to acquire verified dependencies.')
+
+        url = artifact['url']
+        if not url.startswith('https://libraries.minecraft.net/'):
+            raise ValueError(f'Invalid official library URL: {url}')
+
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='library-', dir=source.parent) as temporary:
+            downloaded = Path(temporary) / 'download.jar'
+            with urllib.request.urlopen(url, timeout=30) as response:
+                with downloaded.open('xb') as output:
+                    remaining = artifact['size'] + 1
+                    while remaining and (chunk := response.read(min(remaining, 65536))):
+                        output.write(chunk)
+                        remaining -= len(chunk)
+
+            staged.append(stage_jar(downloaded, target, artifact['size'], artifact['sha1']))
+            downloaded.replace(source)
+
+    return staged
 
 
 def extractor_sha256():
@@ -319,10 +378,50 @@ def extractor_sha256():
     return hashlib.sha256(hashes.encode('ascii')).hexdigest()
 
 
+def java_environment():
+    environment = os.environ.copy()
+
+    for variable in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS'):
+        environment.pop(variable, None)
+
+    return environment
+
+
+def geometry_java(required):
+    if java:
+        candidates = [java]
+    else:
+        candidates = []
+        if os.environ.get('JAVA_HOME'):
+            candidates.append(str(Path(os.environ['JAVA_HOME']) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')))
+
+        for path in os.environ.get('PATH', '').split(os.pathsep):
+            candidate = shutil.which('java', path=path)
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+
+    for candidate in candidates:
+        try:
+            result = subprocess.run([candidate, '--list-modules'], capture_output=True, text=True, timeout=10, env=java_environment())
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+        match = re.search(r'^jdk\.compiler@(\d+)', result.stdout, re.MULTILINE)
+        if result.returncode == 0 and match and int(match[1]) >= required:
+            return candidate
+
+    raise ValueError(f'Geometry extraction requires a JDK {required} or newer with jdk.compiler. Supply --java or configure JAVA_HOME/PATH.')
+
+
 def extract(release, destination):
     pin = pins[release]
     protocol = pin['protocol']
     metadata, metadata_sha = release_metadata(release, pin)
+    requirement = metadata.get('javaVersion', {}).get('majorVersion', 8)
+    if not isinstance(requirement, int) or requirement <= 0:
+        raise ValueError('Invalid release Java requirement')
+
+    runtime = geometry_java(max(17, requirement))
     mapping = mapping_bytes(release, pin, metadata)
     mapping_sha = hashlib.sha1(mapping).hexdigest()
 
@@ -348,14 +447,18 @@ def extract(release, destination):
     provenance_file = destination / 'provenance.json'
     provenance_file.write_text(json.dumps(provenance), encoding='utf-8')
 
+    source = destination / 'com/m1tmc/geometry/ExtractGeometry.java'
+    source.parent.mkdir(parents=True)
+    shutil.copyfile(root / 'data-generation/ExtractGeometry.java', source)
+
     report_file = destination / 'EntityGeometry.json'
     args = [
-        java,
+        runtime,
         '-Djava.awt.headless=true',
         '-Xmx512m',
         '-cp',
         os.pathsep.join(map(str, classpath)),
-        str(root / 'data-generation/ExtractGeometry.java'),
+        str(source),
         release,
         str(protocol),
         str(mapping_file),
@@ -371,22 +474,18 @@ def extract(release, destination):
         args.append(str(request_file))
 
     args.append('--entities')
-    environment = os.environ.copy()
-
-    for variable in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS'):
-        environment.pop(variable, None)
-
-    subprocess.run(args, check=True, timeout=90, cwd=destination, env=environment)
+    subprocess.run(args, check=True, timeout=90, cwd=destination, env=java_environment())
 
     return report_file
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Generate exact-release entity references from already acquired artifacts.')
+    parser = argparse.ArgumentParser(description='Generate exact-release entity references from acquired artifacts, optionally acquiring missing official libraries.')
     parser.add_argument('--artifacts', type=Path, help='Existing per-release client.jar, version.json and pinned mapping sources')
     parser.add_argument('--cache', type=Path, help='Existing checksum-named official metadata and client mappings')
     parser.add_argument('--libraries', type=Path, help='Existing library directory using the paths in release metadata')
-    parser.add_argument('--java', default='java', help='JDK 17+ or the JDK version required by this release')
+    parser.add_argument('--download-libraries', action='store_true', help='Acquire missing official libraries into --libraries or the per-release libraries directory; verify metadata sizes and hashes')
+    parser.add_argument('--java', help='JDK 17+ or the JDK version required by this release')
     parser.add_argument('--reports', type=Path, help='Export reports for offline reference generation')
     parser.add_argument('--install', type=Path, metavar='M1TMC-GEOMETRY', help='Publish into the per-user entity reference cache')
     parser.add_argument('--resolve-bridge', type=Path, help=argparse.SUPPRESS)
@@ -426,7 +525,8 @@ if __name__ == '__main__':
     artifacts = args.artifacts.resolve() if args.artifacts else None
     cache = args.cache.resolve() if args.cache else None
     libraries = args.libraries.resolve() if args.libraries else None
-    java = str(Path(args.java).resolve()) if Path(args.java).is_file() else args.java
+    download_libraries = args.download_libraries
+    java = str(Path(args.java).resolve()) if args.java and Path(args.java).is_file() else args.java
 
     fingerprint = extractor_sha256()
 

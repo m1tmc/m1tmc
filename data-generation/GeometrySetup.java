@@ -149,12 +149,16 @@ public class GeometrySetup {
 
             System.out.println("Generating Minecraft " + release + " geometry locally…");
 
+            Path source = temporary.resolve("com/m1tmc/geometry/ExtractGeometry.java");
+            Files.createDirectories(source.getParent());
+            Files.copy(extractor, source);
+
             List<String> extraction = new ArrayList<>(List.of(
                 java,
                 "-Xmx512m",
                 "-cp",
                 String.join(File.pathSeparator, classpath),
-                extractor.toString(),
+                source.toString(),
                 release,
                 Integer.toString(protocol),
                 mappings.toString(),
