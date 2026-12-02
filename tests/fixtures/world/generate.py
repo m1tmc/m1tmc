@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 
+import argparse
 from dataclasses import dataclass
 import gzip
 import json
@@ -88,18 +89,55 @@ BLOCK_REPORT = json.loads(gzip.decompress((Path(__file__).parents[3] / "src/prot
 
 
 def main():
-    protocols = map(int, sys.argv[1:]) if len(sys.argv) > 1 else FORMATS
+    parser = argparse.ArgumentParser(description="Generate the synthetic world protocol fixtures.")
+    parser.add_argument("protocols", nargs="*", type=int, help="Protocol IDs to generate; defaults to all supported fixture layouts.")
+    parser.add_argument("--check", action="store_true", help="Compare generated JSON with existing fixtures without writing files.")
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).parent, help="Fixture directory to write or check.")
+    arguments = parser.parse_args()
+    protocols = arguments.protocols or FORMATS
 
     for protocol in protocols:
-        make_fixture(protocol)
+        if protocol not in FORMATS:
+            parser.error(f"Unsupported fixture protocol: {protocol}")
+
+    if not arguments.check:
+        arguments.output_dir.mkdir(parents=True, exist_ok=True)
+
+    matches = True
+
+    for protocol in protocols:
+        fixture = make_fixture(protocol)
+        encoded = json.dumps(fixture, separators=(",", ":")).encode()
+        output = arguments.output_dir / f"{protocol}.json.gz"
+
+        if arguments.check:
+            try:
+                existing = gzip.decompress(output.read_bytes())
+            except (OSError, EOFError, zlib.error) as error:
+                print(f"Cannot read {output}: {error}", file=sys.stderr)
+                matches = False
+                continue
+
+            if existing != encoded:
+                print(f"Generated fixture differs: {output}", file=sys.stderr)
+                matches = False
+
+            continue
+
+        output.write_bytes(gzip.compress(encoded, compresslevel=9, mtime=0))
+        print(protocol, len(bytes.fromhex(fixture["chunk"])), len(encoded), output.stat().st_size)
+
+    if arguments.check and matches:
+        print(f"All {len(protocols)} generated world fixtures match.")
+
+    return 0 if matches else 1
 
 
 def make_fixture(protocol):
     layout = FORMATS[protocol]
 
     if layout.arrays:
-        make_array_fixture(protocol)
-        return
+        return make_array_fixture(protocol)
 
     offsets = {}
     chunk, non_air = chunk_packet(protocol, offsets=offsets)
@@ -127,6 +165,11 @@ def make_fixture(protocol):
         "non_air": non_air,
         "samples": [[x, y, z, sample(protocol, x, y, z)] for x, y, z in positions],
     }
+
+    if protocol >= 773:
+        fixture["packet_evidence"] = "Bundled release-specific PlayPacketSchema.json: map_chunk, login, SpawnInfo; 776+ adds onlineMode in Join Game; 777 changes known-pack offer to 0x0f"
+    elif protocol >= 764:
+        fixture["packet_evidence"] = "Bundled release-specific PlayPacketSchema.json: map_chunk and login/respawn. 764/765 use registry codec NBT and named dimensions; 766/767 omit seaLevel; 768+ include it."
 
     if not layout.numeric_dimension:
         fixture["registry"] = registry_packet(protocol).hex()
@@ -217,11 +260,7 @@ def make_fixture(protocol):
         if layout.masked != "embedded":
             fixture["light"] = light.hex()
 
-    encoded = json.dumps(fixture, separators=(",", ":")).encode()
-    output = Path(__file__).parent / f"{protocol}.json.gz"
-    output.write_bytes(gzip.compress(encoded, mtime=0))
-
-    print(protocol, len(chunk), len(encoded), output.stat().st_size)
+    return fixture
 
 
 def make_array_fixture(protocol):
@@ -229,7 +268,7 @@ def make_array_fixture(protocol):
     chunk, offset, raw = array_packet(protocol)
     bulk, metadata_offset, data_offset = array_bulk(protocol)
 
-    fixture = {
+    return {
         "protocol": protocol,
         "provenance": "Synthetic array-format packets; not original captures or re-encoded published traffic.",
         "layout_evidence": "https://github.com/ViaVersion/ViaRewind/blob/d43109630369701c8d0e553f419031e522ae6400/common/src/main/java/com/viaversion/viarewind/api/type/chunk/ChunkType1_7_6.java" if layout.arrays == "17" else "https://github.com/ViaVersion/ViaVersion/blob/22ea5afea51b01ec3e1d3f6d94cdf173d3dd3947/api/src/main/java/com/viaversion/viaversion/api/type/types/chunk/ChunkSectionType1_8.java",
@@ -250,12 +289,6 @@ def make_array_fixture(protocol):
         "offsets": {"data": offset, "bulk_meta": metadata_offset, "bulk_data": data_offset},
         "inflated_size": len(raw),
     }
-
-    encoded = json.dumps(fixture, separators=(",", ":")).encode()
-    output = Path(__file__).parent / f"{protocol}.json.gz"
-    output.write_bytes(gzip.compress(encoded, mtime=0))
-
-    print(protocol, len(chunk), len(encoded), output.stat().st_size)
 
 
 def chunk_packet(protocol, minimum_y=-64, height=384, partial=False, offsets=None, skylight=True):
@@ -852,4 +885,4 @@ def nbt_string(value):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

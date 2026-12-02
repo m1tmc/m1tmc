@@ -1,12 +1,21 @@
-# m1tmc Community
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/m1tmc-logo-dark.svg">
+    <img src="docs/m1tmc-logo-light.svg" alt="m1tmc Community" width="240">
+  </picture>
+</h1>
 
-**See what Minecraft is saying over the network.**
+<p align="center"><strong>Inspect, modify and automate live network traffic between Minecraft Java Edition and a server.</strong></p>
 
-Minecraft is chatty. Most of the conversation happens in packets.
+<p align="center">
+  <a href="https://m1tmc.com/">Website</a>
+  <a href="https://m1tmc.com/docs/">Documentation</a>
+  <a href="https://github.com/m1tmc/m1tmc/releases">Releases</a>
+</p>
 
-**m1tmc** (pronounced *mit MC*) is an open-source protocol workbench for Minecraft Java Edition. It sits between your game and a server so you can watch traffic live, explore packet fields and bytes, edit and forward packets, and run repeatable experiments, all from your terminal.
+**m1tmc** (pronounced *mit MC*) is an open-source protocol workbench for Minecraft Java Edition. It sits between your game and a server so you can watch traffic live, explore packet fields and bytes, edit and forward packets and run repeatable experiments, all from your terminal.
 
-It runs locally and supports Java Edition. You don't need a server plugin or a Minecraft mod. To inspect encrypted online-mode traffic, you do need the bundled Java agent in your Minecraft launch configuration; [setup is below](#inspecting-encrypted-traffic).
+It runs locally. You don't need a server plugin or a Minecraft mod. To inspect encrypted online-mode traffic, you do need the bundled Java agent in your Minecraft launch configuration; [setup is below](#inspecting-encrypted-traffic).
 
 ![m1tmc Community showing live packets, decoded fields and a hex preview](docs/m1tmc-community.png)
 

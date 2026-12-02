@@ -31,7 +31,14 @@ void check_world_identity_agreement() {
             "Entity and terrain Join Game identity must agree for protocol " + label
         );
 
-        const auto same_world = layout.numeric_dimension ? payload(source, "respawn_overworld") : respawn(source, 0, "minecraft:overworld");
+        for (const auto* packet_name : {"respawn_overworld", "respawn_nether"}) {
+            const auto packet = event(definition.version, "respawn", 4, payload(source, packet_name));
+            const auto decoded = m1tmc::decode_packet_structure({packet.original.identifier, packet.original.payload}, packet.original.context);
+
+            require(decoded.status == m1tmc::StructuredDecodeStatus::Complete, "Generated Respawn must match the complete release-specific schema for protocol " + label);
+        }
+
+        const auto same_world = payload(source, "respawn_overworld");
         const auto same = event(definition.version, "respawn", 4, same_world);
         const auto old_terrain = terrain.snapshot(login.session_id);
 
@@ -50,7 +57,7 @@ void check_world_identity_agreement() {
             "Same-World Respawn must replace entity lifetimes while retaining compatible terrain ownership for protocol " + label
         );
 
-        const auto nether = layout.numeric_dimension ? payload(source, "respawn_nether") : respawn(source, 1, "minecraft:the_nether");
+        const auto nether = payload(source, "respawn_nether");
 
         terrain.record(event(definition.version, "respawn", 5, nether));
         entities.record(event(definition.version, "respawn", 5, nether));

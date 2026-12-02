@@ -126,6 +126,13 @@ target_sources(m1tmc_world_tracker_tests PRIVATE
     research/world/WorldTrackerTestSupport.hpp
 )
 
+find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME world_fixture_generation_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/world/generate.py" --check)
+    set_tests_properties(world_fixture_generation_tests PROPERTIES TIMEOUT 60)
+endif()
+
 m1tmc_add_test(world_observation_tests research/world/WorldObservationTests.cpp m1tmc_connection ZLIB::ZLIB)
 set_tests_properties(world_observation_tests PROPERTIES TIMEOUT 90)
 

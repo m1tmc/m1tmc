@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 44" role="img" aria-label="m1tmc">
+<defs><clipPath id="m1tmc-retro-stripes"><rect x="0" y="0" width="168" height="5.62"/><rect x="0" y="6.38" width="168" height="3.24"/><rect x="0" y="10.38" width="168" height="3.24"/><rect x="0" y="14.38" width="168" height="3.24"/><rect x="0" y="18.38" width="168" height="3.24"/><rect x="0" y="22.38" width="168" height="3.24"/><rect x="0" y="26.38" width="168" height="3.24"/><rect x="0" y="30.38" width="168" height="3.24"/><rect x="0" y="34.38" width="168" height="3.24"/><rect x="0" y="38.38" width="168" height="5.62"/></clipPath></defs>
+<g fill="#EEEAE0" clip-path="url(#m1tmc-retro-stripes)">
+<path transform="translate(4 0)" d="M0 40V16H4V12H14V16H22V12H32V16H36V40H28V20H22V40H14V20H8V40Z"/><path fill="#D5E857" transform="translate(45 0)" d="M0 16V12H4V8H8V4H16V32H21V40H0V32H8V16Z"/><path transform="translate(71 0)" d="M5 4H13V12H21V20H13V32H23V40H9V36H5V20H0V12H5Z"/><path transform="translate(99 0)" d="M0 40V16H4V12H14V16H22V12H32V16H36V40H28V20H22V40H14V20H8V40Z"/><path transform="translate(140 0)" d="M4 12H20V16H24V20H8V32H24V36H20V40H4V36H0V16H4Z"/>
+</g>
+</svg>
