@@ -5,6 +5,7 @@
 #include "control/PacketHex.hpp"
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <algorithm>
 #include <array>
@@ -132,45 +133,56 @@ void record_campaign_response(PacketCampaignResponses& responses, const PlayPack
 }
 
 string describe_campaign_responses(const PacketCampaignResponses& responses) {
-    string text = "Response window: " + string(packet_campaign_window_name(responses.status)) + "\n";
+    string text = community_messages().text("cli.campaign.window", {{"status", string(packet_campaign_window_name(responses.status))}});
 
     if (responses.status == PacketCampaignWindowStatus::Completed && responses.observed_packets == 0) {
-        text += "No server packets observed in this window.\n";
+        text += community_messages().text("cli.campaign.quiet");
     }
 
-    text += "Observed " + to_string(responses.observed_packets) + " | omitted " + to_string(responses.omitted_packets) +
-        "\n"
-        "Player correction packets " +
-        to_string(responses.player_corrections) + " | inventory packets " + to_string(responses.inventory_updates) + " | disconnect packets " +
-        to_string(responses.disconnect_packets) + "\n";
+    text += community_messages().text("cli.campaign.observed", {
+        {"observed_packets", to_string(responses.observed_packets)},
+        {"omitted_packets", to_string(responses.omitted_packets)},
+        {"player_corrections", to_string(responses.player_corrections)},
+        {"inventory_updates", to_string(responses.inventory_updates)},
+        {"disconnect_packets", to_string(responses.disconnect_packets)}
+    });
 
     if (responses.session_closed) {
-        text += "Session closed during this observation window.\n";
+        text += community_messages().text("cli.campaign.session_closed");
     }
 
-    text += "Original server traffic observed after a confirmed write. Timing alone does not establish causation or acceptance.\n";
+    text += community_messages().text("cli.campaign.observations");
 
     for (const auto& packet : responses.packets) {
-        text += "#" + to_string(packet.sequence) + " +" + to_string(packet.after_write_us) + " us " + packet_name(packet.packet, packet.context) + " | " +
-            string(packet_campaign_response_name(packet.kind)) + "\n";
+        text += community_messages().text("cli.campaign.response", {
+            {"sequence", to_string(packet.sequence)},
+            {"after_write_us", to_string(packet.after_write_us)},
+            {"name", packet_name(packet.packet, packet.context)},
+            {"kind", string(packet_campaign_response_name(packet.kind))}
+        });
     }
 
     return text;
 }
 
 string describe_campaign_response(const PacketCampaignResponse& response) {
-    string text = "Server packet #" + to_string(response.sequence) + " | " + packet_name(response.packet, response.context) + "\n" +
-        string(packet_campaign_response_name(response.kind)) + " | +" + to_string(response.after_write_us) + " us after write\n" + "Payload " +
-        to_string(response.payload_size) + " bytes | retained " + to_string(response.packet.payload.size()) + "\n";
+    string text = community_messages().text("cli.campaign.response_packet", {
+        {"sequence", to_string(response.sequence)},
+        {"name", packet_name(response.packet, response.context)},
+        {"kind", string(packet_campaign_response_name(response.kind))},
+        {"after_write_us", to_string(response.after_write_us)},
+        {"payload_size", to_string(response.payload_size)},
+        {"bytes", to_string(response.packet.payload.size())}
+    });
 
     if (response.payload_truncated) {
-        text += "Payload retention limit reached; these bytes are a prefix.\nHex prefix: " + encode_packet_hex(response.packet.payload) + "\n";
+        text += community_messages().text("cli.campaign.prefix", {{"bytes", encode_packet_hex(response.packet.payload)}});
     } else {
         text += describe_packet(response.packet, response.context);
     }
 
     if (response.validation_failed) {
-        text += "The original event reported a payload validation failure.\n";
+        text += community_messages().text("cli.campaign.validation");
     }
 
     return text;

@@ -2,6 +2,8 @@
 
 #include "capture/CaptureInspection.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <charconv>
 #include <limits>
 #include <utility>
@@ -35,7 +37,7 @@ expected<uint64_t, string> parse_number(string_view value, uint64_t maximum, boo
     }
 
     if (value.empty()) {
-        return unexpected("Invalid numeric option");
+        return unexpected(community_messages().text("cli.capture.options.numeric"));
     }
 
     uint64_t number = 0;
@@ -44,7 +46,7 @@ expected<uint64_t, string> parse_number(string_view value, uint64_t maximum, boo
     if (parsed.ec != errc{} ||
         parsed.ptr != value.data() + value.size() ||
         number > maximum) {
-        return unexpected("Invalid numeric option");
+        return unexpected(community_messages().text("cli.capture.options.numeric"));
     }
 
     return number;
@@ -85,11 +87,11 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
         } else if (value == "replacement") {
             options.payload_selection = CapturePayloadSelection::Replacement;
         } else {
-            return unexpected("Payload scope must be any, original, result or replacement");
+            return unexpected(community_messages().text("cli.capture.options.scope"));
         }
     } else if (option == "--session") {
         if (value.empty() || value.size() > MAXIMUM_SESSION_FILTER_CHARACTERS) {
-            return unexpected("Invalid session ID");
+            return unexpected(community_messages().text("cli.capture.options.session"));
         }
 
         options.session = value;
@@ -101,7 +103,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
         } else if (value == "both") {
             options.direction.reset();
         } else {
-            return unexpected("Direction must be both, c2s or s2c");
+            return unexpected(community_messages().text("cli.capture.options.direction"));
         }
     } else if (option == "--event") {
         if (value != "processed" &&
@@ -109,7 +111,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
             value != "interception" &&
             value != "delivery" &&
             value != "interception_delivery") {
-            return unexpected("Unknown event filter");
+            return unexpected(community_messages().text("cli.capture.options.event"));
         }
 
         options.event = "play_packet_" + string(value);
@@ -128,7 +130,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
         const auto parsed = parse_number(value, maximum, option == "--packet");
 
         if (!parsed || ((option == "--sequence" || option == "--limit") && *parsed == 0)) {
-            return unexpected("Invalid value for " + string(option));
+            return unexpected(community_messages().text("cli.capture.options.invalid", {{"option", capture_display_text(option)}}));
         }
 
         if (option == "--packet") {
@@ -141,7 +143,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
             options.limit = *parsed;
         }
     } else {
-        return unexpected("Unknown option: " + string(option));
+        return unexpected(community_messages().text("cli.capture.options.unknown", {{"option", capture_display_text(option)}}));
     }
 
     return {};
@@ -149,11 +151,11 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
 
 expected<void, string> validate_options(const CaptureInspectionOptions& options) {
     if (options.sequence && !options.session) {
-        return unexpected("--sequence requires --session because sequences are local to a session");
+        return unexpected(community_messages().text("cli.capture.options.sequence"));
     }
 
     if (options.sessions && (options.details || options.sequence)) {
-        return unexpected("--sessions cannot be combined with --details or --sequence");
+        return unexpected(community_messages().text("cli.capture.options.sessions"));
     }
 
     if (options.tui &&
@@ -161,17 +163,17 @@ expected<void, string> validate_options(const CaptureInspectionOptions& options)
          options.details ||
          options.offset != 0 ||
          options.limit != DEFAULT_CAPTURE_INSPECTION_LIMIT)) {
-        return unexpected("--tui cannot use listing/detail pagination options");
+        return unexpected(community_messages().text("cli.capture.options.tui"));
     }
 
     if (options.statistics && (options.sessions || options.details)) {
-        return unexpected("--stats cannot be combined with --sessions or --details");
+        return unexpected(community_messages().text("cli.capture.options.stats"));
     }
 
     if (!options.hex &&
         options.payload_selection != CapturePayloadSelection::Any &&
         !options.tui) {
-        return unexpected("--payload requires --hex in text mode");
+        return unexpected(community_messages().text("cli.capture.options.payload"));
     }
 
     return {};
@@ -181,7 +183,7 @@ expected<void, string> validate_options(const CaptureInspectionOptions& options)
 
 expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span<const string_view> arguments) {
     if (arguments.empty() || arguments.front().empty()) {
-        return unexpected("A capture path is required");
+        return unexpected(community_messages().text("cli.capture.options.path"));
     }
 
     CaptureInspectionOptions options;
@@ -197,7 +199,7 @@ expected<CaptureInspectionOptions, string> parse_capture_inspection_options(span
         ++index;
 
         if (index == arguments.size()) {
-            return unexpected("Missing value for " + string(option));
+            return unexpected(community_messages().text("cli.capture.options.missing", {{"option", capture_display_text(option)}}));
         }
 
         const auto applied = apply_option(options, option, arguments[index]);

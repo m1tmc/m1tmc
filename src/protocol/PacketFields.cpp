@@ -2,6 +2,8 @@
 
 #include "protocol/StructuredPacketDecoder.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <sstream>
 
 namespace m1tmc {
@@ -31,42 +33,52 @@ void locate_field(span<const PacketField> fields, string_view requested, const s
     }
 }
 
-void format_fields(ostringstream& text, const vector<PacketField>& fields, size_t depth, const string& prefix = {}) {
+void format_fields(ostringstream& text, const vector<PacketField>& fields, size_t depth, const string& prefix, const std::function<string(string_view)>& display_text) {
     for (const auto& field : fields) {
         const string path = packet_field_path(prefix, field.name);
-        text << string(depth * 2, ' ') << path << ": " << field.value << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
-        format_fields(text, field.children, depth + 1, path);
+        ostringstream row;
+        row << string(depth * 2, ' ') << path << ": " << field.value << " [" << field.type << ", @" << field.offset << "+" << field.length << "]\n";
+        const auto line = row.str();
+        text << (display_text ? display_text(line) : line);
+
+        format_fields(text, field.children, depth + 1, path, display_text);
     }
 }
 
-string_view decode_status_description(StructuredDecodeStatus status) {
+string_view structure_message(StructuredDecodeStatus status) {
     switch (status) {
         case StructuredDecodeStatus::Complete:
-            return "fully decoded layout";
+            return "cli.packet.structure_complete";
         case StructuredDecodeStatus::Partial:
-            return "partially decoded";
+            return "cli.packet.structure_partial";
         case StructuredDecodeStatus::Malformed:
-            return "malformed layout";
+            return "cli.packet.structure_malformed";
         default:
-            return "unknown layout";
+            return "cli.packet.structure_unknown";
     }
 }
 
 }
 
-string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size) {
+string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size, const std::function<string(string_view)>& display_text) {
     ostringstream text;
-    text << "Structure: " << decode_status_description(decoded.status) << " (" << decoded.consumed << '/' << payload_size << " bytes consumed)\n";
+    text << community_messages().text(structure_message(decoded.status), {
+        {"consumed", std::to_string(decoded.consumed)},
+        {"bytes", std::to_string(payload_size)}
+    });
 
     if (!decoded.message.empty()) {
-        text << decoded.message << '\n';
+        text << (display_text ? display_text(decoded.message) : decoded.message) << '\n';
     }
 
-    text << "Ranges: @payload offset + byte count; packed fields may overlap.\n";
-    format_fields(text, decoded.fields, 0);
+    text << community_messages().text("cli.packet.ranges");
+    format_fields(text, decoded.fields, 0, {}, display_text);
 
     if (decoded.consumed < payload_size) {
-        text << "Undecoded bytes: @" << decoded.consumed << '+' << payload_size - decoded.consumed << '\n';
+        text << community_messages().text("cli.packet.undecoded", {
+            {"offset", std::to_string(decoded.consumed)},
+            {"bytes", std::to_string(payload_size - decoded.consumed)}
+        });
     }
 
     return text.str();

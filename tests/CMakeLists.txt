@@ -34,6 +34,7 @@ if(TARGET m1tmc)
 endif()
 
 m1tmc_add_test(localization_tests ui/LocalizationTests.cpp m1tmc_ui)
+m1tmc_add_test(cli_localization_tests app/CliLocalizationTests.cpp m1tmc_connection)
 
 m1tmc_add_test(platform_files_tests core/PlatformFilesTests.cpp m1tmc_core)
 

@@ -3,6 +3,7 @@
 #include "capture/CapturePayload.hpp"
 
 #include "codec/Hex.hpp"
+#include "ui/localization/Localization.hpp"
 
 namespace m1tmc {
 
@@ -58,7 +59,7 @@ std::optional<size_t> find_pattern(std::span<const byte> payload, const CaptureB
 
 expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text) {
     if (text.size() > MAXIMUM_HEX_SEARCH_CHARACTERS) {
-        return unexpected("Hex search input exceeds 1024 characters");
+        return unexpected(community_messages().text("cli.capture.hex.limit"));
     }
 
     vector<byte> bytes;
@@ -72,7 +73,7 @@ expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text
         const int digit = hexadecimal_digit(value);
 
         if (digit < 0) {
-            return unexpected("Hex search requires hexadecimal byte pairs, without 0x prefixes");
+            return unexpected(community_messages().text("cli.capture.hex.pairs"));
         }
 
         if (high_nibble < 0) {
@@ -84,7 +85,7 @@ expected<CaptureBytePattern, string> parse_capture_byte_pattern(string_view text
     }
 
     if (high_nibble >= 0 || bytes.empty() || bytes.size() > MAXIMUM_HEX_SEARCH_BYTES) {
-        return unexpected("Hex search requires 1..256 complete bytes");
+        return unexpected(community_messages().text("cli.capture.hex.bytes"));
     }
 
     return make_capture_byte_pattern(bytes);

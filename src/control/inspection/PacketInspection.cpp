@@ -5,6 +5,7 @@
 #include "control/PacketHex.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -38,21 +39,18 @@ string packet_name(const MinecraftPacket& packet, const PacketContext& context) 
     return string(get_play_packet_name(packet.identifier, context).value_or("unknown"));
 }
 
-string describe_packet(const MinecraftPacket& packet, const PacketContext& context) {
+string describe_packet(const MinecraftPacket& packet, const PacketContext& context, const std::function<string(string_view)>& display_text) {
     ostringstream output;
-    output << "Name: " << packet_name(packet, context) << '\n';
-    output << describe_packet_structure(decode_packet_structure(packet, context), packet.payload.size());
-    output << "Hex: ";
+    output << community_messages().text("cli.packet.name", {{"name", packet_name(packet, context)}});
+    output << describe_packet_structure(decode_packet_structure(packet, context), packet.payload.size(), display_text);
 
     const auto preview = span(packet.payload).first(min(packet.payload.size(), MAXIMUM_HEX_PREVIEW_BYTES));
-    output << encode_packet_hex(preview);
-
-    if (packet.payload.empty()) {
-        output << '-';
-    }
+    const auto bytes = packet.payload.empty() ? "-" : encode_packet_hex(preview);
 
     if (packet.payload.size() > MAXIMUM_HEX_PREVIEW_BYTES) {
-        output << " ... (display limited to 256 bytes; full payload retained)";
+        output << community_messages().text("cli.packet.hex_limited", {{"bytes", bytes}});
+    } else {
+        output << community_messages().text("cli.packet.hex", {{"bytes", bytes}});
     }
 
     return output.str();
@@ -132,7 +130,7 @@ bool same_encoding(const PacketField& left, const PacketField& right, span<const
 
 void print_field(ostringstream& output, const PacketField* field) {
     if (!field) {
-        output << "<absent>";
+        output << community_messages().text("cli.packet.absent");
         return;
     }
 
@@ -148,7 +146,7 @@ string compare_packet_fields(const MinecraftPacket& left, const PacketContext& l
         left_context.state != right_context.state ||
         left_context.direction != right_context.direction ||
         left.identifier != right.identifier) {
-        output << "Named-field comparison skipped: packet context or ID differs. Byte offsets alone do not identify equivalent fields.\n";
+        output << community_messages().text("cli.packet.context_differs");
 
         return output.str();
     }
@@ -157,14 +155,17 @@ string compare_packet_fields(const MinecraftPacket& left, const PacketContext& l
     const auto right_decode = decode_packet_structure(right, right_context);
 
     if (left_decode.status != StructuredDecodeStatus::Complete || right_decode.status != StructuredDecodeStatus::Complete) {
-        output << "Named-field comparison unavailable: left=" << decode_status(left_decode.status) << ", right=" << decode_status(right_decode.status) << ".\n";
+        output << community_messages().text("cli.packet.decode_unavailable", {
+            {"left", decode_status(left_decode.status)},
+            {"right", decode_status(right_decode.status)}
+        });
 
         if (!left_decode.message.empty()) {
-            output << "Left decode: " << display(left_decode.message) << '\n';
+            output << community_messages().text("cli.packet.left_decode", {{"message", display(left_decode.message)}});
         }
 
         if (!right_decode.message.empty()) {
-            output << "Right decode: " << display(right_decode.message) << '\n';
+            output << community_messages().text("cli.packet.right_decode", {{"message", display(right_decode.message)}});
         }
 
         return output.str();
@@ -174,7 +175,7 @@ string compare_packet_fields(const MinecraftPacket& left, const PacketContext& l
     map<string, const PacketField*> right_fields;
 
     if (!collect_leaf_fields(left_decode.fields, "", left_fields) || !collect_leaf_fields(right_decode.fields, "", right_fields)) {
-        output << "Named-field comparison unavailable: ambiguous field paths.\n";
+        output << community_messages().text("cli.packet.ambiguous");
 
         return output.str();
     }
@@ -190,7 +191,7 @@ string compare_packet_fields(const MinecraftPacket& left, const PacketContext& l
     }
 
     size_t changes = 0;
-    output << "Named fields (left -> right; at most 32 changes shown):\n";
+    output << community_messages().text("cli.packet.fields");
 
     for (const auto& path : paths) {
         const PacketField* before = find_field(left_fields, path);
@@ -213,13 +214,13 @@ string compare_packet_fields(const MinecraftPacket& left, const PacketContext& l
         print_field(output, after);
 
         if (same_value) {
-            output << " (encoding changed; displayed values are equal)";
+            output << community_messages().text("cli.packet.encoding_changed");
         }
 
         output << '\n';
     }
 
-    output << changes << " changed fields. Packed fields may overlap.\n";
+    output << community_messages().text("cli.packet.changed_fields", {}, changes);
 
     return output.str();
 }

@@ -3,6 +3,7 @@
 #include "capture/CaptureAnalysis.hpp"
 
 #include "control/PacketInspection.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -150,15 +151,29 @@ vector<CapturePacketGroup> CaptureAnalysis::packet_groups(uint64_t offset, uint6
 
 vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
     vector<string> output{
-        "Statistics for matching records; packet groups use ORIGINAL IDs and payload sizes.",
-        "Packets: received=" + to_string(total.received) + " injected=" + to_string(total.injected) + " original_payload_bytes=" + to_string(total.bytes) +
-            " metadata_only=" + to_string(total.metadata),
-        "Outcomes: modify=" + to_string(total.modified) + " drop=" + to_string(total.dropped) + " processing_errors=" + to_string(total.errors),
-        "Lifecycle: interception=" + to_string(events[interception_event]) + " injection_receipts=" + to_string(events[delivery_event]) +
-            " release_receipts=" + to_string(events[interception_delivery_event]),
-        "Write receipts: written=" + to_string(written) + " failed=" + to_string(failed) + " (socket outcomes, not Minecraft acceptance).",
-        "Result/replacement bytes and lifecycle events are not counted again as packets or payload bytes.",
-        "Groups sorted by observed packet count; captured bytes exclude framing/compression/encryption."
+        community_messages().text("cli.capture.statistics.intro"),
+        community_messages().text("cli.capture.statistics.packets", {
+            {"received", to_string(total.received)},
+            {"injected", to_string(total.injected)},
+            {"bytes", to_string(total.bytes)},
+            {"metadata", to_string(total.metadata)}
+        }),
+        community_messages().text("cli.capture.statistics.outcomes", {
+            {"modified", to_string(total.modified)},
+            {"dropped", to_string(total.dropped)},
+            {"errors", to_string(total.errors)}
+        }),
+        community_messages().text("cli.capture.statistics.lifecycle", {
+            {"interceptions", to_string(events[interception_event])},
+            {"injection_receipts", to_string(events[delivery_event])},
+            {"release_receipts", to_string(events[interception_delivery_event])}
+        }),
+        community_messages().text("cli.capture.statistics.writes", {
+            {"written", to_string(written)},
+            {"failed", to_string(failed)}
+        }),
+        community_messages().text("cli.capture.statistics.no_double_count"),
+        community_messages().text("cli.capture.statistics.groups_order")
     };
 
     const auto page = packet_groups(offset, limit);
@@ -175,14 +190,18 @@ vector<string> CaptureAnalysis::lines(uint64_t offset, uint64_t limit) const {
         output.push_back(line.str());
     }
 
-    output.push_back("Groups shown: " + to_string(page.size()) + "/" + to_string(groups.size()) + " (offset " + to_string(offset) + ").");
+    output.push_back(community_messages().text("cli.capture.statistics.groups_shown", {
+        {"shown", to_string(page.size())},
+        {"total", to_string(groups.size())},
+        {"offset", to_string(offset)}
+    }));
 
     if (group_limit) {
-        output.push_back("INCOMPLETE GROUP TABLE: 4096 group limit reached; overall totals still include all matching records.");
+        output.push_back(community_messages().text("cli.capture.statistics.group_limit"));
     }
 
     if (overflow) {
-        output.push_back("INCOMPLETE TOTALS: counter overflow; affected counters were saturated.");
+        output.push_back(community_messages().text("cli.capture.statistics.overflow"));
     }
 
     return output;

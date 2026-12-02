@@ -3,6 +3,7 @@
 #include "control/PacketMutationInspection.hpp"
 
 #include "control/PacketInspection.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <sstream>
 
@@ -24,11 +25,16 @@ string describe_packet_mutations(const PacketMutationBatch& batch) {
     const auto& source = batch.source;
     const auto direction = source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
     ostringstream output;
-    output << "Mutation batch " << batch.id << "\nSource draft " << source.draft_id << ", sequence " << source.source_sequence << ", " << direction << ", "
-           << packet_name(source.packet, source.context) << ", " << source.packet.payload.size()
-           << " bytes\nRecipe: " << packet_mutation_recipe_text(batch.recipe) << '\n';
-    output << batch.cases.size() << " cases, " << rejected
-           << " rejected. Source snapshot retained; later draft edits do not change these cases. Nothing sent.\n";
+    output << community_messages().text("cli.mutation.source", {
+        {"id", batch.id},
+        {"draft_id", std::to_string(source.draft_id)},
+        {"source_sequence", std::to_string(source.source_sequence)},
+        {"direction", direction},
+        {"name", packet_name(source.packet, source.context)},
+        {"bytes", std::to_string(source.packet.payload.size())},
+        {"recipe", packet_mutation_recipe_text(batch.recipe)}
+    });
+    output << community_messages().text("cli.mutation.summary", {{"rejected", std::to_string(rejected)}}, batch.cases.size());
 
     for (const auto& item : batch.cases) {
         output << item.index << ' ' << packet_mutation_status_name(item.status) << ' ' << item.change;
@@ -36,7 +42,7 @@ string describe_packet_mutations(const PacketMutationBatch& batch) {
         if (item.packet) {
             output << " | " << item.packet->payload.size() << "B";
         } else {
-            output << " | no encoded payload";
+            output << community_messages().text("cli.mutation.no_payload");
         }
 
         output << '\n';
@@ -47,44 +53,53 @@ string describe_packet_mutations(const PacketMutationBatch& batch) {
 
 string describe_packet_mutation_changes(const PacketMutationBatch& batch, size_t index) {
     if (!index || index > batch.cases.size()) {
-        return "Case does not exist in the current mutation batch.";
+        return community_messages().text("cli.mutation.absent");
     }
 
     const auto& item = batch.cases[index - 1];
     ostringstream output;
-    output << "Case " << item.index << " | " << item.change << '\n' << item.reason << '\n';
+    output << community_messages().text("cli.mutation.case", {
+        {"index", std::to_string(item.index)},
+        {"change", item.change},
+        {"reason", item.reason}
+    });
 
     if (!item.packet) {
-        return output.str() + "No encoded variant. This case cannot be sent.";
+        return output.str() + community_messages().text("cli.mutation.no_variant");
     }
 
     output << compare_packet_fields(batch.source.packet, batch.source.context, *item.packet, batch.source.context);
-    output << "Payload changes (positional offsets):\n" << compare_packet_payloads(batch.source.packet.payload, item.packet->payload, "original", "candidate");
+    output << community_messages().text("cli.mutation.payload_changes", {{"changes", compare_packet_payloads(batch.source.packet.payload, item.packet->payload, "original", "candidate")}});
 
     return output.str();
 }
 
 string describe_packet_mutation_case(const PacketMutationBatch& batch, size_t index) {
     if (!index || index > batch.cases.size()) {
-        return "Case does not exist in the current mutation batch.";
+        return community_messages().text("cli.mutation.absent");
     }
 
     const auto& item = batch.cases[index - 1];
     ostringstream output;
-    output << "Case " << batch.id << ':' << item.index << "\n"
-           << item.change << " | " << packet_mutation_status_name(item.status) << "\n"
-           << item.reason << "\nSource:\n"
-           << describe_packet(batch.source.packet, batch.source.context);
+    output << community_messages().text("cli.mutation.case_details", {
+        {"id", batch.id},
+        {"index", std::to_string(item.index)},
+        {"change", item.change},
+        {"status", packet_mutation_status_name(item.status)},
+        {"reason", item.reason},
+        {"packet", describe_packet(batch.source.packet, batch.source.context)}
+    });
 
     if (item.packet) {
-        output << "\nCandidate:\n"
-               << describe_packet(*item.packet, batch.source.context) << '\n'
-               << compare_packet_payloads(batch.source.packet.payload, item.packet->payload, "source", "candidate");
+        output << community_messages().text("cli.mutation.candidate", {
+            {"packet", describe_packet(*item.packet, batch.source.context)},
+            {"changes", compare_packet_payloads(batch.source.packet.payload, item.packet->payload, "source", "candidate")}
+        });
     } else {
-        output << "\nNo candidate bytes could be encoded. Source is unchanged.";
+        output << community_messages().text("cli.mutation.no_candidate");
     }
 
-    output << "\nNothing sent.";
+    output << community_messages().text("cli.mutation.nothing_sent");
 
     return output.str();
 }

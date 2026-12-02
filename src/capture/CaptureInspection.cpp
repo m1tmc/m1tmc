@@ -3,6 +3,7 @@
 #include "capture/CaptureInspection.hpp"
 
 #include "control/PacketInspection.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <array>
 #include <fstream>
@@ -27,18 +28,6 @@ namespace {
 
 constexpr size_t CAPTURE_EVENT_PREFIX_CHARACTERS = 12;
 
-constexpr string_view HELP = "Usage: m1tmc inspect-capture <path> [--sessions] [--session <id>] [--direction <both|c2s|s2c>] [--packet <decimal|0xHEX>] "
-                             "[--sequence <number>] [--event <type>] [--offset <matches>] [--limit <1..1000>] [--details] [--stats] [--hex <byte pairs>] "
-                             "[--payload <any|original|result|replacement>] [--tui]\n"
-                             "Events: processed, injected, interception, delivery, interception_delivery.\n"
-                             "Records appear in file order. Packet filters match original, result or replacement IDs.\n"
-                             "--sequence requires --session; --sessions lists session counts instead of packets.\n"
-                             "--tui opens the read-only browser; combine with session/direction/packet/sequence/event filters.\n"
-                             "--stats groups matching packet observations by original ID/version/direction; --offset/--limit page groups.\n"
-                             "--hex searches recorded payload bytes only, excluding packet IDs/framing. One match per record; metadata may be unsearchable.\n"
-                             "Supports schema 3. Metadata captures have no bytes to decode. Exit 2 reports invalid records or incomplete reads.\n";
-
-string safe_text(string_view value, bool multiline = false);
 bool matches(const CaptureRecord& record, const CaptureInspectionOptions& options);
 void print_record(ostream& output, const CaptureRecord& record, uint64_t line, bool details);
 
@@ -113,7 +102,10 @@ private:
             print_record(output, record, line, options.details);
 
             if (search.match) {
-                output << "Hex match: " << capture_payload_name(search.match->source) << " payload offset " << search.match->offset << '\n';
+                output << community_messages().text("cli.capture.hex_match", {
+                    {"source", capture_payload_name(search.match->source)},
+                    {"offset", to_string(search.match->offset)}
+                });
             }
 
             ++shown;
@@ -122,7 +114,10 @@ private:
 
     void report_problem(uint64_t line, string_view problem) {
         if (diagnostics < MAXIMUM_CAPTURE_DIAGNOSTICS) {
-            errors << "Line " << line << ": " << safe_text(problem) << '\n';
+            errors << community_messages().text("cli.capture.line", {
+                {"line", to_string(line)},
+                {"problem", capture_display_text(problem)}
+            });
         }
 
         ++diagnostics;
@@ -136,11 +131,14 @@ private:
                 continue;
             }
 
-            output << safe_text(session) << " records=" << count << '\n';
+            output << capture_display_text(session) << " records=" << count << '\n';
             ++shown;
         }
 
-        output << "Sessions listed: " << shown << " / " << sessions.size() << " (matching records, sorted by ID).\n";
+        output << community_messages().text("cli.capture.sessions", {
+            {"shown", to_string(shown)},
+            {"total", to_string(sessions.size())}
+        });
     }
 
     void print_results(const CaptureReadStats& stats) {
@@ -151,33 +149,49 @@ private:
         }
 
         if (options.hex) {
-            output << "Hex search (" << capture_payload_name(options.payload_selection) << "): " << searched << " records with searchable bytes, "
-                   << unavailable << " records unavailable in this scope (metadata or no payload).\n";
+            output << community_messages().text("cli.capture.hex_summary", {
+                {"scope", capture_payload_name(options.payload_selection)},
+                {"searched", to_string(searched)},
+                {"unavailable", to_string(unavailable)}
+            });
         }
 
         if (options.sessions) {
             print_sessions();
         }
 
-        output << "Records: " << stats.records << " valid, " << stats.invalid << " invalid; " << matched << " matched";
+        const auto loss = loss_overflow ? community_messages().text("cli.capture.counter_overflow") : to_string(reported_losses);
 
         if (!options.sessions && !options.statistics) {
-            output << ", " << shown << " shown (offset " << options.offset << ")";
+            output << community_messages().text("cli.capture.records_page", {
+                {"valid", to_string(stats.records)},
+                {"invalid", to_string(stats.invalid)},
+                {"matched", to_string(matched)},
+                {"shown", to_string(shown)},
+                {"offset", to_string(options.offset)},
+                {"loss", loss}
+            });
+        } else {
+            output << community_messages().text("cli.capture.records", {
+                {"valid", to_string(stats.records)},
+                {"invalid", to_string(stats.invalid)},
+                {"matched", to_string(matched)},
+                {"loss", loss}
+            });
         }
 
-        output << ". Reported event loss: " << (loss_overflow ? "counter overflow" : to_string(reported_losses)) << ".\n";
-        output << "Capture filters, size limits and unrecorded events may leave gaps; zero reported loss does not prove completeness.\n";
+        output << community_messages().text("cli.capture.limits");
 
         if (diagnostics > MAXIMUM_CAPTURE_DIAGNOSTICS) {
-            errors << "Further diagnostics suppressed; " << diagnostics << " invalid records in total.\n";
+            errors << community_messages().text("cli.capture.diagnostics", {}, diagnostics);
         }
 
         if (session_overflow) {
-            errors << "Session listing reached its 1024-session limit; use --session to inspect a specific ID.\n";
+            errors << community_messages().text("cli.capture.session_limit");
         }
 
         if (stats.io_error) {
-            errors << "Capture read failed before completion.\n";
+            errors << community_messages().text("cli.capture.read_failed");
         }
     }
 
@@ -197,23 +211,6 @@ private:
     bool loss_overflow = false;
     bool session_overflow = false;
 };
-
-string safe_text(string_view value, bool multiline) {
-    constexpr string_view digits = "0123456789abcdef";
-    string output;
-
-    for (unsigned char character : value) {
-        if ((character >= 32 && character < 127) || (multiline && character == '\n')) {
-            output += static_cast<char>(character);
-        } else {
-            output += "\\x";
-            output += digits[character >> 4];
-            output += digits[character & 15];
-        }
-    }
-
-    return output;
-}
 
 string id_text(int32_t identifier) {
     std::ostringstream output;
@@ -253,12 +250,16 @@ bool matches(const CaptureRecord& record, const CaptureInspectionOptions& option
 }
 
 void print_packet(ostream& output, string_view label, const CapturedPacket& packet, const PacketContext& context) {
-    output << label << ": id=" << id_text(packet.identifier) << ", " << packet.payload_size << " payload bytes\n";
+    output << community_messages().text(label, {
+        {"id", id_text(packet.identifier)},
+        {"bytes", to_string(packet.payload_size)}
+    });
 
     if (packet.payload) {
-        output << safe_text(describe_packet({packet.identifier, *packet.payload}, context), true) << '\n';
+        const auto display_text = [](string_view value) { return capture_display_text(value, true); };
+        output << describe_packet({packet.identifier, *packet.payload}, context, display_text) << '\n';
     } else {
-        output << "Payload not recorded (metadata only); fields and hex are unavailable.\n";
+        output << community_messages().text("cli.capture.metadata");
     }
 }
 
@@ -272,17 +273,17 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
         identifier = fields.at("packet_id").get<int32_t>();
     }
 
-    output << "line=" << line << " session=" << safe_text(record.session) << " sequence=" << record.sequence;
+    output << "line=" << line << " session=" << capture_display_text(record.session) << " sequence=" << record.sequence;
     output << (record.context.direction == PacketDirection::ClientToServer ? " c2s " : " s2c ") << record.event.substr(CAPTURE_EVENT_PREFIX_CHARACTERS)
            << " id=" << id_text(identifier);
-    output << " name=" << safe_text(packet_name({identifier, {}}, record.context)) << " protocol=" << record.context.protocol_version;
+    output << " name=" << capture_display_text(packet_name({identifier, {}}, record.context)) << " protocol=" << record.context.protocol_version;
 
     if (record.original) {
         output << " bytes=" << record.original->payload_size << (record.original->payload ? " full" : " metadata");
     }
 
     if (fields.contains("transform") && !fields["transform"].is_null()) {
-        output << " action=" << safe_text(fields["transform"]["action"].get<string>());
+        output << " action=" << capture_display_text(fields["transform"]["action"].get<string>());
     }
 
     for (const auto* key : {"action", "delivery_status", "processing_status", "held_sequence", "send_sequence", "release_sequence"}) {
@@ -292,7 +293,7 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
 
         const auto& value = fields[key];
         const string text = value.is_string() ? value.get<string>() : value.dump();
-        output << ' ' << key << '=' << safe_text(text);
+        output << ' ' << key << '=' << capture_display_text(text);
     }
 
     if (record.result) {
@@ -308,8 +309,11 @@ void print_record_summary(ostream& output, const CaptureRecord& record, uint64_t
 
 void print_record_details(ostream& output, const CaptureRecord& record) {
     const auto& fields = record.fields;
-    output << "Timestamp (Unix us): " << fields["timestamp_unix_us"] << ", elapsed us: " << fields["elapsed_us"]
-           << ", dropped events before: " << fields["dropped_events_before"] << '\n';
+    output << community_messages().text("cli.capture.timestamp", {
+        {"timestamp", fields["timestamp_unix_us"].dump()},
+        {"elapsed", fields["elapsed_us"].dump()},
+        {"dropped", fields["dropped_events_before"].dump()}
+    });
 
     constexpr std::array keys{
         "transform",
@@ -325,32 +329,32 @@ void print_record_details(ostream& output, const CaptureRecord& record) {
 
     for (const auto* key : keys) {
         if (fields.contains(key) && !fields[key].is_null()) {
-            output << key << ": " << safe_text(fields[key].dump()) << '\n';
+            output << key << ": " << capture_display_text(fields[key].dump()) << '\n';
         }
     }
 
     if (record.original) {
-        print_packet(output, "Original", *record.original, record.context);
+        print_packet(output, "cli.capture.packet_original", *record.original, record.context);
     }
 
     if (record.result_is_original) {
-        output << "Result: same as original (capture reference).\n";
+        output << community_messages().text("cli.capture.same_result");
     } else if (record.result) {
-        print_packet(output, "Result", *record.result, record.context);
+        print_packet(output, "cli.capture.packet_result", *record.result, record.context);
     } else if (record.original) {
-        output << "Result: absent; consult transform and processing status.\n";
+        output << community_messages().text("cli.capture.absent_result");
     }
 
     if (record.replacement) {
-        print_packet(output, "Replacement", *record.replacement, record.context);
+        print_packet(output, "cli.capture.packet_replacement", *record.replacement, record.context);
     }
 
     if (!record.original && !record.replacement) {
-        output << "Lifecycle record; no packet payload is stored in this record.\n";
+        output << community_messages().text("cli.capture.lifecycle");
     }
 
     if (fields.contains("delivery_status")) {
-        output << "Delivery status describes queue/socket activity, not Minecraft acceptance.\n";
+        output << community_messages().text("cli.capture.delivery");
     }
 
     output << '\n';
@@ -364,6 +368,23 @@ void print_record(ostream& output, const CaptureRecord& record, uint64_t line, b
     }
 }
 
+}
+
+string capture_display_text(string_view value, bool multiline) {
+    constexpr string_view digits = "0123456789abcdef";
+    string output;
+
+    for (unsigned char character : value) {
+        if ((character >= 32 && character < 127) || (multiline && character == '\n')) {
+            output += static_cast<char>(character);
+        } else {
+            output += "\\x";
+            output += digits[character >> 4];
+            output += digits[character & 15];
+        }
+    }
+
+    return output;
 }
 
 string describe_capture_record(const CaptureRecord& record, uint64_t line) {
@@ -381,36 +402,36 @@ int inspect_capture(std::istream& input, const CaptureInspectionOptions& options
 
 int run_capture_inspection(span<const string_view> arguments, ostream& output, ostream& errors) {
     if (arguments.size() == 1 && arguments.front() == "--help") {
-        output << HELP;
+        output << community_messages().text("cli.capture.help");
         return 0;
     }
 
     const auto options = parse_capture_inspection_options(arguments);
 
     if (!options) {
-        errors << safe_text(options.error()) << '\n' << HELP;
+        errors << options.error() << '\n' << community_messages().text("cli.capture.help");
         return 1;
     }
 
     if (options->tui) {
-        errors << "Interactive browser must be launched through m1tmc inspect-capture.\n";
+        errors << community_messages().text("cli.capture.interactive");
         return 1;
     }
 
     std::error_code error;
     if (!std::filesystem::is_regular_file(options->path, error)) {
-        errors << "Capture path must be a readable regular file.\n";
+        errors << community_messages().text("cli.capture.path");
         return 1;
     }
 
     std::ifstream input(options->path, std::ios::binary);
 
     if (!input) {
-        errors << "Cannot open capture file.\n";
+        errors << community_messages().text("cli.capture.open");
         return 1;
     }
 
-    output << "Offline capture: " << safe_text(options->path.string()) << '\n';
+    output << community_messages().text("cli.capture.source", {{"path", capture_display_text(options->path.string())}});
 
     return inspect_capture(input, *options, output, errors);
 }

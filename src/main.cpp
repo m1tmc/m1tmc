@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "app/ProxyApplication.hpp"
+
 #include "capture/CaptureComparison.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "control/FingerprintFiles.hpp"
 #include "control/PacketCampaignWorkspace.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
-#include "protocol/ProtocolCoverage.hpp"
 #include "platform/Files.hpp"
+#include "protocol/ProtocolCoverage.hpp"
 #include "ui/localization/Localization.hpp"
 #include "ui/workspaces/CaptureBrowser.hpp"
-
 
 #include <charconv>
 #include <cstddef>
@@ -27,6 +27,7 @@
 
 namespace {
 
+using m1tmc::community_messages;
 using m1tmc::default_proxy_settings;
 using m1tmc::default_proxy_settings_path;
 using m1tmc::describe_packet_campaign;
@@ -67,12 +68,12 @@ using std::vector;
 
 int inspect_mutations(span<const string_view> arguments) {
     if (arguments.size() == 1 && arguments[0] == "--help") {
-        cout << "Usage: m1tmc inspect-mutations <path> [case-index]\n" << m1tmc::community_messages().text("cli.mutation_help");
+        cout << community_messages().text("cli.mutation_usage") << m1tmc::community_messages().text("cli.mutation_help");
         return 0;
     }
 
     if (arguments.empty() || arguments.size() > 2) {
-        cerr << "Usage: m1tmc inspect-mutations <path> [case-index]\n";
+        cerr << community_messages().text("cli.mutation_usage");
         return 1;
     }
 
@@ -108,7 +109,7 @@ int inspect_mutations(span<const string_view> arguments) {
 
 int check_script(span<const string_view> arguments) {
     if (arguments.size() != 1) {
-        cerr << "Usage: m1tmc script-check <path>\n";
+        cerr << community_messages().text("cli.script_usage");
         return 1;
     }
 
@@ -119,7 +120,12 @@ int check_script(span<const string_view> arguments) {
         return 1;
     }
 
-    cout << "Script syntax valid: protocol " << script->protocol_version << ", " << script->steps.size() << " steps, " << script->sends << " send/replacement steps, " << script->duration_ms << " ms maximum waits/timeouts including send spacing. " << "Runtime values are checked when executed. Nothing sent.\n";
+    cout << community_messages().text("cli.script_valid", {
+        {"protocol", std::to_string(script->protocol_version)},
+        {"steps", std::to_string(script->steps.size())},
+        {"sends", std::to_string(script->sends)},
+        {"duration", std::to_string(script->duration_ms)}
+    }, script->steps.size());
 
     return 0;
 }
@@ -135,16 +141,16 @@ int inspect_capture(span<const string_view> arguments) {
 }
 
 int campaign_files(string_view command, span<const string_view> arguments) {
-    string_view usage = "Usage: m1tmc inspect-campaign <evidence.json> [case-index]\n";
+    string usage = community_messages().text("cli.campaign_usage");
 
     if (command == "compare-campaigns") {
-        usage = "Usage: m1tmc compare-campaigns <before.json> <after.json>\n";
+        usage = community_messages().text("cli.campaign_compare_usage");
     } else if (command == "inspect-campaign-settings") {
-        usage = "Usage: m1tmc inspect-campaign-settings <settings.json>\n";
+        usage = community_messages().text("cli.campaign_settings_usage");
     }
 
     if (arguments.size() == 1 && arguments[0] == "--help") {
-        cout << usage << "Saved files are read-only. Observations do not prove causation or Minecraft acceptance.\n";
+        cout << usage << community_messages().text("cli.campaign_help");
         return 0;
     }
 
@@ -208,7 +214,7 @@ int campaign_files(string_view command, span<const string_view> arguments) {
             parsed.ptr != value.data() + value.size() ||
             number < before->options.first_case ||
             number > before->options.last_case) {
-            cerr << "Select a case index in the saved run's range.\n";
+            cerr << community_messages().text("cli.campaign_index");
             return 1;
         }
 

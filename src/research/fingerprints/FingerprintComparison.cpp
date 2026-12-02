@@ -2,6 +2,8 @@
 
 #include "research/FingerprintComparison.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -31,7 +33,7 @@ expected<FingerprintArchive, string> select_session(const FingerprintArchive& ar
         const auto sessions = fingerprint_sessions(archive.snapshot);
 
         if (sessions.size() > 1) {
-            return unexpected(string(side) + " contains multiple sessions; select one explicitly. Session numbers are local to each recording.");
+            return unexpected(community_messages().text(side));
         }
 
         if (archive.session != 0) {
@@ -44,7 +46,7 @@ expected<FingerprintArchive, string> select_session(const FingerprintArchive& ar
     auto result = make_fingerprint_archive(archive.snapshot, session, archive.target);
 
     if (!result) {
-        return unexpected(string(side) + ": " + result.error());
+        return unexpected(community_messages().text(string(side) + "_error", {{"reason", result.error()}}));
     }
 
     result->saved_at_unix_us = archive.saved_at_unix_us;
@@ -81,10 +83,13 @@ string escaped_value(string_view value) {
 }
 
 void describe_side(ostringstream& output, string_view name, const FingerprintArchive& archive, const vector<FingerprintFinding>& findings) {
-    output << name << ": session=" << archive.session << " target=" << escaped_value(archive.target) << '\n';
+    output << community_messages().text(name, {
+        {"session", std::to_string(archive.session)},
+        {"target", escaped_value(archive.target)}
+    });
 
     if (findings.empty()) {
-        output << "  No matching retained finding.\n";
+        output << community_messages().text("cli.fingerprint.comparison.empty");
     }
 
     for (const auto& finding : findings) {
@@ -103,8 +108,12 @@ void describe_side(ostringstream& output, string_view name, const FingerprintArc
         output << '\n' << "  " << finding.reason << '\n';
 
         for (const auto& match : finding.signature_matches) {
-            output << "  Signature " << match.signature << ": " << match.signal << '=' << escaped_value(match.value) << '\n'
-                   << "  Reference: " << match.source << '\n';
+            output << community_messages().text("cli.fingerprint.comparison.signature", {
+                {"signature", match.signature},
+                {"signal", match.signal},
+                {"value", escaped_value(match.value)},
+                {"source", match.source}
+            });
         }
     }
 }
@@ -127,8 +136,8 @@ string_view fingerprint_change_name(FingerprintChangeKind change) {
 }
 
 expected<FingerprintComparison, string> compare_fingerprint_archives(const FingerprintArchive& before, const FingerprintArchive& after, uint64_t before_session, uint64_t after_session) {
-    auto left = select_session(before, before_session, "Before snapshot");
-    auto right = select_session(after, after_session, "After snapshot");
+    auto left = select_session(before, before_session, "cli.fingerprint.comparison.before_snapshot");
+    auto right = select_session(after, after_session, "cli.fingerprint.comparison.after_snapshot");
 
     if (!left) {
         return unexpected(left.error());
@@ -179,23 +188,29 @@ expected<FingerprintComparison, string> compare_fingerprint_archives(const Finge
 string describe_fingerprint_change(const FingerprintComparison& comparison, const FingerprintChange& change) {
     ostringstream output;
     output << fingerprint_change_name(change.change) << " | " << fingerprint_finding_kind_name(change.kind) << " | " << change.key << '\n';
-    describe_side(output, "Before", comparison.before, change.before);
-    describe_side(output, "After", comparison.after, change.after);
-    output << "Evidence IDs refer to their own snapshot; counts, timestamps and IDs are not semantic differences.\n";
+    describe_side(output, "cli.fingerprint.comparison.side_before", comparison.before, change.before);
+    describe_side(output, "cli.fingerprint.comparison.side_after", comparison.after, change.after);
+    output << community_messages().text("cli.fingerprint.comparison.evidence");
 
     return output.str();
 }
 
 string describe_fingerprint_comparison(const FingerprintComparison& comparison) {
     ostringstream output;
-    output << "FINGERPRINT COMPARISON | retained evidence, before -> after\n";
-    output << "Before: session=" << comparison.before.session << " target=" << escaped_value(comparison.before.target)
-           << " saved_at_unix_us=" << comparison.before.saved_at_unix_us << '\n';
-    output << "After: session=" << comparison.after.session << " target=" << escaped_value(comparison.after.target)
-           << " saved_at_unix_us=" << comparison.after.saved_at_unix_us << '\n';
+    output << community_messages().text("cli.fingerprint.comparison.title");
+    output << community_messages().text("cli.fingerprint.comparison.before", {
+        {"session", std::to_string(comparison.before.session)},
+        {"target", escaped_value(comparison.before.target)},
+        {"saved_at_unix_us", std::to_string(comparison.before.saved_at_unix_us)}
+    });
+    output << community_messages().text("cli.fingerprint.comparison.after", {
+        {"session", std::to_string(comparison.after.session)},
+        {"target", escaped_value(comparison.after.target)},
+        {"saved_at_unix_us", std::to_string(comparison.after.saved_at_unix_us)}
+    });
 
     if (comparison.before.target != comparison.after.target) {
-        output << "Targets differ; this comparison does not establish a change to the same server.\n";
+        output << community_messages().text("cli.fingerprint.comparison.targets");
     }
 
     size_t added = 0;
@@ -215,15 +230,29 @@ string describe_fingerprint_comparison(const FingerprintComparison& comparison) 
         }
     }
 
-    output << "Finding groups: " << added << " added, " << absent << " not observed, " << changed << " changed, " << unchanged << " unchanged.\n";
-    output << "Not observed means missing from this retained sample, not uninstalled. Session numbers do not identify servers.\n";
+    output << community_messages().text("cli.fingerprint.comparison.groups", {
+        {"added", std::to_string(added)},
+        {"absent", std::to_string(absent)},
+        {"changed", std::to_string(changed)},
+        {"unchanged", std::to_string(unchanged)}
+    }, comparison.changes.size());
+    output << community_messages().text("cli.fingerprint.comparison.limits");
 
     for (const auto& archive : {&comparison.before, &comparison.after}) {
         const auto& stats = archive->snapshot.stats;
 
         if (stats.evicted_evidence || stats.skipped_packets || stats.malformed_packets || stats.rejected_signals) {
-            output << (archive == &comparison.before ? "Before" : "After") << " has partial coverage; collector totals: evicted=" << stats.evicted_evidence
-                   << " skipped=" << stats.skipped_packets << " malformed=" << stats.malformed_packets << " rejected=" << stats.rejected_signals << ".\n";
+            output << (archive == &comparison.before ? community_messages().text("cli.fingerprint.comparison.before_partial", {
+                {"evicted", std::to_string(stats.evicted_evidence)},
+                {"skipped", std::to_string(stats.skipped_packets)},
+                {"malformed", std::to_string(stats.malformed_packets)},
+                {"rejected", std::to_string(stats.rejected_signals)}
+            }) : community_messages().text("cli.fingerprint.comparison.after_partial", {
+                {"evicted", std::to_string(stats.evicted_evidence)},
+                {"skipped", std::to_string(stats.skipped_packets)},
+                {"malformed", std::to_string(stats.malformed_packets)},
+                {"rejected", std::to_string(stats.rejected_signals)}
+            }));
         }
     }
 

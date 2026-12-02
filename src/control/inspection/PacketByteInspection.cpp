@@ -2,6 +2,8 @@
 
 #include "control/PacketInspection.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -179,10 +181,15 @@ string compare_packet_payloads(span<const byte> original, span<const byte> edite
         ++changed;
     }
 
-    output << dec << changed << " differing byte positions; " << left_label << "=" << original.size() << " bytes, " << right_label << "=" << edited.size() << " bytes.";
+    output << dec << community_messages().text("cli.packet.byte_changes", {
+        {"left", left_label},
+        {"left_bytes", to_string(original.size())},
+        {"right", right_label},
+        {"right_bytes", to_string(edited.size())}
+    }, changed);
 
     if (changed > MAXIMUM_DISPLAYED_BYTE_CHANGES) {
-        output << " First 32 positions shown.";
+        output << community_messages().text("cli.packet.byte_limit");
     }
 
     return output.str();

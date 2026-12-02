@@ -2,6 +2,8 @@
 
 #include "app/ProxyApplication.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <csignal>
 #include <iostream>
 #include <stdexcept>
@@ -40,7 +42,7 @@ ProxyApplication::~ProxyApplication() {
 
 void ProxyApplication::run() {
     if (options.tui && !TerminalUi::supported()) {
-        throw runtime_error("TUI requires an interactive terminal with TERM set (not dumb).");
+        throw runtime_error(community_messages().text("cli.connection.terminal"));
     }
 
     const auto target = resolve_target();
@@ -58,7 +60,7 @@ void ProxyApplication::run() {
 
 void ProxyApplication::run_interactive(ProxySettings settings, const path& settings_file, string message) {
     if (!TerminalUi::supported()) {
-        throw runtime_error("Launching without arguments requires an interactive terminal. Use --mode and endpoints for headless operation.");
+        throw runtime_error(community_messages().text("cli.connection.interactive"));
     }
 
     ProxyConnectionAccess connection;
@@ -105,7 +107,10 @@ UpstreamTarget ProxyApplication::resolve_target() {
     const auto targets = resolver.resolve(options.target_host, to_string(options.target_port), error);
 
     if (error || targets.empty()) {
-        throw runtime_error("Could not resolve target host " + options.target_host + ':' + to_string(options.target_port) + '.');
+        throw runtime_error(community_messages().text("cli.connection.resolve", {
+            {"host", options.target_host},
+            {"port", to_string(options.target_port)}
+        }));
     }
 
     return {options.target_host, options.target_port, targets.begin()->endpoint()};
@@ -192,7 +197,7 @@ void ProxyApplication::shutdown() {
     stop_proxy();
 
     if (tui) {
-        osyncstream(cout) << "TUI closed. Proxy stopped.\n";
+        osyncstream(cout) << community_messages().text("cli.connection.closed");
     }
 }
 

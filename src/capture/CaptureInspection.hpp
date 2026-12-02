@@ -12,6 +12,8 @@
 
 namespace m1tmc {
 
+std::string capture_display_text(std::string_view value, bool multiline = false);
+
 inline constexpr std::uint64_t DEFAULT_CAPTURE_INSPECTION_LIMIT = 20;
 
 struct CaptureInspectionOptions {

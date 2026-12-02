@@ -4,6 +4,7 @@
 
 #include "control/FingerprintInspection.hpp"
 #include "research/FingerprintComparison.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -24,17 +25,12 @@ using std::unexpected;
 
 namespace {
 
-constexpr string_view INSPECTION_HELP =
-    "Usage: m1tmc inspect-fingerprint <file> [--session <number>] [--evidence <id>]\nSaved files are read-only; evidence IDs refer to this file's original packet samples.\n";
-constexpr string_view COMPARISON_HELP =
-    "Usage: m1tmc compare-fingerprints <before-file> <after-file> [--before-session <number>] [--after-session <number>]\nSelect one session per side when a file contains several sessions. Session numbers are local to each recording.\nExit 0 means comparison completed; differences are not errors. No packets are sent.\n";
-
 expected<uint64_t, string> positive_number(string_view text) {
     uint64_t value = 0;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
 
     if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !value) {
-        return unexpected("Session and evidence IDs must be positive decimal integers.");
+        return unexpected(community_messages().text("cli.fingerprint.ids"));
     }
 
     return value;
@@ -44,11 +40,11 @@ expected<uint64_t, string> positive_number(string_view text) {
 
 int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& output, std::ostream& errors) {
     if (arguments.size() == 1 && arguments.front() == "--help") {
-        output << INSPECTION_HELP;
+        output << community_messages().text("cli.fingerprint.inspection_help");
         return 0;
     }
     if (arguments.empty() || arguments.size() % 2 == 0) {
-        errors << INSPECTION_HELP;
+        errors << community_messages().text("cli.fingerprint.inspection_help");
         return 1;
     }
 
@@ -68,7 +64,7 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
         } else if (arguments[index] == "--evidence" && !evidence) {
             evidence = *number;
         } else {
-            errors << INSPECTION_HELP;
+            errors << community_messages().text("cli.fingerprint.inspection_help");
             return 1;
         }
     }
@@ -94,13 +90,16 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
         const auto found = std::ranges::find(archive->snapshot.entries, evidence, &FingerprintEvidence::id);
 
         if (found == archive->snapshot.entries.end()) {
-            errors << "Evidence ID is absent from the selected saved snapshot.\n";
+            errors << community_messages().text("cli.fingerprint.evidence");
             return 1;
         }
 
         output << describe_fingerprint_packet(*found);
     } else {
-        output << "Saved fingerprint | target=" << json(archive->target).dump(-1, ' ', true) << " | saved_at_unix_us=" << archive->saved_at_unix_us << '\n'
+        output << community_messages().text("cli.fingerprint.saved", {
+            {"target", json(archive->target).dump(-1, ' ', true)},
+            {"timestamp", std::to_string(archive->saved_at_unix_us)}
+        })
                << describe_fingerprint_report(analyze_fingerprint(archive->snapshot));
     }
 
@@ -109,11 +108,11 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
 
 int run_fingerprint_comparison(span<const string_view> arguments, std::ostream& output, std::ostream& errors) {
     if (arguments.size() == 1 && arguments.front() == "--help") {
-        output << COMPARISON_HELP;
+        output << community_messages().text("cli.fingerprint.comparison_help");
         return 0;
     }
     if (arguments.size() < 2 || arguments.size() % 2 != 0) {
-        errors << COMPARISON_HELP;
+        errors << community_messages().text("cli.fingerprint.comparison_help");
         return 1;
     }
 
@@ -133,7 +132,7 @@ int run_fingerprint_comparison(span<const string_view> arguments, std::ostream& 
         } else if (arguments[index] == "--after-session" && !after_session) {
             after_session = *number;
         } else {
-            errors << COMPARISON_HELP;
+            errors << community_messages().text("cli.fingerprint.comparison_help");
             return 1;
         }
     }

@@ -3,6 +3,7 @@
 #include "capture/CaptureComparison.hpp"
 
 #include "control/PacketInspection.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <charconv>
 #include <fstream>
@@ -26,13 +27,6 @@ namespace {
 
 constexpr size_t MAXIMUM_FIELD_DISPLAY_CHARACTERS = 256;
 
-constexpr string_view HELP = "Usage: m1tmc compare-packets <left-capture> <left-line> <right-capture> <right-line> "
-                             "[--left-payload <original|result|replacement>] [--right-payload <original|result|replacement>]\n"
-                             "Lines are positive physical JSONL line numbers shown by inspect-capture and L in the TUI.\n"
-                             "Default variant: original. Only the two selected records are validated. Files are read-only.\n"
-                             "Byte comparison needs full payloads. Named-field comparison also needs identical context/ID and complete decodes.\n"
-                             "Exit 0 means the comparison ran (differences or missing bytes are not errors); exit 1 means a selection/read error.\n";
-
 string display(string_view value) {
     string bounded(value.substr(0, MAXIMUM_FIELD_DISPLAY_CHARACTERS));
 
@@ -44,8 +38,13 @@ string display(string_view value) {
 }
 
 void identify(ostringstream& output, string_view label, const CapturedPacketSnapshot& snapshot) {
-    output << label << ": " << display(snapshot.source) << " line=" << snapshot.line << " session=" << display(snapshot.session)
-           << " sequence=" << snapshot.sequence << " variant=" << capture_payload_name(snapshot.variant) << '\n';
+    output << community_messages().text(label, {
+        {"source", display(snapshot.source)},
+        {"line", std::to_string(snapshot.line)},
+        {"session", display(snapshot.session)},
+        {"sequence", std::to_string(snapshot.sequence)},
+        {"variant", capture_payload_name(snapshot.variant)}
+    });
     output << "  protocol=" << snapshot.context.protocol_version << ' ' << (snapshot.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c")
            << " id=0x" << std::hex << snapshot.packet.identifier << std::dec << " name=" << packet_name({snapshot.packet.identifier, {}}, snapshot.context)
            << " payload_bytes=" << snapshot.packet.payload_size << (snapshot.packet.payload ? " full" : " metadata-only")
@@ -54,7 +53,7 @@ void identify(ostringstream& output, string_view label, const CapturedPacketSnap
 
 expected<uint64_t, string> parse_line_number(string_view text) {
     if (text.empty()) {
-        return unexpected("Line numbers must be positive decimal integers");
+        return unexpected(community_messages().text("cli.compare.line_number"));
     }
 
     uint64_t value = 0;
@@ -63,7 +62,7 @@ expected<uint64_t, string> parse_line_number(string_view text) {
     if (parsed.ec != std::errc{} ||
         parsed.ptr != text.data() + text.size() ||
         !value) {
-        return unexpected("Line numbers must be positive decimal integers");
+        return unexpected(community_messages().text("cli.compare.line_number"));
     }
 
     return value;
@@ -82,45 +81,51 @@ expected<CapturePayloadSelection, string> parse_selection(string_view text) {
         return CapturePayloadSelection::Replacement;
     }
 
-    return unexpected("Comparison payload must be original, result or replacement");
+    return unexpected(community_messages().text("cli.compare.payload"));
 }
 
 expected<CapturedPacketSnapshot, string> load_snapshot(string_view path, uint64_t line, CapturePayloadSelection variant) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(std::filesystem::path(path), error)) {
-        return unexpected("Capture path must be a readable regular file");
+        return unexpected(json(community_messages().text("cli.compare.path")).dump());
     }
 
     std::ifstream input(std::filesystem::path(path), std::ios::binary);
 
     if (!input) {
-        return unexpected("Cannot open capture file");
+        return unexpected(json(community_messages().text("cli.compare.open")).dump());
     }
 
     const auto record = read_capture_line(input, line);
 
     if (!record) {
-        return unexpected(record.error());
+        return unexpected(display(record.error()));
     }
 
-    return snapshot_capture_packet(*record, variant, string(path), line);
+    auto snapshot = snapshot_capture_packet(*record, variant, string(path), line);
+
+    if (!snapshot) {
+        return unexpected(json(snapshot.error()).dump());
+    }
+
+    return snapshot;
 }
 
 void print_missing_payloads(ostringstream& output, const CapturedPacketSnapshot& left, const CapturedPacketSnapshot& right) {
-    string_view missing = "both payloads";
+    string missing = community_messages().text("cli.compare.missing_both");
 
     if (left.packet.payload) {
-        missing = "right payload";
+        missing = community_messages().text("cli.compare.missing_right");
     } else if (right.packet.payload) {
-        missing = "left payload";
+        missing = community_messages().text("cli.compare.missing_left");
     }
 
-    output << "Byte and named-field comparison unavailable: " << missing << " were not recorded.\n";
+    output << missing;
 
     if (left.packet.payload_size == right.packet.payload_size) {
-        output << "Equal recorded lengths do not establish byte equality.\n";
+        output << community_messages().text("cli.compare.equal_lengths");
     } else {
-        output << "Recorded payload lengths differ.\n";
+        output << community_messages().text("cli.compare.lengths");
     }
 }
 
@@ -128,13 +133,13 @@ void print_missing_payloads(ostringstream& output, const CapturedPacketSnapshot&
 
 expected<CapturedPacketSnapshot, string> snapshot_capture_packet(const CaptureRecord& record, CapturePayloadSelection variant, string source, uint64_t line) {
     if (variant == CapturePayloadSelection::Any) {
-        return unexpected("Select one payload variant for comparison");
+        return unexpected(community_messages().text("cli.compare.variant"));
     }
 
     const CapturedPacket* packet = capture_payload(record, variant);
 
     if (!packet) {
-        return unexpected("Selected " + string(capture_payload_name(variant)) + " packet variant is absent from this record");
+        return unexpected(community_messages().text("cli.compare.absent", {{"variant", capture_payload_name(variant)}}));
     }
 
     const uint64_t timestamp = record.fields["timestamp_unix_us"].get<uint64_t>();
@@ -143,16 +148,16 @@ expected<CapturedPacketSnapshot, string> snapshot_capture_packet(const CaptureRe
 
 string compare_captured_packets(const CapturedPacketSnapshot& left, const CapturedPacketSnapshot& right) {
     ostringstream output;
-    output << "CAPTURED PACKET COMPARISON | read-only snapshots\n";
-    identify(output, "Left / baseline", left);
-    identify(output, "Right / selected", right);
+    output << community_messages().text("cli.compare.title");
+    identify(output, "cli.compare.left", left);
+    identify(output, "cli.compare.right", right);
 
     if (!left.packet.payload || !right.packet.payload) {
         print_missing_payloads(output, left, right);
         return output.str();
     }
 
-    output << "Byte differences (left -> right, payload-relative; positional comparison, not insertion alignment):\n";
+    output << community_messages().text("cli.compare.bytes");
     output << compare_packet_payloads(*left.packet.payload, *right.packet.payload, "left", "right") << '\n';
     output << compare_packet_fields({left.packet.identifier, *left.packet.payload}, left.context, {right.packet.identifier, *right.packet.payload}, right.context);
 
@@ -161,12 +166,12 @@ string compare_captured_packets(const CapturedPacketSnapshot& left, const Captur
 
 int run_capture_comparison(span<const string_view> arguments, std::ostream& output, std::ostream& errors) {
     if (arguments.size() == 1 && arguments.front() == "--help") {
-        output << HELP;
+        output << community_messages().text("cli.compare.help");
         return 0;
     }
 
     if (arguments.size() < 4) {
-        errors << HELP;
+        errors << community_messages().text("cli.compare.help");
         return 1;
     }
 
@@ -174,7 +179,7 @@ int run_capture_comparison(span<const string_view> arguments, std::ostream& outp
     const auto right_line = parse_line_number(arguments[3]);
 
     if (!left_line || !right_line) {
-        errors << "Line numbers must be positive decimal integers.\n";
+        errors << community_messages().text("cli.compare.line_numbers");
         return 1;
     }
 
@@ -183,7 +188,7 @@ int run_capture_comparison(span<const string_view> arguments, std::ostream& outp
 
     for (size_t index = 4; index < arguments.size(); index += 2) {
         if (index + 1 == arguments.size()) {
-            errors << "Missing payload variant.\n";
+            errors << community_messages().text("cli.compare.missing");
             return 1;
         }
 
@@ -199,7 +204,7 @@ int run_capture_comparison(span<const string_view> arguments, std::ostream& outp
         } else if (arguments[index] == "--right-payload") {
             right_variant = *value;
         } else {
-            errors << "Unknown comparison option.\n";
+            errors << community_messages().text("cli.compare.option");
             return 1;
         }
     }
@@ -207,14 +212,20 @@ int run_capture_comparison(span<const string_view> arguments, std::ostream& outp
     const auto left = load_snapshot(arguments[0], *left_line, left_variant);
 
     if (!left) {
-        errors << "Left line " << *left_line << ": " << display(left.error()) << '\n';
+        errors << community_messages().text("cli.compare.left_error", {
+            {"line", std::to_string(*left_line)},
+            {"reason", left.error()}
+        });
         return 1;
     }
 
     const auto right = load_snapshot(arguments[2], *right_line, right_variant);
 
     if (!right) {
-        errors << "Right line " << *right_line << ": " << display(right.error()) << '\n';
+        errors << community_messages().text("cli.compare.right_error", {
+            {"line", std::to_string(*right_line)},
+            {"reason", right.error()}
+        });
         return 1;
     }
 

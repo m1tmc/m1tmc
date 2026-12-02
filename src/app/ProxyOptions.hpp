@@ -32,6 +32,6 @@ struct ProxyOptions {
 };
 
 std::expected<ProxyOptions, std::string> parse_proxy_options(std::span<const std::string_view> arguments);
-std::string_view proxy_usage();
+std::string proxy_usage();
 
 }

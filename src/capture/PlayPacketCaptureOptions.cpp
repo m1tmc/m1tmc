@@ -2,6 +2,8 @@
 
 #include "capture/PlayPacketCaptureOptions.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <charconv>
 #include <utility>
 
@@ -24,7 +26,7 @@ constexpr std::size_t MAXIMUM_PACKET_FILTER_CHARACTERS = 4096;
 
 expected<set<int32_t>, string> parse_packet_ids(string_view text) {
     if (text.empty() || text.size() > MAXIMUM_PACKET_FILTER_CHARACTERS) {
-        return unexpected("Capture packet list must contain comma-separated IDs or all.");
+        return unexpected(community_messages().text("cli.capture.options.packets"));
     }
 
     set<int32_t> identifiers;
@@ -41,7 +43,7 @@ expected<set<int32_t>, string> parse_packet_ids(string_view text) {
         }
 
         if (token.empty()) {
-            return unexpected("Capture packet list contains an empty ID.");
+            return unexpected(community_messages().text("cli.capture.options.empty_id"));
         }
 
         int32_t identifier = 0;
@@ -50,7 +52,7 @@ expected<set<int32_t>, string> parse_packet_ids(string_view text) {
         if (parsed.ec != errc{} ||
             parsed.ptr != token.data() + token.size() ||
             identifier < 0) {
-            return unexpected("Capture packet IDs must be nonnegative 32-bit integers, decimal or 0x-prefixed hexadecimal.");
+            return unexpected(community_messages().text("cli.capture.options.packet_ids"));
         }
 
         identifiers.insert(identifier);
@@ -82,7 +84,7 @@ expected<void, string> apply_capture_option(PlayPacketCaptureOptions& options, s
         } else if (value == "metadata") {
             options.payload_mode = CapturePayloadMode::Metadata;
         } else {
-            return unexpected("Capture payload must be full or metadata.");
+            return unexpected(community_messages().text("cli.capture.options.payload_mode"));
         }
 
         return {};
@@ -96,7 +98,7 @@ expected<void, string> apply_capture_option(PlayPacketCaptureOptions& options, s
         } else if (value == "s2c") {
             options.direction = PacketDirection::ServerToClient;
         } else {
-            return unexpected("Capture direction must be both, c2s or s2c.");
+            return unexpected(community_messages().text("cli.capture.options.capture_direction"));
         }
 
         return {};
@@ -104,14 +106,14 @@ expected<void, string> apply_capture_option(PlayPacketCaptureOptions& options, s
 
     if (option == "--capture-max-bytes") {
         if (value.empty()) {
-            return unexpected("Capture byte limit must be a nonnegative integer; 0 means unlimited.");
+            return unexpected(community_messages().text("cli.capture.options.byte_limit"));
         }
 
         uint64_t limit = 0;
         const auto parsed = from_chars(value.data(), value.data() + value.size(), limit);
 
         if (parsed.ec != errc{} || parsed.ptr != value.data() + value.size()) {
-            return unexpected("Capture byte limit must be a nonnegative integer; 0 means unlimited.");
+            return unexpected(community_messages().text("cli.capture.options.byte_limit"));
         }
 
         options.maximum_bytes = limit;
@@ -134,7 +136,7 @@ expected<void, string> apply_capture_option(PlayPacketCaptureOptions& options, s
         return {};
     }
 
-    return unexpected("Unknown capture option: " + string(option));
+    return unexpected(community_messages().text("cli.capture.options.unknown_capture", {{"option", option}}));
 }
 
 }

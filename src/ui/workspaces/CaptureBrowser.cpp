@@ -3,8 +3,9 @@
 #include "ui/workspaces/CaptureBrowser.hpp"
 
 #include "control/PacketInspection.hpp"
-#include "ui/workspaces/TuiCaptureFiles.hpp"
 #include "ui/components/TuiLayout.hpp"
+#include "ui/localization/Localization.hpp"
+#include "ui/workspaces/TuiCaptureFiles.hpp"
 
 #include <boost/asio/signal_set.hpp>
 #include <ftxui/component/component.hpp>
@@ -709,7 +710,7 @@ bool CaptureBrowser::key(unsigned char value) {
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream&, std::ostream& errors) {
     if (!TerminalUi::supported()) {
-        errors << "Offline TUI requires an interactive terminal; omit --tui for text output.\n";
+        errors << community_messages().text("cli.capture.terminal");
 
         return 1;
     }
@@ -726,7 +727,7 @@ int run_capture_browser(const CaptureInspectionOptions& options, std::ostream&, 
 
         return files.exit_status();
     } catch (const std::exception& error) {
-        errors << "Offline browser failed: " << error.what() << '\n';
+        errors << community_messages().text("cli.capture.browser_failed", {{"reason", error.what()}});
 
         return 1;
     }
