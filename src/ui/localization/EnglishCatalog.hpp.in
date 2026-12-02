@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+#include <string_view>
+
+namespace m1tmc {
+
+inline constexpr std::string_view ENGLISH_CATALOG = R"catalog(@M1TMC_ENGLISH_CATALOG@)catalog";
+
+}

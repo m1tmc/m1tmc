@@ -8,11 +8,16 @@
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
 #include "protocol/ProtocolCoverage.hpp"
+#include "platform/Files.hpp"
+#include "ui/localization/Localization.hpp"
 #include "ui/workspaces/CaptureBrowser.hpp"
+
 
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <exception>
 #include <iostream>
 #include <optional>
@@ -62,7 +67,7 @@ using std::vector;
 
 int inspect_mutations(span<const string_view> arguments) {
     if (arguments.size() == 1 && arguments[0] == "--help") {
-        cout << "Usage: m1tmc inspect-mutations <path> [case-index]\nRegenerates and verifies a saved mutation batch locally. Nothing sent.\n";
+        cout << "Usage: m1tmc inspect-mutations <path> [case-index]\n" << m1tmc::community_messages().text("cli.mutation_help");
         return 0;
     }
 
@@ -92,7 +97,7 @@ int inspect_mutations(span<const string_view> arguments) {
         parsed.ptr != value.data() + value.size() ||
         index == 0 ||
         index > batch->cases.size()) {
-        cerr << "Select a positive case index from the saved batch.\n";
+        cerr << m1tmc::community_messages().text("cli.mutation_index");
         return 1;
     }
 
@@ -302,9 +307,30 @@ int run_proxy(span<const string_view> arguments) {
 }
 
 int main(int argc, char* argv[]) {
-    const vector<string_view> arguments(argv + 1, argv + argc);
+    vector<string_view> arguments(argv + 1, argv + argc);
 
     try {
+        const char* environment_language = std::getenv("M1TMC_LANGUAGE");
+        string_view language = environment_language && *environment_language ? environment_language : "en";
+
+        if (!arguments.empty() && arguments.front() == "--language") {
+            if (arguments.size() < 2) {
+                cerr << "--language requires a language tag.\n";
+                return 1;
+            }
+
+            language = arguments[1];
+            arguments.erase(arguments.begin(), arguments.begin() + 2);
+        }
+
+        const auto configuration = m1tmc::configuration_directory();
+        const auto catalogs = configuration.empty() ? std::filesystem::path{} : configuration / "translations";
+        m1tmc::community_messages() = m1tmc::Localization(language, catalogs);
+
+        if (!m1tmc::community_messages().warning().empty()) {
+            cerr << m1tmc::community_messages().warning() << '\n';
+        }
+
         const auto command_result = run_command(arguments);
 
         if (command_result.has_value()) {
@@ -313,7 +339,7 @@ int main(int argc, char* argv[]) {
 
         return run_proxy(arguments);
     } catch (const exception& error) {
-        cerr << "m1tmc could not start: " << error.what() << '\n';
+        cerr << m1tmc::community_messages().text("cli.start_failed", {{"reason", error.what()}}) << '\n';
         return 1;
     }
 }

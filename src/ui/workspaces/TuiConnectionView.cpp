@@ -4,6 +4,7 @@
 
 #include "ui/workspaces/TuiCaptureFiles.hpp"
 #include "ui/components/TuiLayout.hpp"
+#include "ui/localization/Localization.hpp"
 #include "platform/Files.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -451,7 +452,7 @@ string TuiConnection::render(size_t columns, size_t rows) {
     mouse_rows = 0;
 
     if (columns < MINIMUM_CONNECTION_COLUMNS - 1 || rows < MINIMUM_CONNECTION_ROWS) {
-        return "Resize to at least 60 columns x 18 rows. Ctrl+D quits.";
+        return community_messages().text("tui.resize", {{"columns", std::to_string(MINIMUM_CONNECTION_COLUMNS)}, {"rows", std::to_string(MINIMUM_CONNECTION_ROWS)}});
     }
 
     columns = std::min(columns, MAXIMUM_TERMINAL_COLUMNS);
@@ -590,7 +591,7 @@ Element TuiConnection::home_view() {
         listener_tone = TuiTone::Value;
 
         if (connections != 0) {
-            listener = "LISTENING | " + std::to_string(connections) + (connections == 1 ? " client connected" : " clients connected");
+            listener = community_messages().text("tui.clients", {}, connections);
         }
     }
 
@@ -613,7 +614,7 @@ Element TuiConnection::home_view() {
             lines.push_back(value("Inspection", "Forward only | encrypted traffic is opaque", TuiTone::Muted));
         }
     } else {
-        lines.push_back(value("Minecraft session", running && connections != 0 ? std::to_string(connections) + " connections | select in Workbench" : "No client connected", TuiTone::Muted));
+        lines.push_back(value("Minecraft session", running && connections != 0 ? std::to_string(connections) + " connections | select in Workbench" : community_messages().text("tui.no_client"), TuiTone::Muted));
     }
 
     lines.push_back(value("Capture", capture, current.state == ProxyConnectionState::Listening && capture != "Off" ? TuiTone::Value : TuiTone::Muted));
@@ -640,7 +641,7 @@ Element TuiConnection::home_view() {
     }
 
     return vbox({
-        text(" Home | Minecraft protocol workbench") | bold | color(tui_tone_color(TuiTone::Accent)),
+        paragraph(community_messages().text("tui.home_title")) | bold | color(tui_tone_color(TuiTone::Accent)),
         separator() | dim,
         text(""),
         overview,

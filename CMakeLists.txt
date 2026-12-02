@@ -325,7 +325,13 @@ if(TARGET m1tmc_javascript)
 endif()
 
 if(M1TMC_BUILD_TUI)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/translations/en.json" M1TMC_ENGLISH_CATALOG)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/translations/en.json")
+    configure_file("src/ui/localization/EnglishCatalog.hpp.in" "generated/EnglishCatalog.hpp" @ONLY)
+    install(DIRECTORY translations/ DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/m1tmc/translations" FILES_MATCHING PATTERN "*.json")
+
     add_library(m1tmc_ui STATIC
+        src/ui/localization/Localization.cpp
         ${M1TMC_TERMINAL_SOURCE}
         src/ui/TuiHelp.cpp
         src/ui/TuiModel.cpp
@@ -369,6 +375,7 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/TuiScripts.cpp
         src/ui/workspaces/TuiScriptsView.cpp
     )
+    target_include_directories(m1tmc_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(m1tmc_ui PUBLIC m1tmc_workbench ftxui::component)
 
     add_library(m1tmc_app STATIC

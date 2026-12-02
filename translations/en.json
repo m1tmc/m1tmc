@@ -1,0 +1,16 @@
+{
+    "language": "en",
+    "plural_rule": "one-other",
+    "messages": {
+        "cli.mutation_help": "Regenerates and verifies a saved mutation batch locally. Nothing sent.\n",
+        "cli.mutation_index": "Select a positive case index from the saved batch.\n",
+        "cli.start_failed": "m1tmc could not start: {reason}",
+        "tui.home_title": " Home | Minecraft protocol workbench",
+        "tui.no_client": "No client connected",
+        "tui.clients": {
+            "one": "LISTENING | {count} client connected",
+            "other": "LISTENING | {count} clients connected"
+        },
+        "tui.resize": "Resize to at least {columns} columns x {rows} rows. Ctrl+D quits."
+    }
+}

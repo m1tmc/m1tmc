@@ -21,9 +21,19 @@ function(m1tmc_add_test name source library)
 endfunction()
 
 if(TARGET m1tmc)
+    if(UNIX)
+        add_test(NAME localization_cli_tests COMMAND "${CMAKE_COMMAND}"
+            "-DAPPLICATION=$<TARGET_FILE:m1tmc>"
+            "-DTEST_DIRECTORY=${PROJECT_BINARY_DIR}/test-data/localization"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/ui/LocalizationCliTests.cmake"
+        )
+    endif()
+
     add_test(NAME application_version_tests COMMAND m1tmc --version)
     set_tests_properties(application_version_tests PROPERTIES PASS_REGULAR_EXPRESSION "m1tmc Community ${PROJECT_VERSION}")
 endif()
+
+m1tmc_add_test(localization_tests ui/LocalizationTests.cpp m1tmc_ui)
 
 m1tmc_add_test(platform_files_tests core/PlatformFilesTests.cpp m1tmc_core)
 

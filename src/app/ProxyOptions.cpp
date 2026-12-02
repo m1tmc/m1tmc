@@ -199,6 +199,7 @@ string_view proxy_usage() {
            "[--script <javascript-file>] [--capture <path>] [--agent-socket <path>] [--tui <on|off>] [--capture-payload <full|metadata>] [--capture-direction <both|c2s|s2c>] "
            "[--capture-packets <all|id,id,...>] [--capture-max-bytes <bytes; 0=unlimited, default=67108864>] "
            "<listen-address> <listen-port> <target-address> <target-port>\n"
+           "Language: m1tmc --language <tag> [command or options]; M1TMC_LANGUAGE sets the default (en).\n"
            "First connection: F11 Settings, enter Server address and Server port, then Home > Start.\n"
            "Enter the Join from Minecraft address shown on Home in Minecraft Direct Connection. Home > Setup help explains the Java agent.\n"
            "Mutation inspection: m1tmc inspect-mutations <path> [case-index]\nScript validation: m1tmc script-check <path>\n"
