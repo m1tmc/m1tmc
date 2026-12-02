@@ -2,6 +2,8 @@
 
 #include "ui/terminal/TerminalLogView.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -130,7 +132,7 @@ string TerminalLogView::copy_selection() const {
     string result = tui_timestamp(metadata.timestamp_unix_ms * 1000) + " " + frozen.lines[index];
 
     if (metadata.truncated) {
-        result += "\n[Message truncated at retention limit]";
+        result += community_messages().text("tui.terminallog.message_truncated_at_retention_limit");
     }
 
     return result;
@@ -150,24 +152,23 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
     page.primary.paused = paused;
     page.stacked = columns < 110;
     page.primary_columns = columns * 60 / 100;
-    page.title = "Logs | " + string(paused ? "paused view; logging continues" : "live tail");
+    page.title = (paused ? community_messages().text("tui.terminallog.logs_paused_view_logging_continues") : community_messages().text("tui.terminallog.logs_live_tail"));
     page.status = {
-        to_string(matches.size()) + "/" + to_string(frozen.lines.size()) + " retained | limit 256 x 8 KiB | " +
-        to_string(frozen.discarded) + " discarded | " + to_string(frozen.truncated) + " truncated"
+        community_messages().text("tui.terminallog.retained_limit_256_x_8_kib_discarded_truncated", {{"matches_count", to_string(matches.size())}, {"frozen_lines_count", to_string(frozen.lines.size())}, {"frozen_discarded", to_string(frozen.discarded)}, {"frozen_truncated", to_string(frozen.truncated)}})
     };
 
     if (!filter.empty()) {
-        page.status.push_back("Filter: " + filter);
+        page.status.push_back(community_messages().text("tui.terminallog.filter", {{"filter", filter}}));
     }
 
     page.sections = {
-        {"1 All output", '1', true, severity == '1'},
-        {"2 Warnings + errors", '2', true, severity == '2'},
-        {"3 Errors", '3', true, severity == '3'}
+        {community_messages().text("tui.terminallog.1_all_output"), '1', true, severity == '1'},
+        {community_messages().text("tui.terminallog.2_warnings_errors"), '2', true, severity == '2'},
+        {community_messages().text("tui.terminallog.3_errors"), '3', true, severity == '3'}
     };
 
-    page.primary.title = "Application output (all connections)";
-    page.primary.heading = "TIME (UTC)    LEVEL   MESSAGE / CATEGORY";
+    page.primary.title = community_messages().text("tui.terminallog.application_output_all_connections");
+    page.primary.heading = community_messages().text("tui.terminallog.time_utc_level_message_category");
     page.primary.wrap = false;
     page.primary.focused = true;
     page.primary.selectable = !matches.empty();
@@ -198,7 +199,7 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
     }
 
     if (matches.empty()) {
-        page.primary.lines = {frozen.lines.empty() ? "No application output retained yet." : "No retained messages match. Use 1 All output or x Clear filter."};
+        page.primary.lines = {frozen.lines.empty() ? community_messages().text("tui.terminallog.no_application_output_retained_yet") : community_messages().text("tui.terminallog.no_retained_messages_match_use_1_all_output_or")};
         page.primary.heading.clear();
         page.primary.compact = true;
         page.resizable = false;
@@ -208,12 +209,12 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
         const auto& metadata = frozen.metadata[index];
 
         page.primary.selected = selected;
-        page.secondary.title = "Selected message | " + tui_timestamp(metadata.timestamp_unix_ms * 1000);
+        page.secondary.title = community_messages().text("tui.terminallog.selected_message", {{"metadata_timestamp_unix_ms", tui_timestamp(metadata.timestamp_unix_ms * 1000)}});
         page.secondary.offset = detail_offset;
         page.secondary.lines = wrap_terminal_lines(frozen.lines[index], MAXIMUM_PANEL_LINE_CHARACTERS);
 
         if (metadata.truncated) {
-            page.secondary.lines.push_back("[Message truncated at 8 KiB retention limit]");
+            page.secondary.lines.push_back(community_messages().text("tui.terminallog.message_truncated_at_8_kib_retention_limit"));
         }
 
         for (const auto& line : page.secondary.lines) {
@@ -223,12 +224,12 @@ TuiPage TerminalLogView::render(size_t rows, TerminalLog& log, size_t columns) {
         page.primary_rows = std::min(size_t{8}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2));
     }
 
-    page.shortcuts = {"Arrows / wheel select | PgUp/PgDn page | [ ] details | Esc packets"};
+    page.shortcuts = {community_messages().text("tui.terminallog.arrows_wheel_select_pgup_pgdn_page_details_esc_packets")};
     page.actions = {
-        {paused ? "Space Resume live" : "Space Pause view", ' '},
-        {"/ Filter", '/'},
-        {"x Clear filter", 'x', !filter.empty()},
-        {"y Copy message", 'y', !matches.empty()}
+        {paused ? community_messages().text("tui.terminallog.space_resume_live") : community_messages().text("tui.terminallog.space_pause_view"), ' '},
+        {community_messages().text("tui.terminallog.filter_2"), '/'},
+        {community_messages().text("tui.terminallog.x_clear_filter"), 'x', !filter.empty()},
+        {community_messages().text("tui.terminallog.y_copy_message"), 'y', !matches.empty()}
     };
 
     return page;

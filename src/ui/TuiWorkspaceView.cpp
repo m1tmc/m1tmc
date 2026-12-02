@@ -2,6 +2,8 @@
 
 #include "ui/TuiWorkspace.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/screen/screen.hpp>
 
@@ -118,44 +120,47 @@ void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t row
 
 TuiPage TuiWorkspace::render_info(size_t, size_t) {
     TuiPage page_view;
-    page_view.title = help ? "Help | current workspace" : "Status | application and selected connection";
-    page_view.primary.title = status_diagnostics ? "Technical details" : "Operational summary";
+    page_view.title = help ? community_messages().text("tui.workspace.help_current_workspace") : community_messages().text("tui.workspace.status_application_and_selected_connection");
+    page_view.primary.title = status_diagnostics ? community_messages().text("tui.workspace.technical_details") : community_messages().text("tui.workspace.operational_summary");
 
     if (help) {
         if (help_section == 0) {
-            page_view.primary.title = "Essentials";
+            page_view.primary.title = community_messages().text("tui.workspace.essentials");
         } else if (help_section == 1) {
-            page_view.primary.title = "Workflow";
+            page_view.primary.title = community_messages().text("tui.workspace.workflow");
         } else {
-            page_view.primary.title = "Reference";
+            page_view.primary.title = community_messages().text("tui.workspace.reference");
         }
     }
 
     page_view.investigation = !help;
-    page_view.primary.lines = help ? help_lines() : vector<string>{"Application and listener"};
+    page_view.primary.lines = help ? help_lines() : vector<string>{community_messages().text("tui.workspace.application_and_listener")};
 
     if (!help) {
-        const auto extra = status ? status() : vector<string>{"Listener state unavailable", "Capture: off"};
+        vector<ConnectionStatusLine> extra;
+
+        if (status) {
+            extra = status();
+        } else {
+            extra.push_back({community_messages().text("tui.workspace.listener_state_unavailable")});
+            extra.push_back({community_messages().text("tui.workspace.capture_off")});
+        }
+
+        vector<bool> failed(page_view.primary.lines.size(), false);
 
         for (const auto& line : extra) {
-            const bool diagnostic = line.starts_with("JavaScript sources:") ||
-                line.starts_with("Records:") ||
-                line.starts_with("Payload:") ||
-                line.starts_with("Packet IDs:") ||
-                line.starts_with("Byte/record counters") ||
-                line.starts_with("File:") ||
-                line.starts_with("Output queue:") ||
-                line == "Output events dropped: 0 | sink failures: 0";
-
-            if (!diagnostic || status_diagnostics) {
-                page_view.primary.lines.push_back(line);
+            if (!line.diagnostic || status_diagnostics) {
+                page_view.primary.lines.push_back(line.text);
+                failed.push_back(line.failed);
             }
         }
 
-        page_view.primary.lines.push_back("Minecraft sessions: " + to_string(model.sessions.size()) + " active");
+        page_view.primary.lines.push_back(community_messages().text("tui.workspace.minecraft_sessions_active", {{"model_sessions_count", to_string(model.sessions.size())}}));
         page_view.primary.lines.push_back("");
         const auto selected = status_diagnostics ? model.status_lines() : model.operational_status();
         page_view.primary.lines.insert(page_view.primary.lines.end(), selected.begin(), selected.end());
+
+        size_t row = 0;
 
         for (const auto& line : page_view.primary.lines) {
             const auto separator = line.find(": ");
@@ -165,35 +170,36 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
                 styles.push_back({0, separator, TuiTone::Muted});
             }
 
-            if (line.starts_with("Capture: FAILED") || line.starts_with("Proxy error:")) {
+            if (row < failed.size() && failed[row]) {
                 styles = {{0, line.size(), TuiTone::Error}};
             }
 
             page_view.primary.styles.push_back(std::move(styles));
+            ++row;
         }
     }
 
     page_view.primary.offset = info_offset;
-    page_view.shortcuts = {"Up/Down scroll | PgUp/PgDn page | Tab connection | Esc packets"};
-    page_view.actions = {{"? Help", '?'}};
+    page_view.shortcuts = {community_messages().text("tui.workspace.up_down_scroll_pgup_pgdn_page_tab_connection_esc")};
+    page_view.actions = {{community_messages().text("tui.workspace.help"), '?'}};
 
     if (!help) {
-        page_view.sections = {{"1 Summary", '1', true, !status_diagnostics}, {"2 Details", '2', true, status_diagnostics}};
-        page_view.actions.push_back({status_diagnostics ? "d Summary" : "d Diagnostics", 'd'});
-        page_view.actions.push_back({"i Packets", 'i'});
+        page_view.sections = {{community_messages().text("tui.workspace.1_summary"), '1', true, !status_diagnostics}, {community_messages().text("tui.workspace.2_details"), '2', true, status_diagnostics}};
+        page_view.actions.push_back({status_diagnostics ? community_messages().text("tui.workspace.d_summary") : community_messages().text("tui.workspace.d_diagnostics"), 'd'});
+        page_view.actions.push_back({community_messages().text("tui.workspace.i_packets"), 'i'});
     }
 
     if (help) {
-        page_view.shortcuts = {"Arrows / wheel scroll | Tab help section | Esc returns to workspace"};
+        page_view.shortcuts = {community_messages().text("tui.workspace.arrows_wheel_scroll_tab_help_section_esc_returns_to")};
         page_view.sections = {
-            {"1 Essentials", '1', true, help_section == 0},
-            {"2 Workflow", '2', true, help_section == 1},
-            {"3 Reference", '3', true, help_section == 2}
+            {community_messages().text("tui.workspace.1_essentials"), '1', true, help_section == 0},
+            {community_messages().text("tui.workspace.2_workflow"), '2', true, help_section == 1},
+            {community_messages().text("tui.workspace.3_reference"), '3', true, help_section == 2}
         };
-        page_view.actions.front().label = "? Close help";
+        page_view.actions.front().label = community_messages().text("tui.workspace.close_help");
 
         if (!mutations.visible || byte_inspector_visible()) {
-            page_view.actions.push_back({"Ctrl+L Layout", TERMINAL_KEY_LAYOUT});
+            page_view.actions.push_back({community_messages().text("tui.workspace.ctrl_l_layout"), TERMINAL_KEY_LAYOUT});
         }
     }
 
@@ -231,7 +237,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
                     model.packet_list_visible() &&
                     !model.history.entries.empty()
                 ) {
-                    result.actions.insert(result.actions.begin(), {"n Draft selected packet", 'n'});
+                    result.actions.insert(result.actions.begin(), {community_messages().text("tui.workspace.n_draft_selected_packet"), 'n'});
                 }
 
                 break;
@@ -272,46 +278,46 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     }
 
     if (filter_kind) {
-        string label = "Packet ID";
+        string label = community_messages().text("tui.workspace.packet_id");
 
         if (filter_kind == 'L') {
-            label = "Log search";
+            label = community_messages().text("tui.workspace.log_search");
         } else if (filter_kind == 'C') {
-            label = "Catalog search";
+            label = community_messages().text("tui.workspace.catalog_search");
         } else if (filter_kind == 'p') {
-            label = "Catalog protocol";
+            label = community_messages().text("tui.workspace.catalog_protocol");
         } else if (filter_kind == '/') {
-            label = "Name contains";
+            label = community_messages().text("tui.workspace.name_contains");
         } else if (filter_kind == 'z') {
-            label = "Bytes min:max";
+            label = community_messages().text("tui.workspace.bytes_min_max");
         } else if (filter_kind == 'x') {
-            label = "Hide Play IDs";
+            label = community_messages().text("tui.workspace.hide_play_ids");
         } else if (filter_kind == 'W') {
-            label = "Watch Play IDs";
+            label = community_messages().text("tui.workspace.watch_play_ids");
         }
 
         const string prefix = label + ": ";
         const size_t available = columns > prefix.size() + 1 ? columns - prefix.size() - 1 : 0;
         result.prompt = prefix + tui_text_tail(filter_text, available) + '_';
-        result.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
-        result.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        result.shortcuts = {community_messages().text("tui.workspace.enter_apply_ctrl_u_clear_esc_cancel")};
+        result.actions = {{community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
         result.sections.clear();
     }
 
     const bool layout_available = !help && !input_active() && (!mutations.visible || result.byte_inspector);
 
     if (layout_controls && layout_available) {
-        result.title += " | Layout controls";
+        result.title += community_messages().text("tui.workspace.layout_controls");
         result.sections.clear();
         result.actions = {
-            {"r Reset pane sizes", 'r', result.resizable && !result.secondary.title.empty()},
-            {packet_colors_enabled() ? "c Packet colors: on" : "c Packet colors: off", 'c'},
-            {"Ctrl+L Done", TERMINAL_KEY_LAYOUT}
+            {community_messages().text("tui.workspace.r_reset_pane_sizes"), 'r', result.resizable && !result.secondary.title.empty()},
+            {packet_colors_enabled() ? community_messages().text("tui.workspace.c_packet_colors_on") : community_messages().text("tui.workspace.c_packet_colors_off"), 'c'},
+            {community_messages().text("tui.workspace.ctrl_l_done"), TERMINAL_KEY_LAYOUT}
         };
         result.shortcuts = {
-            "Drag the pane border | Release saves | Esc cancels an active drag",
-            "Movement faded cyan | Entities vintage red | Inventory sage | Chat brass | World mauve",
-            "Connection gray | NO_COLOR disables packet colors | Esc closes controls"
+            community_messages().text("tui.workspace.drag_the_pane_border_release_saves_esc_cancels_an"),
+            community_messages().text("tui.workspace.movement_faded_cyan_entities_vintage_red_inventory_sage_chat"),
+            community_messages().text("tui.workspace.connection_gray_no_color_disables_packet_colors_esc_closes")
         };
     }
 
@@ -330,11 +336,11 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
     }
 
     if (!help && !input_active() && page != Page::Status) {
-        result.actions.push_back({"? Help", '?'});
+        result.actions.push_back({community_messages().text("tui.workspace.help"), '?'});
     }
 
     if (!context_actions(result).empty()) {
-        result.actions.push_back({"Shift+F10 Actions", TERMINAL_KEY_ACTIONS});
+        result.actions.push_back({community_messages().text("tui.workspace.shift_f10_actions"), TERMINAL_KEY_ACTIONS});
     }
 
     for (auto& hint : result.shortcuts) {
@@ -373,12 +379,12 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         !help &&
         !input_active() &&
         !result.actions.empty() &&
-        (result.shortcuts.empty() || !result.shortcuts.front().starts_with("Shift+Tab"))
+        !result.action_focus_hint
     ) {
         if (result.shortcuts.empty()) {
-            result.shortcuts.push_back("Shift+Tab actions");
+            result.shortcuts.push_back(community_messages().text("tui.workspace.shift_tab_actions"));
         } else {
-            result.shortcuts.front().insert(0, "Shift+Tab actions | ");
+            result.shortcuts.front().insert(0, community_messages().text("tui.workspace.shift_tab_actions_2"));
         }
     }
 
@@ -398,16 +404,16 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
 }
 
 void TuiWorkspace::build_controls() {
-    constexpr array<string_view, 9> labels{
-        "F1 Packets",
-        "F2 Repeater",
-        "F3 Intercept",
-        "F4 Entities",
-        "F5 Server",
-        "F6 Scripts",
-        "F7 Runs",
-        "F8 Status",
-        "F9 Logs"
+    const array<string, 9> labels{
+        community_messages().text("tui.workspace.f1_packets"),
+        community_messages().text("tui.workspace.f2_repeater"),
+        community_messages().text("tui.workspace.f3_intercept"),
+        community_messages().text("tui.workspace.f4_entities"),
+        community_messages().text("tui.workspace.f5_server"),
+        community_messages().text("tui.workspace.f6_scripts"),
+        community_messages().text("tui.workspace.f7_runs"),
+        community_messages().text("tui.workspace.f8_status"),
+        community_messages().text("tui.workspace.f9_logs")
     };
 
     for (size_t index = 0; index < labels.size(); ++index) {
@@ -460,7 +466,7 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
         menu_binding.reset();
         cancel_drag();
         file_click.reset();
-        return "m1tmc: terminal must be at least 80 columns x 24 rows.\r\nResize the terminal, or press Ctrl+D to quit.";
+        return community_messages().text("tui.workspace.m1tmc_terminal_must_be_at_least_80_columns_x");
     }
 
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
@@ -469,7 +475,7 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     if (top_rows >= rows) {
         cancel_drag();
         file_click.reset();
-        return "Resize the terminal to show the Workbench.";
+        return community_messages().text("tui.workspace.resize_the_terminal_to_show_the_workbench");
     }
 
     rows -= top_rows;

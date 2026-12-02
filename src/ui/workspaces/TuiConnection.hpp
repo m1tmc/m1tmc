@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/ProxyConnection.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "ui/components/TuiTextInput.hpp"
@@ -110,8 +112,10 @@ private:
     bool pane_open = false;
     int category = Connection;
     int log_mode = 0;
-    std::vector<std::string> categories{"Connection", "Capture", "Appearance", "Logging"};
-    std::vector<std::string> log_modes{"All packets", "Important packets", "No packet logs"};
+    int language_index = 0;
+    std::vector<std::string> languages;
+    std::vector<std::string> categories{community_messages().text("tui.connection.connection"), community_messages().text("tui.connection.capture"), community_messages().text("tui.connection.appearance"), community_messages().text("tui.connection.logging")};
+    std::vector<std::string> log_modes{community_messages().text("tui.connection.all_packets"), community_messages().text("tui.connection.important_packets"), community_messages().text("tui.connection.no_packet_logs")};
     std::vector<std::string> pane_labels;
     std::vector<TuiPaneView> pane_views;
     ProxyConnectionSnapshot current;
@@ -129,9 +133,9 @@ private:
     int mode = AgentIntercept;
     int payload = FullPayload;
     int direction = BothDirections;
-    std::vector<std::string> modes{"Inspect (Java agent)", "Forward only (no agent)", "Inspect (offline server)"};
-    std::vector<std::string> payloads{"Full bytes", "Metadata only"};
-    std::vector<std::string> directions{"Both", "To server", "To client"};
+    std::vector<std::string> modes{community_messages().text("tui.connection.inspect_java_agent"), community_messages().text("tui.connection.forward_only_no_agent"), community_messages().text("tui.connection.inspect_offline_server")};
+    std::vector<std::string> payloads{community_messages().text("tui.connection.full_bytes"), community_messages().text("tui.connection.metadata_only")};
+    std::vector<std::string> directions{community_messages().text("tui.connection.both"), community_messages().text("tui.connection.to_server"), community_messages().text("tui.connection.to_client")};
     std::vector<ftxui::Component> inputs;
     std::vector<SettingsCategory> input_categories;
     std::vector<std::shared_ptr<TuiTextInput>> input_states;
@@ -175,6 +179,7 @@ private:
     ftxui::Component width_input;
     ftxui::Component height_input;
     ftxui::Component log_input;
+    ftxui::Component language_input;
     ftxui::Component discard_button;
     ftxui::Component reset_button;
     ftxui::Component root;

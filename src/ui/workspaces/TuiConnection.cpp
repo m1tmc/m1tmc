@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiConnection.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "ui/workspaces/TuiCaptureFiles.hpp"
 #include "ui/components/TuiLayout.hpp"
 
@@ -79,7 +81,7 @@ TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess 
     for (const auto& view : TUI_PANE_VIEWS) {
         if (view.supports_panes) {
             pane_views.push_back(view);
-            pane_labels.emplace_back(view.label);
+            pane_labels.push_back(community_messages().text(view.label_key));
         }
     }
 
@@ -166,20 +168,20 @@ string TuiConnection::server_endpoint() const {
         }
     }
 
-    return settings.server_address.empty() ? "Not configured" : endpoint(settings.server_address, settings.server_port);
+    return settings.server_address.empty() ? community_messages().text("tui.connection.not_configured") : endpoint(settings.server_address, settings.server_port);
 }
 
 string TuiConnection::settings_status() const {
-    string status = "Not saved";
+    string status = community_messages().text("tui.connection.not_saved");
 
     if (saved_settings) {
-        status = settings == *saved_settings ? "Saved" : "Unsaved changes";
+        status = settings == *saved_settings ? community_messages().text("tui.connection.saved") : community_messages().text("tui.connection.unsaved_changes");
     }
 
     if (checked_settings && settings == *checked_settings) {
-        status += validation_error.empty() ? " | Valid inputs" : " | Invalid inputs";
+        status += validation_error.empty() ? community_messages().text("tui.connection.valid_inputs") : community_messages().text("tui.connection.invalid_inputs");
     } else {
-        status += " | Not checked";
+        status += community_messages().text("tui.connection.not_checked");
     }
 
     return status;
@@ -242,12 +244,18 @@ void TuiConnection::load_preferences() {
     }
 
     opened_preferences = preferences;
+    const auto directory = preferences_access.file.empty() ? std::filesystem::path{} : preferences_access.file.parent_path() / "translations";
+    languages = Localization::available_languages(directory);
+    const auto selected = std::ranges::find(languages, preferences.language);
+
+    language_index = selected == languages.end() ? 0 : static_cast<int>(selected - languages.begin());
+
     load_pane();
 }
 
 void TuiConnection::load_pane() {
     editing_pane = pane_index;
-    pane_title = string(pane_views[static_cast<size_t>(pane_index)].label);
+    pane_title = community_messages().text(pane_views[static_cast<size_t>(pane_index)].label_key);
     const auto key = string(pane_views[static_cast<size_t>(pane_index)].key);
     const auto found = preferences.panes.find(key);
     const auto size = found == preferences.panes.end() ? TuiPaneSize{} : found->second;
@@ -260,7 +268,7 @@ bool TuiConnection::store_pane() {
     const auto height = parse_tui_pane_percent(pane_height);
 
     if (!width || !height) {
-        notice = string(!width ? "Width: " : "Height: ") + (!width ? width.error() : height.error());
+        notice = string(!width ? community_messages().text("tui.connection.width") : community_messages().text("tui.connection.height")) + (!width ? width.error() : height.error());
         notice_error = true;
         (!width ? width_input : height_input)->TakeFocus();
 
@@ -345,7 +353,7 @@ bool TuiConnection::can_discard() const {
 
 string TuiConnection::preferences_status() const {
     if (!saved_preferences) {
-        return preferences_edited() ? "Unsaved changes" : "Active values | Not saved";
+        return preferences_edited() ? community_messages().text("tui.connection.unsaved_changes") : community_messages().text("tui.connection.active_values_not_saved");
     }
 
     const auto key = string(pane_views[static_cast<size_t>(editing_pane)].key);
@@ -355,11 +363,15 @@ string TuiConnection::preferences_status() const {
         pane_width == pane_percent(size.width_percent) &&
         pane_height == pane_percent(size.height_percent);
 
-    if (saved) {
-        return "Saved | Active";
+    if (saved && preferences.language != community_messages().language()) {
+        return community_messages().text("tui.connection.language_pending");
     }
 
-    return preferences_edited() ? "Unsaved changes | Not applied" : "Active values | Not saved";
+    if (saved) {
+        return community_messages().text("tui.connection.saved_active");
+    }
+
+    return preferences_edited() ? community_messages().text("tui.connection.unsaved_changes_not_applied") : community_messages().text("tui.connection.active_values_not_saved");
 }
 
 void TuiConnection::discard_settings() {
@@ -376,7 +388,7 @@ void TuiConnection::discard_settings() {
         }
     }
 
-    notice = "Edits discarded.";
+    notice = community_messages().text("tui.connection.edits_discarded");
     notice_error = false;
 }
 
@@ -401,6 +413,7 @@ void TuiConnection::reset_category() {
         settings.play_log = defaults.play_log;
     } else {
         preferences = TuiPreferences{};
+        language_index = 0;
         load_pane();
     }
 
@@ -412,7 +425,7 @@ void TuiConnection::reset_category() {
         }
     }
 
-    notice = "Category defaults restored in the editor. Save to keep them; Discard to undo.";
+    notice = community_messages().text("tui.connection.category_defaults_restored_in_the_editor_save_to_keep");
     notice_error = false;
 }
 
@@ -438,7 +451,7 @@ vector<Component> TuiConnection::category_controls() const {
     }
 
     if (category == Appearance && preferences_access.save) {
-        return {colors_input, pane_input, width_input, height_input};
+        return {colors_input, pane_input, width_input, height_input, language_input};
     }
 
     if (category == Logging) {
@@ -473,7 +486,7 @@ void TuiConnection::start() {
     }
 
     applied_settings = settings;
-    notice = "Starting...";
+    notice = community_messages().text("tui.connection.starting");
     refresh();
 }
 
@@ -484,7 +497,7 @@ void TuiConnection::save() {
         }
 
         if (preferences_access.read && preferences_access.read().current != opened_preferences) {
-            notice = "Workbench preferences changed. Discard these edits to load the current values before saving.";
+            notice = community_messages().text("tui.connection.workbench_preferences_changed_discard_these_edits_to_load_the");
             notice_error = true;
 
             return;
@@ -492,12 +505,16 @@ void TuiConnection::save() {
 
         const auto saved = preferences_access.save(preferences);
         notice_error = !saved;
-        notice = saved ? "Appearance saved and active." : saved.error();
+        notice = saved ? community_messages().text("tui.connection.appearance_saved_and_active") : saved.error();
 
         if (saved) {
             opened_preferences = preferences;
             saved_preferences = preferences;
             preferences_error.clear();
+
+            if (preferences.language != community_messages().language()) {
+                notice = community_messages().text("tui.connection.language_saved");
+            }
         }
 
         return;
@@ -519,11 +536,11 @@ void TuiConnection::save() {
     saved_settings = settings;
 
     if (current.state == ProxyConnectionState::Stopped) {
-        notice = "Saved for next launch. Start uses these values.";
+        notice = community_messages().text("tui.connection.saved_for_next_launch_start_uses_these_values");
     } else if (applied_settings && active_settings_match(settings, *applied_settings)) {
-        notice = "Saved. The current connection already uses these values.";
+        notice = community_messages().text("tui.connection.saved_the_current_connection_already_uses_these_values");
     } else {
-        notice = "Saved for next Start. Stop, Start again, then reconnect Minecraft.";
+        notice = community_messages().text("tui.connection.saved_for_next_start_stop_start_again_then_reconnect");
     }
 }
 
@@ -634,7 +651,7 @@ void TuiConnection::configure() {
 void TuiConnection::stop() {
     access.stop();
     home();
-    notice = "Stopped. Configure the server or start again.";
+    notice = community_messages().text("tui.connection.stopped_configure_the_server_or_start_again");
     notice_error = false;
     refresh();
 }

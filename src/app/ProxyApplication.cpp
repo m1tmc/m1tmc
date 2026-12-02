@@ -42,7 +42,7 @@ ProxyApplication::~ProxyApplication() {
 
 void ProxyApplication::run() {
     if (options.tui && !TerminalUi::supported()) {
-        throw runtime_error(community_messages().text("cli.connection.terminal"));
+        throw runtime_error(community_messages().text("tui.proxyapplication.tui_requires_an_interactive_terminal_with_term_set_not"));
     }
 
     const auto target = resolve_target();
@@ -60,7 +60,7 @@ void ProxyApplication::run() {
 
 void ProxyApplication::run_interactive(ProxySettings settings, const path& settings_file, string message) {
     if (!TerminalUi::supported()) {
-        throw runtime_error(community_messages().text("cli.connection.interactive"));
+        throw runtime_error(community_messages().text("tui.proxyapplication.launching_without_arguments_requires_an_interactive_terminal_use_mode"));
     }
 
     ProxyConnectionAccess connection;
@@ -107,10 +107,7 @@ UpstreamTarget ProxyApplication::resolve_target() {
     const auto targets = resolver.resolve(options.target_host, to_string(options.target_port), error);
 
     if (error || targets.empty()) {
-        throw runtime_error(community_messages().text("cli.connection.resolve", {
-            {"host", options.target_host},
-            {"port", to_string(options.target_port)}
-        }));
+        throw runtime_error(community_messages().text("tui.proxyapplication.could_not_resolve_target_host", {{"host", options.target_host}, {"port", to_string(options.target_port)}}));
     }
 
     return {options.target_host, options.target_port, targets.begin()->endpoint()};
@@ -144,20 +141,20 @@ void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
     };
 
     const auto read_status = [this] {
-        auto lines = status_lines();
+        auto lines = status_report();
 
         if (proxy) {
             const auto endpoint = proxy->listen_endpoint();
             const auto address = endpoint.address().to_string();
             const auto listener = (endpoint.address().is_v6() ? '[' + address + ']' : address) + ':' + to_string(endpoint.port());
-            lines.insert(lines.begin(), "Connection status: listening | " + listener);
+            lines.insert(lines.begin(), {community_messages().text("tui.proxyapplication.connection_status_listening", {{"listener", listener}})});
         } else {
-            lines.insert(lines.begin(), connection_status.state == ProxyConnectionState::Starting ? "Connection status: starting" : "Connection status: stopped");
+            lines.insert(lines.begin(), {connection_status.state == ProxyConnectionState::Starting ? community_messages().text("tui.proxyapplication.connection_status_starting") : community_messages().text("tui.proxyapplication.connection_status_stopped")});
 
             if (connection_status.state == ProxyConnectionState::Stopped &&
                 !connection_status.message.empty() &&
                 connection_status.message != "Proxy stopped.") {
-                lines.push_back("Proxy error: " + connection_status.message);
+                lines.push_back({community_messages().text("tui.proxyapplication.proxy_error", {{"connection_status_message", connection_status.message}}), false, true});
             }
         }
 
@@ -197,7 +194,7 @@ void ProxyApplication::shutdown() {
     stop_proxy();
 
     if (tui) {
-        osyncstream(cout) << community_messages().text("cli.connection.closed");
+        osyncstream(cout) << community_messages().text("tui.proxyapplication.tui_closed_proxy_stopped");
     }
 }
 

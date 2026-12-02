@@ -3,6 +3,7 @@
 #pragma once
 
 #include "protocol/PacketContext.hpp"
+#include "ui/localization/Localization.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,11 +54,19 @@ struct SessionSnapshot {
                 break;
         }
 
-        return std::string(phase) + (protocol ? " | protocol " + std::to_string(*protocol) : " | negotiating protocol");
+        if (protocol) {
+            return community_messages().text("tui.session.phase_protocol", {{"phase", phase}, {"protocol", std::to_string(*protocol)}});
+        }
+
+        return community_messages().text("tui.session.negotiating", {{"phase", phase}});
     }
 
     std::string connection_label() const {
-        return (client_address.empty() ? std::string("Minecraft connection") : "Minecraft " + client_address) + " | " + phase_label();
+        if (client_address.empty()) {
+            return community_messages().text("tui.session.connection", {{"phase", phase_label()}});
+        }
+
+        return community_messages().text("tui.session.client", {{"address", client_address}, {"phase", phase_label()}});
     }
 
     bool can_observe_entities() const {

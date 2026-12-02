@@ -2,6 +2,8 @@
 
 #include "app/ConnectionService.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <boost/asio/error.hpp>
 #include <boost/system/system_error.hpp>
 
@@ -410,38 +412,46 @@ uint64_t ConnectionService::next_session_number() const {
 vector<string> ConnectionService::status_lines() const {
     vector<string> lines;
 
+    for (const auto& line : status_report()) {
+        lines.push_back(line.text);
+    }
+
+    return lines;
+}
+
+vector<ConnectionStatusLine> ConnectionService::status_report() const {
+    vector<ConnectionStatusLine> lines;
+
 #ifdef M1TMC_HAS_JAVASCRIPT
     if (javascript) {
         const auto script = javascript->snapshot();
-        lines.push_back("JavaScript: " + string(script.accepting_events ? "observing" : "stopped") + " | processed " + to_string(script.processed_packets) +
-            " | dropped " + to_string(script.dropped_packets) + " | log drops " + to_string(script.dropped_messages));
-        lines.push_back("JavaScript sources: " + to_string(script.loaded_source_files) + " files | " + to_string(script.loaded_source_bytes) +
-            " bytes | pending timers " + to_string(script.pending_timers));
+        lines.push_back({(script.accepting_events ? community_messages().text("tui.connectionservice.javascript_observing_processed_dropped_log_drops", {{"script_processed_packets", to_string(script.processed_packets)}, {"script_dropped_packets", to_string(script.dropped_packets)}, {"script_dropped_messages", to_string(script.dropped_messages)}}) : community_messages().text("tui.connectionservice.javascript_stopped_processed_dropped_log_drops", {{"script_processed_packets", to_string(script.processed_packets)}, {"script_dropped_packets", to_string(script.dropped_packets)}, {"script_dropped_messages", to_string(script.dropped_messages)}}))});
+        lines.push_back({community_messages().text("tui.connectionservice.javascript_sources_files_bytes_pending_timers", {{"script_loaded_source_files", to_string(script.loaded_source_files)}, {"script_loaded_source_bytes", to_string(script.loaded_source_bytes)}, {"script_pending_timers", to_string(script.pending_timers)}}), true});
     }
 #endif
 
     if (!capture) {
-        lines.push_back("Capture: off | output drops " + to_string(observations ? observations->dropped_events() : 0));
+        lines.push_back({community_messages().text("tui.connectionservice.capture_off_output_drops", {{"state", to_string(observations ? observations->dropped_events() : 0)}})});
     } else {
         const auto status = capture->status();
         string state;
 
         switch (status.state) {
             case CaptureState::Active:
-                state = "active";
+                state = community_messages().text("tui.connectionservice.active");
                 break;
             case CaptureState::LimitReached:
-                state = "stopped (size limit)";
+                state = community_messages().text("tui.connectionservice.stopped_size_limit");
                 break;
             case CaptureState::Failed:
-                state = "FAILED";
+                state = community_messages().text("tui.connectionservice.failed");
                 break;
         }
 
-        const auto limit = status.options.maximum_bytes ? to_string(status.options.maximum_bytes) : "unlimited";
-        lines.push_back("Capture: " + state + " | " + to_string(status.bytes) + "/" + limit + " bytes");
-        lines.push_back("File: " + options.capture_path->string());
-        lines.push_back("Records: " + to_string(status.records) + " | filtered events: " + to_string(status.filtered));
+        const auto limit = status.options.maximum_bytes ? to_string(status.options.maximum_bytes) : community_messages().text("tui.connectionservice.unlimited");
+        lines.push_back({community_messages().text("tui.connectionservice.capture_bytes", {{"state", state}, {"status_bytes", to_string(status.bytes)}, {"limit", limit}}), false, status.state == CaptureState::Failed});
+        lines.push_back({community_messages().text("tui.connectionservice.file", {{"capture_path_string", options.capture_path->string()}}), true});
+        lines.push_back({community_messages().text("tui.connectionservice.records_filtered_events", {{"status_records", to_string(status.records)}, {"status_filtered", to_string(status.filtered)}}), true});
 
         const auto payload = status.options.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
         string direction = "both";
@@ -449,9 +459,9 @@ vector<string> ConnectionService::status_lines() const {
             direction = *status.options.direction == PacketDirection::ClientToServer ? "c2s" : "s2c";
         }
 
-        lines.push_back("Payload: " + string(payload) + " | direction: " + direction);
+        lines.push_back({community_messages().text("tui.connectionservice.payload_direction", {{"payload", string(payload)}, {"direction", direction}}), true});
 
-        string identifiers = "Packet IDs: ";
+        string identifiers = community_messages().text("tui.connectionservice.packet_ids");
 
         if (status.options.packet_ids.empty()) {
             identifiers += "all";
@@ -466,49 +476,46 @@ vector<string> ConnectionService::status_lines() const {
             }
         }
 
-        lines.push_back(move(identifiers));
-        lines.push_back("Byte/record counters cover complete records accepted by the stream, possibly buffered.");
+        lines.push_back({move(identifiers), true});
+        lines.push_back({community_messages().text("tui.connectionservice.byte_record_counters_cover_complete_records_accepted_by_the"), true});
     }
 
     const auto progress = observations ? observations->progress() : PlayPacketDispatchProgress{};
     for (const auto& session : session_snapshots()) {
         const auto status = world_input_status(session.number);
         if (!status.diagnostic.empty()) {
-            lines.push_back("Connection " + session.identity + " | " + status.diagnostic);
+            lines.push_back({community_messages().text("tui.connectionservice.connection", {{"session_identity", session.identity}, {"status_diagnostic", status.diagnostic}})});
         }
         if (auto reference = entity_reference_status(session.number); !reference.empty()) {
-            lines.push_back(move(reference));
+            lines.push_back({move(reference)});
         }
     }
 
-    lines.push_back("World observation: accepted " + to_string(progress.accepted) + " | completed " + to_string(progress.completed) +
-        " | last sequence " + to_string(progress.last_sequence) + " | queued " + to_string(progress.queued_events) +
-        " / " + to_string(progress.queued_bytes) + " bytes");
-    lines.push_back("Output events dropped: " + to_string(observations ? observations->dropped_events() : 0) +
-        " | sink failures: " + to_string(observations ? observations->sink_failures() : 0));
+    lines.push_back({community_messages().text("tui.connectionservice.world_observation_accepted_completed_last_sequence_queued_bytes", {{"progress_accepted", to_string(progress.accepted)}, {"progress_completed", to_string(progress.completed)}, {"progress_last_sequence", to_string(progress.last_sequence)}, {"progress_queued_events", to_string(progress.queued_events)}, {"progress_queued_bytes", to_string(progress.queued_bytes)}})});
+    lines.push_back({community_messages().text("tui.connectionservice.output_events_dropped_sink_failures", {{"state", to_string(observations ? observations->dropped_events() : 0)}, {"state_2", to_string(observations ? observations->sink_failures() : 0)}}), !observations || (observations->dropped_events() == 0 && observations->sink_failures() == 0)});
 
     if (proxy) {
         for (const auto& failure : proxy->network_delay_errors()) {
-            lines.push_back(failure);
+            lines.push_back({failure});
         }
     }
 
     if (proxy || connection_status.state == ProxyConnectionState::Starting) {
-        lines.push_back("Server address: " + connection_address(options.target_host, options.target_port));
+        lines.push_back({community_messages().text("tui.connectionservice.server_address", {{"options_target_port", connection_address(options.target_host, options.target_port)}})});
     }
-    lines.push_back("Packet logs: " + string(options.play_log == PlayLogMode::All ? "all packets" : options.play_log == PlayLogMode::Important ? "important packets" : "no packet logs"));
-    lines.push_back("Output queue: " + to_string(observations ? observations->pending_chunks() : 0) + " pending chunk observations");
+    lines.push_back({(options.play_log == PlayLogMode::All ? community_messages().text("tui.connectionservice.packet_logs_all_packets") : (options.play_log == PlayLogMode::Important ? community_messages().text("tui.connectionservice.packet_logs_important_packets") : community_messages().text("tui.connectionservice.packet_logs_no_packet_logs")))});
+    lines.push_back({community_messages().text("tui.connectionservice.output_queue_pending_chunk_observations", {{"state", to_string(observations ? observations->pending_chunks() : 0)}}), true});
 
     if (campaign) {
         const auto current = campaign->snapshot();
 
         if (current.run_id) {
-            lines.push_back("Campaign: " + string(packet_campaign_status_name(current.status)) + " | session " + to_string(current.session));
+            lines.push_back({community_messages().text("tui.connectionservice.campaign_session", {{"current_status", string(packet_campaign_status_name(current.status))}, {"current_session", to_string(current.session)}})});
         } else {
-            lines.push_back("Campaign: idle");
+            lines.push_back({community_messages().text("tui.connectionservice.campaign_idle")});
         }
         if (!current.message.empty()) {
-            lines.push_back(current.message);
+            lines.push_back({current.message});
         }
     }
 

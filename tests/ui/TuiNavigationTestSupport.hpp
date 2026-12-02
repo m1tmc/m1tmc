@@ -86,7 +86,7 @@ struct WorkspaceFixture {
     PacketDraftStore drafts;
     TerminalLog log;
     InterceptionSnapshot intercept;
-    vector<string> status_lines{"Capture: off", "Output controls: \x1b[2J"};
+    vector<m1tmc::ConnectionStatusLine> status_lines{{"Capture: off"}, {"Output controls: \x1b[2J"}};
     uint64_t last_send_session = 0;
 
     unsigned sends = 0;

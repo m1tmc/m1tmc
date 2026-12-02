@@ -2,6 +2,8 @@
 
 #include "ui/terminal/TerminalUi.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "ui/terminal/TerminalIo.hpp"
 #include "ui/terminal/TerminalLog.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -422,7 +424,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             const auto workspace_frame = workspace->render(size.columns, size.rows, top_rows);
 
             if (size.rows < MINIMUM_WORKSPACE_ROWS || size.columns < MINIMUM_TERMINAL_COLUMNS) {
-                contents += "Workbench needs at least 80 columns x 24 rows.\r\nResize the terminal or press F10 for Home.";
+                contents += community_messages().text("tui.terminalui.workbench_needs_at_least_80_columns_x_24_rows");
             } else {
                 contents += workspace_frame;
                 caret = workspace->caret();

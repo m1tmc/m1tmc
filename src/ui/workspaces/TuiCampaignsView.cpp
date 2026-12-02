@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiCampaigns.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationInspection.hpp"
 
@@ -23,10 +25,10 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
     page.investigation = true;
     page.resizable = true;
     page.stacked = columns < 110;
-    page.title = "Runs | Saved results | read-only";
-    page.status.push_back(view == View::Files ? "Folder: " + directory.filename().string() : "Saved file: " + current_label);
+    page.title = community_messages().text("tui.campaigns.runs_saved_results_read_only");
+    page.status.push_back(view == View::Files ? community_messages().text("tui.campaigns.folder", {{"filename_string", directory.filename().string()}}) : community_messages().text("tui.campaigns.saved_file", {{"current_label", current_label}}));
     string detail;
-    page.primary.title = "Saved files";
+    page.primary.title = community_messages().text("tui.campaigns.saved_files");
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = selected;
@@ -43,34 +45,33 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
             page.primary.selectable = false;
             page.primary.double_click_opens = false;
             page.primary.compact = true;
-            page.primary.lines = {filter.empty() ? "No saved results. Use Save results in Packet experiments." : "No filenames match. x clears the filter."};
+            page.primary.lines = {filter.empty() ? community_messages().text("tui.campaigns.no_saved_results_use_save_results_in_packet_experiments") : community_messages().text("tui.campaigns.no_filenames_match_x_clears_the_filter")};
         }
 
         if (selected < files.size()) {
-            detail = preview ? investigation_summary(*preview) : "Selected file cannot be opened:\n" + preview_error;
+            detail = preview ? investigation_summary(*preview) : community_messages().text("tui.campaigns.selected_file_cannot_be_opened", {{"preview_error", preview_error}});
         }
     } else if (view == View::Variants && variants) {
-        page.title = "Runs | saved variants | read-only";
-        page.status.front() = packet_name(variants->source.packet, variants->source.context) + " | " + to_string(variants->cases.size()) + " generated cases | no execution result";
-        page.primary.title = "Saved candidates";
+        page.title = community_messages().text("tui.campaigns.runs_saved_variants_read_only");
+        page.status.front() = community_messages().text("tui.campaigns.generated_cases_no_execution_result", {{"source_context", packet_name(variants->source.packet, variants->source.context)}}, variants->cases.size());
+        page.primary.title = community_messages().text("tui.campaigns.saved_candidates");
         page.primary.selected = selected_case;
 
         for (const auto& item : variants->cases) {
-            page.primary.lines.push_back("Case " + to_string(item.index) + " | " + string(packet_mutation_status_name(item.status)) + " | " + item.change);
+            page.primary.lines.push_back(community_messages().text("tui.campaigns.case", {{"item_index", to_string(item.index)}, {"item_status", string(packet_mutation_status_name(item.status))}, {"item_change", item.change}}));
         }
 
         detail = technical ? describe_packet_mutation_case(*variants, selected_case + 1) : describe_packet_mutation_changes(*variants, selected_case + 1);
     } else if (view == View::Run && current) {
         const auto& item = current->cases[selected_case];
-        page.status.front() = "Saved experiment " + to_string(current->run_id) + " | recorded state: " + string(packet_campaign_status_name(current->status)) +
-            (current->session_closed ? " | connection closed" : "");
+        page.status.front() = (current->session_closed ? community_messages().text("tui.campaigns.saved_experiment_recorded_state_connection_closed", {{"current_run_id", to_string(current->run_id)}, {"current_status", string(packet_campaign_status_name(current->status))}}) : community_messages().text("tui.campaigns.saved_experiment_recorded_state_2", {{"current_run_id", to_string(current->run_id)}, {"current_status", string(packet_campaign_status_name(current->status))}}));
         const auto summary = tui_experiment_summary(*current);
         page.status.insert(page.status.end(), summary.begin(), summary.end());
         page.primary.selected = selected_case;
 
         if (responses) {
-            page.title = "Runs | Subsequent traffic | case " + to_string(item.index) + " | read-only";
-            page.primary.title = "Subsequent traffic | retained sequence";
+            page.title = community_messages().text("tui.campaigns.runs_subsequent_traffic_case_read_only", {{"item_index", to_string(item.index)}});
+            page.primary.title = community_messages().text("tui.campaigns.subsequent_traffic_retained_sequence");
             page.primary.selected = selected_response;
 
             for (const auto& response : item.responses.packets) {
@@ -83,42 +84,39 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
                 detail = describe_campaign_response(item.responses.packets[selected_response]);
             }
         } else {
-            page.primary.title = "Cases | saved write results";
-            page.primary.heading = "CASE  WRITE STATE        OBSERVED";
+            page.primary.title = community_messages().text("tui.campaigns.cases_saved_write_results");
+            page.primary.heading = tui_pad_columns(community_messages().text("tui.table.case"), 6) + tui_pad_columns(community_messages().text("tui.table.write_state"), 19) + community_messages().text("tui.table.observed");
 
             for (const auto& candidate : current->cases) {
                 const auto index = to_string(candidate.index);
                 const string state(tui_campaign_case_label(candidate.status));
-                page.primary.lines.push_back(index + string(6 - index.size(), ' ') + state + string(19 - state.size(), ' ') +
+                page.primary.lines.push_back(tui_pad_columns(index, 6) + tui_pad_columns(state, 19) +
                     to_string(candidate.responses.observed_packets));
-                page.primary.styles.push_back({{0, index.size(), TuiTone::Muted}, {6, state.size(), tui_campaign_case_tone(candidate.status)}});
+                page.primary.styles.push_back({{0, index.size(), TuiTone::Muted}, {6, tui_pad_columns(state, 19).size(), tui_campaign_case_tone(candidate.status)}});
             }
 
             if (technical) {
-                detail = "File: " + current_file.string() + "\n" + describe_packet_campaign(*current, item.index);
+                detail = community_messages().text("tui.campaigns.file_4", {{"current_file_string", current_file.string()}, {"item_index", describe_packet_campaign(*current, item.index)}});
             } else {
                 detail = tui_experiment_case_summary(item);
 
                 if (item.packet) {
-                    detail += "\n\nVariant: " + packet_name(*item.packet, current->context) + " | " + to_string(item.packet->payload.size()) + " bytes";
+                    detail += community_messages().text("tui.campaigns.variant_bytes", {{"current_context", packet_name(*item.packet, current->context)}, {"packet_payload_count", to_string(item.packet->payload.size())}});
                 }
             }
         }
     } else if (view == View::Comparison && current && baseline) {
-        page.title = "Runs | comparison | read-only";
-        page.status.front() = "Before: " + baseline_label + " | after: " + current_label;
+        page.title = community_messages().text("tui.campaigns.runs_comparison_read_only");
+        page.status.front() = community_messages().text("tui.campaigns.before_after", {{"baseline_label", baseline_label}, {"current_label", current_label}});
         detail = describe_packet_campaign_comparison(*baseline, *current);
 
         if (technical) {
-            detail = "Before file: " + baseline_file.string() + "\nAfter file: " + current_file.string() + "\n" + detail;
+            detail = community_messages().text("tui.campaigns.before_file_after_file", {{"baseline_file_string", baseline_file.string()}, {"current_file_string", current_file.string()}, {"detail", detail}});
         }
     } else if (view == View::Settings && settings) {
-        page.title = "Runs | experiment settings | read-only";
+        page.title = community_messages().text("tui.campaigns.runs_experiment_settings_read_only");
         const auto& options = settings->options;
-        detail = "Recipe: " + packet_mutation_recipe_text(settings->recipe) + "\nRange: " + to_string(options.first_case) + ".." +
-            to_string(options.last_case) + "\nDelay: " + to_string(options.delay_ms) + " ms\nObserve after write: " + to_string(options.response_ms) +
-            " ms\nWrite timeout: " + to_string(options.write_timeout_ms) +
-            " ms\n\nLoad settings in Packet experiments to prepare new variants. Nothing executes here.\n";
+        detail = community_messages().text("tui.campaigns.recipe_range_delay_ms_observe_after_write_ms_write", {{"settings_recipe", packet_mutation_recipe_text(settings->recipe)}, {"options_first_case", to_string(options.first_case)}, {"options_last_case", to_string(options.last_case)}, {"options_delay_ms", to_string(options.delay_ms)}, {"options_response_ms", to_string(options.response_ms)}, {"options_write_timeout_ms", to_string(options.write_timeout_ms)}});
     }
 
     if (view == View::Files && technical) {
@@ -126,18 +124,18 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
             detail += "\n";
         }
 
-        detail += "Directory: " + directory.string();
+        detail += community_messages().text("tui.campaigns.directory", {{"directory_string", directory.string()}});
 
         if (selected < files.size()) {
-            detail += "\nFile: " + files[selected].string();
+            detail += community_messages().text("tui.campaigns.file_5", {{"selected_string", files[selected].string()}});
         }
     }
 
     if (!detail.empty()) {
         if (technical) {
-            page.secondary.title = "Technical evidence";
+            page.secondary.title = community_messages().text("tui.campaigns.technical_evidence");
         } else {
-            page.secondary.title = view == View::Files ? "Selected investigation" : "Selected case | overview";
+            page.secondary.title = view == View::Files ? community_messages().text("tui.campaigns.selected_investigation") : community_messages().text("tui.campaigns.selected_case_overview");
         }
 
         page.secondary.lines = wrap_terminal_lines(detail, 4096);
@@ -153,64 +151,64 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
     }
 
     page.message = message;
-    page.shortcuts = {"j/k select | [ ] details | Esc packets | Saved files cannot send packets"};
+    page.shortcuts = {community_messages().text("tui.campaigns.j_k_select_details_esc_packets_saved_files_cannot")};
 
     if (view == View::Files) {
-        page.shortcuts = {"Click selects | Double-click/Enter opens | Saved files are read-only"};
+        page.shortcuts = {community_messages().text("tui.campaigns.click_selects_double_click_enter_opens_saved_files_are")};
     }
 
     if (current && view != View::Files) {
         page.sections = {
-            {"1 Cases", '1', true, view == View::Run && !responses},
-            {"2 Subsequent traffic", '2', true, view == View::Run && responses},
-            {"3 Compare", '3', baseline.has_value(), view == View::Comparison}
+            {community_messages().text("tui.campaigns.1_cases"), '1', true, view == View::Run && !responses},
+            {community_messages().text("tui.campaigns.2_subsequent_traffic"), '2', true, view == View::Run && responses},
+            {community_messages().text("tui.campaigns.3_compare"), '3', baseline.has_value(), view == View::Comparison}
         };
     }
 
-    page.actions = {{"o Open path", 'o'}, {"D Choose directory", 'D'}, {view == View::Files ? "l Refresh files" : "l Saved files", 'l'}};
+    page.actions = {{community_messages().text("tui.campaigns.o_open_path"), 'o'}, {community_messages().text("tui.campaigns.d_choose_directory"), 'D'}, {view == View::Files ? community_messages().text("tui.campaigns.l_refresh_files") : community_messages().text("tui.campaigns.l_saved_files"), 'l'}};
 
     if (view == View::Files) {
-        page.actions.insert(page.actions.begin(), {"Enter Open file", '\r', !files.empty()});
-        page.actions.push_back({"/ Filter files", '/'});
+        page.actions.insert(page.actions.begin(), {community_messages().text("tui.campaigns.enter_open_file"), '\r', !files.empty()});
+        page.actions.push_back({community_messages().text("tui.campaigns.filter_files"), '/'});
 
         if (!filter.empty()) {
-            page.actions.push_back({"x Clear filter", 'x'});
+            page.actions.push_back({community_messages().text("tui.terminallog.x_clear_filter"), 'x'});
         }
     } else if (current) {
-        page.actions.push_back({"b Set baseline", 'b'});
-        page.actions.push_back({"B Clear baseline", 'B', baseline.has_value()});
-        page.actions.push_back({view == View::Comparison ? "c Test cases" : "c Compare results", 'c', baseline.has_value()});
+        page.actions.push_back({community_messages().text("tui.campaigns.b_set_baseline"), 'b'});
+        page.actions.push_back({community_messages().text("tui.campaigns.b_clear_baseline"), 'B', baseline.has_value()});
+        page.actions.push_back({view == View::Comparison ? community_messages().text("tui.campaigns.c_test_cases") : community_messages().text("tui.campaigns.c_compare_results"), 'c', baseline.has_value()});
 
         if (view == View::Run) {
-            page.actions.push_back({responses ? "v Test cases" : "v Subsequent traffic", 'v'});
+            page.actions.push_back({responses ? community_messages().text("tui.campaigns.v_test_cases") : community_messages().text("tui.campaigns.v_subsequent_traffic"), 'v'});
             const auto& item = current->cases[selected_case];
             const bool inspectable = responses ?
                 selected_response < item.responses.packets.size() && !item.responses.packets[selected_response].payload_truncated :
                 item.packet.has_value();
-            page.actions.push_back({"u Inspect bytes", 'u', inspectable});
+            page.actions.push_back({community_messages().text("tui.campaigns.u_inspect_bytes"), 'u', inspectable});
         }
     }
 
     if (view == View::Variants && variants) {
-        page.actions.push_back({"u Candidate bytes", 'u', variants->cases[selected_case].packet.has_value()});
-        page.actions.push_back({"a Original bytes", 'a'});
+        page.actions.push_back({community_messages().text("tui.campaigns.u_candidate_bytes"), 'u', variants->cases[selected_case].packet.has_value()});
+        page.actions.push_back({community_messages().text("tui.campaigns.a_original_bytes"), 'a'});
     }
 
-    page.actions.push_back({"y Copy details", 'y', view != View::Files || !files.empty()});
-    page.actions.push_back({technical ? "i Overview" : "i Technical details", 'i'});
+    page.actions.push_back({community_messages().text("tui.campaigns.y_copy_details"), 'y', view != View::Files || !files.empty()});
+    page.actions.push_back({technical ? community_messages().text("tui.campaigns.i_overview") : community_messages().text("tui.campaigns.i_technical_details"), 'i'});
 
     if (editing != Input::None) {
-        string label = "Directory: ";
+        string label = community_messages().text("tui.campaigns.directory_2");
 
         if (editing == Input::Filter) {
-            label = "File filter: ";
+            label = community_messages().text("tui.campaigns.file_filter");
         } else if (editing == Input::File) {
-            label = "Open path: ";
+            label = community_messages().text("tui.campaigns.open_path");
         }
 
-        const size_t available = columns > label.size() ? columns - label.size() : 0;
+        const size_t available = columns > tui_character_column(label, label.size()) ? columns - tui_character_column(label, label.size()) : 0;
         page.prompt = label + tui_text_tail(input, available);
-        page.actions = {{"Enter Open", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{community_messages().text("tui.documenteditor.enter_open"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     }
 
     page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{5}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
@@ -220,28 +218,25 @@ TuiPage TuiCampaigns::render(size_t rows, size_t columns, const TuiPaneSize& byt
 
 string TuiCampaigns::investigation_summary(const SavedPacketInvestigation& investigation) {
     if (const auto* run = std::get_if<PacketCampaignSnapshot>(&investigation)) {
-        string result = "Run #" + to_string(run->run_id) + " | " + string(packet_campaign_status_name(run->status)) + "\n";
+        string result = community_messages().text("tui.campaigns.run", {{"run_run_id", to_string(run->run_id)}, {"run_status", string(packet_campaign_status_name(run->status))}});
         const auto candidate = std::ranges::find_if(run->cases, [](const auto& item) {
             return item.packet.has_value();
         });
-        result += (candidate == run->cases.end() ? "Candidate payload unavailable" : packet_name(*candidate->packet, run->context)) +
-            " | protocol " + to_string(run->context.protocol_version);
+        result += (candidate == run->cases.end() ? community_messages().text("tui.campaigns.candidate_payload_unavailable_protocol", {{"context_protocol_version", to_string(run->context.protocol_version)}}) : community_messages().text("tui.campaigns.protocol", {{"state", packet_name(*candidate->packet, run->context)}, {"context_protocol_version", to_string(run->context.protocol_version)}}));
         for (const auto& line : tui_experiment_summary(*run)) {
-            result += "\n" + line;
+            result += community_messages().text("tui.campaigns.summary", {{"line", line}});
         }
 
-        return result + "\nHistorical observations; server acceptance is unverified.";
+        return community_messages().text("tui.campaigns.historical_observations_server_acceptance_is_unverified", {{"result", result}});
     }
 
     if (const auto* settings = std::get_if<PacketCampaignSettings>(&investigation)) {
-        return "Experiment settings\n" + packet_mutation_recipe_text(settings->recipe) + "\nCases " + to_string(settings->options.first_case) + ".." +
-            to_string(settings->options.last_case) + " | delay " + to_string(settings->options.delay_ms) + " ms\nSettings prepare a future preview; opening cannot execute.";
+        return community_messages().text("tui.campaigns.experiment_settings_cases_delay_ms_settings_prepare_a_future", {{"settings_recipe", packet_mutation_recipe_text(settings->recipe)}, {"options_first_case", to_string(settings->options.first_case)}, {"options_last_case", to_string(settings->options.last_case)}, {"options_delay_ms", to_string(settings->options.delay_ms)}});
     }
 
     const auto& variants = std::get<PacketMutationBatch>(investigation);
 
-    return "Generated variants | " + packet_name(variants.source.packet, variants.source.context) + "\n" + to_string(variants.cases.size()) +
-        " cases | " + packet_mutation_recipe_text(variants.recipe) + "\nLocal preview archive; no execution result is implied.";
+    return community_messages().text("tui.campaigns.generated_variants_cases_local_preview_archive_no_execution_result", {{"source_context", packet_name(variants.source.packet, variants.source.context)}, {"variants_cases_count", to_string(variants.cases.size())}, {"variants_recipe", packet_mutation_recipe_text(variants.recipe)}});
 }
 
 }

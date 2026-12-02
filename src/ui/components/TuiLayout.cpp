@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiLayout.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "ui/components/TuiTextInput.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -70,7 +72,7 @@ std::string tui_timestamp(std::int64_t unix_us, bool include_date) {
 #else
     if (!gmtime_r(&seconds, &utc)) {
 #endif
-        return "time unavailable";
+        return community_messages().text("tui.layout.time_unavailable");
     }
 
     std::ostringstream output;
@@ -320,7 +322,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     }
 
     if (content.empty()) {
-        content.push_back(text("No entries.") | dim);
+        content.push_back(text(community_messages().text("tui.layout.no_entries")) | dim);
     }
 
     content.push_back(filler());
@@ -362,7 +364,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
         body = vbox({text(terminal_text(panel.heading, width)) | color(tui_tone_color(TuiTone::Muted)), body | flex});
     }
 
-    string title_text = panel.title + (panel.paused ? " | Paused" : "");
+    string title_text = panel.title + (panel.paused ? community_messages().text("tui.layout.paused") : "");
 
     if (investigation && panel.focused) {
         title_text = string(ftxui::Terminal::GetQuirks().ComponentAscii() ? "> " : "▸ ") + title_text;
@@ -458,6 +460,14 @@ string terminal_text(string_view text, size_t maximum) {
         columns += width;
         index = next;
     }
+
+    return result;
+}
+
+string tui_pad_columns(string_view text, size_t columns) {
+    auto result = terminal_text(text, columns);
+    const auto width = static_cast<size_t>(std::max(0, string_width(result)));
+    result.append(columns - width, ' ');
 
     return result;
 }
@@ -685,7 +695,7 @@ string render_tui_page(const TuiPage& page, size_t columns, size_t rows, TuiPage
     }
 
     if (columns < MINIMUM_TERMINAL_COLUMNS - 1 || rows < MINIMUM_TERMINAL_ROWS) {
-        return "Resize the terminal to at least 80 columns x 24 rows.";
+        return community_messages().text("tui.layout.resize_the_terminal_to_at_least_80_columns_x");
     }
 
     columns = min(columns, MAXIMUM_TERMINAL_COLUMNS);
@@ -974,7 +984,7 @@ Element TuiContextMenu::render(Element background, size_t columns, size_t rows) 
     const auto menu_height = std::min(count + 2, rows);
     const auto left = std::clamp(x, 0, static_cast<int>(columns - menu_width));
     const auto top = std::clamp(y, 0, static_cast<int>(rows - menu_height));
-    auto menu = window(text("Actions"), actions.render_vertical() | ftxui::yframe | ftxui::vscroll_indicator) | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface) | ftxui::clear_under | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(menu_width)) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(menu_height)) | reflect(box);
+    auto menu = window(text(community_messages().text("tui.layout.actions")), actions.render_vertical() | ftxui::yframe | ftxui::vscroll_indicator) | color(tui_tone_color(TuiTone::Accent)) | bgcolor(tui_colors().surface) | ftxui::clear_under | size(ftxui::WIDTH, ftxui::EQUAL, static_cast<int>(menu_width)) | size(ftxui::HEIGHT, ftxui::EQUAL, static_cast<int>(menu_height)) | reflect(box);
     auto overlay = vbox({ftxui::emptyElement() | size(ftxui::HEIGHT, ftxui::EQUAL, top),
         hbox({ftxui::emptyElement() | size(ftxui::WIDTH, ftxui::EQUAL, left), menu, filler()}), filler()});
 

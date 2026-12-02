@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiInterception.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketHex.hpp"
 #include "control/PacketInjection.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -136,7 +138,7 @@ void TuiInterception::key(unsigned char value) {
         }
 
         cancel_input();
-        message = "Cancelled. Interception unchanged.";
+        message = community_messages().text("tui.interception.cancelled_interception_unchanged");
         return;
     }
 
@@ -255,9 +257,9 @@ void TuiInterception::key(unsigned char value) {
         reload();
 
         if (!workspace.ready || !session || !access.command) {
-            message = "Interception requires an active encrypted Play session with a supported protocol.";
+            message = community_messages().text("tui.interception.interception_requires_an_active_encrypted_play_session_with_a");
         } else if (workspace.held) {
-            message = "Resolve the held packet before arming another rule.";
+            message = community_messages().text("tui.interception.resolve_the_held_packet_before_arming_another_rule");
         } else {
             text_input.reset();
             input = rule;
@@ -351,11 +353,11 @@ bool TuiInterception::select_rule_row(size_t row) {
 
 string TuiInterception::summary() const {
     if (workspace.held) {
-        return "HELD #" + to_string(workspace.held->sequence) + " | " + (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? string("Hold until released") : to_string(workspace.remaining_ms) + " ms");
+        return (workspace.hold_mode == InterceptionHoldMode::UntilReleased ? community_messages().text("tui.interception.held_hold_until_released", {{"held_sequence", to_string(workspace.held->sequence)}}) : community_messages().text("tui.interception.held_ms", {{"held_sequence", to_string(workspace.held->sequence)}, {"workspace_remaining_ms", to_string(workspace.remaining_ms)}}));
     }
 
     if (workspace.armed) {
-        return "ARMED " + selector(workspace.direction, workspace.identifier);
+        return community_messages().text("tui.interception.armed", {{"workspace_identifier", selector(workspace.direction, workspace.identifier)}});
     }
 
     return {};
@@ -404,12 +406,12 @@ void TuiInterception::reload() {
         (sequence == 0 && (!workspace.armed || rule_changed))
     )) {
         confirmation.reset();
-        message = "Interception changed; pending action cancelled. Review the current state.";
+        message = community_messages().text("tui.interception.interception_changed_pending_action_cancelled_review_the_current_state");
     }
 
     if (editing == InterceptionAction::Arm && (!workspace.ready || workspace.held)) {
         cancel_input();
-        message = "Interception changed; rule setup cancelled.";
+        message = community_messages().text("tui.interception.interception_changed_rule_setup_cancelled");
     }
 
     if (
@@ -418,7 +420,7 @@ void TuiInterception::reload() {
         (!workspace.ready || input_sequence != sequence || input_revision != workspace.edit_revision)
     ) {
         cancel_input();
-        message = "Held packet changed or expired; edit cancelled.";
+        message = community_messages().text("tui.interception.held_packet_changed_or_expired_edit_cancelled");
     }
 
     if (sequence != described_sequence || described_revision != workspace.edit_revision || described_comparing != comparing) {
@@ -476,7 +478,7 @@ void TuiInterception::configure_rule() {
     reload();
 
     if (!session || !workspace.ready || workspace.held || !access.command) {
-        message = workspace.held ? "Resolve the held packet first." : "Interception is unavailable for this session.";
+        message = workspace.held ? community_messages().text("tui.interception.resolve_the_held_packet_first") : community_messages().text("tui.interception.interception_is_unavailable_for_this_session");
         return;
     }
 
@@ -516,7 +518,7 @@ void TuiInterception::rule_key(unsigned char value) {
             const auto first = input.find_first_not_of(" \t\r\n");
 
             if (first == string::npos) {
-                message = rule_field == RuleField::Identifier ? "Packet ID is missing." : "Timeout is missing.";
+                message = rule_field == RuleField::Identifier ? community_messages().text("tui.interception.packet_id_is_missing") : community_messages().text("tui.interception.timeout_is_missing");
                 return;
             }
 
@@ -583,7 +585,7 @@ void TuiInterception::rule_key(unsigned char value) {
         text_input.reset();
     } else if (value == 'a') {
         if (rule_identifier.empty()) {
-            message = "Choose a packet ID before arming.";
+            message = community_messages().text("tui.interception.choose_a_packet_id_before_arming");
             selected_rule_row = 1;
             return;
         }
@@ -597,7 +599,7 @@ void TuiInterception::held_packet_key(unsigned char value) {
     reload();
 
     if (!workspace.ready || !workspace.held || !session || !access.command) {
-        message = "No packet is held.";
+        message = community_messages().text("tui.interception.no_packet_is_held");
         return;
     }
 
@@ -643,7 +645,7 @@ void TuiInterception::edit_selected_field() {
         fields.status != StructuredDecodeStatus::Complete ||
         selected_field >= fields.fields.size()
     ) {
-        message = "This packet has no complete editable field layout. Use raw hex editing.";
+        message = community_messages().text("tui.interception.this_packet_has_no_complete_editable_field_layout_use");
         return;
     }
 
@@ -749,17 +751,17 @@ void TuiInterception::confirm(InterceptionAction action) {
     reload();
 
     if (!workspace.ready || !session || !access.command) {
-        message = "Interception requires an active encrypted Play session with a supported protocol.";
+        message = community_messages().text("tui.interception.interception_requires_an_active_encrypted_play_session_with_a");
         return;
     }
 
     if (action != InterceptionAction::Disable && !workspace.held) {
-        message = "No packet is held. Arm a rule and generate matching traffic first.";
+        message = community_messages().text("tui.interception.no_packet_is_held_arm_a_rule_and_generate");
         return;
     }
 
     if (action == InterceptionAction::Disable && !workspace.armed && !workspace.held) {
-        message = "Interception is already disabled.";
+        message = community_messages().text("tui.interception.interception_is_already_disabled");
         return;
     }
 

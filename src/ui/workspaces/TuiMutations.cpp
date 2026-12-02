@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiMutations.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationArchive.hpp"
 #include "control/PacketMutationInspection.hpp"
@@ -241,7 +243,7 @@ void TuiMutations::key(unsigned char value) {
     }
 
     if (value == 'x') {
-        message = session && access.stop ? access.stop(*session) : "No active campaign workspace.";
+        message = session && access.stop ? access.stop(*session) : community_messages().text("tui.mutations.no_active_campaign_workspace");
         return;
     }
 
@@ -249,7 +251,7 @@ void TuiMutations::key(unsigned char value) {
         refresh_campaign();
 
         if (!campaign) {
-            message = "Run a campaign before saving evidence.";
+            message = community_messages().text("tui.mutations.run_a_campaign_before_saving_evidence");
             return;
         }
 
@@ -264,7 +266,7 @@ void TuiMutations::key(unsigned char value) {
         refresh_campaign();
 
         if (!selected_campaign_case()) {
-            message = "Select a case included in the current campaign.";
+            message = community_messages().text("tui.mutations.select_a_case_included_in_the_current_campaign");
             return;
         }
 
@@ -278,26 +280,26 @@ void TuiMutations::key(unsigned char value) {
         const auto response = selected_campaign_response();
 
         if (!response) {
-            message = "No retained response packet selected.";
+            message = community_messages().text("tui.mutations.no_retained_response_packet_selected");
         } else if (response->payload_truncated) {
-            message = "This payload is incomplete. Its metadata and hex prefix remain in the response details.";
+            message = community_messages().text("tui.mutations.this_payload_is_incomplete_its_metadata_and_hex_prefix");
         } else {
             const PacketHistoryEntry entry{response->sequence, response->context, response->packet, false};
-            inspector.open(session.value_or(0), entry, "campaign response #" + to_string(response->sequence) + " read-only original server packet");
+            inspector.open(session.value_or(0), entry, community_messages().text("tui.mutations.campaign_response_read_only_original_server_packet", {{"response_sequence", to_string(response->sequence)}}));
         }
 
         return;
     }
 
     if (!batch || selected >= batch->cases.size()) {
-        message = "Generate a mutation preview first.";
+        message = community_messages().text("tui.mutations.generate_a_mutation_preview_first");
         return;
     }
 
     const auto& item = batch->cases[selected];
 
     if (viewing_responses && (value == 'R' || value == 'd')) {
-        message = "Press v to return to cases before running or staging a candidate.";
+        message = community_messages().text("tui.mutations.press_v_to_return_to_cases_before_running_or");
         return;
     }
 
@@ -308,17 +310,17 @@ void TuiMutations::key(unsigned char value) {
         editing = Input::Campaign;
     } else if (value == 'd') {
         if (!session || !access.stage) {
-            message = "No active draft workspace.";
+            message = community_messages().text("tui.mutations.no_active_draft_workspace");
         } else {
             const auto created = access.stage(*session, batch->id, item.index);
-            message = created ? "Created draft " + to_string(*created) + " from case " + to_string(item.index) + ". Open F2 Repeater to edit or send it." : created.error();
+            message = created ? community_messages().text("tui.mutations.created_draft_from_case_open_f2_repeater_to_edit", {{"created", to_string(*created)}, {"item_index", to_string(item.index)}}) : created.error();
         }
     } else if (value == 'o') {
         const PacketHistoryEntry original{batch->source.source_sequence, batch->source.context, batch->source.packet, false};
-        inspector.open(session.value_or(0), original, "Experiment original | read-only source snapshot");
+        inspector.open(session.value_or(0), original, community_messages().text("tui.mutations.experiment_original_read_only_source_snapshot"));
     } else if (value == 'u') {
         if (!item.packet) {
-            message = "This rejected value has no encoded candidate payload.";
+            message = community_messages().text("tui.mutations.rejected_candidate");
         } else {
             const PacketHistoryEntry candidate{batch->source.source_sequence, batch->source.context, *item.packet, false};
             const auto title = "mutation " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + ":" + to_string(item.index) + " read-only candidate";
@@ -482,12 +484,12 @@ bool TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
     refresh_campaign();
 
     if (experiment_running()) {
-        message = "Stop the experiment before generating another set of variants.";
+        message = community_messages().text("tui.mutations.stop_the_experiment_before_generating_another_set_of_variants");
         return false;
     }
 
     if (!session || !source || !access.generate) {
-        message = "Mutation workspace is unavailable for this session.";
+        message = community_messages().text("tui.mutations.mutation_workspace_is_unavailable_for_this_session");
         return false;
     }
 
@@ -522,7 +524,7 @@ bool TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
     selected_response = 0;
     viewing_responses = false;
     describe_selection();
-    message = "Generated " + to_string(batch->cases.size()) + " preview cases.";
+    message = community_messages().text("tui.mutations.generated_preview_cases", {}, batch->cases.size());
 
     return true;
 }
@@ -536,19 +538,19 @@ bool TuiMutations::run_campaign() {
     }
 
     if (!session || !batch || !access.run) {
-        message = "Campaign workspace is unavailable for this session.";
+        message = community_messages().text("tui.mutations.campaign_workspace_is_unavailable_for_this_session");
         return false;
     }
 
     options->write_timeout_ms = run_options.write_timeout_ms;
 
     if (options->last_case > batch->cases.size()) {
-        message = "Choose a range within the generated cases.";
+        message = community_messages().text("tui.mutations.choose_a_range_within_the_generated_cases");
         return false;
     }
 
     if (sendable_cases(*options) == 0) {
-        message = "No sendable variants in this selection. Invalid cases stay inspectable.";
+        message = community_messages().text("tui.mutations.no_sendable_variants_in_this_selection_invalid_cases_stay");
         return false;
     }
 
@@ -571,7 +573,7 @@ bool TuiMutations::run_campaign() {
 
 void TuiMutations::submit_campaign(const PacketCampaignOptions& options) {
     if (!session || !batch || !access.run) {
-        message = "Experiment execution is unavailable for this session.";
+        message = community_messages().text("tui.mutations.experiment_execution_is_unavailable_for_this_session");
         return;
     }
 
@@ -589,7 +591,7 @@ void TuiMutations::submit_campaign(const PacketCampaignOptions& options) {
     form = Form::None;
     reviewed_options.reset();
     refresh_campaign();
-    message = "Experiment started.";
+    message = community_messages().text("tui.mutations.experiment_started");
 }
 
 void TuiMutations::refresh_campaign() {
@@ -608,16 +610,16 @@ void TuiMutations::refresh_campaign() {
     if (!campaign || campaign->run_id != current.run_id || campaign->status != current.status || campaign->message != current.message) {
         switch (current.status) {
             case PacketCampaignStatus::Running:
-                message = "Experiment running.";
+                message = community_messages().text("tui.mutations.experiment_running");
                 break;
             case PacketCampaignStatus::Stopping:
-                message = "Stopping future cases; queued writes may finish.";
+                message = community_messages().text("tui.mutations.stopping_future_cases_queued_writes_may_finish");
                 break;
             case PacketCampaignStatus::Completed:
-                message = "Experiment finished. Review the results below.";
+                message = community_messages().text("tui.mutations.experiment_finished_review_the_results_below");
                 break;
             case PacketCampaignStatus::Stopped:
-                message = "Experiment stopped.";
+                message = community_messages().text("tui.mutations.experiment_stopped");
                 break;
             default:
                 message = current.message;
@@ -682,7 +684,7 @@ void TuiMutations::describe_selection() {
 
 bool TuiMutations::save_batch() {
     if (input.empty()) {
-        message = "A file path is required.";
+        message = community_messages().text("tui.mutations.a_file_path_is_required");
         return false;
     }
 
@@ -700,7 +702,7 @@ bool TuiMutations::save_batch() {
     }
 
     if (error) {
-        message = "Could not create the script directory: " + error.message();
+        message = community_messages().text("tui.mutations.could_not_create_the_script_directory", {{"error_message", error.message()}});
         return false;
     }
 
@@ -710,9 +712,9 @@ bool TuiMutations::save_batch() {
         message = saved.error();
         return false;
     } else if (script) {
-        message = "Saved script; rejected cases omitted. Nothing run or sent.";
+        message = community_messages().text("tui.mutations.saved_script_rejected_cases_omitted_nothing_run_or_sent");
     } else {
-        message = "Mutation batch saved.";
+        message = community_messages().text("tui.mutations.mutation_batch_saved");
     }
 
     return true;
@@ -722,7 +724,7 @@ bool TuiMutations::save_evidence() {
     refresh_campaign();
 
     if (!campaign || campaign->run_id != saving_run) {
-        message = "The campaign changed. Reopen the evidence save dialog.";
+        message = community_messages().text("tui.mutations.the_campaign_changed_reopen_the_evidence_save_dialog");
         return false;
     }
 
@@ -731,7 +733,7 @@ bool TuiMutations::save_evidence() {
     }
 
     const auto saved = save_packet_campaign_evidence(input, *campaign);
-    message = saved ? "Results saved." : saved.error();
+    message = saved ? community_messages().text("tui.mutations.results_saved") : saved.error();
 
     return saved.has_value();
 }
@@ -750,14 +752,14 @@ bool TuiMutations::apply_settings() {
         }
 
         const auto saved = save_packet_campaign_settings(input, {*recipe, selected_options()});
-        message = saved ? "Saved recipe and timing settings. F7 opens saved files." : saved.error();
+        message = saved ? community_messages().text("tui.mutations.saved_recipe_and_timing_settings_f7_opens_saved_files") : saved.error();
         return saved.has_value();
     }
 
     refresh_campaign();
 
     if (experiment_running()) {
-        message = "Stop the current campaign before changing settings.";
+        message = community_messages().text("tui.mutations.stop_the_current_campaign_before_changing_settings");
         return false;
     }
 
@@ -773,7 +775,7 @@ bool TuiMutations::apply_settings() {
         run_options = *options;
         configured_options = true;
         selection = Selection::Range;
-        message = "Timing settings updated.";
+        message = community_messages().text("tui.mutations.timing_settings_updated");
         return true;
     }
 
@@ -785,7 +787,7 @@ bool TuiMutations::apply_settings() {
     }
 
     if (loaded->recipe.mode != PacketMutationMode::ByteXor && std::ranges::find(fields, loaded->recipe.field, &PacketFieldRange::path) == fields.end()) {
-        message = "Saved field is unavailable in this source packet. Choose a matching source or adapt an advanced recipe.";
+        message = community_messages().text("tui.mutations.saved_field_is_unavailable_in_this_source_packet_choose");
         return false;
     }
 
@@ -826,7 +828,7 @@ bool TuiMutations::apply_settings() {
     selected_response = 0;
     detail_offset = 0;
     detail.clear();
-    message = "Settings loaded. Configure variants to generate a fresh preview.";
+    message = community_messages().text("tui.mutations.settings_loaded_configure_variants_to_generate_a_fresh_preview");
 
     return true;
 }
@@ -837,7 +839,7 @@ bool TuiMutations::prepare_save_directory(const std::filesystem::path& file) {
         std::filesystem::create_directories(campaign_directory, error);
 
         if (error) {
-            message = "Could not create the campaign directory: " + error.message();
+            message = community_messages().text("tui.mutations.could_not_create_the_campaign_directory", {{"error_message", error.message()}});
             return false;
         }
     }

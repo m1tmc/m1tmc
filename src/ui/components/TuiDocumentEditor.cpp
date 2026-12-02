@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiDocumentEditor.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/PacketJsonEditor.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -47,7 +49,7 @@ void TuiDocumentEditor::open(const PacketDraft& draft) {
     if (choices && paths.size() <= 1) {
         load();
     } else if (choices) {
-        message = "Choose a value to open in full.";
+        message = community_messages().text("tui.documenteditor.choose_a_value_to_open_in_full");
     } else {
         message = choices.error();
     }
@@ -79,7 +81,7 @@ void TuiDocumentEditor::load() {
         format = PacketDocumentFormat::Json;
         editing = true;
         cursor = 0;
-        message = "Edit values; keep field names and array sizes. Ctrl+S applies changes.";
+        message = community_messages().text("tui.documenteditor.edit_values_keep_field_names_and_array_sizes_ctrl");
         return;
     }
 
@@ -96,7 +98,7 @@ void TuiDocumentEditor::load() {
     format = document->format;
     editing = true;
     cursor = 0;
-    message = "Complete value loaded. Ctrl+S applies changes to the draft.";
+    message = community_messages().text("tui.documenteditor.complete_value_loaded_ctrl_s_applies_changes_to_the");
 }
 
 void TuiDocumentEditor::cancel() {
@@ -169,13 +171,13 @@ void TuiDocumentEditor::key(unsigned char value) {
         text_input.reset();
         cursor = 0;
         first_column = 0;
-        message = "Buffer cleared. Draft unchanged.";
+        message = community_messages().text("tui.documenteditor.buffer_cleared_draft_unchanged");
     } else if (value == TERMINAL_KEY_RELOAD) {
         text = original;
         text_input.reset();
         cursor = 0;
         first_column = 0;
-        message = "Original document restored in the editor. Draft unchanged.";
+        message = community_messages().text("tui.documenteditor.original_document_restored_in_the_editor_draft_unchanged");
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
         text_input.backspace(text, cursor);
     } else {
@@ -219,7 +221,7 @@ void TuiDocumentEditor::escape(string_view sequence) {
 
 std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
     if (!active || !editing) {
-        return std::unexpected("Open a document before applying edits.");
+        return std::unexpected(community_messages().text("tui.documenteditor.open_a_document_before_applying_edits"));
     }
 
     if (!text_input.ready()) {
@@ -239,10 +241,10 @@ std::expected<vector<std::byte>, string> TuiDocumentEditor::apply() const {
 
 void TuiDocumentEditor::render_editor(TuiPage& page, size_t width) const {
     const auto position = tui_editor_panel(page.primary, text, cursor, width, first_column, true);
-    page.status.push_back(to_string(text.size()) + " bytes | " + (text == original ? "unchanged" : "edited") + " | line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+    page.status.push_back((text == original ? community_messages().text("tui.documenteditor.bytes_unchanged_line_column", {{"text_count", to_string(text.size())}, {"position_row", to_string(position.row + 1)}, {"position_column", to_string(position.column + 1)}}) : community_messages().text("tui.documenteditor.bytes_edited_line_column", {{"text_count", to_string(text.size())}, {"position_row", to_string(position.row + 1)}, {"position_column", to_string(position.column + 1)}})));
 
     if (first_column) {
-        page.status.back() += " | view from column " + to_string(first_column + 1);
+        page.status.back() += community_messages().text("tui.documenteditor.view_from_column", {{"first_column", to_string(first_column + 1)}});
     }
 }
 
@@ -258,42 +260,43 @@ bool TuiDocumentEditor::select_row(size_t row) {
 
 TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
     TuiPage page;
-    string kind = "Packet JSON";
+    string kind = community_messages().text("tui.documenteditor.packet_json");
 
     if (!whole_packet) {
         if (format == PacketDocumentFormat::Nbt) {
-            kind = "NBT typed JSON";
+            kind = community_messages().text("tui.documenteditor.nbt_typed_json");
         } else if (format == PacketDocumentFormat::Json) {
-            kind = "JSON";
+            kind = community_messages().text("tui.documenteditor.json");
         } else {
-            kind = "JSON quoted string";
+            kind = community_messages().text("tui.documenteditor.json_quoted_string");
         }
     }
 
-    string title = paths.empty() ? "no document" : "choose value";
+    string title = paths.empty() ? community_messages().text("tui.documenteditor.no_document") : community_messages().text("tui.documenteditor.choose_value");
 
     if (editing) {
         title = path + " | " + kind;
     }
 
-    page.title = "Document editor | draft " + to_string(source.id) + " | " + title;
-    page.status.push_back(packet_name(source.packet, source.context) + " | " + (source.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | ID " + to_string(source.packet.identifier) + " | protocol " + to_string(source.context.protocol_version) + " | " + to_string(source.packet.payload.size()) + " bytes");
+    page.title = community_messages().text("tui.documenteditor.document_editor_draft", {{"source_id", to_string(source.id)}, {"title", title}});
+    const auto packet_key = source.context.direction == PacketDirection::ClientToServer ? "tui.documenteditor.c2s_id_protocol_bytes" : "tui.documenteditor.s2c_id_protocol_bytes";
+    page.status.push_back(community_messages().text(packet_key, {{"source_context", packet_name(source.packet, source.context)}, {"packet_identifier", to_string(source.packet.identifier)}, {"context_protocol_version", to_string(source.context.protocol_version)}, {"packet_payload_count", to_string(source.packet.payload.size())}}));
 
-    page.primary.title = "Document values";
+    page.primary.title = community_messages().text("tui.documenteditor.document_values");
 
     if (editing) {
-        page.primary.title = kind + " | local edits";
+        page.primary.title = community_messages().text("tui.documenteditor.local_edits", {{"kind", kind}});
         render_editor(page, columns);
         page.shortcuts = {
-            "Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
-            "Ctrl+S apply | Ctrl+R restore | Esc cancel | Shift+drag selects text"
+            community_messages().text("tui.documenteditor.click_to_position_arrows_home_end_delete_enter_newline"),
+            community_messages().text("tui.documenteditor.ctrl_s_apply_ctrl_r_restore_esc_cancel_shift")
         };
-        page.actions = {{"Ctrl+S Apply", TERMINAL_KEY_SAVE}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{community_messages().text("tui.documenteditor.ctrl_s_apply"), TERMINAL_KEY_SAVE}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     } else if (paths.empty()) {
-        page.status.push_back("Packet JSON requires a fully decoded layout. NBT and text values open as complete documents.");
+        page.status.push_back(community_messages().text("tui.documenteditor.packet_json_requires_a_fully_decoded_layout_nbt_and"));
         page.primary.lines = details;
-        page.shortcuts = {"Esc returns to the draft | Shift+E edits fields with path=value | e edits hex"};
-        page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {community_messages().text("tui.documenteditor.esc_returns_to_the_draft_shift_e_edits_fields")};
+        page.actions = {{community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}};
     } else {
         page.primary.lines = paths;
         page.primary.wrap = false;
@@ -301,8 +304,8 @@ TuiPage TuiDocumentEditor::render(size_t, size_t columns) const {
         page.primary.list_key = "document.paths";
         page.primary.list_generation = source.id;
         page.primary.selected = selected;
-        page.shortcuts = {"Arrows or j/k select a value | Enter opens the complete document"};
-        page.actions = {{"Enter Open", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {community_messages().text("tui.documenteditor.arrows_or_j_k_select_a_value_enter_opens")};
+        page.actions = {{community_messages().text("tui.documenteditor.enter_open"), '\r'}, {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}};
     }
 
     page.message = message;

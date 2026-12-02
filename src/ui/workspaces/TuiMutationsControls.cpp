@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiMutations.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "protocol/PacketFieldEditor.hpp"
 
 #include <algorithm>
@@ -18,7 +20,7 @@ void TuiMutations::configure_variation() {
     refresh_campaign();
 
     if (experiment_running()) {
-        message = "Stop the experiment before changing variants.";
+        message = community_messages().text("tui.mutationscontrols.stop_the_experiment_before_changing_variants");
         return;
     }
 
@@ -48,12 +50,12 @@ void TuiMutations::configure_execution() {
     refresh_campaign();
 
     if (viewing_responses) {
-        message = "Press v to return to cases before configuring a run.";
+        message = community_messages().text("tui.mutationscontrols.press_v_to_return_to_cases_before_configuring_a");
         return;
     }
 
     if (!batch || experiment_running()) {
-        message = "Generate variants and stop any active experiment before configuring a run.";
+        message = community_messages().text("tui.mutationscontrols.generate_variants_and_stop_any_active_experiment_before_configuring");
         return;
     }
 
@@ -87,7 +89,7 @@ void TuiMutations::control_key(unsigned char value) {
 
     if (form == Form::Variation && value >= '1' && value <= '3') {
         if (value != '3' && fields.empty()) {
-            message = "Field variations require a fully decoded, editable field. Raw bytes remain available.";
+            message = community_messages().text("tui.mutationscontrols.field_variations_require_a_fully_decoded_editable_field_raw");
             return;
         }
 
@@ -123,11 +125,11 @@ void TuiMutations::control_key(unsigned char value) {
             run_options = *options;
             configured_options = true;
             form = Form::None;
-            message = "Test selection and timing updated.";
+            message = community_messages().text("tui.mutationscontrols.test_selection_and_timing_updated");
         } else if (!access.run) {
-            message = "Experiment execution is unavailable for this session.";
+            message = community_messages().text("tui.mutations.experiment_execution_is_unavailable_for_this_session");
         } else if (sendable_cases(*options) == 0) {
-            message = "No sendable variants in this selection. Invalid cases stay inspectable.";
+            message = community_messages().text("tui.mutations.no_sendable_variants_in_this_selection_invalid_cases_stay");
         } else {
             reviewed_options = *options;
             editing = Input::Confirmation;
@@ -209,7 +211,7 @@ void TuiMutations::edit_control() {
     }
 
     if (form == Form::Execution && control_row <= 2 && selection != Selection::Range) {
-        message = "Choose Case range to edit its first and last case.";
+        message = community_messages().text("tui.mutationscontrols.choose_case_range_to_edit_its_first_and_last");
         return;
     }
 
@@ -243,7 +245,7 @@ void TuiMutations::apply_control() {
         const auto parsed = std::from_chars(input.data(), input.data() + input.size(), number);
 
         if (input.empty() || parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size()) {
-            message = "Enter a whole number; times use milliseconds.";
+            message = community_messages().text("tui.mutationscontrols.enter_a_whole_number_times_use_milliseconds");
             return;
         }
     }
@@ -270,7 +272,7 @@ void TuiMutations::apply_control() {
 
 void TuiMutations::generate_configured_cases() {
     if (!source || source->packet.payload.empty() || source->packet.payload.size() > MAXIMUM_MUTATION_PAYLOAD) {
-        message = "Source must contain 1.." + to_string(MAXIMUM_MUTATION_PAYLOAD) + " payload bytes.";
+        message = community_messages().text("tui.mutationscontrols.source_must_contain_1_payload_bytes", {{"maximum_mutation_payload", to_string(MAXIMUM_MUTATION_PAYLOAD)}});
         return;
     }
 
@@ -279,7 +281,7 @@ void TuiMutations::generate_configured_cases() {
     } else if (!fields.empty()) {
         input = "field " + fields[selected_field].path + " " + (variation == PacketMutationMode::FieldBoundaries ? "boundaries" : values);
     } else {
-        message = "No compatible decoded fields. Use Raw bytes.";
+        message = community_messages().text("tui.mutationscontrols.no_compatible_decoded_fields_use_raw_bytes");
         return;
     }
 
@@ -329,7 +331,7 @@ std::expected<PacketCampaignOptions, string> TuiMutations::configured_execution(
     const auto number = std::from_chars(timeout.data(), timeout.data() + timeout.size(), parsed->write_timeout_ms);
 
     if (timeout.empty() || number.ec != std::errc{} || number.ptr != timeout.data() + timeout.size()) {
-        return std::unexpected("Write timeout must be a whole number of milliseconds.");
+        return std::unexpected(community_messages().text("tui.mutationscontrols.write_timeout_must_be_a_whole_number_of_milliseconds"));
     }
 
     const auto valid = validate_packet_campaign_options(*parsed);
@@ -339,7 +341,7 @@ std::expected<PacketCampaignOptions, string> TuiMutations::configured_execution(
     }
 
     if (!batch || parsed->last_case > batch->cases.size()) {
-        return std::unexpected("Choose a range within the generated cases.");
+        return std::unexpected(community_messages().text("tui.mutations.choose_a_range_within_the_generated_cases"));
     }
 
     return parsed;

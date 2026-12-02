@@ -210,11 +210,11 @@ void test_mouse_navigation_and_actions() {
 void test_operational_navigation() {
     WorkspaceFixture fixture;
     fixture.status_lines = {
-        "Connection status: listening | 127.0.0.1:25566",
-        "Capture: FAILED",
-        "File: capture.jsonl",
-        "Records: 10 | filtered events: 0",
-        "Output events dropped: 3 | sink failures: 1"
+        {"Connection status: listening | 127.0.0.1:25566"},
+        {"Capture: FAILED", false, true},
+        {"File: capture.jsonl", true},
+        {"Records: 10 | filtered events: 0", true},
+        {"Output events dropped: 3 | sink failures: 1"}
     };
 
     auto ui = fixture.workspace();
@@ -255,7 +255,7 @@ void test_operational_navigation() {
     );
 
     fixture.sessions.clear();
-    fixture.status_lines = {"Connection status: stopped", "Proxy error: Address already in use.", "Capture: off"};
+    fixture.status_lines = {{"Connection status: stopped"}, {"Proxy error: Address already in use.", false, true}, {"Capture: off"}};
     ui.refresh();
 
     require(contains_line(screen_lines(ui.render(120, 30)), "Proxy error: Address already in use.") && contains_line(screen_lines(ui.render(120, 30)), "No active"), "Status must not retain the disconnected session's inspection readiness.");

@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiEntities.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -79,7 +81,7 @@ bool TuiEntities::retain_packet() {
     const auto* event = selected_event();
 
     if (!session || !event) {
-        message = "Select a retained entity event first.";
+        message = community_messages().text("tui.entities.select_a_retained_entity_event_first");
 
         return false;
     }
@@ -91,7 +93,7 @@ bool TuiEntities::retain_packet() {
     clear_packet();
 
     if (!access.packet) {
-        message = "Raw packet lookup is unavailable for this session.";
+        message = community_messages().text("tui.entities.raw_packet_lookup_is_unavailable_for_this_session");
 
         return false;
     }
@@ -112,13 +114,13 @@ bool TuiEntities::retain_packet() {
         retained->context.direction != event->direction ||
         retained->packet.identifier != event->packet_id
     ) {
-        message = "Retained packet does not match this entity event. Packet inspection cancelled.";
+        message = community_messages().text("tui.entities.retained_packet_does_not_match_this_entity_event_packet");
 
         return false;
     }
 
     if (retained->packet.payload.size() > MAXIMUM_ENTITY_INSPECTION_BYTES) {
-        message = "Packet exceeds the 64 KiB inspection limit. Timeline metadata remains available.";
+        message = community_messages().text("tui.entities.packet_exceeds_the_64_kib_inspection_limit_timeline_metadata");
 
         return false;
     }
@@ -147,7 +149,7 @@ void TuiEntities::open_packet(bool bytes) {
     }
 
     if (bytes) {
-        inspector.open(*session, *packet, "entity event " + to_string(packet->sequence) + " original");
+        inspector.open(*session, *packet, community_messages().text("tui.entities.entity_event_original", {{"packet_sequence", to_string(packet->sequence)}}));
     } else {
         inspector.close();
     }
@@ -184,7 +186,7 @@ void TuiEntities::refresh(optional<uint64_t> next_session) {
         paused = false;
         filter.clear();
         include_closed = false;
-        message = next_session ? "Connection changed; entity selection cleared." : "Connection closed; entity snapshots cleared.";
+        message = next_session ? community_messages().text("tui.entities.connection_changed_entity_selection_cleared") : community_messages().text("tui.entities.connection_closed_entity_snapshots_cleared");
     }
 
     if (!paused && !input_active()) {
@@ -324,7 +326,7 @@ void TuiEntities::reload() {
         if (found != entities.entries.end()) {
             selected = static_cast<size_t>(found - entities.entries.begin());
         } else {
-            message = entities.entries.empty() ? "Previous lifetime is outside these results; no entity selected." : "Previous lifetime is outside these results; selected #" + to_string(entities.entries.front().id) + " (lifetime " + to_string(entities.entries.front().generation) + ").";
+            message = entities.entries.empty() ? community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_no_entity_selected") : community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_selected_lifetime", {{"front_id", to_string(entities.entries.front().id)}, {"front_generation", to_string(entities.entries.front().generation)}});
         }
     }
 }
@@ -358,7 +360,7 @@ void TuiEntities::reload_history() {
         if (event != timeline.entries.end()) {
             event_index = static_cast<size_t>(event - timeline.entries.begin());
         } else {
-            message = "Selected event is no longer retained; showing the newest retained event.";
+            message = community_messages().text("tui.entities.selected_event_is_no_longer_retained_showing_the_newest");
         }
     }
 }
@@ -367,7 +369,7 @@ void TuiEntities::open_history() {
     const auto* entity = selected_entity();
 
     if (!entity) {
-        message = "Select a retained entity lifetime first.";
+        message = community_messages().text("tui.entities.select_a_retained_entity_lifetime_first");
 
         return;
     }
@@ -378,7 +380,7 @@ void TuiEntities::open_history() {
     detail_offset = 0;
     reload_history();
     paused = true;
-    message = "Timeline snapshot paused.";
+    message = community_messages().text("tui.entities.timeline_snapshot_paused");
 }
 
 void TuiEntities::change_lifetime(int offset) {
@@ -533,13 +535,13 @@ void TuiEntities::edit_alias() {
     const auto* entity = selected_entity();
 
     if (!entity || !entity->uuid || !server || !entity_alias_server_key(*server)) {
-        message = "Select an entity with an observed UUID and known upstream server first.";
+        message = community_messages().text("tui.entities.select_an_entity_with_an_observed_uuid_and_known");
 
         return;
     }
 
     if (!alias_error.empty() || access.aliases_file.empty()) {
-        message = alias_error.empty() ? "Entity alias storage is unavailable." : alias_error;
+        message = alias_error.empty() ? community_messages().text("tui.entities.entity_alias_storage_is_unavailable") : alias_error;
 
         return;
     }
@@ -548,7 +550,7 @@ void TuiEntities::edit_alias() {
     paused = true;
     input = alias(*entity).value_or("");
     text_input.reset();
-    message = "Local alias for this server and UUID. Leave empty to remove.";
+    message = community_messages().text("tui.entities.local_alias_for_this_server_and_uuid_leave_empty");
 }
 
 void TuiEntities::alias_key(unsigned char value) {
@@ -564,7 +566,7 @@ void TuiEntities::alias_key(unsigned char value) {
 
         if (!entity || !entity->uuid || !server || current_server != server) {
             cancel_input();
-            message = "Entity alias cancelled because its session or server changed.";
+            message = community_messages().text("tui.entities.entity_alias_cancelled_because_its_session_or_server_changed");
 
             return;
         }
@@ -584,7 +586,7 @@ void TuiEntities::alias_key(unsigned char value) {
             sort_entities();
         }
 
-        message = removed ? "Local alias removed; observed identity is unchanged." : "Local alias saved for this server + UUID; restored when observed again.";
+        message = removed ? community_messages().text("tui.entities.local_alias_removed_observed_identity_is_unchanged") : community_messages().text("tui.entities.local_alias_saved_for_this_server_uuid_restored_when");
     } else if (value == TERMINAL_KEY_CLEAR) {
         input.clear();
         text_input.reset();

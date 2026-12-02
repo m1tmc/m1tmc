@@ -60,7 +60,7 @@ string_view structure_message(StructuredDecodeStatus status) {
 
 }
 
-string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size, const std::function<string(string_view)>& display_text) {
+string describe_packet_structure(const StructuredPacket& decoded, size_t payload_size, const std::function<string(string_view)>& display_text, bool include_ranges) {
     ostringstream text;
     text << community_messages().text(structure_message(decoded.status), {
         {"consumed", std::to_string(decoded.consumed)},
@@ -71,7 +71,10 @@ string describe_packet_structure(const StructuredPacket& decoded, size_t payload
         text << (display_text ? display_text(decoded.message) : decoded.message) << '\n';
     }
 
-    text << community_messages().text("cli.packet.ranges");
+    if (include_ranges) {
+        text << community_messages().text("cli.packet.ranges");
+    }
+
     format_fields(text, decoded.fields, 0, {}, display_text);
 
     if (decoded.consumed < payload_size) {

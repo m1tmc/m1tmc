@@ -198,6 +198,7 @@ struct TuiPage {
     std::vector<TuiAction> sections;
     bool sections_after_status = false;
     bool action_toolbar = false;
+    bool action_focus_hint = false;
 };
 
 class TuiActionBar {
@@ -253,7 +254,7 @@ TuiPanel tui_packet_details(const MinecraftPacket& packet, const PacketContext& 
 TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftPacket& edited, const PacketContext& context);
 
 enum class PacketCampaignCaseStatus;
-std::string_view tui_campaign_case_label(PacketCampaignCaseStatus status);
+std::string tui_campaign_case_label(PacketCampaignCaseStatus status);
 TuiTone tui_campaign_case_tone(PacketCampaignCaseStatus status);
 struct PacketCampaignSnapshot;
 struct PacketCampaignCase;
@@ -263,6 +264,7 @@ std::string tui_observation_summary(const PacketCampaignResponses& observations)
 std::string tui_experiment_case_summary(const PacketCampaignCase& item);
 
 std::string terminal_text(std::string_view text, std::size_t maximum);
+std::string tui_pad_columns(std::string_view text, std::size_t columns);
 std::vector<std::string> wrap_terminal_lines(std::string_view text, std::size_t width);
 TuiTextCursor tui_editor_panel(TuiPanel& panel, std::string_view text, std::size_t cursor, std::size_t columns, std::size_t& first_column, bool show_caret);
 

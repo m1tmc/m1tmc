@@ -37,6 +37,12 @@ enum class ProxyConnectionState {
     Listening
 };
 
+struct ConnectionStatusLine {
+    std::string text;
+    bool diagnostic = false;
+    bool failed = false;
+};
+
 struct ProxyConnectionSnapshot {
     ProxyConnectionState state = ProxyConnectionState::Stopped;
     std::string server;

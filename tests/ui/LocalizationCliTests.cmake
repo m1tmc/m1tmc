@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/m1tmc/translations")
+file(REMOVE "${TEST_DIRECTORY}/m1tmc/workbench.json")
 file(WRITE "${TEST_DIRECTORY}/m1tmc/translations/test.json" [=[
 {"language":"test","plural_rule":"other","messages":{"cli.mutation_help":"Unicode café 世界.\n"}}
 ]=])
@@ -122,3 +123,59 @@ file(WRITE "${TEST_DIRECTORY}/m1tmc/translations/quoted.json" [=[
 ]=])
 check_cli(quoted 1 "" "Left line 1: \"Chemin 世界\"\n" compare-packets "${TEST_DIRECTORY}/absent" 1 "${TEST_DIRECTORY}/absent" 1)
 check_cli(test 1 "" "Option --{option} — inconnue\n" --mode relay "--{option}" value 127.0.0.1 25565 localhost 25565)
+
+file(WRITE "${TEST_DIRECTORY}/m1tmc/workbench.json" [=[
+{"version":1,"language":"test","packet_colors":false,"panes":{"repeater":{"width_percent":45}}}
+]=])
+check_cli("" 0 "Aide café 世界\n\n" "" --help)
+check_cli(en 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Observations do not prove causation or Minecraft acceptance.\n" "" compare-campaigns --help)
+check_cli(test 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Observations do not prove causation or Minecraft acceptance.\n" "" --language en compare-campaigns --help)
+
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "XDG_CONFIG_HOME=${TEST_DIRECTORY}" "M1TMC_LANGUAGE=test" "${APPLICATION}" --language en --help
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+
+if(NOT status EQUAL 0 OR output MATCHES "Aide" OR NOT output MATCHES "Usage: m1tmc" OR NOT error STREQUAL "")
+    message(FATAL_ERROR "Explicit English must override environment and saved language: ${status}: ${output} ${error}")
+endif()
+
+set(english_output "${output}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "XDG_CONFIG_HOME=${TEST_DIRECTORY}" "M1TMC_LANGUAGE=en" "${APPLICATION}" --help
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+
+if(NOT status EQUAL 0 OR NOT output STREQUAL english_output OR NOT error STREQUAL "")
+    message(FATAL_ERROR "Environment English must override the saved language: ${status}: ${output} ${error}")
+endif()
+
+check_cli(quoted 1 "" "Left line 1: \"Chemin 世界\"\n" compare-packets "${TEST_DIRECTORY}/absent" 1 "${TEST_DIRECTORY}/absent" 1)
+
+file(READ "${TEST_DIRECTORY}/m1tmc/workbench.json" preferences)
+
+if(NOT preferences MATCHES "\"language\":\"test\"" OR NOT preferences MATCHES "\"packet_colors\":false")
+    message(FATAL_ERROR "Launch overrides must not rewrite saved preferences: ${preferences}")
+endif()
+
+file(WRITE "${TEST_DIRECTORY}/m1tmc/workbench.json" "{\"version\":1,\"language\":\"missing\"}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "XDG_CONFIG_HOME=${TEST_DIRECTORY}" "M1TMC_LANGUAGE=" "${APPLICATION}" --version
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+
+if(NOT status EQUAL 0 OR NOT output MATCHES "m1tmc Community" OR NOT error MATCHES "Language catalog unavailable; using English")
+    message(FATAL_ERROR "An unavailable saved catalog must fall back with feedback: ${status}: ${output} ${error}")
+endif()
+
+file(WRITE "${TEST_DIRECTORY}/m1tmc/workbench.json" "{broken")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "XDG_CONFIG_HOME=${TEST_DIRECTORY}" "M1TMC_LANGUAGE=" "${APPLICATION}" --version
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
+)
+
+if(NOT status EQUAL 0 OR NOT output MATCHES "m1tmc Community" OR NOT error STREQUAL "")
+    message(FATAL_ERROR "Malformed preferences must retain the existing default behavior: ${status}: ${output} ${error}")
+endif()
+
+file(REMOVE "${TEST_DIRECTORY}/m1tmc/workbench.json")

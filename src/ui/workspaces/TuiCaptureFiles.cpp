@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiCaptureFiles.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "ui/workspaces/CaptureBrowser.hpp"
 
 #include <ftxui/component/component.hpp>
@@ -129,7 +131,7 @@ void TuiCaptureFiles::list_files(path folder) {
 
     for (; !error && entry != end; entry.increment(error)) {
         if (++scanned > MAXIMUM_CAPTURE_DIRECTORY_ENTRIES || files.size() >= MAXIMUM_CAPTURE_FILES) {
-            message = "File list limit reached. Enter a path to open another capture.";
+            message = community_messages().text("tui.capturefiles.file_list_limit_reached_enter_a_path_to_open");
             break;
         }
 
@@ -144,7 +146,7 @@ void TuiCaptureFiles::list_files(path folder) {
     }
 
     if (error) {
-        message = "Cannot browse this folder. Enter a capture path: " + error.message();
+        message = community_messages().text("tui.capturefiles.cannot_browse_this_folder_enter_a_capture_path", {{"error_message", error.message()}});
     }
 
     const size_t first = !files.empty() && files.front() == parent ? 1 : 0;
@@ -205,7 +207,7 @@ void TuiCaptureFiles::start_load(path file, bool reload_requested) {
         failed = true;
         editing = !reloading || !browser;
         choosing = editing;
-        message = "Could not begin capture indexing: " + string(error.what());
+        message = community_messages().text("tui.capturefiles.could_not_begin_capture_indexing", {{"error_what", string(error.what())}});
     }
 }
 
@@ -229,7 +231,7 @@ void TuiCaptureFiles::refresh() {
                 editing = true;
             }
 
-            message = browser ? "Indexing cancelled. The previous capture is unchanged." : "Indexing cancelled. Choose a capture file to try again.";
+            message = browser ? community_messages().text("tui.capturefiles.indexing_cancelled_the_previous_capture_is_unchanged") : community_messages().text("tui.capturefiles.indexing_cancelled_choose_a_capture_file_to_try_again");
 
             return;
         }
@@ -264,7 +266,7 @@ void TuiCaptureFiles::refresh() {
         failed = true;
         editing = !reloading || !browser;
         choosing = editing;
-        message = "Could not open capture: " + string(error.what());
+        message = community_messages().text("tui.capturefiles.could_not_open_capture", {{"error_what", string(error.what())}});
     }
 }
 
@@ -275,7 +277,7 @@ void TuiCaptureFiles::back() {
         cancel_loading();
         editing = !browser;
         choosing = !browser;
-        message = "Cancelling capture indexing...";
+        message = community_messages().text("tui.capturefiles.cancelling_capture_indexing");
     } else if (choosing) {
         editing = false;
         choosing = false;
@@ -354,7 +356,7 @@ bool TuiCaptureFiles::key(unsigned char value) {
             if (!text_input.ready()) {
                 message = text_input.error();
             } else if (input.empty()) {
-                message = "Enter the path of a m1tmc JSONL capture file.";
+                message = community_messages().text("tui.capturefiles.enter_the_path_of_a_m1tmc_jsonl_capture_file");
             } else {
                 start_load(path(input), false);
             }
@@ -431,60 +433,60 @@ string TuiCaptureFiles::render(size_t columns, size_t rows) {
         }
 
         TuiPage error;
-        error.title = failed ? "Capture reload failed | previous snapshot preserved" : "Capture loading cancelled | previous snapshot preserved";
-        error.primary.title = "Read error";
-        error.primary.lines = {message, "Esc returns to the previous snapshot. O opens another file; r retries reload."};
-        error.actions = {{"Esc Previous snapshot", TERMINAL_KEY_ESCAPE}, {"O Open capture", 'O'}, {"r Retry reload", 'r'}};
+        error.title = failed ? community_messages().text("tui.capturefiles.capture_reload_failed_previous_snapshot_preserved") : community_messages().text("tui.capturefiles.capture_loading_cancelled_previous_snapshot_preserved");
+        error.primary.title = community_messages().text("tui.capturefiles.read_error");
+        error.primary.lines = {message, community_messages().text("tui.capturefiles.esc_returns_to_the_previous_snapshot_o_opens_another")};
+        error.actions = {{community_messages().text("tui.capturefiles.esc_previous_snapshot"), TERMINAL_KEY_ESCAPE}, {community_messages().text("tui.capturebrowser.o_open_capture"), 'O'}, {community_messages().text("tui.capturefiles.r_retry_reload"), 'r'}};
 
         return render_page(move(error), columns, rows);
     }
 
     TuiPage page;
-    page.title = busy() ? "Indexing capture | READ ONLY | Esc cancels" : "Open capture | READ ONLY";
-    page.primary.title = busy() ? "Reading JSONL records" : "Choose a capture file";
+    page.title = busy() ? community_messages().text("tui.capturefiles.indexing_capture_read_only_esc_cancels") : community_messages().text("tui.capturefiles.open_capture_read_only");
+    page.primary.title = busy() ? community_messages().text("tui.capturefiles.reading_jsonl_records") : community_messages().text("tui.capturefiles.choose_a_capture_file");
 
     if (choosing && !editing && !busy()) {
-        page.primary.title = "Saved captures and folders";
+        page.primary.title = community_messages().text("tui.capturefiles.saved_captures_and_folders");
         page.primary.wrap = false;
         page.primary.selectable = !files.empty();
         page.primary.selected = selected;
-        page.status = {"Folder: " + directory.string(), "Opening a capture is read-only and does not connect or send packets."};
+        page.status = {community_messages().text("tui.capturefiles.folder", {{"directory_string", directory.string()}}), community_messages().text("tui.capturefiles.opening_a_capture_is_read_only_and_does_not")};
 
         for (const auto& file : files) {
             std::error_code error;
             const bool folder = std::filesystem::is_directory(file, error);
-            page.primary.lines.push_back((folder ? "[folder] " : "") + (file == directory.parent_path() ? ".." : file.filename().string()));
+            page.primary.lines.push_back((folder ? community_messages().text("tui.capturefiles.folder_2") : "") + (file == directory.parent_path() ? ".." : file.filename().string()));
         }
 
         if (files.empty()) {
-            page.primary.lines = {"No .jsonl captures here. Enter a path to open another file."};
+            page.primary.lines = {community_messages().text("tui.capturefiles.no_jsonl_captures_here_enter_a_path_to_open")};
         }
     } else {
         page.primary.lines = {
-            busy() ? pending_path.string() : "Enter a full or relative capture path; spaces and UTF-8 names are supported.",
-            "Capture files are opened read-only. Metadata-only records remain browsable."
+            busy() ? pending_path.string() : community_messages().text("tui.capturefiles.enter_a_full_or_relative_capture_path_spaces_and"),
+            community_messages().text("tui.capturefiles.capture_files_are_opened_read_only_metadata_only_records")
         };
     }
 
     page.message = message;
-    page.shortcuts = {home ? "F10 Home | Ctrl+D quits application" : "Esc cancel/back | Ctrl+D quits"};
+    page.shortcuts = {home ? community_messages().text("tui.capturefiles.f10_home_ctrl_d_quits_application") : community_messages().text("tui.capturefiles.esc_cancel_back_ctrl_d_quits")};
 
     if (busy()) {
-        page.actions = {{"Esc Cancel indexing", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{community_messages().text("tui.capturefiles.esc_cancel_indexing"), TERMINAL_KEY_ESCAPE}};
     } else if (!editing) {
         page.actions = {
-            {"Enter Open selected", '\r', !files.empty()},
-            {"p Enter path", 'p'},
-            {"r Refresh files", 'r'},
-            {browser ? "Esc Previous capture" : "Esc Cancel", TERMINAL_KEY_ESCAPE}
+            {community_messages().text("tui.capturefiles.enter_open_selected"), '\r', !files.empty()},
+            {community_messages().text("tui.capturefiles.p_enter_path"), 'p'},
+            {community_messages().text("tui.capturefiles.r_refresh_files"), 'r'},
+            {browser ? community_messages().text("tui.capturefiles.esc_previous_capture") : community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}
         };
     } else {
-        const string label = "Capture path: ";
+        const string label = community_messages().text("tui.capturefiles.capture_path");
         page.prompt = label + tui_text_tail(input.substr(0, path_cursor) + '_' + input.substr(path_cursor), columns > label.size() ? columns - label.size() - 1 : 0);
         page.actions = {
-            {"Enter Open capture", '\r'},
-            {"Ctrl+F Browse files", TERMINAL_KEY_FILTERS},
-            {browser ? "Esc Previous capture" : "Esc Cancel", TERMINAL_KEY_ESCAPE}
+            {community_messages().text("tui.capturefiles.enter_open_capture"), '\r'},
+            {community_messages().text("tui.capturefiles.ctrl_f_browse_files"), TERMINAL_KEY_FILTERS},
+            {browser ? community_messages().text("tui.capturefiles.esc_previous_capture") : community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}
         };
     }
 
@@ -496,7 +498,7 @@ string TuiCaptureFiles::render_page(TuiPage page, size_t columns, size_t rows) {
         render_columns = 0;
         render_rows = 0;
 
-        return "Capture view needs at least 80x24. Resize or press Esc to go back.";
+        return community_messages().text("tui.capturefiles.capture_view_needs_at_least_80x24_resize_or_press");
     }
 
     render_columns = std::min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);

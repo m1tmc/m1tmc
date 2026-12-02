@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiLayout.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "protocol/PacketFieldMap.hpp"
 
@@ -150,17 +152,31 @@ std::vector<TuiStyledRange> tui_packet_field_styles(string_view line, TuiTone na
 
 TuiPanel tui_packet_details(const MinecraftPacket& packet, const PacketContext& context) {
     TuiPanel panel;
-    panel.title = "Packet fields";
+    panel.title = community_messages().text("tui.packetpresentation.packet_fields");
 
-    for (const auto& raw : wrap_terminal_lines(describe_packet(packet, context), 4096)) {
-        if (raw.starts_with("Ranges:") || raw.starts_with("Hex:")) {
-            continue;
-        }
+    const auto name = packet_name(packet, context);
+    const auto description = community_messages().text("cli.packet.name", {{"name", name}});
+    panel.lines = wrap_terminal_lines(description, 4096);
 
+    for (const auto& line : panel.lines) {
+        const auto offset = line.find(name);
+        panel.styles.push_back(offset == string::npos ? std::vector<TuiStyledRange>{} : std::vector<TuiStyledRange>{{offset, name.size(), TuiTone::Field}});
+    }
+
+    const auto decoded = decode_packet_structure(packet, context);
+    bool structure = true;
+
+    for (const auto& raw : wrap_terminal_lines(describe_packet_structure(decoded, packet.payload.size(), {}, false), 4096)) {
         const auto line = terminal_text(raw, 4096);
         panel.lines.push_back(line);
         auto& styles = panel.styles.emplace_back();
         styles = tui_packet_field_styles(line);
+
+        if (structure) {
+            const auto tone = decoded.status == StructuredDecodeStatus::Malformed ? TuiTone::Error : decoded.status == StructuredDecodeStatus::Complete ? TuiTone::Value : TuiTone::Modified;
+            styles = {{0, line.size(), tone}};
+            structure = false;
+        }
     }
 
     return panel;
@@ -182,15 +198,15 @@ string comparison_text(string_view value) {
 
 TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftPacket& edited, const PacketContext& context) {
     TuiPanel panel;
-    panel.title = "Original vs edited";
+    panel.title = community_messages().text("tui.packetpresentation.original_vs_edited");
 
     if (original.payload == edited.payload) {
-        panel.lines = {"Unchanged payload | " + to_string(edited.payload.size()) + " bytes"};
+        panel.lines = {community_messages().text("tui.packetpresentation.unchanged_payload_bytes", {{"edited_payload_count", to_string(edited.payload.size())}})};
         panel.styles = {{{0, panel.lines.front().size(), TuiTone::Value}}};
         return panel;
     }
 
-    panel.lines.push_back("Original: " + to_string(original.payload.size()) + "B | Edited: " + to_string(edited.payload.size()) + "B");
+    panel.lines.push_back(community_messages().text("tui.packetpresentation.original_b_edited_b", {{"original_payload_count", to_string(original.payload.size())}, {"edited_payload_count", to_string(edited.payload.size())}}));
     const auto before = make_packet_field_map(original, context);
     const auto after = make_packet_field_map(edited, context);
     bool same_layout = before.status == StructuredDecodeStatus::Complete &&
@@ -205,7 +221,7 @@ TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftP
 
     if (same_layout) {
         size_t changed = 0;
-        panel.lines.push_back("Changed fields");
+        panel.lines.push_back(community_messages().text("tui.packetpresentation.changed_fields"));
 
         for (size_t index = 0; index < before.fields.size(); ++index) {
             if (before.fields[index].value == after.fields[index].value) {
@@ -231,15 +247,15 @@ TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftP
         }
 
         if (changed > 12) {
-            panel.lines.push_back("+" + to_string(changed - 12) + " changed fields");
+            panel.lines.push_back(community_messages().text("tui.packetpresentation.changed_fields_2", {{"changed", to_string(changed - 12)}}));
         } else if (!changed) {
-            panel.lines.back() = "No decoded value changes";
+            panel.lines.back() = community_messages().text("tui.packetpresentation.no_decoded_value_changes");
         }
     } else {
-        panel.lines.push_back("Field layout unavailable or changed | byte comparison only");
+        panel.lines.push_back(community_messages().text("tui.packetpresentation.field_layout_unavailable_or_changed_byte_comparison_only"));
     }
 
-    panel.lines.push_back("Changed bytes");
+    panel.lines.push_back(community_messages().text("tui.packetpresentation.changed_bytes"));
     const auto bytes = wrap_terminal_lines(compare_packet_payloads(original.payload, edited.payload), 4096);
     panel.lines.insert(panel.lines.end(), bytes.begin(), bytes.end());
     panel.styles.resize(panel.lines.size());

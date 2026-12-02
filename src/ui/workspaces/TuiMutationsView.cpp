@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiMutations.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationInspection.hpp"
 
@@ -23,10 +25,10 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
 
     TuiPage page;
     page.investigation = true;
-    page.title = "Packet experiments | Variants";
+    page.title = community_messages().text("tui.mutations.packet_experiments_variants");
 
     if (source) {
-        page.status.push_back("Repeater draft " + to_string(source->id) + " | " + packet_name(source->packet, source->context));
+        page.status.push_back(community_messages().text("tui.mutations.repeater_draft", {{"source_id", to_string(source->id)}, {"source_context", packet_name(source->packet, source->context)}}));
     }
 
     if (form != Form::None) {
@@ -36,7 +38,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
         return page;
     }
 
-    page.primary.title = "Test cases";
+    page.primary.title = community_messages().text("tui.mutations.test_cases");
     page.primary.focused = true;
     page.primary.wrap = false;
     page.primary.selected = selected;
@@ -47,14 +49,14 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
     const auto* active_case = selected_campaign_case();
 
     if (campaign) {
-        page.title = "Packet experiments | Run " + to_string(campaign->run_id) + " | " + string(packet_campaign_status_name(campaign->status));
+        page.title = community_messages().text("tui.mutations.packet_experiments_run", {{"campaign_run_id", to_string(campaign->run_id)}, {"campaign_status", string(packet_campaign_status_name(campaign->status))}});
         page.status = tui_experiment_summary(*campaign);
-        page.status.push_back("Preview cases: " + to_string(batch->cases.size()) + " | not selected: " + to_string(batch->cases.size() - campaign->cases.size()));
+        page.status.push_back(community_messages().text("tui.mutations.preview_cases_not_selected", {{"batch_cases_count", to_string(batch->cases.size())}, {"campaign_cases_count", to_string(batch->cases.size() - campaign->cases.size())}}));
 
         if (active_case) {
-            description = tui_experiment_case_summary(*active_case) + "\n\n" + description;
+            description = community_messages().text("tui.mutations.summary", {{"tui_experiment_case_summary_active_case", tui_experiment_case_summary(*active_case)}, {"description", description}});
         } else {
-            description = "Not selected for this run. No transmission attempted.\n\n" + description;
+            description = community_messages().text("tui.mutations.not_selected_for_this_run_no_transmission_attempted", {{"description", description}});
         }
     } else if (batch) {
         size_t invalid = 0;
@@ -65,11 +67,11 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
             }
         }
 
-        page.status.push_back("Preview cases: " + to_string(batch->cases.size()) + " | invalid: " + to_string(invalid));
+        page.status.push_back(community_messages().text("tui.mutations.preview_cases_invalid", {{"batch_cases_count", to_string(batch->cases.size())}, {"invalid", to_string(invalid)}}));
     }
 
     if (viewing_responses && active_case) {
-        page.primary.title = "Subsequent traffic | retained sequence";
+        page.primary.title = community_messages().text("tui.campaigns.subsequent_traffic_retained_sequence");
         page.primary.selected = selected_response;
 
         for (const auto& response : active_case->responses.packets) {
@@ -82,7 +84,7 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
             description = describe_campaign_response(*response);
         }
     } else if (batch) {
-        page.primary.heading = "TEST CASE CHECK         RESULT             CHANGE";
+        page.primary.heading = tui_pad_columns(community_messages().text("tui.table.test_case"), 10) + tui_pad_columns(community_messages().text("tui.table.check"), 14) + tui_pad_columns(community_messages().text("tui.table.result"), 19) + community_messages().text("tui.table.change");
         const auto options = selected_options();
 
         for (const auto& item : batch->cases) {
@@ -104,32 +106,34 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
 
             switch (item.status) {
                 case PacketMutationStatus::Rejected:
-                    check = "Invalid edit";
+                    check = community_messages().text("tui.mutations.invalid_edit");
                     tone = TuiTone::Error;
                     break;
                 case PacketMutationStatus::Opaque:
-                    check = "Raw layout";
+                    check = community_messages().text("tui.mutations.raw_layout");
                     tone = TuiTone::Modified;
                     break;
                 case PacketMutationStatus::Unchanged:
-                    check = "Unchanged";
+                    check = community_messages().text("tui.mutations.unchanged");
                     break;
                 default:
-                    check = "Schema valid";
+                    check = community_messages().text("tui.mutations.schema_valid");
                     break;
             }
 
-            string state = campaign ? "Not selected" : "Not run";
+            string state = campaign ? community_messages().text("tui.mutations.not_selected") : community_messages().text("tui.mutations.not_run");
 
             if (executed) {
                 state = tui_campaign_case_label(sent->status);
             }
-            page.primary.lines.push_back(string(included ? "[x]  " : "[ ]  ") + index + string(5 - index.size(), ' ') + check + string(14 - check.size(), ' ') +
-                state + string(19 - state.size(), ' ') + item.change);
+            const auto prefix = string(included ? "[x]  " : "[ ]  ") + tui_pad_columns(index, 5);
+            const auto check_cell = tui_pad_columns(check, 14);
+            const auto state_cell = tui_pad_columns(state, 19);
+            page.primary.lines.push_back(prefix + check_cell + state_cell + item.change);
             page.primary.styles.push_back({
                 {0, 3, included ? TuiTone::Accent : TuiTone::Muted},
-                {10, check.size(), tone},
-                {24, state.size(), executed ? tui_campaign_case_tone(sent->status) : TuiTone::Muted}
+                {prefix.size(), check_cell.size(), tone},
+                {prefix.size() + check_cell.size(), state_cell.size(), executed ? tui_campaign_case_tone(sent->status) : TuiTone::Muted}
             });
         }
     }
@@ -138,27 +142,27 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
     const auto candidate = batch && selected < batch->cases.size() ? &batch->cases[selected] : nullptr;
     const auto response = selected_campaign_response();
     page.actions = {
-        {"N Configure variants", 'N', !running},
-        {"s Test selection", 's', candidate && !running && !viewing_responses},
-        {"r Run experiment", 'r', candidate && !running && !viewing_responses && static_cast<bool>(access.run)},
-        {"x Stop", 'x', running && static_cast<bool>(access.stop)},
-        {viewing_responses ? "v Test cases" : "v Traffic", 'v', active_case != nullptr},
-        {"o Original bytes", 'o', candidate && !viewing_responses},
-        {"u Bytes", 'u', viewing_responses ? response && !response->payload_truncated : candidate && candidate->packet.has_value()},
-        {technical ? "i Overview" : "i Technical details", 'i', batch.has_value()},
-        {"E Save results", 'E', campaign.has_value()}
+        {community_messages().text("tui.mutations.n_configure_variants"), 'N', !running},
+        {community_messages().text("tui.mutations.s_test_selection"), 's', candidate && !running && !viewing_responses},
+        {community_messages().text("tui.mutations.r_run_experiment"), 'r', candidate && !running && !viewing_responses && static_cast<bool>(access.run)},
+        {community_messages().text("tui.mutations.x_stop"), 'x', running && static_cast<bool>(access.stop)},
+        {viewing_responses ? community_messages().text("tui.campaigns.v_test_cases") : community_messages().text("tui.mutations.v_traffic"), 'v', active_case != nullptr},
+        {community_messages().text("tui.mutations.o_original_bytes"), 'o', candidate && !viewing_responses},
+        {community_messages().text("tui.model.u_bytes"), 'u', viewing_responses ? response && !response->payload_truncated : candidate && candidate->packet.has_value()},
+        {technical ? community_messages().text("tui.campaigns.i_overview") : community_messages().text("tui.campaigns.i_technical_details"), 'i', batch.has_value()},
+        {community_messages().text("tui.mutations.e_save_results"), 'E', campaign.has_value()}
     };
 
     if (technical) {
         page.actions.insert(page.actions.end(), {
-            {"d Copy to draft", 'd', candidate && !viewing_responses && packet_mutation_can_stage(*candidate) && static_cast<bool>(access.stage)},
-            {"g Advanced recipe", 'g', !running},
-            {"t Advanced timing", 't', !running},
-            {"R Advanced run", 'R', candidate && !running},
-            {"p Save settings", 'p'},
-            {"l Load settings", 'l', !running},
-            {"w JSON", 'w', batch.has_value()},
-            {"S Script", 'S', batch.has_value()}
+            {community_messages().text("tui.mutations.d_copy_to_draft"), 'd', candidate && !viewing_responses && packet_mutation_can_stage(*candidate) && static_cast<bool>(access.stage)},
+            {community_messages().text("tui.mutations.g_advanced_recipe"), 'g', !running},
+            {community_messages().text("tui.mutations.t_advanced_timing"), 't', !running},
+            {community_messages().text("tui.mutations.r_advanced_run"), 'R', candidate && !running},
+            {community_messages().text("tui.mutations.p_save_settings"), 'p'},
+            {community_messages().text("tui.mutations.l_load_settings"), 'l', !running},
+            {community_messages().text("tui.mutations.w_json"), 'w', batch.has_value()},
+            {community_messages().text("tui.mutations.s_script"), 'S', batch.has_value()}
         });
     }
 
@@ -166,53 +170,53 @@ TuiPage TuiMutations::render(size_t rows, size_t columns, const TuiPaneSize& byt
         page.primary.selectable = false;
         page.primary.selected.reset();
         page.primary.compact = true;
-        page.primary.lines = {viewing_responses ? "No retained packets in this observation window." : "No variants yet. Configure what to change."};
+        page.primary.lines = {viewing_responses ? community_messages().text("tui.mutations.no_retained_packets_in_this_observation_window") : community_messages().text("tui.mutations.no_variants_yet_configure_what_to_change")};
     }
 
     if (batch) {
-        page.secondary.title = technical ? "Technical evidence" : "Selected case | overview";
+        page.secondary.title = technical ? community_messages().text("tui.campaigns.technical_evidence") : community_messages().text("tui.campaigns.selected_case_overview");
         page.secondary.offset = detail_offset;
         page.secondary.lines = wrap_terminal_lines(description, 4096);
         page.primary_rows = min({std::max(size_t{1}, page.primary.lines.size()), size_t{6}, std::max(size_t{1}, tui_panel_rows(page, rows) / 2)});
     }
 
     page.message = message;
-    page.shortcuts = {"Arrows select | { } details | Esc repeater (stops experiment)"};
+    page.shortcuts = {community_messages().text("tui.mutations.arrows_select_details_esc_repeater_stops_experiment", {{"details_keys", "{ }"}})};
 
     if (editing != Input::None) {
         string label;
 
         switch (editing) {
             case Input::Recipe:
-                label = "Advanced recipe: ";
+                label = community_messages().text("tui.mutations.advanced_recipe");
                 break;
             case Input::Campaign:
-                label = "Advanced run: first last delay-ms observe-ms: ";
+                label = community_messages().text("tui.mutations.advanced_run_first_last_delay_ms_observe_ms");
                 break;
             case Input::Timing:
-                label = "Advanced settings: first last delay-ms observe-ms: ";
+                label = community_messages().text("tui.mutations.advanced_settings_first_last_delay_ms_observe_ms");
                 break;
             case Input::ScriptPath:
-                label = "Script path: ";
+                label = community_messages().text("tui.mutations.script_path");
                 break;
             case Input::EvidencePath:
-                label = "Save results to: ";
+                label = community_messages().text("tui.mutations.save_results_to");
                 break;
             case Input::SettingsSave:
-                label = "Save settings to: ";
+                label = community_messages().text("tui.mutations.save_settings_to");
                 break;
             case Input::SettingsLoad:
-                label = "Load settings from: ";
+                label = community_messages().text("tui.mutations.load_settings_from");
                 break;
             default:
-                label = "JSON path: ";
+                label = community_messages().text("tui.mutations.json_path");
                 break;
         }
 
-        const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
+        const size_t available = columns > tui_character_column(label, label.size()) + 1 ? columns - tui_character_column(label, label.size()) - 1 : 0;
         page.prompt = label + tui_text_tail(input, available) + '_';
-        page.actions = {{editing == Input::Campaign ? "Enter Review run" : "Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
-        page.shortcuts = {editing == Input::Campaign ? "Enter reviews selected cases | Final confirmation starts sending" : "Enter applies locally | Ctrl+U clear | Esc cancel"};
+        page.actions = {{editing == Input::Campaign ? community_messages().text("tui.mutations.enter_review_run") : community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {editing == Input::Campaign ? community_messages().text("tui.mutations.enter_reviews_selected_cases_final_confirmation_starts_sending") : community_messages().text("tui.mutations.enter_applies_locally_ctrl_u_clear_esc_cancel")};
     }
 
     return page;
@@ -224,53 +228,53 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
     page.primary.wrap = false;
     page.primary.selectable = true;
     page.primary.selected = control_row;
-    page.shortcuts = {"Arrows/Tab select | Enter edits | Esc back"};
+    page.shortcuts = {community_messages().text("tui.mutations.arrows_tab_select_enter_edits_esc_back")};
 
     if (form == Form::Variation) {
-        page.primary.title = "Create variants | local";
+        page.primary.title = community_messages().text("tui.mutations.create_variants_local");
         page.sections = {
-            {"1 Field values", '1', !fields.empty(), variation == PacketMutationMode::FieldValues},
-            {"2 Boundary values", '2', !fields.empty(), variation == PacketMutationMode::FieldBoundaries},
-            {"3 Raw bytes", '3', true, variation == PacketMutationMode::ByteXor}
+            {community_messages().text("tui.mutations.1_field_values"), '1', !fields.empty(), variation == PacketMutationMode::FieldValues},
+            {community_messages().text("tui.mutations.2_boundary_values"), '2', !fields.empty(), variation == PacketMutationMode::FieldBoundaries},
+            {community_messages().text("tui.mutations.3_raw_bytes"), '3', true, variation == PacketMutationMode::ByteXor}
         };
 
         if (variation == PacketMutationMode::ByteXor) {
             page.primary.lines = {
-                "Variants       " + byte_count,
-                "Random seed    " + byte_seed,
-                "Byte offset    " + (byte_offset.empty() ? string("Any payload byte") : byte_offset)
+                community_messages().text("tui.mutations.variants", {{"byte_count", byte_count}}),
+                community_messages().text("tui.mutations.random_seed", {{"byte_seed", byte_seed}}),
+                (byte_offset.empty() ? community_messages().text("tui.mutations.byte_offset_any_payload_byte") : community_messages().text("tui.mutations.byte_offset", {{"state", byte_offset}}))
             };
-            page.status.push_back("Advanced: change one payload byte per variant; deterministic seed.");
+            page.status.push_back(community_messages().text("tui.mutations.advanced_change_one_payload_byte_per_variant_deterministic_seed"));
 
             if (fields.empty()) {
-                page.status.push_back("No fully decoded, editable fields. Raw-byte variants are available.");
+                page.status.push_back(community_messages().text("tui.mutations.no_fully_decoded_editable_fields_raw_byte_variants_are"));
             }
         } else {
-            page.primary.lines = {"Field          " + fields[selected_field].path};
+            page.primary.lines = {community_messages().text("tui.mutations.field", {{"selected_field_path", fields[selected_field].path}})};
 
             if (variation == PacketMutationMode::FieldValues) {
-                page.primary.lines.push_back("Values         " + values);
-                page.status.push_back("One variant per value; JSON quotes preserve commas inside text. Source stays unchanged.");
+                page.primary.lines.push_back(community_messages().text("tui.mutations.values", {{"values", values}}));
+                page.status.push_back(community_messages().text("tui.mutations.one_variant_per_value_json_quotes_preserve_commas_inside"));
             } else {
-                page.status.push_back("Generate supported numeric/boolean boundary values, including invalid cases.");
+                page.status.push_back(community_messages().text("tui.mutations.generate_supported_numeric_boolean_boundary_values_including_invalid_cases"));
             }
         }
 
         const bool source_available = source && !source->packet.payload.empty() && source->packet.payload.size() <= MAXIMUM_MUTATION_PAYLOAD;
 
         if (!source_available) {
-            page.status.push_back("Source must contain 1.." + to_string(MAXIMUM_MUTATION_PAYLOAD) + " payload bytes.");
+            page.status.push_back(community_messages().text("tui.mutationscontrols.source_must_contain_1_payload_bytes", {{"maximum_mutation_payload", to_string(MAXIMUM_MUTATION_PAYLOAD)}}));
         }
 
         page.actions = {
-            {"Enter Edit", '\r'},
-            {"G Generate variants", 'G', source_available && static_cast<bool>(access.generate)},
-            {"g Advanced recipe", 'g'},
-            {"l Load settings", 'l'},
-            {"Esc Back", TERMINAL_KEY_ESCAPE}
+            {community_messages().text("tui.mutations.enter_edit"), '\r'},
+            {community_messages().text("tui.mutations.g_generate_variants"), 'G', source_available && static_cast<bool>(access.generate)},
+            {community_messages().text("tui.mutations.g_advanced_recipe"), 'g'},
+            {community_messages().text("tui.mutations.l_load_settings"), 'l'},
+            {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}
         };
     } else if (form == Form::Fields) {
-        page.primary.title = "Choose a field";
+        page.primary.title = community_messages().text("tui.mutations.choose_a_field");
         page.primary.selected = selected_field;
 
         for (const auto& field : fields) {
@@ -279,12 +283,12 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
 
         if (selected_field < fields.size()) {
             const auto& field = fields[selected_field];
-            page.secondary.title = "Selected field";
+            page.secondary.title = community_messages().text("tui.interception.selected_field");
             page.secondary.lines = {
-                "Path: " + field.path,
-                "Type: " + field.type,
-                "Original: " + field.value,
-                "Payload range: " + to_string(field.offset) + " + " + to_string(field.length) + " bytes"
+                community_messages().text("tui.mutations.path", {{"field_path", field.path}}),
+                community_messages().text("tui.interception.type", {{"field_type", field.type}}),
+                community_messages().text("tui.mutations.original", {{"field_value", field.value}}),
+                community_messages().text("tui.mutations.payload_range_bytes", {{"field_offset", to_string(field.offset)}, {"field_length", to_string(field.length)}})
             };
 
             for (const auto& [number, label] : field.encoding->choices) {
@@ -295,31 +299,31 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
             page.primary_columns = columns / 2;
         }
 
-        page.actions = {{"Enter Use field", '\r'}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
+        page.actions = {{community_messages().text("tui.mutations.enter_use_field"), '\r'}, {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}};
     } else {
         const auto options = selected_options();
-        page.primary.title = "Run experiment | settings";
+        page.primary.title = community_messages().text("tui.mutations.run_experiment_settings");
         page.sections = {
-            {"1 Current case", '1', true, selection == Selection::Current},
-            {"2 All cases", '2', true, selection == Selection::All},
-            {"3 Case range", '3', true, selection == Selection::Range}
+            {community_messages().text("tui.mutations.1_current_case"), '1', true, selection == Selection::Current},
+            {community_messages().text("tui.mutations.2_all_cases"), '2', true, selection == Selection::All},
+            {community_messages().text("tui.mutations.3_case_range"), '3', true, selection == Selection::Range}
         };
-        string scope = "Case range";
+        string scope = community_messages().text("tui.mutations.case_range");
 
         if (selection == Selection::Current) {
-            scope = "Current case #" + to_string(options.first_case);
+            scope = community_messages().text("tui.mutations.current_case", {{"options_first_case", to_string(options.first_case)}});
         } else if (selection == Selection::All) {
-            scope = "All generated cases";
+            scope = community_messages().text("tui.mutations.all_generated_cases");
         }
         const auto first = selection == Selection::Range ? execution[0] : to_string(options.first_case);
         const auto last = selection == Selection::Range ? execution[1] : to_string(options.last_case);
         page.primary.lines = {
-            "Test cases     " + scope,
-            "First case     " + first,
-            "Last case      " + last,
-            "Delay          " + execution[2] + " ms",
-            "Observe after  " + execution[3] + " ms",
-            "Write timeout  " + execution[4] + " ms"
+            community_messages().text("tui.mutations.test_cases_2", {{"scope", scope}}),
+            community_messages().text("tui.mutations.first_case", {{"first", first}}),
+            community_messages().text("tui.mutations.last_case", {{"last", last}}),
+            community_messages().text("tui.mutations.delay_ms", {{"execution", execution[2]}}),
+            community_messages().text("tui.mutations.observe_after_ms", {{"execution", execution[3]}}),
+            community_messages().text("tui.mutations.write_timeout_ms", {{"execution", execution[4]}})
         };
         page.primary.styles.resize(6);
 
@@ -328,40 +332,40 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
             page.primary.styles[2] = {{0, page.primary.lines[2].size(), TuiTone::Muted}};
         }
 
-        page.status.push_back("Invalid cases are skipped. Stop cancels future cases; queued traffic may still be written.");
+        page.status.push_back(community_messages().text("tui.mutations.invalid_cases_are_skipped_stop_cancels_future_cases_queued"));
         const auto configured = configured_execution();
         const size_t sendable = configured ? sendable_cases(*configured) : 0;
-        page.secondary.title = configured ? "Selection summary" : "Check settings";
+        page.secondary.title = configured ? community_messages().text("tui.mutations.selection_summary") : community_messages().text("tui.mutations.check_settings");
 
         if (!configured) {
             page.secondary.lines = {configured.error()};
             page.secondary.styles = {{{0, configured.error().size(), TuiTone::Error}}};
         } else {
             page.secondary.lines = {
-                to_string(sendable) + " sendable variants | " + to_string(configured->last_case - configured->first_case + 1 - sendable) + " skipped",
-                "Review run opens the final transmission confirmation.",
-                "Socket writes and subsequent traffic do not prove server acceptance."
+                community_messages().text("tui.mutations.sendable_variants_skipped", {{"sendable", to_string(sendable)}, {"first_case_sendable", to_string(configured->last_case - configured->first_case + 1 - sendable)}}),
+                community_messages().text("tui.mutations.review_run_opens_the_final_transmission_confirmation"),
+                community_messages().text("tui.mutations.socket_writes_and_subsequent_traffic_do_not_prove_server")
             };
         }
 
         page.stacked = columns < 110;
         page.primary_columns = columns / 2;
         page.actions = {
-            {"Enter Change", '\r'},
-            {"s Apply selection", 's'},
-            {"c Review run", 'c', sendable && static_cast<bool>(access.run)},
-            {"Esc Back", TERMINAL_KEY_ESCAPE}
+            {community_messages().text("tui.mutations.enter_change"), '\r'},
+            {community_messages().text("tui.mutations.s_apply_selection"), 's'},
+            {community_messages().text("tui.mutations.c_review_run"), 'c', sendable && static_cast<bool>(access.run)},
+            {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}
         };
     }
 
     if (editing == Input::Control) {
         const auto separator = page.primary.lines[control_row].find("    ");
         const string label = page.primary.lines[control_row].substr(0, separator) + ": ";
-        const size_t available = columns > label.size() + 1 ? columns - label.size() - 1 : 0;
+        const size_t available = columns > tui_character_column(label, label.size()) + 1 ? columns - tui_character_column(label, label.size()) - 1 : 0;
         page.prompt = label + tui_text_tail(input.substr(0, input_cursor) + '_' + input.substr(input_cursor), available);
         page.primary.lines[control_row] = page.prompt;
-        page.actions = {{"Enter Apply locally", '\r'}, {"Esc Cancel edit", TERMINAL_KEY_ESCAPE}};
-        page.shortcuts = {"Enter applies locally | Ctrl+U clear | Esc cancels edit"};
+        page.actions = {{community_messages().text("tui.mutations.enter_apply_locally"), '\r'}, {community_messages().text("tui.mutations.esc_cancel_edit"), TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {community_messages().text("tui.mutations.enter_applies_locally_ctrl_u_clear_esc_cancels_edit")};
     } else if (editing == Input::Confirmation && reviewed_options) {
         const auto& options = *reviewed_options;
         size_t invalid = 0;
@@ -373,20 +377,20 @@ void TuiMutations::render_controls(TuiPage& page, size_t columns) {
         }
 
         page.secondary = {};
-        page.primary.title = "Confirm experiment | sends live traffic";
+        page.primary.title = community_messages().text("tui.mutations.confirm_experiment_sends_live_traffic");
         page.sections.clear();
         page.primary.selectable = false;
         page.primary.selected.reset();
         page.primary.lines = {
-            "Selected cases " + to_string(options.first_case) + ".." + to_string(options.last_case),
-            "Invalid cases  " + to_string(invalid) + " skipped",
-            "Delay          " + to_string(options.delay_ms) + " ms",
-            "Observation    " + to_string(options.response_ms) + " ms",
-            "Write timeout  " + to_string(options.write_timeout_ms) + " ms"
+            community_messages().text("tui.mutations.selected_cases", {{"options_first_case", to_string(options.first_case)}, {"options_last_case", to_string(options.last_case)}}),
+            community_messages().text("tui.mutations.invalid_cases_skipped", {{"invalid", to_string(invalid)}}),
+            community_messages().text("tui.mutations.delay_ms_2", {{"options_delay_ms", to_string(options.delay_ms)}}),
+            community_messages().text("tui.mutations.observation_ms", {{"options_response_ms", to_string(options.response_ms)}}),
+            community_messages().text("tui.mutations.write_timeout_ms_2", {{"options_write_timeout_ms", to_string(options.write_timeout_ms)}})
         };
         page.primary.styles.clear();
-        page.actions = {{"Enter Start experiment", '\r', static_cast<bool>(access.run), false, true}, {"Esc Back", TERMINAL_KEY_ESCAPE}};
-        page.shortcuts = {"Enter runs the selected cases | Esc cancels"};
+        page.actions = {{community_messages().text("tui.mutations.enter_start_experiment"), '\r', static_cast<bool>(access.run), false, true}, {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {community_messages().text("tui.mutations.enter_runs_the_selected_cases_esc_cancels")};
     }
 }
 

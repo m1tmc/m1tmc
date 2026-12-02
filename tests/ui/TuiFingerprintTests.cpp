@@ -1139,7 +1139,7 @@ void run_terminal_fixture(bool disconnect, bool commands, bool completion = fals
     {
         TerminalUi ui(
             context, [&] { return fixture.sessions; }, [](auto, const auto&) { return PacketHistorySnapshot{}; }, fixture.drafts(),
-            [&] { return vector<string>{"Active fixture sessions: " + to_string(fixture.sessions.size())}; });
+            [&] { return vector<m1tmc::ConnectionStatusLine>{{"Active fixture sessions: " + to_string(fixture.sessions.size())}}; });
         ui.set_fingerprint_workspace(fixture.access());
         ui.start();
         context.run();

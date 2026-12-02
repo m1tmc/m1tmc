@@ -2,6 +2,8 @@
 
 #include "app/ProxyApplication.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <utility>
 
 namespace m1tmc {
@@ -28,7 +30,7 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
             return parsed.error();
         }
 
-        return string("Syntax valid; runtime values checked during execution. Nothing sent.");
+        return string(community_messages().text("tui.proxyapplicationworkspaces.syntax_valid_runtime_values_checked_during_execution_nothing_sent"));
     };
 
     scripts.run = [this](uint64_t number, string_view source) {
@@ -39,10 +41,10 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         }
 
         if (number) {
-            return string("Script started for session ") + to_string(number) + ". Stop cancels future steps.";
+            return community_messages().text("tui.proxyapplicationworkspaces.script_started_for_session_stop_cancels_future_steps", {{"number", to_string(number)}});
         }
 
-        return string("Local calculation started. No Minecraft connection is used.");
+        return string(community_messages().text("tui.proxyapplicationworkspaces.local_calculation_started_no_minecraft_connection_is_used"));
     };
 
     scripts.stop = [this] {
@@ -195,7 +197,7 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
 
     mutations.run = [this](uint64_t number, string_view batch_id, const PacketCampaignOptions& options) -> expected<void, string> {
         if (!proxy || !campaign) {
-            return unexpected("Start the proxy before running a campaign.");
+            return unexpected(community_messages().text("tui.proxyapplicationworkspaces.start_the_proxy_before_running_a_campaign"));
         }
 
         const auto batch = proxy->mutation_snapshot(number, batch_id);
@@ -215,7 +217,7 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
 
     mutations.stop = [this](uint64_t number) {
         if (!campaign || campaign->snapshot().session != number) {
-            return string("No campaign is running for this session.");
+            return string(community_messages().text("tui.proxyapplicationworkspaces.no_campaign_is_running_for_this_session"));
         }
 
         return campaign->stop();

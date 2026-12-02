@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiScripts.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/ExperimentScript.hpp"
 #include "platform/Files.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -84,7 +86,7 @@ void TuiScripts::cancel_input() {
 
     if (discarding) {
         discarding = false;
-        message = "Discard cancelled. Buffer retained.";
+        message = community_messages().text("tui.scripts.discard_cancelled_buffer_retained");
         message_error = false;
         return;
     }
@@ -95,7 +97,7 @@ void TuiScripts::cancel_input() {
     input.clear();
     name_input.reset();
     message_error = false;
-    message = text != saved ? "Unsaved buffer retained. Save before running." : "Cancelled.";
+    message = text != saved ? community_messages().text("tui.scripts.unsaved_buffer_retained_save_before_running") : community_messages().text("tui.scripts.cancelled");
 }
 
 void TuiScripts::key(unsigned char value) {
@@ -104,7 +106,7 @@ void TuiScripts::key(unsigned char value) {
             const auto current = read_script(access.directory / removing_file);
 
             if (!current || *current != removing_contents) {
-                message = "File changed or became unavailable. Cancel and select it again.";
+                message = community_messages().text("tui.scripts.file_changed_or_became_unavailable_cancel_and_select_it");
                 message_error = true;
                 return;
             }
@@ -112,7 +114,7 @@ void TuiScripts::key(unsigned char value) {
             std::error_code error;
 
             if (!std::filesystem::remove(access.directory / removing_file, error) || error) {
-                message = "Cannot remove script: " + error.message();
+                message = community_messages().text("tui.scripts.cannot_remove_script", {{"error_message", error.message()}});
                 message_error = true;
                 return;
             }
@@ -123,7 +125,7 @@ void TuiScripts::key(unsigned char value) {
             }
 
             removing = false;
-            message = "Script file removed. Working buffer retained; nothing executed.";
+            message = community_messages().text("tui.scripts.script_file_removed_working_buffer_retained_nothing_executed");
             refresh_files();
         }
 
@@ -143,7 +145,7 @@ void TuiScripts::key(unsigned char value) {
             text_input.reset();
             cursor = 0;
             first_column = 0;
-            message = "Unsaved edits discarded.";
+            message = community_messages().text("tui.scripts.unsaved_edits_discarded");
             message_error = false;
         }
 
@@ -177,7 +179,7 @@ void TuiScripts::key(unsigned char value) {
     switch (value) {
         case 'n':
             if (text != saved) {
-                message = "Save or discard unsaved edits first.";
+                message = community_messages().text("tui.scripts.save_or_discard_unsaved_edits_first");
                 return;
             }
 
@@ -364,14 +366,14 @@ void TuiScripts::refresh_files() {
     std::error_code error;
 
     if (access.directory.empty()) {
-        message = "Script workspace unavailable.";
+        message = community_messages().text("tui.scripts.script_workspace_unavailable");
         return;
     }
 
     std::filesystem::directory_iterator entries(access.directory, error), end;
 
     if (error) {
-        message = error == std::errc::no_such_file_or_directory ? "" : "Cannot read script directory: " + error.message();
+        message = error == std::errc::no_such_file_or_directory ? "" : community_messages().text("tui.scripts.cannot_read_script_directory", {{"error_message", error.message()}});
         message_error = !message.empty();
         return;
     }
@@ -380,7 +382,7 @@ void TuiScripts::refresh_files() {
 
     for (; entries != end && !error; entries.increment(error)) {
         if (++scanned > MAXIMUM_SCRIPT_DIRECTORY_ENTRIES) {
-            message = "Directory scan limit reached; showing retained scripts.";
+            message = community_messages().text("tui.scripts.directory_scan_limit_reached_showing_retained_scripts");
             break;
         }
 
@@ -395,7 +397,7 @@ void TuiScripts::refresh_files() {
         }
 
         if (files.size() == MAXIMUM_SAVED_SCRIPTS) {
-            message = "Showing at most 128 saved scripts.";
+            message = community_messages().text("tui.scripts.showing_at_most_128_saved_scripts");
             break;
         }
     }
@@ -407,7 +409,7 @@ void TuiScripts::refresh_files() {
 
 void TuiScripts::load(const string& filename) {
     if (text != saved) {
-        message = "Unsaved edits: save or discard before loading another script.";
+        message = community_messages().text("tui.scripts.unsaved_edits_save_or_discard_before_loading_another_script");
         return;
     }
 
@@ -429,7 +431,7 @@ void TuiScripts::load(const string& filename) {
     file_view = false;
     trace_view = false;
 
-    message = "Loaded. Nothing executed.";
+    message = community_messages().text("tui.scripts.loaded_nothing_executed");
     message_error = false;
 }
 
@@ -442,12 +444,12 @@ void TuiScripts::save() {
     }
 
     if (!valid_name(input)) {
-        message = "Name: 1..64 ASCII letters, digits, underscores or hyphens; no extension.";
+        message = community_messages().text("tui.scripts.name_1_64_ascii_letters_digits_underscores_or_hyphens");
         return;
     }
 
     if (access.directory.empty()) {
-        message = "Script workspace unavailable.";
+        message = community_messages().text("tui.scripts.script_workspace_unavailable");
         return;
     }
 
@@ -455,20 +457,20 @@ void TuiScripts::save() {
     std::filesystem::create_directories(access.directory, error);
 
     if (error) {
-        message = "Cannot create script directory: " + error.message();
+        message = community_messages().text("tui.scripts.cannot_create_script_directory", {{"error_message", error.message()}});
         return;
     }
 
     const auto destination = access.directory / (input + ".m1t");
 
     if (input != name && std::filesystem::exists(destination, error)) {
-        message = "Name already exists; choose another name or load that script first.";
+        message = community_messages().text("tui.scripts.name_already_exists_choose_another_name_or_load_that");
         return;
     }
 
     if (input == name) {
         if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(destination, error))) {
-            message = "Saved file unavailable. Choose a new name to keep this buffer.";
+            message = community_messages().text("tui.scripts.saved_file_unavailable_choose_a_new_name_to_keep");
             return;
         }
 
@@ -476,7 +478,7 @@ void TuiScripts::save() {
         string contents(saved.size() + 1, '\0');
 
         if (!current.is_open()) {
-            message = "Cannot check saved file. Buffer retained.";
+            message = community_messages().text("tui.scripts.cannot_check_saved_file_buffer_retained");
             return;
         }
 
@@ -484,7 +486,7 @@ void TuiScripts::save() {
         contents.resize(static_cast<size_t>(current.gcount()));
 
         if (current.bad() || contents != saved) {
-            message = "File changed externally. Reload after discarding, or save under a new name.";
+            message = community_messages().text("tui.scripts.file_changed_externally_reload_after_discarding_or_save_under");
             return;
         }
     }
@@ -507,7 +509,7 @@ void TuiScripts::save() {
     }
 
     message_error = false;
-    message = "Saved " + name + ".m1t. Nothing executed.";
+    message = community_messages().text("tui.scripts.saved_m1t_nothing_executed", {{"name", name}});
 
     if (pending_run) {
         pending_run = false;
@@ -520,8 +522,8 @@ void TuiScripts::remove_selected() {
         return;
     }
 
-    if (files[selected] == name + ".m1t" && text != saved) {
-        message = "Save or discard this script's unsaved edits before removing its file.";
+    if (files[selected] == community_messages().text("tui.scripts.m1t", {{"name", name}}) && text != saved) {
+        message = community_messages().text("tui.scripts.save_or_discard_this_script_s_unsaved_edits_before");
         message_error = true;
         return;
     }
@@ -576,7 +578,7 @@ void TuiScripts::run_buffer(bool save_first) {
     message_error = true;
 
     if (file_view || trace_view) {
-        message = "Open the script buffer before running.";
+        message = community_messages().text("tui.scripts.open_the_script_buffer_before_running");
         return;
     }
 
@@ -591,11 +593,11 @@ void TuiScripts::run_buffer(bool save_first) {
 
     if (!can_run(running)) {
         if (access.snapshot && access.snapshot().active()) {
-            message = "A script is already running. Stop it before starting another.";
+            message = community_messages().text("tui.scripts.a_script_is_already_running_stop_it_before_starting");
         } else if (!script->input_types.empty() || !script->event_input.empty()) {
-            message = "This script requires bound input or an observed event context.";
+            message = community_messages().text("tui.scripts.this_script_requires_bound_input_or_an_observed_event");
         } else {
-            message = "Execution requires a ready connection matching this script's protocol.";
+            message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
         }
         return;
     }
@@ -620,7 +622,7 @@ void TuiScripts::run_buffer(bool save_first) {
     }
 
     if (text != saved || name.empty()) {
-        message = "Save the script, or choose Save and run.";
+        message = community_messages().text("tui.scripts.save_the_script_or_choose_save_and_run");
         return;
     }
 
@@ -649,7 +651,7 @@ void TuiScripts::jump_to_error() {
     }
 
     if (!line) {
-        message = "No error position in this buffer. Run errors refer to the submitted snapshot.";
+        message = community_messages().text("tui.scripts.no_error_position_in_this_buffer_run_errors_refer");
         return;
     }
 
@@ -741,7 +743,7 @@ expected<string, string> TuiScripts::read_script(const path& file) {
     std::error_code error;
 
     if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(file, error))) {
-        return unexpected("Script must be an available regular file, not a symlink.");
+        return unexpected(community_messages().text("tui.scripts.script_must_be_an_available_regular_file_not_a"));
     }
 
     std::ifstream stream(file, std::ios::binary);
@@ -749,13 +751,13 @@ expected<string, string> TuiScripts::read_script(const path& file) {
     stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
 
     if (!stream.is_open() || stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
-        return unexpected("Cannot read script, or file exceeds 64 KiB.");
+        return unexpected(community_messages().text("tui.scripts.cannot_read_script_or_file_exceeds_64_kib"));
     }
 
     contents.resize(static_cast<size_t>(stream.gcount()));
 
     if (!valid_tui_utf8(contents)) {
-        return unexpected("Script file contains invalid UTF-8. Buffer unchanged.");
+        return unexpected(community_messages().text("tui.scripts.script_file_contains_invalid_utf_8_buffer_unchanged"));
     }
 
     return contents;

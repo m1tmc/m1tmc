@@ -2,6 +2,8 @@
 
 #include "ui/TuiWorkspace.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketHex.hpp"
 
 #include <algorithm>
@@ -78,9 +80,9 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
         }
 
         actions = {
-            {"Inspect packet", 'u'},
-            {"Send to Repeater", 'n', model.session.has_value()},
-            {"Intercept this type", 't', compatible}
+            {community_messages().text("tui.workspace.inspect_packet"), 'u'},
+            {community_messages().text("tui.workspace.send_to_repeater"), 'n', model.session.has_value()},
+            {community_messages().text("tui.workspace.intercept_this_type"), 't', compatible}
         };
 
         for (const auto& action : view.actions) {
@@ -91,7 +93,7 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
             }
         }
 
-        actions.push_back({"Copy packet details", CONTEXT_COPY_PACKET, packet.packet.payload.size() < MAXIMUM_CLIPBOARD_BYTES / 2});
+        actions.push_back({community_messages().text("tui.workspace.copy_packet_details"), CONTEXT_COPY_PACKET, packet.packet.payload.size() < MAXIMUM_CLIPBOARD_BYTES / 2});
         return actions;
     }
 
@@ -136,7 +138,7 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
             }
 
             if (page == Page::Intercept && !intercept.inspection_packet() && item.key == '\r') {
-                item.label = "Review interception target";
+                item.label = community_messages().text("tui.workspace.review_interception_target");
             }
 
             actions.push_back(move(item));
@@ -251,7 +253,7 @@ void TuiWorkspace::activate_context_action(unsigned char value) {
     menu_binding.reset();
 
     if (!valid) {
-        notice = "Item changed; Actions closed. Select the current item again.";
+        notice = community_messages().text("tui.workspace.item_changed_actions_closed_select_the_current_item_again");
         view_dirty = true;
         return;
     }
@@ -271,20 +273,20 @@ void TuiWorkspace::copy_packet_details() {
     const auto& packet = model.history.entries[model.selected];
 
     if (packet.packet.payload.size() >= MAXIMUM_CLIPBOARD_BYTES / 2) {
-        notice = "Packet details exceed the 64 KiB clipboard limit.";
+        notice = community_messages().text("tui.workspace.packet_details_exceed_the_64_kib_clipboard_limit");
         return;
     }
 
     const auto row = model.render(render_columns, render_rows).primary.lines[model.selected];
-    const string text = row + "\nProtocol: " + to_string(packet.context.protocol_version) + "\nPayload hex: " + encode_packet_hex(packet.packet.payload);
+    const string text = community_messages().text("tui.workspace.protocol_payload_hex", {{"row", row}, {"context_protocol_version", to_string(packet.context.protocol_version)}, {"packet_payload", encode_packet_hex(packet.packet.payload)}});
 
     if (text.size() > MAXIMUM_CLIPBOARD_BYTES) {
-        notice = "Packet details exceed the 64 KiB clipboard limit.";
+        notice = community_messages().text("tui.workspace.packet_details_exceed_the_64_kib_clipboard_limit");
         return;
     }
 
     clipboard_request = clipboard_sequence(text);
-    notice = "Clipboard request sent (OSC 52); terminal support required.";
+    notice = community_messages().text("tui.workspace.clipboard_request_sent_osc_52_terminal_support_required");
     view_dirty = true;
 }
 
@@ -307,13 +309,13 @@ void TuiWorkspace::back() {
 
     if (filter_kind) {
         if (filter_kind == 'C' || filter_kind == 'p') {
-            catalog.message = "Catalog edit cancelled.";
+            catalog.message = community_messages().text("tui.workspace.catalog_edit_cancelled");
         }
 
         filter_kind = 0;
         filter_text.clear();
         text_input.reset();
-        model.message = "Filter edit cancelled.";
+        model.message = community_messages().text("tui.workspace.filter_edit_cancelled");
         return;
     }
 
@@ -329,7 +331,7 @@ void TuiWorkspace::back() {
 
     if (page == Page::Repeater && !inspector.visible && repeater.input_active()) {
         repeater.cancel_input();
-        repeater.message = "Edit cancelled. Draft unchanged.";
+        repeater.message = community_messages().text("tui.workspace.edit_cancelled_draft_unchanged");
         return;
     }
 
@@ -792,7 +794,7 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
 
             if (!contents.empty()) {
                 clipboard_request = clipboard_sequence(contents);
-                notice = "Message copied to terminal clipboard.";
+                notice = community_messages().text("tui.workspace.message_copied_to_terminal_clipboard");
             }
         } else if (value == 'g') {
             select_page(Page::Packets);
@@ -872,7 +874,7 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
             if (model.session && draft) {
                 mutations.open(*model.session, *draft);
             } else {
-                repeater.message = "Select a draft first.";
+                repeater.message = community_messages().text("tui.workspace.select_a_draft_first");
             }
         } else if (value == 'S') {
             select_page(Page::Scripts);
@@ -1063,11 +1065,11 @@ bool TuiWorkspace::key(unsigned char value) {
 
         if (value == 'r') {
             preferences.panes.erase(layout_key(displayed.byte_inspector));
-            notice = "Default proportions restored for this view.";
+            notice = community_messages().text("tui.workspace.default_proportions_restored_for_this_view");
             save_preferences();
         } else if (value == 'c') {
             preferences.packet_colors = !preferences.packet_colors;
-            notice = packet_colors_enabled() ? "Packet-family colors enabled." : "Packet-family colors disabled (preference or NO_COLOR).";
+            notice = packet_colors_enabled() ? community_messages().text("tui.workspace.packet_family_colors_enabled") : community_messages().text("tui.workspace.packet_family_colors_disabled_preference_or_no_color");
             save_preferences();
         } else if (value == '?') {
             show_help(true);
@@ -1180,7 +1182,7 @@ bool TuiWorkspace::key(unsigned char value) {
 
             if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
                 clipboard_request = clipboard_sequence(contents);
-                notice = "Script copied to terminal clipboard.";
+                notice = community_messages().text("tui.workspace.script_copied_to_terminal_clipboard");
             }
         } else {
             scripts.key(value);
@@ -1195,9 +1197,9 @@ bool TuiWorkspace::key(unsigned char value) {
 
             if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
                 clipboard_request = clipboard_sequence(contents);
-                notice = "Evidence details copied to terminal clipboard.";
+                notice = community_messages().text("tui.workspace.evidence_details_copied_to_terminal_clipboard");
             } else if (!contents.empty()) {
-                notice = "Selection exceeds clipboard limit. Expand the group and copy individual values.";
+                notice = community_messages().text("tui.workspace.selection_exceeds_clipboard_limit_expand_the_group_and_copy");
             }
         } else {
             fingerprint.key(value);
@@ -1212,9 +1214,9 @@ bool TuiWorkspace::key(unsigned char value) {
 
             if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
                 clipboard_request = clipboard_sequence(contents);
-                notice = "Investigation details copied to terminal clipboard.";
+                notice = community_messages().text("tui.workspace.investigation_details_copied_to_terminal_clipboard");
             } else if (!contents.empty()) {
-                notice = "Details exceed the clipboard limit. Copy an individual case or packet.";
+                notice = community_messages().text("tui.workspace.details_exceed_the_clipboard_limit_copy_an_individual_case");
             }
         } else {
             campaigns.key(value);

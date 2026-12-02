@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/CaptureBrowser.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "ui/components/TuiLayout.hpp"
 
@@ -57,7 +59,7 @@ string phase_name(ProtocolState state) {
             return "Play";
     }
 
-    return "Unknown phase";
+    return community_messages().text("tui.capturebrowser.unknown_phase");
 }
 
 }
@@ -70,7 +72,7 @@ string CaptureBrowser::render(size_t columns, size_t rows) {
         list_viewports.cancel_drag();
         inspector.cancel_drag();
 
-        return "m1tmc | OFFLINE CAPTURE | resize terminal to at least 80x24 | q quit";
+        return community_messages().text("tui.capturebrowser.m1tmc_offline_capture_resize_terminal_to_at_least_80x24");
     }
 
     columns = min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
@@ -136,20 +138,32 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     }
 
     TuiPage page;
-    page.title = "OFFLINE CAPTURE | Read-only | ";
+    page.title = community_messages().text("tui.capturebrowser.offline_capture_read_only");
 
     if (baseline) {
-        page.title += "baseline L" + to_string(baseline->line) + ' ' + string(capture_payload_name(baseline->variant)) + " | ";
+        page.title += community_messages().text("tui.capturebrowser.baseline_l", {{"baseline_line", to_string(baseline->line)}, {"baseline_variant", string(capture_payload_name(baseline->variant))}});
     }
 
     page.title += index.name();
-    page.status.push_back(to_string(matches.size()) + " matches / " + to_string(index.entries().size()) + " records" + (index.limited() || index.stats().io_error ? " | Incomplete index" : "") + (index.stats().invalid ? " | " + to_string(index.stats().invalid) + " invalid records (? details)" : ""));
+    const char* index_key = "tui.capturebrowser.matches_records_2";
+
+    if (index.limited() || index.stats().io_error) {
+        index_key = index.stats().invalid ? "tui.capturebrowser.matches_records_incomplete_index_invalid_records_details" : "tui.capturebrowser.matches_records_incomplete_index";
+    } else if (index.stats().invalid) {
+        index_key = "tui.capturebrowser.matches_records_invalid_records_details";
+    }
+
+    page.status.push_back(community_messages().text(index_key, {
+        {"matches_count", to_string(matches.size())},
+        {"entries__count", to_string(index.entries().size())},
+        {"stats_invalid", to_string(index.stats().invalid)}
+    }));
     string filters;
 
     if (options.session) {
         const auto found = std::ranges::find(index.sessions(), *options.session);
         filters =
-            found == index.sessions().end() ? "Unavailable recorded connection" : "Recorded connection " + to_string(found - index.sessions().begin() + 1);
+            found == index.sessions().end() ? community_messages().text("tui.capturebrowser.unavailable_recorded_connection") : community_messages().text("tui.capturebrowser.recorded_connection", {{"sessions_begin", to_string(found - index.sessions().begin() + 1)}});
     }
 
     if (options.direction) {
@@ -157,11 +171,11 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     }
 
     if (options.identifier) {
-        filters += " | ID " + packet_id(*options.identifier);
+        filters += community_messages().text("tui.capturebrowser.id", {{"options_identifier", packet_id(*options.identifier)}});
     }
 
     if (!name_filter.empty()) {
-        filters += " | Name: " + name_filter;
+        filters += community_messages().text("tui.capturebrowser.name", {{"name_filter", name_filter}});
     }
 
     if (options.event) {
@@ -169,19 +183,19 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     }
 
     if (options.sequence) {
-        filters += " | Packet #" + to_string(*options.sequence);
+        filters += community_messages().text("tui.capturebrowser.packet", {{"options_sequence", to_string(*options.sequence)}});
     }
 
     if (!hidden_types.empty()) {
-        filters += " | " + to_string(hidden_types.size()) + " hidden types";
+        filters += community_messages().text("tui.capturebrowser.hidden_types", {}, hidden_types.size());
     }
 
     if (!filters.empty()) {
-        page.status.push_back("Filters: " + (filters.starts_with(" | ") ? filters.substr(3) : filters));
+        page.status.push_back(community_messages().text("tui.capturebrowser.filters", {{"state", filters.starts_with(" | ") ? filters.substr(3) : filters}}));
     }
 
     if (options.hex) {
-        page.status.push_back("Hex " + string(capture_payload_name(options.payload_selection)) + " (" + to_string(options.hex->bytes.size()) + "B) | checked " + to_string(search_position) + '/' + to_string(candidates.size()) + " | unavailable " + to_string(search_unavailable) + " | read errors " + to_string(search_errors) + search_status());
+        page.status.push_back(community_messages().text("tui.capturebrowser.hex_b_checked_unavailable_read_errors", {{"options_payload_selection", string(capture_payload_name(options.payload_selection))}, {"hex_bytes_count", to_string(options.hex->bytes.size())}, {"search_position", to_string(search_position)}, {"candidates_count", to_string(candidates.size())}, {"search_unavailable", to_string(search_unavailable)}, {"search_errors", to_string(search_errors)}, {"search_status", search_status()}}));
     }
 
     vector<string> content = details;
@@ -189,132 +203,132 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
     if (packet_list && current && !matches.empty()) {
         const auto& entry = index.entries()[matches[selected]];
         const auto* selected_payload = payload();
-        string name = "No packet payload";
+        string name = community_messages().text("tui.capturebrowser.no_packet_payload");
 
         if (selected_payload) {
             name = payload_variant == CapturePayloadSelection::Original ? indexed_name(entry) : packet_name({selected_payload->identifier, {}}, current->context);
         }
         content = {
-            name + " | " + phase_name(current->context.state) + " | protocol " + to_string(current->context.protocol_version),
-            "Recorded connection " + to_string(entry.session + 1) + " | packet #" + to_string(current->sequence) + " | " + direction(current->context.direction),
-            entry.timestamp_unix_us <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ? tui_timestamp(static_cast<std::int64_t>(entry.timestamp_unix_us)) : "Timestamp outside display range",
-            "Event: " + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS))
+            community_messages().text("tui.capturebrowser.protocol", {{"name", name}, {"context_state", phase_name(current->context.state)}, {"context_protocol_version", to_string(current->context.protocol_version)}}),
+            community_messages().text("tui.capturebrowser.recorded_connection_packet", {{"entry_session", to_string(entry.session + 1)}, {"current_sequence", to_string(current->sequence)}, {"context_direction", direction(current->context.direction)}}),
+            entry.timestamp_unix_us <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ? tui_timestamp(static_cast<std::int64_t>(entry.timestamp_unix_us)) : community_messages().text("tui.capturebrowser.timestamp_outside_display_range"),
+            community_messages().text("tui.capturebrowser.event", {{"substr_capture_event_prefix_characters", string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS))}})
         };
 
         if (selected_payload) {
-            content.push_back("Payload: " + to_string(selected_payload->payload_size) + " bytes | " + (selected_payload->payload ? "full bytes retained" : "metadata only; bytes unavailable"));
+            content.push_back((selected_payload->payload ? community_messages().text("tui.capturebrowser.payload_bytes_full_bytes_retained", {{"selected_payload_payload_size", to_string(selected_payload->payload_size)}}) : community_messages().text("tui.capturebrowser.payload_bytes_metadata_only_bytes_unavailable", {{"selected_payload_payload_size", to_string(selected_payload->payload_size)}})));
         }
 
         if (current->event == "play_packet_delivery" || current->event == "play_packet_interception_delivery") {
-            content.push_back(entry.written ? "Written to socket." : "Socket write not confirmed. Open delivery details for more information.");
+            content.push_back(entry.written ? community_messages().text("tui.capturebrowser.written_to_socket") : community_messages().text("tui.capturebrowser.socket_write_not_confirmed_open_delivery_details_for_more"));
         }
 
-        if (options.hex && !details.empty() && details.front().starts_with("Hex match:")) {
+        if (options.hex && !details.empty() && details.front().starts_with(community_messages().text("tui.capturebrowser.hex_match"))) {
             content.push_back(details.front());
         }
 
         if (current->fields.value("dropped_events_before", std::uint64_t{0})) {
-            content.push_back("Capture reports dropped events before this record. Coverage is incomplete.");
+            content.push_back(community_messages().text("tui.capturebrowser.capture_reports_dropped_events_before_this_record_coverage_is"));
         }
 
-        content.push_back("Enter: complete record and provenance | u: bytes | b: baseline");
+        content.push_back(community_messages().text("tui.capturebrowser.enter_complete_record_and_provenance_u_bytes_b_baseline"));
     }
 
     if (comparison_view) {
         content = comparison;
 
         if (content.empty()) {
-            content.push_back("No readable packet selected for comparison.");
+            content.push_back(community_messages().text("tui.capturebrowser.no_readable_packet_selected_for_comparison"));
         }
     } else if (statistics_view) {
         content = analysis.lines(0, MAXIMUM_ANALYSIS_DISPLAY_LINES);
-        content.insert( content.begin(), "STATISTICS | matching indexed records" + string(searching || search_cancelled || search_errors ? " | PARTIAL SEARCH" : ""));
+        content.insert( content.begin(), (searching || search_cancelled || search_errors ? community_messages().text("tui.capturebrowser.statistics_matching_indexed_records_partial_search") : community_messages().text("tui.capturebrowser.statistics_matching_indexed_records_2")));
 
         if (analysis.incomplete()) {
-            content.insert(content.begin() + 1, "Analysis group/counter limit reached; see the table footer for details.");
+            content.insert(content.begin() + 1, community_messages().text("tui.capturebrowser.analysis_group_counter_limit_reached_see_the_table_footer"));
         }
 
         if (index.limited() || index.stats().invalid || index.stats().io_error) {
-            content.insert(content.begin() + 1, "Capture has invalid/unindexed records; these statistics cover the readable indexed subset.");
+            content.insert(content.begin() + 1, community_messages().text("tui.capturebrowser.capture_has_invalid_unindexed_records_these_statistics_cover_the"));
         }
     }
 
     if (help_view) {
         content = {
-            "OFFLINE CAPTURE: no sockets, agent, Minecraft session or send commands.",
-            "O opens another file; r reloads appended/changed data when file controls are available.",
-            "Arrows/j/k select; PgUp/PgDn page; Enter toggles full record details.",
-            "Mouse: click rows to select; wheel scrolls the pane under the pointer.",
-            "{ / } scroll details, including byte interpretations and packed-bit masks.",
-            "[ ] scroll details; Esc cancels input first, otherwise returns to the list.",
-            "Tab chooses a recorded connection (or all); d direction; o event type.",
-            "f filters packet ID (decimal or 0xHEX); / searches original packet names.",
-            "ID filters match original/result/replacement IDs; filters combine with AND.",
-            "h hides selected original ID for its version/direction; x clears hidden types.",
-            "a clears every filter; blank input clears that filter. Ctrl+U clears input.",
-            "i opens packet statistics for current matches, including metadata captures.",
-            "p searches hexadecimal byte pairs (e.g. 00 05), 1..256 bytes; blank clears.",
-            "w cycles hex-search scope: any / original / result / replacement.",
-            "Search scans in batches; unavailable bytes and read errors are counted.",
-            "Esc stops a running search; partial results remain clearly labelled.",
-            "Search excludes packet IDs/framing and reports the first matching payload offset.",
-            "v chooses original/result/replacement bytes; u opens the byte inspector.",
-            "b pins the chosen variant as a baseline snapshot; B clears it.",
-            "c compares baseline vs selection; v also changes the right variant there.",
-            "The baseline survives filters and session switches; b replaces it explicitly.",
-            "Comparison: byte offsets are positional, not insertion/deletion alignment.",
-            "Named fields are compared only for matching context/ID and complete layouts.",
-            "Byte inspector: arrows/hjkl move, +/- selection length, t toggles endian.",
-            "Byte inspector: f selects decoded fields, n/p cycles byte overlaps, i shows candidates.",
-            "[xx] highlights full bytes; {xx} highlights packed bits with exact Masks/Bits below.",
-            "Bytes above 64 KiB remain decodable but cannot open in the byte inspector.",
-            "Metadata captures have no recoverable bytes. Lifecycle records may have none.",
-            "Socket write receipts do not confirm Minecraft acceptance.",
-            "The file is a snapshot. Reload to see newly appended records; filters/baseline reset.",
-            "Invalid records are skipped and counted. Index cap: 250000 records / 1024 sessions.",
-            "Capture filters and event loss can leave gaps. This is not a completeness check.",
-            "q or Ctrl+C exits the browser. The capture file is never written.",
-            "Read diagnostics (first 10 invalid records):"
+            community_messages().text("tui.capturebrowser.offline_capture_no_sockets_agent_minecraft_session_or_send"),
+            community_messages().text("tui.capturebrowser.o_opens_another_file_r_reloads_appended_changed_data"),
+            community_messages().text("tui.capturebrowser.arrows_j_k_select_pgup_pgdn_page_enter_toggles"),
+            community_messages().text("tui.capturebrowser.mouse_click_rows_to_select_wheel_scrolls_the_pane"),
+            community_messages().text("tui.capturebrowser.scroll_details_including_byte_interpretations_and_packed_bit_masks", {{"details_keys", "{ / }"}}),
+            community_messages().text("tui.capturebrowser.scroll_details_esc_cancels_input_first_otherwise_returns_to"),
+            community_messages().text("tui.capturebrowser.tab_chooses_a_recorded_connection_or_all_d_direction"),
+            community_messages().text("tui.capturebrowser.f_filters_packet_id_decimal_or_0xhex_searches_original"),
+            community_messages().text("tui.capturebrowser.id_filters_match_original_result_replacement_ids_filters_combine"),
+            community_messages().text("tui.capturebrowser.h_hides_selected_original_id_for_its_version_direction"),
+            community_messages().text("tui.capturebrowser.a_clears_every_filter_blank_input_clears_that_filter"),
+            community_messages().text("tui.capturebrowser.i_opens_packet_statistics_for_current_matches_including_metadata"),
+            community_messages().text("tui.capturebrowser.p_searches_hexadecimal_byte_pairs_e_g_00_05"),
+            community_messages().text("tui.capturebrowser.w_cycles_hex_search_scope_any_original_result_replacement"),
+            community_messages().text("tui.capturebrowser.search_scans_in_batches_unavailable_bytes_and_read_errors"),
+            community_messages().text("tui.capturebrowser.esc_stops_a_running_search_partial_results_remain_clearly"),
+            community_messages().text("tui.capturebrowser.search_excludes_packet_ids_framing_and_reports_the_first"),
+            community_messages().text("tui.capturebrowser.v_chooses_original_result_replacement_bytes_u_opens_the"),
+            community_messages().text("tui.capturebrowser.b_pins_the_chosen_variant_as_a_baseline_snapshot"),
+            community_messages().text("tui.capturebrowser.c_compares_baseline_vs_selection_v_also_changes_the"),
+            community_messages().text("tui.capturebrowser.the_baseline_survives_filters_and_session_switches_b_replaces"),
+            community_messages().text("tui.capturebrowser.comparison_byte_offsets_are_positional_not_insertion_deletion_alignment"),
+            community_messages().text("tui.capturebrowser.named_fields_are_compared_only_for_matching_context_id"),
+            community_messages().text("tui.capturebrowser.byte_inspector_arrows_hjkl_move_selection_length_t_toggles"),
+            community_messages().text("tui.capturebrowser.byte_inspector_f_selects_decoded_fields_n_p_cycles"),
+            community_messages().text("tui.capturebrowser.xx_highlights_full_bytes_highlights_packed_bits_with_exact_2", {{"packed_bits", "{xx}"}}),
+            community_messages().text("tui.capturebrowser.bytes_above_64_kib_remain_decodable_but_cannot_open"),
+            community_messages().text("tui.capturebrowser.metadata_captures_have_no_recoverable_bytes_lifecycle_records_may"),
+            community_messages().text("tui.capturebrowser.socket_write_receipts_do_not_confirm_minecraft_acceptance"),
+            community_messages().text("tui.capturebrowser.the_file_is_a_snapshot_reload_to_see_newly"),
+            community_messages().text("tui.capturebrowser.invalid_records_are_skipped_and_counted_index_cap_250000"),
+            community_messages().text("tui.capturebrowser.capture_filters_and_event_loss_can_leave_gaps_this"),
+            community_messages().text("tui.capturebrowser.q_or_ctrl_c_exits_the_browser_the_capture"),
+            community_messages().text("tui.capturebrowser.read_diagnostics_first_10_invalid_records")
         };
 
         if (index.problems().empty()) {
-            content.push_back("None.");
+            content.push_back(community_messages().text("tui.capturebrowser.none"));
         } else {
             content.insert(content.end(), index.problems().begin(), index.problems().end());
         }
     }
 
     page.stacked = width < 110;
-    page.primary.title = "Recorded packets";
+    page.primary.title = community_messages().text("tui.capturebrowser.recorded_packets");
     page.primary.wrap = false;
     page.message = message;
-    page.shortcuts = {"Arrows select | { } details | Tab recorded connection | Esc back"};
+    page.shortcuts = {community_messages().text("tui.capturebrowser.arrows_select_details_tab_recorded_connection_esc_back", {{"details_keys", "{ }"}})};
     page.actions = {
-        {"Enter Details", '\r'},
-        {"u Bytes", 'u'},
-        {"/ Name", '/'},
-        {"f ID", 'f'},
-        {"p Find bytes", 'p'},
-        {"i Statistics", 'i'},
-        {"? Help", '?'}
+        {community_messages().text("tui.capturebrowser.enter_details"), '\r'},
+        {community_messages().text("tui.model.u_bytes"), 'u'},
+        {community_messages().text("tui.model.name_4"), '/'},
+        {community_messages().text("tui.capturebrowser.f_id"), 'f'},
+        {community_messages().text("tui.capturebrowser.p_find_bytes"), 'p'},
+        {community_messages().text("tui.capturebrowser.i_statistics"), 'i'},
+        {community_messages().text("tui.workspace.help"), '?'}
     };
 
     if (packet_list) {
-        page.actions.push_back({"v Packet variant", 'v', current && (current->result || current->replacement)});
-        page.actions.push_back({"b Pin baseline", 'b', payload() != nullptr});
-        page.actions.push_back({"c Compare", 'c', baseline.has_value()});
+        page.actions.push_back({community_messages().text("tui.capturebrowser.v_packet_variant"), 'v', current && (current->result || current->replacement)});
+        page.actions.push_back({community_messages().text("tui.capturebrowser.b_pin_baseline"), 'b', payload() != nullptr});
+        page.actions.push_back({community_messages().text("tui.byteinspector.c_compare"), 'c', baseline.has_value()});
 
         if (!filters.empty() || options.hex) {
-            page.actions.push_back({"a Clear filters", 'a'});
+            page.actions.push_back({community_messages().text("tui.model.a_clear_filters"), 'a'});
         }
     }
 
     if (editing != Input::None) {
         const string label = input_label() + ": ";
-        const size_t available = width > label.size() + 1 ? width - label.size() - 1 : 0;
+        const size_t available = width > tui_character_column(label, label.size()) + 1 ? width - tui_character_column(label, label.size()) - 1 : 0;
         page.prompt = label + tui_text_tail(input, available) + '_';
-        page.shortcuts = {"Enter apply | Ctrl+U clear | Esc cancel"};
-        page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.shortcuts = {community_messages().text("tui.workspace.enter_apply_ctrl_u_clear_esc_cancel")};
+        page.actions = {{community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     }
 
     if (packet_list) {
@@ -329,31 +343,31 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
 
         for (size_t row = first; row < matches.size() && row - first < visible; ++row) {
             const auto& entry = index.entries()[matches[row]];
-            page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + indexed_name(entry) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) + (index.sessions().size() > 1 && !options.session ? " | recorded connection " + to_string(entry.session + 1) : ""));
+            page.primary.lines.push_back("#" + to_string(entry.sequence) + ' ' + direction(entry.context.direction) + ' ' + packet_id(entry.identifier) + ' ' + indexed_name(entry) + ' ' + to_string(entry.payload_size) + "B " + (entry.has_payload ? "full " : "no-bytes ") + string(CaptureIndex::event_name(entry.event).substr(CAPTURE_EVENT_PREFIX_CHARACTERS)) + (index.sessions().size() > 1 && !options.session ? community_messages().text("tui.capturebrowser.recorded_connection_2", {{"entry_session", to_string(entry.session + 1)}}) : ""));
         }
 
         if (matches.empty()) {
             if (index.entries().empty()) {
-                page.primary.lines = {"No valid packet records were indexed."};
+                page.primary.lines = {community_messages().text("tui.capturebrowser.no_valid_packet_records_were_indexed")};
                 content = {
-                    index.stats().lines == 0 ? "This capture file is empty." : "No supported capture records were found. Use ? Help for line diagnostics.",
-                    "Choose a m1tmc JSONL capture with one packet/event record per line.",
-                    "Metadata captures can be browsed; they do not contain recoverable packet bytes."
+                    index.stats().lines == 0 ? community_messages().text("tui.capturebrowser.this_capture_file_is_empty") : community_messages().text("tui.capturebrowser.no_supported_capture_records_were_found_use_help_for"),
+                    community_messages().text("tui.capturebrowser.choose_a_m1tmc_jsonl_capture_with_one_packet_event"),
+                    community_messages().text("tui.capturebrowser.metadata_captures_can_be_browsed_they_do_not_contain")
                 };
             } else {
-                page.primary.lines = {"No matching indexed records. a clears filters."};
-                content = {"No records match the current session, event and packet filters.", "a clears all filters; O chooses another capture file."};
+                page.primary.lines = {community_messages().text("tui.capturebrowser.no_matching_indexed_records_a_clears_filters")};
+                content = {community_messages().text("tui.capturebrowser.no_records_match_the_current_session_event_and_packet"), community_messages().text("tui.capturebrowser.a_clears_all_filters_o_chooses_another_capture_file")};
             }
 
             page.primary.selectable = false;
         }
 
-        page.secondary.title = "Selected packet | " + string(capture_payload_name(payload_variant));
+        page.secondary.title = community_messages().text("tui.capturebrowser.selected_packet", {{"capture_payload_name_payload_variant", string(capture_payload_name(payload_variant))}});
         page.secondary.lines = content;
         page.secondary.offset = detail_offset;
         page.primary_columns = width / 3;
     } else {
-        page.primary.title = "Capture details";
+        page.primary.title = community_messages().text("tui.capturebrowser.capture_details");
         page.primary.lines = content;
         page.primary.wrap = true;
         page.primary.selected.reset();
@@ -362,21 +376,21 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
 
     if (!packet_list) {
         page.actions = {
-            {"Esc Back", TERMINAL_KEY_ESCAPE},
-            {"u Bytes", 'u'},
-            {"v Variant", 'v'},
-            {"b Baseline", 'b'},
-            {"c Compare", 'c'},
-            {"i Statistics", 'i'},
-            {"? Help", '?'}
+            {community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE},
+            {community_messages().text("tui.model.u_bytes"), 'u'},
+            {community_messages().text("tui.capturebrowser.v_variant"), 'v'},
+            {community_messages().text("tui.capturebrowser.b_baseline"), 'b'},
+            {community_messages().text("tui.byteinspector.c_compare"), 'c'},
+            {community_messages().text("tui.capturebrowser.i_statistics"), 'i'},
+            {community_messages().text("tui.workspace.help"), '?'}
         };
 
         if (help_view) {
-            page.actions = {{"Esc Back", TERMINAL_KEY_ESCAPE}, {"? Close help", '?'}};
+            page.actions = {{community_messages().text("tui.documenteditor.esc_back"), TERMINAL_KEY_ESCAPE}, {community_messages().text("tui.workspace.close_help"), '?'}};
         }
 
         if (editing != Input::None) {
-            page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+            page.actions = {{community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
         }
     }
 
@@ -390,15 +404,15 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
 
     if (editing == Input::None) {
         if (files.open) {
-            page.actions.push_back({"O Open capture", 'O'});
+            page.actions.push_back({community_messages().text("tui.capturebrowser.o_open_capture"), 'O'});
         }
 
         if (files.reload) {
-            page.actions.push_back({"r Reload capture", 'r'});
+            page.actions.push_back({community_messages().text("tui.capturebrowser.r_reload_capture"), 'r'});
         }
 
         if (files.home) {
-            page.shortcuts.back() = "Arrows select | { } details | F10 Home | q close capture";
+            page.shortcuts.back() = community_messages().text("tui.capturebrowser.arrows_select_details_f10_home_q_close_capture", {{"details_keys", "{ }"}});
         }
     }
 
@@ -407,30 +421,30 @@ TuiPage CaptureBrowser::page(size_t columns, size_t rows) {
 
 string CaptureBrowser::input_label() const {
     if (editing == Input::Name) {
-        return "Name contains";
+        return community_messages().text("tui.workspace.name_contains");
     }
 
     if (editing == Input::Hex) {
-        return "Hex bytes";
+        return community_messages().text("tui.capturebrowser.hex_bytes");
     }
 
-    return "Packet ID";
+    return community_messages().text("tui.workspace.packet_id");
 }
 
 string CaptureBrowser::search_status() const {
     if (searching) {
-        return " | SEARCHING (Esc stops)";
+        return community_messages().text("tui.capturebrowser.searching_esc_stops");
     }
 
     if (search_cancelled) {
-        return " | CANCELLED/PARTIAL";
+        return community_messages().text("tui.capturebrowser.cancelled_partial");
     }
 
     if (search_errors) {
-        return " | INCOMPLETE";
+        return community_messages().text("tui.capturebrowser.incomplete");
     }
 
-    return " | complete";
+    return community_messages().text("tui.capturebrowser.complete");
 }
 
 void CaptureBrowser::scroll_details(int amount) {

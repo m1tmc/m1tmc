@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiByteInspector.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketHex.hpp"
 
 #include <algorithm>
@@ -91,7 +93,7 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
 
 bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& source, DraftWorkspaceAccess workspace) {
     if (source.original_payload.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES ||
-        !open(number, {source.source_sequence, source.context, source.packet, false}, "draft " + to_string(source.id))) {
+        !open(number, {source.source_sequence, source.context, source.packet, false}, community_messages().text("tui.byteinspector.draft", {{"source_id", to_string(source.id)}}))) {
         return false;
     }
 
@@ -102,7 +104,7 @@ bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& sourc
 }
 
 bool TuiByteInspector::open_held(std::uint64_t number, const InterceptionSnapshot& source, InterceptionWorkspaceAccess workspace) {
-    if (!source.held || !open(number, *source.held, "held #" + to_string(source.held->sequence))) {
+    if (!source.held || !open(number, *source.held, community_messages().text("tui.byteinspector.held", {{"held_sequence", to_string(source.held->sequence)}}))) {
         return false;
     }
 
@@ -238,29 +240,29 @@ void TuiByteInspector::begin_edit() {
         (draft && (!access.change || !access.snapshot)) ||
         (held && (!held_access.command || !held_access.snapshot))
     ) {
-        message = "Read-only snapshot. Create a draft to edit its bytes.";
+        message = community_messages().text("tui.byteinspector.read_only_snapshot_create_a_draft_to_edit_its");
         return;
     }
 
     if (!source_matches()) {
         if (held) {
-            message = "Held packet changed or released. Close and reopen its byte view.";
+            message = community_messages().text("tui.byteinspector.held_packet_changed_or_released_close_and_reopen_its");
         } else if (current_draft()) {
-            message = "Draft changed. Close and reopen its byte view.";
+            message = community_messages().text("tui.byteinspector.draft_changed_close_and_reopen_its_byte_view");
         } else {
-            message = "Draft deleted or session closed. Return to packets.";
+            message = community_messages().text("tui.byteinspector.draft_deleted_or_session_closed_return_to_packets");
         }
 
         return;
     }
 
     if (offset > entry.packet.payload.size() || (offset == entry.packet.payload.size() && offset)) {
-        message = "Removed bytes have no editable range. Select an edited byte.";
+        message = community_messages().text("tui.byteinspector.removed_bytes_have_no_editable_range_select_an_edited");
         return;
     }
 
     if (field_mode && (fields.status != StructuredDecodeStatus::Complete || selected_field >= fields.fields.size() || !fields.fields[selected_field].encoding)) {
-        message = "Field edit needs a complete scalar layout. Press f for raw bytes.";
+        message = community_messages().text("tui.byteinspector.field_edit_needs_a_complete_scalar_layout_press_f");
         return;
     }
 
@@ -276,7 +278,7 @@ expected<vector<byte>, string> TuiByteInspector::edited_payload(vector<byte> rep
     const size_t removed = selection_size();
 
     if (entry.packet.payload.size() - removed + replacement.size() > MAXIMUM_INSPECTOR_PAYLOAD_BYTES) {
-        return unexpected("Edited draft exceeds 64 KiB. Nothing saved.");
+        return unexpected(community_messages().text("tui.byteinspector.edited_draft_exceeds_64_kib_nothing_saved"));
     }
 
     vector<byte> payload = entry.packet.payload;
@@ -286,7 +288,7 @@ expected<vector<byte>, string> TuiByteInspector::edited_payload(vector<byte> rep
 
         if (field.encoding->bits) {
             if (replacement.size() != removed) {
-                return unexpected("Packed fields keep their byte width. Nothing saved.");
+                return unexpected(community_messages().text("tui.byteinspector.packed_fields_keep_their_byte_width_nothing_saved"));
             }
 
             for (size_t index = 0; index < removed; ++index) {
@@ -320,11 +322,11 @@ void TuiByteInspector::apply_edit() {
 
     if (!source_matches()) {
         if (held) {
-            message = "Held packet changed or released. Nothing saved.";
+            message = community_messages().text("tui.byteinspector.held_packet_changed_or_released_nothing_saved");
         } else if (current_draft()) {
-            message = "Draft changed. Cancel and reopen its byte view.";
+            message = community_messages().text("tui.byteinspector.draft_changed_cancel_and_reopen_its_byte_view");
         } else {
-            message = "Draft deleted or session closed. Nothing saved.";
+            message = community_messages().text("tui.byteinspector.draft_deleted_or_session_closed_nothing_saved");
         }
 
         return;
@@ -363,7 +365,7 @@ void TuiByteInspector::apply_edit() {
     auto mapped = make_packet_field_map({entry.packet.identifier, payload}, entry.context);
 
     if (field_mode && (mapped.status != StructuredDecodeStatus::Complete || !same_fields(fields, mapped))) {
-        message = "Edit changes the field layout. Use byte mode for raw edits.";
+        message = community_messages().text("tui.byteinspector.edit_changes_the_field_layout_use_byte_mode_for");
         return;
     }
 
@@ -382,7 +384,7 @@ void TuiByteInspector::apply_edit() {
             !updated.edited ||
             updated.edited->payload != payload
         ) {
-            message = result.empty() ? "Held packet changed; nothing saved." : result;
+            message = result.empty() ? community_messages().text("tui.byteinspector.held_packet_changed_nothing_saved") : result;
             return;
         }
 
@@ -400,7 +402,7 @@ void TuiByteInspector::apply_edit() {
         expected_draft.packet.payload = payload;
 
         if (!updated || !same_draft(expected_draft, *updated)) {
-            message = "Draft changed while saving. Close and reopen its byte view.";
+            message = community_messages().text("tui.byteinspector.draft_changed_while_saving_close_and_reopen_its_byte");
             return;
         }
 
@@ -426,7 +428,7 @@ void TuiByteInspector::apply_edit() {
     }
 
     cancel_input();
-    message = held ? "Saved edits to held packet." : "Saved to draft " + to_string(draft->id) + ".";
+    message = held ? community_messages().text("tui.byteinspector.saved_edits_to_held_packet") : community_messages().text("tui.byteinspector.saved_to_draft", {{"draft_id", to_string(draft->id)}});
 }
 
 void TuiByteInspector::paste_character(unsigned char value) {
@@ -435,7 +437,7 @@ void TuiByteInspector::paste_character(unsigned char value) {
             input.push_back(static_cast<char>(value));
         } else {
             paste_overflow = true;
-            message = "Hex paste is too large. Clear it with Ctrl+U.";
+            message = community_messages().text("tui.byteinspector.hex_paste_is_too_large_clear_it_with_ctrl");
         }
 
         return;
@@ -473,14 +475,14 @@ void TuiByteInspector::finish_paste() {
     }
 
     if (paste_overflow) {
-        message = "Hex paste is too large. Clear it with Ctrl+U.";
+        message = community_messages().text("tui.byteinspector.hex_paste_is_too_large_clear_it_with_ctrl");
         return;
     }
 
     const auto replacement = parse_packet_hex(input);
 
     if (!replacement) {
-        message = replacement.error() + " Paste rejected; Ctrl+U clears it.";
+        message = community_messages().text("tui.byteinspector.paste_rejected_ctrl_u_clears_it", {{"replacement_error", replacement.error()}});
         return;
     }
 
@@ -488,11 +490,11 @@ void TuiByteInspector::finish_paste() {
 
     if (insert_mode) {
         if (entry.packet.payload.size() + count > MAXIMUM_INSPECTOR_PAYLOAD_BYTES) {
-            message = "Edited payload exceeds 64 KiB. Paste rejected.";
+            message = community_messages().text("tui.byteinspector.edited_payload_exceeds_64_kib_paste_rejected");
             return;
         }
     } else if (count > entry.packet.payload.size() - offset || (length > 1 && count != selection_size())) {
-        message = "Overwrite paste must fit the payload and match the selected range. Use Insert to add bytes.";
+        message = community_messages().text("tui.byteinspector.overwrite_paste_must_fit_the_payload_and_match_the");
         return;
     }
 
@@ -514,7 +516,7 @@ void TuiByteInspector::grid_key(unsigned char value) {
 
     if (value == TERMINAL_KEY_ESCAPE) {
         cancel_input();
-        message = "Edit cancelled. Packet unchanged.";
+        message = community_messages().text("tui.byteinspector.edit_cancelled_packet_unchanged");
     } else if (value == TERMINAL_KEY_SAVE || value == '\r' || value == '\n') {
         apply_edit();
     } else if (value == TERMINAL_KEY_CLEAR) {
@@ -544,13 +546,13 @@ void TuiByteInspector::grid_key(unsigned char value) {
         const auto digit = string_view("0123456789abcdef").find(static_cast<char>(value >= 'A' && value <= 'F' ? value + ('a' - 'A') : value));
 
         if (digit == string_view::npos) {
-            message = "Enter hex digits 0-9, A-F. Arrows move; Ctrl+S applies locally.";
+            message = community_messages().text("tui.byteinspector.enter_hex_digits_0_9_a_f_arrows_move");
             return;
         }
 
         if (insert_mode && !low_nibble) {
             if (entry.packet.payload.size() == MAXIMUM_INSPECTOR_PAYLOAD_BYTES) {
-                message = "Edited payload exceeds 64 KiB.";
+                message = community_messages().text("tui.byteinspector.edited_payload_exceeds_64_kib");
                 return;
             }
 
@@ -558,7 +560,7 @@ void TuiByteInspector::grid_key(unsigned char value) {
         }
 
         if (offset >= entry.packet.payload.size()) {
-            message = "End of payload. Use Insert to add bytes.";
+            message = community_messages().text("tui.byteinspector.end_of_payload_use_insert_to_add_bytes");
             return;
         }
 
@@ -614,7 +616,7 @@ void TuiByteInspector::move_field(int amount) {
 void TuiByteInspector::edit_key(unsigned char value) {
     if (value == TERMINAL_KEY_ESCAPE) {
         cancel_input();
-        message = "Edit cancelled. Draft unchanged.";
+        message = community_messages().text("tui.workspace.edit_cancelled_draft_unchanged");
     } else if (value == '\r' || value == '\n' || value == TERMINAL_KEY_SAVE) {
         apply_edit();
     } else if (value == TERMINAL_KEY_CLEAR) {
@@ -669,7 +671,7 @@ void TuiByteInspector::key(unsigned char value) {
         if (writable()) {
             comparing = !comparing;
         } else {
-            message = "Original/edited comparison is available in drafts.";
+            message = community_messages().text("tui.byteinspector.original_edited_comparison_is_available_in_drafts");
         }
 
         offset = payload_extent() ? min(offset, payload_extent() - 1) : 0;
@@ -922,7 +924,7 @@ bool TuiByteInspector::select_at(const TuiPage& page, const TuiPageAreas& areas,
 
             if (requested > MAXIMUM_SELECTED_BYTES) {
                 offset = cell.offset >= anchor ? cell.offset - length + 1 : cell.offset;
-                message = "Selection limited to " + to_string(MAXIMUM_SELECTED_BYTES) + " bytes.";
+                message = community_messages().text("tui.byteinspector.selection_limited_to_bytes", {{"maximum_selected_bytes", to_string(MAXIMUM_SELECTED_BYTES)}});
             }
 
             field_mode = false;

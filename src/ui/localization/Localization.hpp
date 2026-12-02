@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace m1tmc {
 
@@ -19,6 +20,9 @@ public:
 
     Localization();
     Localization(std::string_view language, const std::filesystem::path& directory);
+
+    static bool valid_language(std::string_view language);
+    static std::vector<std::string> available_languages(const std::filesystem::path& directory);
 
     const std::string& language() const;
     const std::string& warning() const;

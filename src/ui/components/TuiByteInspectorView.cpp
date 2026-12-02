@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiByteInspector.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 
 #include <algorithm>
@@ -70,22 +72,22 @@ string bit_text(unsigned int value, unsigned int mask) {
 
 vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) const {
     vector<string> lines{
-        "Field: " + field.path + " [" + field.type + ", @" + to_string(field.offset) + "+" + to_string(field.length) + "]", "Value: " + field.value};
+        community_messages().text("tui.byteinspector.field", {{"field_path", field.path}, {"field_type", field.type}, {"field_offset", to_string(field.offset)}, {"field_length", to_string(field.length)}}), community_messages().text("tui.byteinspector.value", {{"field_value", field.value}})};
 
     if (!field.encoding || !field.encoding->bits) {
-        lines.push_back("Range: payload bytes");
+        lines.push_back(community_messages().text("tui.byteinspector.range_payload_bytes"));
 
         if (!field.encoding) {
-            lines.push_back("Structural range | read-only");
+            lines.push_back(community_messages().text("tui.byteinspector.structural_range_read_only"));
         }
 
         return lines;
     }
 
     const auto& encoding = *field.encoding;
-    lines.push_back("Packed: " + to_string(encoding.bits) + " bits, lsb=" + to_string(encoding.shift) + " in @" + to_string(encoding.offset) + "+" + to_string(encoding.length) + " (network byte order)");
-    string masks = "Masks: owned bits per byte";
-    const string bits_label = "Bits: [owned bits]";
+    lines.push_back(community_messages().text("tui.byteinspector.packed_bits_lsb_in_network_byte_order", {{"encoding_bits", to_string(encoding.bits)}, {"encoding_shift", to_string(encoding.shift)}, {"encoding_offset", to_string(encoding.offset)}, {"encoding_length", to_string(encoding.length)}}));
+    string masks = community_messages().text("tui.byteinspector.masks_owned_bits_per_byte");
+    const string bits_label = community_messages().text("tui.byteinspector.bits_owned_bits");
     string bits = bits_label;
 
     for (size_t index = field.offset; index < field.offset + field.length; ++index) {
@@ -109,34 +111,34 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
 void TuiByteInspector::render_header(TuiPage& page) const {
     const auto& bytes = entry.packet.payload;
     const size_t selected = selection_size();
-    page.title = string(held ? "Bytes | Held packet | " : draft ? "Bytes | Local draft | "
-                                                                : "Bytes | Read-only snapshot | ") +
+    page.title = string(held ? community_messages().text("tui.byteinspector.bytes_held_packet") : draft ? community_messages().text("tui.byteinspector.bytes_local_draft")
+                                                                : community_messages().text("tui.byteinspector.bytes_read_only_snapshot")) +
                  label;
     std::ostringstream identity;
     identity << "0x" << std::hex << entry.packet.identifier;
-    page.status.push_back(packet_name(entry.packet, entry.context) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identity.str() + " | protocol " + to_string(entry.context.protocol_version) + " | " + to_string(bytes.size()) + " payload bytes");
-    page.status.push_back("Payload offset " + to_string(offset) + " | selected " + to_string(selected) + "/" + to_string(length) + " bytes | " + (little_endian ? "little-endian" : "big-endian") + " candidates");
-    string status = "unknown";
+    page.status.push_back((entry.context.direction == PacketDirection::ClientToServer ? community_messages().text("tui.byteinspector.c2s_protocol_payload_bytes", {{"entry_context", packet_name(entry.packet, entry.context)}, {"identity_str", identity.str()}, {"context_protocol_version", to_string(entry.context.protocol_version)}, {"bytes_count", to_string(bytes.size())}}) : community_messages().text("tui.byteinspector.s2c_protocol_payload_bytes", {{"entry_context", packet_name(entry.packet, entry.context)}, {"identity_str", identity.str()}, {"context_protocol_version", to_string(entry.context.protocol_version)}, {"bytes_count", to_string(bytes.size())}})));
+    page.status.push_back((little_endian ? community_messages().text("tui.byteinspector.payload_offset_selected_bytes_little_endian_candidates", {{"offset", to_string(offset)}, {"selected", to_string(selected)}, {"length", to_string(length)}}) : community_messages().text("tui.byteinspector.payload_offset_selected_bytes_big_endian_candidates", {{"offset", to_string(offset)}, {"selected", to_string(selected)}, {"length", to_string(length)}})));
+    string status = community_messages().text("tui.byteinspector.unknown");
     TuiTone layout_tone = TuiTone::Muted;
 
     switch (fields.status) {
         case StructuredDecodeStatus::Complete:
-            status = "complete";
+            status = community_messages().text("tui.byteinspector.complete");
             layout_tone = TuiTone::Value;
             break;
         case StructuredDecodeStatus::Partial:
-            status = "partial";
+            status = community_messages().text("tui.byteinspector.partial");
             layout_tone = TuiTone::Modified;
             break;
         case StructuredDecodeStatus::Malformed:
-            status = "malformed";
+            status = community_messages().text("tui.byteinspector.malformed");
             layout_tone = TuiTone::Error;
             break;
         default:
             break;
     }
 
-    string layout = "Layout: " + status + " (" + to_string(fields.consumed) + "/" + to_string(bytes.size()) + "B) | [xx] bytes, {xx} bits";
+    string layout = community_messages().text("tui.byteinspector.layout_b_xx_bytes_bits", {{"packed_bits", "{xx}"}, {"status", status}, {"fields_consumed", to_string(fields.consumed)}, {"bytes_count", to_string(bytes.size())}});
 
     if (writable()) {
         size_t changes = 0;
@@ -147,8 +149,8 @@ void TuiByteInspector::render_header(TuiPage& page) const {
             }
         }
 
-        page.status.front() += " | original " + to_string(original_payload().size()) + 'B';
-        layout += " | " + to_string(changes) + " changed";
+        page.status.front() += community_messages().text("tui.byteinspector.original_b", {{"original_payload__count", to_string(original_payload().size())}});
+        layout += community_messages().text("tui.byteinspector.changed", {{"changes", to_string(changes)}});
     }
 
     page.status.push_back(layout);
@@ -157,7 +159,7 @@ void TuiByteInspector::render_header(TuiPage& page) const {
 
 TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t screen_rows) {
     TuiPanel panel;
-    panel.title = field_mode ? "Decoded fields" : "Selection details";
+    panel.title = field_mode ? community_messages().text("tui.byteinspector.decoded_fields") : community_messages().text("tui.byteinspector.selection_details");
     panel.offset = detail_offset;
     panel.focused = field_mode;
     field_rows.clear();
@@ -166,7 +168,7 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
 
     if (show_candidates) {
         if (overlaps.empty()) {
-            panel.lines.push_back("No decoded field covers these bytes.");
+            panel.lines.push_back(community_messages().text("tui.byteinspector.no_decoded_field_covers_these_bytes"));
         }
 
         auto interpretations = interpret_packet_bytes(span<const byte>(bytes).subspan(min(offset, bytes.size()), selected), little_endian);
@@ -177,7 +179,7 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
         const auto found = std::find(overlaps.begin(), overlaps.end(), selected_field);
         const size_t current = field_mode ? selected_field : static_cast<size_t>(found - overlaps.begin());
         const size_t first = current >= rows ? current - rows + 1 : 0;
-        panel.lines.push_back(field_mode ? "Fields: " + to_string(selected_field + 1) + '/' + to_string(count) : "Fields overlapping selection: " + to_string(count));
+        panel.lines.push_back(field_mode ? community_messages().text("tui.byteinspector.fields", {{"selected_field", to_string(selected_field + 1)}, {"count", to_string(count)}}) : community_messages().text("tui.byteinspector.fields_overlapping_selection", {}, count));
 
         for (size_t row = first; row < count && row - first < rows; ++row) {
             const size_t index = field_mode ? row : overlaps[row];
@@ -187,7 +189,7 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
             line += " [@" + to_string(field.offset) + '+' + to_string(field.length) + ']';
 
             if (!field_mode && (field.offset < offset || field.offset + field.length > offset + selected)) {
-                line += " [partial]";
+                line += community_messages().text("tui.byteinspector.partial_2");
             }
 
             panel.lines.push_back(move(line));
@@ -211,12 +213,15 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
         if (value != string::npos && range != string::npos && value < range) {
             styles.push_back({0, value, TuiTone::Field});
             styles.push_back({value + 3, range - value - 3, TuiTone::Value});
-            styles.push_back({range, line.size() - range, line.ends_with("[partial]") ? TuiTone::Overlap : TuiTone::Muted});
-        } else if (line.starts_with("Value: ")) {
-            styles.push_back({7, line.size() - 7, TuiTone::Value});
-        } else if (line.starts_with("Field: ")) {
+            styles.push_back({range, line.size() - range, line.ends_with(community_messages().text("tui.byteinspector.partial_3")) ? TuiTone::Overlap : TuiTone::Muted});
+        } else if (line.starts_with(community_messages().text("tui.byteinspector.value_2"))) {
+            const auto prefix = community_messages().text("tui.byteinspector.value_2");
+            styles.push_back({prefix.size(), line.size() - prefix.size(), TuiTone::Value});
+        } else if (line.starts_with(community_messages().text("tui.byteinspector.field_2"))) {
             const auto type = line.find(" [");
-            styles.push_back({7, type == string::npos ? line.size() - 7 : type - 7, TuiTone::Field});
+            const auto prefix = community_messages().text("tui.byteinspector.field_2");
+            const auto end = type == string::npos ? line.size() : std::max(type, prefix.size());
+            styles.push_back({prefix.size(), end - prefix.size(), TuiTone::Field});
 
             if (type != string::npos) {
                 styles.push_back({type, line.size() - type, TuiTone::Type});
@@ -394,12 +399,12 @@ string TuiByteInspector::hex_row(size_t start, size_t selected_bytes, vector<Tui
 void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selected) const {
     page.message = message;
     page.message_tone = editing && !message.empty() ? TuiTone::Error : TuiTone::Modified;
-    page.shortcuts = {field_mode ? "j/k fields | h/l bytes | PgUp/Dn fields | n/p overlaps" : "Arrows/hjkl bytes | +/- length | n/p overlaps | 0/$ start/end"};
+    page.shortcuts = {field_mode ? community_messages().text("tui.byteinspector.j_k_fields_h_l_bytes_pgup_dn_fields") : community_messages().text("tui.byteinspector.arrows_hjkl_bytes_length_n_p_overlaps_0_start")};
     page.actions = {
-        {field_mode ? "f Bytes" : "f Fields", 'f', !fields.fields.empty(), field_mode},
-        {"i Candidates", 'i', true, candidates},
-        {little_endian ? "t Little-endian" : "t Big-endian", 't'},
-        {"u Back", 'u'}
+        {field_mode ? community_messages().text("tui.byteinspector.f_bytes") : community_messages().text("tui.byteinspector.f_fields"), 'f', !fields.fields.empty(), field_mode},
+        {community_messages().text("tui.byteinspector.i_candidates"), 'i', true, candidates},
+        {little_endian ? community_messages().text("tui.byteinspector.t_little_endian") : community_messages().text("tui.byteinspector.t_big_endian"), 't'},
+        {community_messages().text("tui.byteinspector.u_back"), 'u'}
     };
 
     if (writable()) {
@@ -410,27 +415,38 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
             ((draft && access.change && access.snapshot) || (held && held_access.command && held_access.snapshot)) &&
             (offset == 0 || offset < entry.packet.payload.size());
         page.actions.insert(page.actions.begin(), {
-            {"e Edit bytes", 'e', editable},
-            {"E Replace range", 'E', editable && (!field_mode || scalar)},
-            {"c Compare", 'c', true, comparing}
+            {community_messages().text("tui.byteinspector.e_edit_bytes"), 'e', editable},
+            {community_messages().text("tui.byteinspector.e_replace_range"), 'E', editable && (!field_mode || scalar)},
+            {community_messages().text("tui.byteinspector.c_compare"), 'c', true, comparing}
         });
     }
 
     if (comparing) {
-        page.shortcuts = {"O original | E edited | * differs at same offset | -- missing | c back"};
+        page.shortcuts = {community_messages().text("tui.byteinspector.o_original_e_edited_differs_at_same_offset_missing")};
     }
 
     if (grid_editing) {
-        page.message = message.empty() ? string(entry.packet.payload == initial_payload ? "No unsaved changes" : "UNSAVED local bytes") +
-                                             " | " + (insert_mode ? "INSERT" : "OVERWRITE") + " | nibble " + (low_nibble ? "low" : "high")
-                                       : message;
-        page.shortcuts = {"Hex overwrites nibbles | Arrows move | Shift+click range | Insert toggles insertion | Delete removes bytes"};
+        const bool unchanged = entry.packet.payload == initial_payload;
+        const char* edit_key;
+
+        if (unchanged && insert_mode) {
+            edit_key = low_nibble ? "tui.byteinspector.no_unsaved_changes_insert_nibble_low" : "tui.byteinspector.no_unsaved_changes_insert_nibble_high";
+        } else if (unchanged) {
+            edit_key = low_nibble ? "tui.byteinspector.no_unsaved_changes_overwrite_nibble_low" : "tui.byteinspector.no_unsaved_changes_overwrite_nibble_high";
+        } else if (insert_mode) {
+            edit_key = low_nibble ? "tui.byteinspector.unsaved_local_bytes_insert_nibble_low" : "tui.byteinspector.unsaved_local_bytes_insert_nibble_high";
+        } else {
+            edit_key = low_nibble ? "tui.byteinspector.unsaved_local_bytes_overwrite_nibble_low" : "tui.byteinspector.unsaved_local_bytes_overwrite_nibble_high";
+        }
+
+        page.message = message.empty() ? community_messages().text(edit_key) : message;
+        page.shortcuts = {community_messages().text("tui.byteinspector.hex_overwrites_nibbles_arrows_move_shift_click_range_insert")};
         page.actions = {
-            {"Ctrl+S Apply locally", TERMINAL_KEY_SAVE},
-            {"Esc Cancel", TERMINAL_KEY_ESCAPE},
-            {insert_mode ? "I Overwrite" : "I Insert", 'I'},
-            {"x Delete bytes", 'x'},
-            {"Ctrl+R Undo all", TERMINAL_KEY_RELOAD}
+            {community_messages().text("tui.byteinspector.ctrl_s_apply_locally"), TERMINAL_KEY_SAVE},
+            {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE},
+            {insert_mode ? community_messages().text("tui.byteinspector.i_overwrite") : community_messages().text("tui.byteinspector.i_insert"), 'I'},
+            {community_messages().text("tui.byteinspector.x_delete_bytes"), 'x'},
+            {community_messages().text("tui.byteinspector.ctrl_r_undo_all"), TERMINAL_KEY_RELOAD}
         };
         return;
     }
@@ -440,16 +456,16 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
     }
 
     if (message.empty()) {
-        page.message = "Replace @" + to_string(offset) + '+' + to_string(selected);
+        page.message = community_messages().text("tui.byteinspector.replace", {{"offset", to_string(offset)}, {"selected", to_string(selected)}});
 
         if (field_mode) {
-            page.message += " | field " + fields.fields[selected_field].path;
+            page.message += community_messages().text("tui.byteinspector.field_3", {{"selected_field_path", fields.fields[selected_field].path}});
 
             if (fields.fields[selected_field].encoding->bits) {
-                page.message += " | other bits preserved";
+                page.message += community_messages().text("tui.byteinspector.other_bits_preserved");
             }
         } else {
-            page.message += " | raw bytes; length may change";
+            page.message += community_messages().text("tui.byteinspector.raw_bytes_length_may_change");
         }
     }
 
@@ -458,9 +474,9 @@ void TuiByteInspector::render_footer(TuiPage& page, size_t width, size_t selecte
     const size_t start = cursor >= available ? cursor - available + 1 : 0;
     auto displayed = input.substr(start, available);
     displayed.insert(cursor - start, "|");
-    page.prompt = "Hex: " + displayed;
-    page.shortcuts = {"Enter/Ctrl+S saves locally | Esc cancels | Ctrl+U clear | Ctrl+R restore"};
-    page.actions = {{"Enter Apply", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+    page.prompt = community_messages().text("tui.byteinspector.hex", {{"displayed", displayed}});
+    page.shortcuts = {community_messages().text("tui.byteinspector.enter_ctrl_s_saves_locally_esc_cancels_ctrl_u")};
+    page.actions = {{community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
 }
 
 TuiPage TuiByteInspector::render(size_t rows, size_t columns, const TuiPaneSize& pane, bool toolbar) {
@@ -532,7 +548,7 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns, const TuiPaneSize&
 
     first_hex_row = previous_first_byte / row_bytes;
     const size_t grid_columns = byte_grid_columns(row_bytes, writable(), comparing);
-    page.primary.title = comparing ? "Original and edited bytes" : "Hex and ASCII";
+    page.primary.title = comparing ? community_messages().text("tui.byteinspector.original_and_edited_bytes") : community_messages().text("tui.byteinspector.hex_and_ascii");
     page.primary.wrap = false;
     page.primary.highlight_selected_row = false;
     page.primary.focused = !field_mode;
@@ -582,12 +598,11 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns, const TuiPaneSize&
     if (extent > 0) {
         auto& heading = page.primary.heading;
         heading = string(padding + grid_columns, ' ');
-        heading.replace(padding, 6, "OFFSET");
 
         if (comparing) {
-            heading.replace(padding + 10, row_bytes < 4 ? 1 : 8, row_bytes < 4 ? "O" : "ORIGINAL");
             const size_t edited = padding + 9 + row_bytes * 3 + (row_bytes - 1) / 4 + 5;
-            heading.replace(edited + 2, row_bytes < 4 ? 1 : 6, row_bytes < 4 ? "E" : "EDITED");
+            heading.replace(edited + 2, row_bytes < 4 ? 1 : 6, tui_pad_columns(row_bytes < 4 ? "E" : community_messages().text("tui.byteinspector.edited"), row_bytes < 4 ? 1 : 6));
+            heading.replace(padding + 10, row_bytes < 4 ? 1 : 8, tui_pad_columns(row_bytes < 4 ? "O" : community_messages().text("tui.byteinspector.original"), row_bytes < 4 ? 1 : 8));
         } else {
             const size_t stride = writable() ? 5 : 4;
 
@@ -599,6 +614,8 @@ TuiPage TuiByteInspector::render(size_t rows, size_t columns, const TuiPaneSize&
             const size_t ascii = padding + 10 + row_bytes * stride + (row_bytes - 1) / 4 + 2;
             heading.replace(ascii, row_bytes < 4 ? 1 : 5, row_bytes < 4 ? "A" : "ASCII");
         }
+
+        heading.replace(padding, 6, tui_pad_columns(community_messages().text("tui.byteinspector.offset"), 6));
     }
 
     first_hex_row = min(first_hex_row, total_rows > hex_rows ? total_rows - hex_rows : 0);

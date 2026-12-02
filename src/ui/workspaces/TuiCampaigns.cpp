@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiCampaigns.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/PacketInspection.hpp"
 #include "control/PacketMutationInspection.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -60,7 +62,7 @@ string file_label(const path& file, std::optional<std::filesystem::file_time_typ
     const auto system_time = std::chrono::system_clock::now() + (modified - std::filesystem::file_time_type::clock::now());
     const auto time = std::chrono::duration_cast<std::chrono::microseconds>(system_time.time_since_epoch()).count();
 
-    return string(results ? "Experiment results | " : "Saved variants | ") + tui_timestamp(time);
+    return string(results ? community_messages().text("tui.campaigns.experiment_results") : community_messages().text("tui.campaigns.saved_variants")) + tui_timestamp(time);
 }
 
 }
@@ -187,7 +189,7 @@ void TuiCampaigns::key(unsigned char value) {
         filter.clear();
         refresh_files();
     } else if (value == 'a' && variants && view == View::Variants) {
-        inspector.open(0, {variants->source.source_sequence, variants->source.context, variants->source.packet, false}, "Saved original | read-only");
+        inspector.open(0, {variants->source.source_sequence, variants->source.context, variants->source.packet, false}, community_messages().text("tui.campaigns.saved_original_read_only"));
     } else if ((value == '\r' || value == '\n') && view != View::Files) {
         inspect_packet();
     } else if (value == 'j' || value == 'k') {
@@ -210,18 +212,18 @@ void TuiCampaigns::key(unsigned char value) {
             view = View::Run;
         }
 
-        message = "Comparison baseline cleared.";
+        message = community_messages().text("tui.campaigns.comparison_baseline_cleared");
     } else if (value == 'b' && current && view != View::Files) {
         baseline = current;
         baseline_file = current_file;
         baseline_label = current_label;
-        message = "Pinned this snapshot as the comparison baseline. l lists files; open another run, then c compares.";
+        message = community_messages().text("tui.campaigns.pinned_this_snapshot_as_the_comparison_baseline_l_lists");
     } else if (value == 'c' && current && baseline && view != View::Files) {
         view = view == View::Comparison ? View::Run : View::Comparison;
         detail_offset = 0;
-        message = "Before: " + baseline_label + " | after: " + current_label;
+        message = community_messages().text("tui.campaigns.before_after", {{"baseline_label", baseline_label}, {"current_label", current_label}});
     } else if (value == 'c') {
-        message = "Open a run and press b to pin it, then open another run to compare.";
+        message = community_messages().text("tui.campaigns.open_a_run_and_press_b_to_pin_it");
     } else if (value == 'v' && view == View::Run && current) {
         responses = !responses;
         selected_response = 0;
@@ -297,18 +299,18 @@ void TuiCampaigns::scroll_to(size_t offset) {
 
 string TuiCampaigns::copy_selection() const {
     if (view == View::Files) {
-        return selected < files.size() ? files[selected].string() + "\n" + (preview ? investigation_summary(*preview) : preview_error) : "";
+        return selected < files.size() ? community_messages().text("tui.campaigns.summary_2", {{"selected_string", files[selected].string()}, {"preview_preview_error", preview ? investigation_summary(*preview) : preview_error}}) : "";
     }
 
     if (variants && view == View::Variants) {
-        return "File: " + current_file.string() + "\n" + describe_packet_mutation_case(*variants, selected_case + 1);
+        return community_messages().text("tui.campaigns.file_2", {{"current_file_string", current_file.string()}, {"variants_selected_case", describe_packet_mutation_case(*variants, selected_case + 1)}});
     }
 
     if (current) {
-        return "File: " + current_file.string() + "\n" + describe_packet_campaign(*current, current->cases[selected_case].index);
+        return community_messages().text("tui.campaigns.file_3", {{"current_file_string", current_file.string()}, {"selected_case_index", describe_packet_campaign(*current, current->cases[selected_case].index)}});
     }
 
-    return "File: " + current_file.string();
+    return community_messages().text("tui.campaigns.file", {{"current_file_string", current_file.string()}});
 }
 
 bool TuiCampaigns::inspecting_bytes() const {
@@ -336,14 +338,14 @@ void TuiCampaigns::refresh_files() {
 
     std::error_code error;
     std::filesystem::directory_iterator entries(directory, error);
-    message = error ? "No saved investigation directory yet, or directory unreadable. Open path chooses another file." : "";
+    message = error ? community_messages().text("tui.campaigns.no_saved_investigation_directory_yet_or_directory_unreadable_open") : "";
     const std::filesystem::directory_iterator end;
     size_t scanned = 0;
     std::vector<std::pair<std::filesystem::file_time_type, path>> found;
 
     while (!error && entries != end) {
         if (++scanned > MAXIMUM_CAMPAIGN_DIRECTORY_ENTRIES) {
-            message = "Directory scan stopped after 4096 entries. Open path chooses another file.";
+            message = community_messages().text("tui.campaigns.directory_scan_stopped_after_4096_entries_open_path_chooses");
             break;
         }
 
@@ -367,7 +369,7 @@ void TuiCampaigns::refresh_files() {
     });
 
     if (found.size() > MAXIMUM_SAVED_CAMPAIGN_FILES) {
-        message = "Showing the newest 128 matching files. Filter by name or open another path.";
+        message = community_messages().text("tui.campaigns.showing_the_newest_128_matching_files_filter_by_name");
     }
 
     for (size_t index = 0; index < std::min(found.size(), MAXIMUM_SAVED_CAMPAIGN_FILES); ++index) {
@@ -407,15 +409,15 @@ bool TuiCampaigns::load_file(const path& file) {
     if (auto* run = std::get_if<PacketCampaignSnapshot>(&*result)) {
         current = move(*run);
         view = View::Run;
-        message = "Historical results; read-only.";
+        message = community_messages().text("tui.campaigns.historical_results_read_only");
     } else if (auto* preset = std::get_if<PacketCampaignSettings>(&*result)) {
         settings = move(*preset);
         view = View::Settings;
-        message = "Read-only settings. Load them in Packet experiments to prepare variants.";
+        message = community_messages().text("tui.campaigns.read_only_settings_load_them_in_packet_experiments_to");
     } else {
         variants = move(std::get<PacketMutationBatch>(*result));
         view = View::Variants;
-        message = "Saved local candidates. No transmission is implied.";
+        message = community_messages().text("tui.campaigns.saved_local_candidates_no_transmission_is_implied");
     }
 
     current_file = file;
@@ -437,11 +439,11 @@ void TuiCampaigns::inspect_packet() {
         const auto& item = variants->cases[selected_case];
 
         if (!item.packet) {
-            message = "This rejected value has no encoded candidate bytes.";
+            message = community_messages().text("tui.campaigns.this_rejected_value_has_no_encoded_candidate_bytes");
             return;
         }
 
-        inspector.open(0, {variants->source.source_sequence, variants->source.context, *item.packet, false}, "Saved candidate | read-only");
+        inspector.open(0, {variants->source.source_sequence, variants->source.context, *item.packet, false}, community_messages().text("tui.campaigns.saved_candidate_read_only"));
         return;
     }
 
@@ -453,22 +455,22 @@ void TuiCampaigns::inspect_packet() {
 
     if (responses) {
         if (selected_response >= item.responses.packets.size()) {
-            message = "No retained response selected.";
+            message = community_messages().text("tui.campaigns.no_retained_response_selected");
             return;
         }
 
         const auto& response = item.responses.packets[selected_response];
 
         if (response.payload_truncated) {
-            message = "This payload is incomplete; inspect its metadata and hex prefix in the details.";
+            message = community_messages().text("tui.campaigns.this_payload_is_incomplete_inspect_its_metadata_and_hex");
             return;
         }
 
-        inspector.open(current->session, {response.sequence, response.context, response.packet, false}, "saved subsequent packet #" + to_string(response.sequence) + " read-only");
+        inspector.open(current->session, {response.sequence, response.context, response.packet, false}, community_messages().text("tui.campaigns.saved_subsequent_packet_read_only", {{"response_sequence", to_string(response.sequence)}}));
     } else if (item.packet) {
-        inspector.open(current->session, {current->source_sequence, current->context, *item.packet, false}, "saved candidate case " + to_string(item.index) + " read-only");
+        inspector.open(current->session, {current->source_sequence, current->context, *item.packet, false}, community_messages().text("tui.campaigns.saved_candidate_case_read_only", {{"item_index", to_string(item.index)}}));
     } else {
-        message = "This case has no candidate payload.";
+        message = community_messages().text("tui.campaigns.this_case_has_no_candidate_payload");
     }
 }
 

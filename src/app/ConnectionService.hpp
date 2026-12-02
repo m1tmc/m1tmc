@@ -33,6 +33,7 @@ public:
     std::vector<SessionSnapshot> session_snapshots() const;
     std::uint64_t next_session_number() const;
     std::vector<std::string> status_lines() const;
+    std::vector<ConnectionStatusLine> status_report() const;
 
     std::expected<void, std::string> set_network_delay(const SessionSnapshot& binding, std::optional<std::uint64_t> c2s, std::optional<std::uint64_t> s2c, std::function<bool()> valid);
     void set_packet_observer(ProxyServer::PacketObserver observer);

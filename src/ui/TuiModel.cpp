@@ -2,6 +2,8 @@
 
 #include "ui/TuiModel.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <utility>
@@ -155,7 +157,7 @@ void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySna
         reset_view();
 
         if (closed) {
-            message = "Previous connection closed; its displayed packets were released.";
+            message = community_messages().text("tui.model.previous_connection_closed_its_displayed_packets_were_released");
         }
     }
 
@@ -256,7 +258,7 @@ bool TuiModel::set_packet_filter(string_view text) {
             parsed.ec != std::errc{} ||
             parsed.ptr != text.data() + text.size() ||
             identifier < 0) {
-            message = "Invalid packet ID. Use decimal, 0x-prefixed hex, or all.";
+            message = community_messages().text("tui.model.invalid_packet_id_use_decimal_0x_prefixed_hex_or");
             return false;
         }
 
@@ -271,7 +273,7 @@ bool TuiModel::set_packet_filter(string_view text) {
 
 bool TuiModel::set_name_filter(string_view text) {
     if (text.size() > MAXIMUM_NAME_FILTER_CHARACTERS || terminal_text(text, text.size()) != text) {
-        message = "Name filter must contain printable UTF-8 text within 64 bytes.";
+        message = community_messages().text("tui.model.name_filter_must_contain_printable_utf_8_text_within");
         return false;
     }
 
@@ -304,7 +306,7 @@ bool TuiModel::set_size_filter(string_view text) {
             !parse(text.substr(separator + 1), high) ||
             low > high
         ) {
-            message = "Size filter: min:max bytes, 0 <= min <= max <= 65536, or blank.";
+            message = community_messages().text("tui.model.size_filter_min_max_bytes_0_min_max_65536");
             return false;
         }
 
@@ -332,7 +334,7 @@ void TuiModel::cycle_origin() {
 
 bool TuiModel::set_exclusions(string_view text) {
     if (!parse_packet_types(text, filter.excluded)) {
-        message = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.";
+        message = community_messages().text("tui.model.use_up_to_32_ids_s2c_0x26_c2s_0x1b");
         return false;
     }
 
@@ -341,21 +343,21 @@ bool TuiModel::set_exclusions(string_view text) {
     }
 
     reset_view();
-    message = "Hidden types updated. Forwarding and file capture are unchanged.";
+    message = community_messages().text("tui.model.hidden_types_updated_forwarding_and_file_capture_are_unchanged");
 
     return true;
 }
 
 bool TuiModel::set_watches(string_view text) {
     if (!parse_packet_types(text, watches)) {
-        message = "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs watch both directions.";
+        message = community_messages().text("tui.model.use_up_to_32_ids_s2c_0x26_c2s_0x1b_2");
         return false;
     }
 
     selected_type = 0;
     watch_traffic = false;
     reset_view();
-    message = "Watchlist updated.";
+    message = community_messages().text("tui.model.watchlist_updated");
 
     return true;
 }
@@ -409,7 +411,7 @@ PacketHistoryFilter TuiModel::display_filter() const {
 
 void TuiModel::watch_selected_type() {
     if (!packet_list_visible() || history.entries.empty() || selected >= history.entries.size()) {
-        message = "Select a packet to watch its type, or use W to edit the watchlist.";
+        message = community_messages().text("tui.model.select_a_packet_to_watch_its_type_or_use");
         return;
     }
 
@@ -417,17 +419,17 @@ void TuiModel::watch_selected_type() {
     const PacketHistoryExclusion type{entry.context.direction, entry.packet.identifier};
 
     if (std::find(watches.begin(), watches.end(), type) != watches.end()) {
-        message = "This packet type is already watched. Use 3 to open the Watchlist.";
+        message = community_messages().text("tui.model.this_packet_type_is_already_watched_use_3_to");
         return;
     }
 
     if (watches.size() >= MAXIMUM_PACKET_TYPES) {
-        message = "Watchlist limit reached (32 types). Remove a type first.";
+        message = community_messages().text("tui.model.watchlist_limit_reached_32_types_remove_a_type_first");
         return;
     }
 
     watches.push_back(type);
-    message = "Watching " + type_description(type) + ". Use 3 to open the Watchlist.";
+    message = community_messages().text("tui.model.watching_use_3_to_open_the_watchlist", {{"type_description_type", type_description(type)}});
 }
 
 void TuiModel::remove_selected_type() {
@@ -444,7 +446,7 @@ void TuiModel::remove_selected_type() {
     types.erase(types.begin() + static_cast<std::ptrdiff_t>(selected_type));
     selected_type = types.empty() ? 0 : min(selected_type, types.size() - 1);
     detail_offset = 0;
-    message = packet_view == TuiPacketView::Hidden ? "Type restored to Live, subject to its other filters." : "Type removed from Watchlist.";
+    message = packet_view == TuiPacketView::Hidden ? community_messages().text("tui.model.type_restored_to_live_subject_to_its_other_filters") : community_messages().text("tui.model.type_removed_from_watchlist");
 }
 
 void TuiModel::clear_packet_types() {
@@ -456,7 +458,7 @@ void TuiModel::clear_packet_types() {
     types.clear();
     selected_type = 0;
     detail_offset = 0;
-    message = packet_view == TuiPacketView::Hidden ? "All hidden types restored to Live." : "Watchlist cleared.";
+    message = packet_view == TuiPacketView::Hidden ? community_messages().text("tui.model.all_hidden_types_restored_to_live") : community_messages().text("tui.model.watchlist_cleared");
 }
 
 void TuiModel::open_watched_type() {
@@ -471,7 +473,7 @@ void TuiModel::open_watched_type() {
 
 void TuiModel::hide_selected_type() {
     if (!packet_list_visible() || !session || history.entries.empty()) {
-        message = "Select a packet to hide its type.";
+        message = community_messages().text("tui.model.select_a_packet_to_hide_its_type");
         return;
     }
 
@@ -480,14 +482,14 @@ void TuiModel::hide_selected_type() {
 
     if (std::find(filter.excluded.begin(), filter.excluded.end(), item) == filter.excluded.end()) {
         if (filter.excluded.size() == MAXIMUM_PACKET_TYPES) {
-            message = "Exclusion limit reached. Press x to edit the list.";
+            message = community_messages().text("tui.model.exclusion_limit_reached_press_x_to_edit_the_list");
             return;
         }
 
         filter.excluded.push_back(item);
     }
 
-    message = "Type hidden from Live. Use 2 to manage hidden types; watched traffic stays visible.";
+    message = community_messages().text("tui.model.type_hidden_from_live_use_2_to_manage_hidden");
 
     if (!watch_traffic && !bookmarks_only) {
         reset_view();
@@ -497,7 +499,7 @@ void TuiModel::hide_selected_type() {
 void TuiModel::clear_filters() {
     filter = {};
     reset_view();
-    message = "All packet filters cleared.";
+    message = community_messages().text("tui.model.all_packet_filters_cleared");
 }
 
 bool TuiModel::is_bookmarked(std::uint64_t sequence) const {
@@ -506,7 +508,7 @@ bool TuiModel::is_bookmarked(std::uint64_t sequence) const {
 
 void TuiModel::toggle_bookmark() {
     if (!packet_list_visible() || !session || history.entries.empty()) {
-        message = "Select a retained packet first.";
+        message = community_messages().text("tui.model.select_a_retained_packet_first");
         return;
     }
 
@@ -517,16 +519,16 @@ void TuiModel::toggle_bookmark() {
     if (found != bookmarks.end()) {
         bookmark_bytes -= found->second.packet.payload.size();
         bookmarks.erase(found);
-        message = "Packet unpinned.";
+        message = community_messages().text("tui.model.packet_unpinned");
     } else {
         if (bookmarks.size() >= MAXIMUM_BOOKMARKS || entry.packet.payload.size() > MAXIMUM_BOOKMARK_PAYLOAD_BYTES - bookmark_bytes) {
-            message = "Pin limit reached (32 packets / 1 MiB total); unpin a packet first.";
+            message = community_messages().text("tui.model.pin_limit_reached_32_packets_1_mib_total_unpin");
             return;
         }
 
         bookmarks.emplace(key, entry);
         bookmark_bytes += entry.packet.payload.size();
-        message = "Packet pinned in memory. It expires when this session closes.";
+        message = community_messages().text("tui.model.packet_pinned_in_memory_it_expires_when_this_session");
     }
 
     paused = true;

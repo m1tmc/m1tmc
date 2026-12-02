@@ -72,7 +72,7 @@ constexpr size_t MINIMUM_CONNECTION_COLUMNS = 60;
 constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 
 Element field(string label, const Component& component) {
-    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
+    auto name = paragraph(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
                 color(tui_tone_color(component->Focused() ? TuiTone::Accent : TuiTone::Muted));
     auto contents = component->Render() | color(tui_tone_color(TuiTone::Data)) | flex;
 
@@ -85,7 +85,7 @@ Element field(string label, const Component& component) {
 }
 
 Element value(string label, string contents, TuiTone tone = TuiTone::Data) {
-    auto name = text(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted));
+    auto name = paragraph(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted));
     auto contents_view = paragraph(terminal_text(contents, MAXIMUM_PANEL_LINE_CHARACTERS)) | color(tui_tone_color(tone)) | flex;
 
     return hbox({name, contents_view});
@@ -108,7 +108,7 @@ string capture_limit_label(string_view input) {
     }
 
     if (bytes == 0) {
-        return "Unlimited";
+        return community_messages().text("tui.connection.unlimited");
     }
 
     constexpr array<std::pair<std::uint64_t, string_view>, 3> units{{
@@ -123,26 +123,26 @@ string capture_limit_label(string_view input) {
 
             if (bytes % scale != 0) {
                 const auto remainder = bytes % scale;
-                label += " + " + std::to_string(remainder) + (remainder == 1 ? " byte" : " bytes");
+                label = community_messages().text("tui.connection.size_remainder", {{"size", label}}, remainder);
             }
 
             return label;
         }
     }
 
-    return std::to_string(bytes) + " bytes";
+    return community_messages().text("tui.connection.bytes", {{"bytes", std::to_string(bytes)}});
 }
 
 string mode_label(string_view mode) {
     if (mode == "relay") {
-        return "Forward only | encrypted Play stays opaque";
+        return community_messages().text("tui.connection.forward_only_encrypted_play_stays_opaque");
     }
 
     if (mode == "offline-intercept") {
-        return "Inspection | offline servers only";
+        return community_messages().text("tui.connection.inspection_offline_servers_only");
     }
 
-    return "Inspection | Java agent for encrypted Play";
+    return community_messages().text("tui.connection.inspection_java_agent_for_encrypted_play");
 }
 
 }
@@ -153,10 +153,10 @@ void TuiConnection::build_components() {
     build_settings();
 
     setup_buttons = {
-        Button("Configure server", [this] { configure(); }, tui_button_style()),
-        Button("Start", [this] { start(); }, tui_button_style()),
-        Button("Open Workbench", [this] { select_page(Page::Workbench); }, tui_button_style()),
-        Button("Home", [this] { home(); }, tui_button_style())
+        Button(community_messages().text("tui.connection.configure_server"), [this] { configure(); }, tui_button_style()),
+        Button(community_messages().text("tui.connection.start"), [this] { start(); }, tui_button_style()),
+        Button(community_messages().text("tui.connection.open_workbench"), [this] { select_page(Page::Workbench); }, tui_button_style()),
+        Button(community_messages().text("tui.connection.home"), [this] { home(); }, tui_button_style())
     };
     setup_controls = Horizontal({
         setup_buttons[0],
@@ -172,11 +172,11 @@ void TuiConnection::build_components() {
 }
 
 void TuiConnection::build_navigation() {
-    home_button = navigation_button("F10 Home", Page::Home);
-    navigation_settings_button = navigation_button("F11 Settings", Page::Settings);
-    workbench_button = navigation_button("Workbench", Page::Workbench);
+    home_button = navigation_button(community_messages().text("tui.connection.f10_home"), Page::Home);
+    navigation_settings_button = navigation_button(community_messages().text("tui.connection.f11_settings"), Page::Settings);
+    workbench_button = navigation_button(community_messages().text("tui.connection.workbench"), Page::Workbench);
 
-    auto disabled_workbench = Renderer([] { return text(" Workbench ") | dim; });
+    auto disabled_workbench = Renderer([] { return text(community_messages().text("tui.connection.workbench_2")) | dim; });
     auto enabled_workbench = Maybe(workbench_button, [this] { return workbench_available(); });
     auto unavailable_workbench = Maybe(disabled_workbench, [this] { return !workbench_available(); });
 
@@ -184,7 +184,7 @@ void TuiConnection::build_navigation() {
     stop_style.transform = [](const EntryState& state) {
         return tui_button_label(state, true, true);
     };
-    navigation_stop_button = Button("F12 Stop", [this] { stop(); }, stop_style);
+    navigation_stop_button = Button(community_messages().text("tui.connection.f12_stop"), [this] { stop(); }, stop_style);
     auto stop_control = Maybe(navigation_stop_button, [this] { return page != Page::Home && current.state != ProxyConnectionState::Stopped; });
     navigation = Horizontal({home_button, navigation_settings_button, enabled_workbench, unavailable_workbench, stop_control});
 }
@@ -203,24 +203,24 @@ void TuiConnection::build_home() {
     action_style.transform = [](const EntryState& state) {
         return tui_button_label(state, true);
     };
-    start_button = Button("Start", [this] { start(); }, action_style);
+    start_button = Button(community_messages().text("tui.connection.start"), [this] { start(); }, action_style);
 
     auto stop_style = tui_button_style();
     stop_style.transform = [](const EntryState& state) {
         return tui_button_label(state, true, true);
     };
-    stop_button = Button("F12 Stop", [this] { stop(); }, stop_style);
-    settings_button = Button("Configure", [this] { configure(); }, tui_button_style());
-    help_button = Button("? Setup help", [this] { select_page(Page::Help); }, tui_button_style());
+    stop_button = Button(community_messages().text("tui.connection.f12_stop"), [this] { stop(); }, stop_style);
+    settings_button = Button(community_messages().text("tui.connection.configure"), [this] { configure(); }, tui_button_style());
+    help_button = Button(community_messages().text("tui.connection.setup_help"), [this] { select_page(Page::Help); }, tui_button_style());
     capture_button = Button(
-        "Open capture",
+        community_messages().text("tui.connection.open_capture"),
         [this] {
             captures->open(settings.capture_path);
             select_page(Page::Capture);
         },
         tui_button_style());
-    quit_button = Button("Quit", [this] { quit = true; }, tui_button_style());
-    home_workbench_button = Button("Open Workbench", [this] { select_page(Page::Workbench); }, tui_button_style());
+    quit_button = Button(community_messages().text("tui.connection.quit"), [this] { quit = true; }, tui_button_style());
+    home_workbench_button = Button(community_messages().text("tui.connection.open_workbench"), [this] { select_page(Page::Workbench); }, tui_button_style());
 
     const auto can_start = [this] {
         return current.state == ProxyConnectionState::Stopped && !settings.server_address.empty();
@@ -230,9 +230,9 @@ void TuiConnection::build_home() {
     };
     auto start_control = Maybe(start_button, can_start);
     auto stop_control = Maybe(stop_button, can_stop);
-    auto disabled_start = Maybe(unavailable("Start disabled"), [this, can_start] { return current.state == ProxyConnectionState::Stopped && !can_start(); });
+    auto disabled_start = Maybe(unavailable(community_messages().text("tui.connection.start_disabled")), [this, can_start] { return current.state == ProxyConnectionState::Stopped && !can_start(); });
     auto workbench = Maybe(home_workbench_button, [this] { return workbench_available(); });
-    auto disabled_workbench = Maybe(unavailable("Open Workbench"), [this] { return !workbench_available(); });
+    auto disabled_workbench = Maybe(unavailable(community_messages().text("tui.connection.open_workbench")), [this] { return !workbench_available(); });
     auto primary = Horizontal({start_control, disabled_start, stop_control, workbench, disabled_workbench, settings_button});
 
     auto primary_view = Renderer(primary, [this, can_start, disabled_start, disabled_workbench] {
@@ -241,23 +241,23 @@ void TuiConnection::build_home() {
 
         if (current.state == ProxyConnectionState::Stopped) {
             buttons.push_back(can_start() ? start_button : disabled_start);
-            labels.push_back(can_start() ? "Start" : "Start disabled");
+            labels.push_back(can_start() ? community_messages().text("tui.connection.start") : community_messages().text("tui.connection.start_disabled"));
         } else {
             buttons.push_back(stop_button);
-            labels.push_back("F12 Stop");
+            labels.push_back(community_messages().text("tui.connection.f12_stop"));
         }
 
         buttons.push_back(workbench_available() ? home_workbench_button : disabled_workbench);
-        labels.push_back("Open Workbench");
+        labels.push_back(community_messages().text("tui.connection.open_workbench"));
         buttons.push_back(settings_button);
-        labels.push_back("Configure");
+        labels.push_back(community_messages().text("tui.connection.configure"));
 
         return tui_button_rows(buttons, labels, mouse_columns);
     });
 
     auto secondary = Horizontal({capture_button, help_button, quit_button});
     auto secondary_view = Renderer(secondary, [this] {
-        return tui_button_rows({capture_button, help_button, quit_button}, {"Open capture", "? Setup help", "Quit"}, mouse_columns);
+        return tui_button_rows({capture_button, help_button, quit_button}, {community_messages().text("tui.connection.open_capture"), community_messages().text("tui.connection.setup_help"), community_messages().text("tui.connection.quit")}, mouse_columns);
     });
 
     home_controls = Renderer(Vertical({primary_view, secondary_view}), [this, primary_view, secondary_view] {
@@ -283,14 +283,14 @@ Component TuiConnection::input(string& contents, string placeholder, SettingsCat
 }
 
 void TuiConnection::build_settings() {
-    server_input = input(settings.server_address, "mc.example.net (no port)");
-    server_port_input = input(settings.server_port, "Server port");
-    listen_input = input(settings.listen_address, "Local IP address");
-    listen_port_input = input(settings.listen_port, "Local port");
-    agent_input = input(settings.agent_socket, "Java agent socket path");
-    capture_path_input = input(settings.capture_path, "New .jsonl file path", Capture);
-    packets_input = input(settings.capture_packets, "all or comma-separated packet IDs", Capture);
-    limit_input = input(settings.capture_maximum_bytes, "Maximum bytes; 0 is unlimited", Capture);
+    server_input = input(settings.server_address, community_messages().text("tui.connection.mc_example_net_no_port"));
+    server_port_input = input(settings.server_port, community_messages().text("tui.connection.server_port"));
+    listen_input = input(settings.listen_address, community_messages().text("tui.connection.local_ip_address"));
+    listen_port_input = input(settings.listen_port, community_messages().text("tui.connection.local_port"));
+    agent_input = input(settings.agent_socket, community_messages().text("tui.connection.java_agent_socket_path"));
+    capture_path_input = input(settings.capture_path, community_messages().text("tui.connection.new_jsonl_file_path"), Capture);
+    packets_input = input(settings.capture_packets, community_messages().text("tui.connection.all_or_comma_separated_packet_ids"), Capture);
+    limit_input = input(settings.capture_maximum_bytes, community_messages().text("tui.connection.maximum_bytes_0_is_unlimited"), Capture);
     width_input = input(pane_width, "auto", Appearance);
     height_input = input(pane_height, "auto", Appearance);
 
@@ -312,20 +312,27 @@ void TuiConnection::build_settings() {
     payload_input = Menu(&payloads, &payload, choice_style);
     direction_input = Menu(&directions, &direction, choice_style);
     log_input = Menu(&log_modes, &log_mode, choice_style);
+    auto language_style = choice_style;
+    language_style.on_change = [this] {
+        preferences.language = languages[static_cast<size_t>(language_index)];
+        settings_edited();
+    };
+    language_style.on_enter = language_style.on_change;
+    language_input = Menu(&languages, &language_index, language_style);
 
     auto capture_style = ftxui::CheckboxOption::Simple();
     capture_style.on_change = [this] {
         capture_input->TakeFocus();
         settings_edited();
     };
-    capture_input = Checkbox("Record Play packets", &settings.capture_enabled, capture_style);
+    capture_input = Checkbox(community_messages().text("tui.connection.record_play_packets"), &settings.capture_enabled, capture_style);
 
     auto color_style = ftxui::CheckboxOption::Simple();
     color_style.on_change = [this] {
         colors_input->TakeFocus();
         settings_edited();
     };
-    colors_input = Checkbox("Packet-family colors", &preferences.packet_colors, color_style);
+    colors_input = Checkbox(community_messages().text("tui.connection.packet_family_colors"), &preferences.packet_colors, color_style);
 
     auto pane_style = MenuOption::Vertical();
     pane_style.entries_option.transform = [](const EntryState& state) {
@@ -408,21 +415,21 @@ void TuiConnection::build_settings() {
     };
     category_menu = Menu(&categories, &category, category_style);
 
-    validate_button = Button("Check", [this] { validate_settings(); }, tui_button_style());
-    save_button = Button("Save settings", [this] { save(); }, tui_button_style());
-    discard_button = Button("Discard", [this] { discard_settings(); }, tui_button_style());
-    reset_button = Button("Defaults", [this] { reset_category(); }, tui_button_style());
+    validate_button = Button(community_messages().text("tui.connection.check"), [this] { validate_settings(); }, tui_button_style());
+    save_button = Button(community_messages().text("tui.connection.save_settings"), [this] { save(); }, tui_button_style());
+    discard_button = Button(community_messages().text("tui.connection.discard"), [this] { discard_settings(); }, tui_button_style());
+    reset_button = Button(community_messages().text("tui.connection.defaults"), [this] { reset_category(); }, tui_button_style());
     auto check = Maybe(validate_button, [this] { return category != Appearance && static_cast<bool>(access.validate); });
     auto discard = Maybe(discard_button, [this] { return can_discard(); });
-    auto disabled_discard = Maybe(unavailable("Discard"), [this] { return !can_discard(); });
+    auto disabled_discard = Maybe(unavailable(community_messages().text("tui.connection.discard")), [this] { return !can_discard(); });
     auto action_controls = Horizontal({save_button, discard, disabled_discard, reset_button, check});
     settings_actions = Renderer(action_controls, [this, disabled_discard] {
         vector<Component> buttons{save_button, can_discard() ? discard_button : disabled_discard, reset_button};
-        vector<string> labels{"Save settings", "Discard", "Defaults"};
+        vector<string> labels{community_messages().text("tui.connection.save_settings"), community_messages().text("tui.connection.discard"), community_messages().text("tui.connection.defaults")};
 
         if (category != Appearance && access.validate) {
             buttons.push_back(validate_button);
-            labels.push_back("Check");
+            labels.push_back(community_messages().text("tui.connection.check"));
         }
 
         return tui_button_rows(buttons, labels, mouse_columns);
@@ -434,7 +441,7 @@ void TuiConnection::build_settings() {
         capture_input,
         Maybe(Vertical({capture_path_input, payload_input, direction_input, packets_input, limit_input}), &settings.capture_enabled)
     });
-    auto appearance_fields = Vertical({colors_input, pane_input, width_input, height_input});
+    auto appearance_fields = Vertical({colors_input, pane_input, width_input, height_input, language_input});
     settings_controls = Vertical({category_menu, Maybe(connection_fields, [this] { return category == Connection; }),
                                   Maybe(capture_fields, [this] { return category == Capture; }),
                                   Maybe(appearance_fields, [this] { return category == Appearance && static_cast<bool>(preferences_access.save); }),
@@ -497,7 +504,7 @@ Element TuiConnection::screen_view() {
 
     if (page == Page::Settings) {
         contents.push_back(separator() | dim);
-        contents.push_back(paragraph(category == Appearance ? "Save / Discard: Appearance only | Defaults: all appearance" : "Save / Discard: Connection, Capture, Logging | Defaults: current category") | color(tui_tone_color(TuiTone::Muted)));
+        contents.push_back(paragraph(category == Appearance ? community_messages().text("tui.connection.save_discard_appearance_only_defaults_all_appearance") : community_messages().text("tui.connection.save_discard_connection_capture_logging_defaults_current_category")) | color(tui_tone_color(TuiTone::Muted)));
         contents.push_back(settings_actions->Render());
     }
 
@@ -513,8 +520,8 @@ Element TuiConnection::screen_view() {
     }
 
     auto shortcuts = text(page == Page::Home || page == Page::Help
-                              ? " Tab/Shift+Tab focus | Enter select"
-                              : " Tab/Shift+Tab focus | Arrows choose | Enter/Space select | Esc Home") |
+                              ? community_messages().text("tui.connection.tab_shift_tab_focus_enter_select")
+                              : community_messages().text("tui.connection.tab_shift_tab_focus_arrows_choose_enter_space_select")) |
                      color(tui_tone_color(TuiTone::Muted));
     contents.push_back(shortcuts);
 
@@ -522,16 +529,16 @@ Element TuiConnection::screen_view() {
 }
 
 Element TuiConnection::navigation_view() {
-    string state = "STOPPED";
+    string state = community_messages().text("tui.connection.stopped");
 
     if (current.state == ProxyConnectionState::Starting) {
-        state = "STARTING";
+        state = community_messages().text("tui.connection.starting_2");
     } else if (current.state == ProxyConnectionState::Listening) {
-        state = "LISTENING";
+        state = community_messages().text("tui.connection.listening");
     }
 
     if (current.state != ProxyConnectionState::Stopped) {
-        state += " | Server: " + server_endpoint();
+        state += community_messages().text("tui.connection.server", {{"server_endpoint", server_endpoint()}});
     }
 
     auto brand = text(" m1tmc ") | bold | color(tui_tone_color(TuiTone::Accent));
@@ -570,24 +577,24 @@ Element TuiConnection::home_view() {
         }
     }
 
-    string capture = settings.capture_enabled ? "Configured | " + settings.capture_path : "Off";
+    string capture = settings.capture_enabled ? community_messages().text("tui.connection.configured", {{"settings_capture_path", settings.capture_path}}) : community_messages().text("tui.connection.off");
 
     if (running) {
-        capture = current.capture.empty() ? "Off" : current.capture;
+        capture = current.capture.empty() ? community_messages().text("tui.connection.off") : current.capture;
 
-        if (current.state == ProxyConnectionState::Starting && capture != "Off") {
-            capture = "Pending | " + capture;
+        if (current.state == ProxyConnectionState::Starting && capture != community_messages().text("tui.connection.off")) {
+            capture = community_messages().text("tui.connection.pending", {{"capture", capture}});
         }
     }
 
-    string listener = "STOPPED";
+    string listener = community_messages().text("tui.connection.stopped");
     TuiTone listener_tone = TuiTone::Muted;
 
     if (current.state == ProxyConnectionState::Starting) {
-        listener = "STARTING";
+        listener = community_messages().text("tui.connection.starting_2");
         listener_tone = TuiTone::Modified;
     } else if (current.state == ProxyConnectionState::Listening) {
-        listener = "LISTENING | waiting for Minecraft";
+        listener = community_messages().text("tui.connection.listening_waiting_for_minecraft");
         listener_tone = TuiTone::Value;
 
         if (connections != 0) {
@@ -596,39 +603,39 @@ Element TuiConnection::home_view() {
     }
 
     Elements connection_lines{
-        group("Connection"),
-        value("Minecraft server", server, TuiTone::Field),
-        value("Join from Minecraft", listen, TuiTone::Accent),
-        value("Mode", mode_label(active_mode), TuiTone::Type)
+        group(community_messages().text("tui.connection.connection")),
+        value(community_messages().text("tui.connection.minecraft_server"), server, TuiTone::Field),
+        value(community_messages().text("tui.connection.join_from_minecraft"), listen, TuiTone::Accent),
+        value(community_messages().text("tui.connection.mode"), mode_label(active_mode), TuiTone::Type)
     };
-    Elements lines{group("Session"), value("Listener", listener, listener_tone)};
+    Elements lines{group(community_messages().text("tui.connection.session")), value(community_messages().text("tui.connection.listener"), listener, listener_tone)};
 
     if (running && connections > 1) {
-        lines.push_back(value("Active connections", std::to_string(connections) + " | Tab selects in Workbench", TuiTone::Value));
+        lines.push_back(value(community_messages().text("tui.connection.active_connections"), community_messages().text("tui.connection.tab_selects_in_workbench", {{"connections", std::to_string(connections)}}), TuiTone::Value));
     }
 
     if (running && session) {
-        lines.push_back(value("Minecraft session", "#" + std::to_string(session->number) + " | " + session->connection_label(), session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));
+        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), "#" + std::to_string(session->number) + " | " + session->connection_label(), session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));
 
         if (!session->inspecting) {
-            lines.push_back(value("Inspection", "Forward only | encrypted traffic is opaque", TuiTone::Muted));
+            lines.push_back(value(community_messages().text("tui.connection.inspection"), community_messages().text("tui.connection.forward_only_encrypted_traffic_is_opaque"), TuiTone::Muted));
         }
     } else {
-        lines.push_back(value("Minecraft session", running && connections != 0 ? std::to_string(connections) + " connections | select in Workbench" : community_messages().text("tui.no_client"), TuiTone::Muted));
+        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && connections != 0 ? community_messages().text("tui.connection.connections_select_in_workbench", {{"connections", std::to_string(connections)}}) : community_messages().text("tui.no_client"), TuiTone::Muted));
     }
 
-    lines.push_back(value("Capture", capture, current.state == ProxyConnectionState::Listening && capture != "Off" ? TuiTone::Value : TuiTone::Muted));
+    lines.push_back(value(community_messages().text("tui.connection.capture"), capture, current.state == ProxyConnectionState::Listening && capture != community_messages().text("tui.connection.off") ? TuiTone::Value : TuiTone::Muted));
     string configuration = settings_status();
 
     if (running && applied_settings) {
-        configuration += active_settings_match(settings, *applied_settings) ? " | Active" : " | Restart required";
+        configuration += active_settings_match(settings, *applied_settings) ? community_messages().text("tui.connection.active") : community_messages().text("tui.connection.restart_required");
     }
 
     if (!running && (!saved_settings || settings != *saved_settings)) {
-        configuration += " | Start uses edits";
+        configuration += community_messages().text("tui.connection.start_uses_edits");
     }
 
-    connection_lines.push_back(value("Settings", configuration, TuiTone::Muted));
+    connection_lines.push_back(value(community_messages().text("tui.connection.settings"), configuration, TuiTone::Muted));
     Element overview;
 
     if (mouse_columns >= 110) {
@@ -658,36 +665,36 @@ Element TuiConnection::help_view() {
     const auto active_mode = running && !current.mode.empty() ? current.mode : settings.mode;
     const auto server = server_endpoint();
     Elements lines{
-        text(" First connection") | bold | color(tui_tone_color(TuiTone::Accent)),
+        text(community_messages().text("tui.connection.first_connection")) | bold | color(tui_tone_color(TuiTone::Accent)),
         separator() | dim,
-        group("1  Configure the server"),
-        value("Minecraft server", server, TuiTone::Field),
-        group("2  Prepare Minecraft"),
-        value("Connection mode", mode_label(active_mode), TuiTone::Type)
+        group(community_messages().text("tui.connection.1_configure_the_server")),
+        value(community_messages().text("tui.connection.minecraft_server"), server, TuiTone::Field),
+        group(community_messages().text("tui.connection.2_prepare_minecraft")),
+        value(community_messages().text("tui.connection.connection_mode"), mode_label(active_mode), TuiTone::Type)
     };
 
     if (active_mode == "agent-intercept") {
-        lines.push_back(value("Agent JAR", "share/m1tmc/m1tmc-agent.jar", TuiTone::Field));
-        lines.push_back(text("JVM argument (use the JAR's absolute path):") | color(tui_tone_color(TuiTone::Muted)));
+        lines.push_back(value(community_messages().text("tui.connection.agent_jar"), "share/m1tmc/m1tmc-agent.jar", TuiTone::Field));
+        lines.push_back(text(community_messages().text("tui.connection.jvm_argument_use_the_jar_s_absolute_path")) | color(tui_tone_color(TuiTone::Muted)));
         lines.push_back(text("\"-javaagent:ABSOLUTE_PATH_TO/m1tmc-agent.jar\"") | color(tui_tone_color(TuiTone::Accent)));
-        lines.push_back(text("Restart Minecraft; use the same OS user as m1tmc.") | color(tui_tone_color(TuiTone::Muted)));
+        lines.push_back(text(community_messages().text("tui.connection.restart_minecraft_use_the_same_os_user_as_m1tmc")) | color(tui_tone_color(TuiTone::Muted)));
         const auto socket = running && !current.agent_socket.empty() ? current.agent_socket : settings.agent_socket;
 
         if (socket.empty()) {
-            lines.push_back(text("Set Agent socket in Settings > Connection.") | color(tui_tone_color(TuiTone::Error)));
+            lines.push_back(text(community_messages().text("tui.connection.set_agent_socket_in_settings_connection")) | color(tui_tone_color(TuiTone::Error)));
         } else if (socket != default_agent_socket().string()) {
             lines.push_back(paragraph("\"-Dm1tmc.agent.socket=" + terminal_text(socket, MAXIMUM_INPUT_CHARACTERS) + "\"") | color(tui_tone_color(TuiTone::Field)));
         }
     } else {
-        lines.push_back(text(active_mode == "relay" ? "No Java agent. Encrypted traffic is forwarded, not inspected." : "No Java agent. Use a server configured for offline login.") | color(tui_tone_color(TuiTone::Muted)));
+        lines.push_back(text(active_mode == "relay" ? community_messages().text("tui.connection.no_java_agent_encrypted_traffic_is_forwarded_not_inspected") : community_messages().text("tui.connection.no_java_agent_use_a_server_configured_for_offline")) | color(tui_tone_color(TuiTone::Muted)));
     }
 
-    lines.push_back(group("3  Start, then join Minecraft"));
-    lines.push_back(value("Direct Connection", listen, TuiTone::Accent));
-    lines.push_back(value("Connection status", current.state == ProxyConnectionState::Listening ? "Listening" : running ? "Starting" : "Stopped"));
-    lines.push_back(value("Minecraft session", running && session ? session->connection_label() : "No selected client session"));
+    lines.push_back(group(community_messages().text("tui.connection.3_start_then_join_minecraft")));
+    lines.push_back(value(community_messages().text("tui.connection.direct_connection"), listen, TuiTone::Accent));
+    lines.push_back(value(community_messages().text("tui.connection.connection_status"), current.state == ProxyConnectionState::Listening ? community_messages().text("tui.connection.listening_2") : running ? community_messages().text("tui.connection.starting_3") : community_messages().text("tui.connection.stopped_2")));
+    lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && session ? session->connection_label() : community_messages().text("tui.connection.no_selected_client_session")));
     lines.push_back(setup_controls->Render());
-    lines.push_back(text("F9 Logs: failures | F8 Status | README.md: launcher/socket details") | color(tui_tone_color(TuiTone::Muted)));
+    lines.push_back(text(community_messages().text("tui.connection.f9_logs_failures_f8_status_readme_md_launcher_socket")) | color(tui_tone_color(TuiTone::Muted)));
 
     return vbox(move(lines)) | yframe | flex;
 }
@@ -702,36 +709,47 @@ Element TuiConnection::settings_view() {
         status_tone = validation_error.empty() ? TuiTone::Value : TuiTone::Error;
     }
     Elements heading{
-        hbox({text(appearance ? " Settings | Appearance: " : " Settings | Startup: ") | bold | color(tui_tone_color(TuiTone::Accent)), text(appearance ? preferences_status() : settings_status()) | color(tui_tone_color(status_tone))}),
+        hbox({text(appearance ? community_messages().text("tui.connection.settings_appearance") : community_messages().text("tui.connection.settings_startup")) | bold | color(tui_tone_color(TuiTone::Accent)), text(appearance ? preferences_status() : settings_status()) | color(tui_tone_color(status_tone))}),
         category_menu->Render()
     };
     Elements lines{text("")};
 
     if (appearance) {
-        lines.push_back(paragraph("Save applies appearance now and on future launches.") | color(tui_tone_color(TuiTone::Muted)));
+        lines.push_back(paragraph(community_messages().text("tui.connection.save_applies_appearance_now_and_on_future_launches")) | color(tui_tone_color(TuiTone::Muted)));
 
         if (!preferences_access.save) {
-            lines.push_back(paragraph("Workbench preferences are unavailable in this view.") | color(tui_tone_color(TuiTone::Error)));
+            lines.push_back(paragraph(community_messages().text("tui.connection.workbench_preferences_are_unavailable_in_this_view")) | color(tui_tone_color(TuiTone::Error)));
         } else {
             lines.push_back(text(""));
-            lines.push_back(group("Colors"));
+            lines.push_back(group(community_messages().text("tui.connection.colors")));
             lines.push_back(colors_input->Render());
             const char* no_color = std::getenv("NO_COLOR");
 
             if (no_color && *no_color) {
-                lines.push_back(text("NO_COLOR currently overrides packet colors.") | color(tui_tone_color(TuiTone::Modified)));
+                lines.push_back(text(community_messages().text("tui.connection.no_color_currently_overrides_packet_colors")) | color(tui_tone_color(TuiTone::Modified)));
             }
 
             lines.push_back(text(""));
-            lines.push_back(group("Pane proportions"));
+            lines.push_back(group(community_messages().text("tui.connection.pane_proportions")));
             lines.push_back(hbox({
-                text("Workspace") | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted)),
+                text(community_messages().text("tui.connection.workspace")) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted)),
                 pane_input->Render() | size(ftxui::WIDTH, ftxui::LESS_THAN, 29)
             }));
-            lines.push_back(field("Left pane width %", width_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
-            lines.push_back(field("Top pane height %", height_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
-            lines.push_back(paragraph("10-90%, or auto. Width for side-by-side panes; height for stacked panes.") | color(tui_tone_color(TuiTone::Muted)));
-            lines.push_back(paragraph("Dragging a Workbench divider saves its proportions immediately.") | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(field(community_messages().text("tui.connection.left_pane_width"), width_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
+            lines.push_back(field(community_messages().text("tui.connection.top_pane_height"), height_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 8));
+            lines.push_back(paragraph(community_messages().text("tui.connection.10_90_or_auto_width_for_side_by_side")) | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(paragraph(community_messages().text("tui.connection.dragging_a_workbench_divider_saves_its_proportions_immediately")) | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(text(""));
+            lines.push_back(group(community_messages().text("tui.connection.language")));
+            lines.push_back(value(community_messages().text("tui.connection.active_language"), community_messages().language()));
+            lines.push_back(value(community_messages().text("tui.connection.next_launch_language"), preferences.language));
+            lines.push_back(field(community_messages().text("tui.connection.available_languages"), language_input));
+
+            if (std::ranges::find(languages, preferences.language) == languages.end()) {
+                lines.push_back(paragraph(community_messages().text("tui.connection.saved_language_unavailable")) | color(tui_tone_color(TuiTone::Modified)));
+            }
+
+            lines.push_back(paragraph(community_messages().text("tui.connection.language_precedence")) | color(tui_tone_color(TuiTone::Muted)));
 
             if (!preferences_error.empty()) {
                 lines.push_back(paragraph(preferences_error) | color(tui_tone_color(TuiTone::Error)));
@@ -739,9 +757,9 @@ Element TuiConnection::settings_view() {
         }
     } else {
         if (current.state != ProxyConnectionState::Stopped) {
-            lines.push_back(paragraph(applied_settings && active_settings_match(settings, *applied_settings) ? "Running with these settings" : "Running settings unchanged | Stop to apply edits; Start again, then reconnect Minecraft.") | color(tui_tone_color(TuiTone::Modified)));
+            lines.push_back(paragraph(applied_settings && active_settings_match(settings, *applied_settings) ? community_messages().text("tui.connection.running_with_these_settings") : community_messages().text("tui.connection.running_settings_unchanged_stop_to_apply_edits_start_again")) | color(tui_tone_color(TuiTone::Modified)));
         } else {
-            lines.push_back(paragraph("Stopped | Start uses these values; Save keeps them for next launch.") | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(paragraph(community_messages().text("tui.connection.stopped_start_uses_these_values_save_keeps_them_for")) | color(tui_tone_color(TuiTone::Muted)));
         }
 
         if (checked && !validation_error.empty()) {
@@ -751,42 +769,42 @@ Element TuiConnection::settings_view() {
         lines.push_back(text(""));
 
         if (category == Connection) {
-            lines.push_back(group("Minecraft server"));
-            lines.push_back(field("Server address", server_input));
-            lines.push_back(field("Server port", server_port_input));
+            lines.push_back(group(community_messages().text("tui.connection.minecraft_server")));
+            lines.push_back(field(community_messages().text("tui.connection.server_address"), server_input));
+            lines.push_back(field(community_messages().text("tui.connection.server_port"), server_port_input));
             lines.push_back(text(""));
-            lines.push_back(group("Local Minecraft connection"));
-            lines.push_back(field("Local port", listen_port_input));
-            lines.push_back(field("Listen address", listen_input));
+            lines.push_back(group(community_messages().text("tui.connection.local_minecraft_connection")));
+            lines.push_back(field(community_messages().text("tui.connection.local_port"), listen_port_input));
+            lines.push_back(field(community_messages().text("tui.connection.listen_address"), listen_input));
             lines.push_back(text(""));
-            lines.push_back(field("Mode", mode_input));
+            lines.push_back(field(community_messages().text("tui.connection.mode"), mode_input));
 
             if (mode == AgentIntercept) {
-                lines.push_back(field("Agent socket", agent_input));
-                lines.push_back(paragraph("After changing the socket, update Minecraft's JVM argument and restart Minecraft.") | color(tui_tone_color(TuiTone::Muted)));
+                lines.push_back(field(community_messages().text("tui.connection.agent_socket"), agent_input));
+                lines.push_back(paragraph(community_messages().text("tui.connection.after_changing_the_socket_update_minecraft_s_jvm_argument")) | color(tui_tone_color(TuiTone::Muted)));
             }
         } else if (category == Capture) {
             lines.push_back(capture_input->Render());
 
             if (settings.capture_enabled) {
                 lines.push_back(text(""));
-                lines.push_back(field("Output file", capture_path_input));
-                lines.push_back(field("Payload", payload_input));
-                lines.push_back(field("Direction", direction_input));
+                lines.push_back(field(community_messages().text("tui.connection.output_file"), capture_path_input));
+                lines.push_back(field(community_messages().text("tui.connection.payload"), payload_input));
+                lines.push_back(field(community_messages().text("tui.connection.direction"), direction_input));
                 lines.push_back(text(""));
-                lines.push_back(group("Filters and limits"));
-                lines.push_back(field("Packet IDs", packets_input));
-                lines.push_back(field("Maximum bytes", limit_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 22));
-                lines.push_back(value("Size limit", capture_limit_label(settings.capture_maximum_bytes), TuiTone::Value));
-                lines.push_back(paragraph("New files only; existing recordings are never overwritten. Enter exact bytes; 0 is unlimited.") |
+                lines.push_back(group(community_messages().text("tui.connection.filters_and_limits")));
+                lines.push_back(field(community_messages().text("tui.connection.packet_ids"), packets_input));
+                lines.push_back(field(community_messages().text("tui.connection.maximum_bytes"), limit_input) | size(ftxui::WIDTH, ftxui::LESS_THAN, LABEL_COLUMNS + 22));
+                lines.push_back(value(community_messages().text("tui.connection.size_limit"), capture_limit_label(settings.capture_maximum_bytes), TuiTone::Value));
+                lines.push_back(paragraph(community_messages().text("tui.connection.new_files_only_existing_recordings_are_never_overwritten_enter")) |
                                 color(tui_tone_color(TuiTone::Muted)));
             } else {
-                lines.push_back(paragraph("Records Play traffic to JSONL after Start. Capture filters do not affect the Workbench packet list.") | color(tui_tone_color(TuiTone::Muted)));
+                lines.push_back(paragraph(community_messages().text("tui.connection.records_play_traffic_to_jsonl_after_start_capture_filters")) | color(tui_tone_color(TuiTone::Muted)));
             }
         } else if (category == Logging) {
-            lines.push_back(field("Play packet log", log_input));
-            lines.push_back(paragraph("F9 Logs: choose packet detail volume. Important omits routine high-volume traffic. Connection messages and errors remain visible.") | color(tui_tone_color(TuiTone::Muted)));
-            lines.push_back(paragraph("Logging does not change packet capture or retained Workbench history.") | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(field(community_messages().text("tui.connection.play_packet_log"), log_input));
+            lines.push_back(paragraph(community_messages().text("tui.connection.f9_logs_choose_packet_detail_volume_important_omits_routine")) | color(tui_tone_color(TuiTone::Muted)));
+            lines.push_back(paragraph(community_messages().text("tui.connection.logging_does_not_change_packet_capture_or_retained_workbench")) | color(tui_tone_color(TuiTone::Muted)));
         }
     }
 

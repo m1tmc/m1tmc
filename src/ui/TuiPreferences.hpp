@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "ui/localization/Localization.hpp"
+
 #include <array>
 #include <cstddef>
 #include <expected>
@@ -38,27 +40,27 @@ enum class TuiLayoutView {
 
 struct TuiPaneView {
     std::string_view key;
-    std::string_view label;
+    std::string_view label_key;
     bool supports_panes = true;
 };
 
 inline constexpr std::array<TuiPaneView, 16> TUI_PANE_VIEWS{{
-    {"packets.live", "Packets: live"},
-    {"repeater", "Repeater"},
-    {"intercept", "Interception"},
-    {"entities", "Entities"},
-    {"server", "Server"},
-    {"scripts", "Scripts"},
-    {"runs", "Runs"},
-    {"status", "Status", false},
-    {"logs", "Logs"},
-    {"packets.catalog", "Packets: catalog"},
-    {"packets.hidden", "Packets: hidden types"},
-    {"packets.watched", "Packets: watched traffic"},
-    {"packets.watchlist", "Packets: watchlist"},
-    {"packets.pins", "Packets: pins"},
-    {"packets.filters", "Packets: filters"},
-    {"bytes", "Byte inspector"}
+    {"packets.live", "tui.preferences.packets_live"},
+    {"repeater", "tui.preferences.repeater"},
+    {"intercept", "tui.preferences.interception"},
+    {"entities", "tui.preferences.entities"},
+    {"server", "tui.preferences.server"},
+    {"scripts", "tui.preferences.scripts"},
+    {"runs", "tui.preferences.runs"},
+    {"status", "tui.preferences.status", false},
+    {"logs", "tui.preferences.logs"},
+    {"packets.catalog", "tui.preferences.packets_catalog"},
+    {"packets.hidden", "tui.preferences.packets_hidden_types"},
+    {"packets.watched", "tui.preferences.packets_watched_traffic"},
+    {"packets.watchlist", "tui.preferences.packets_watchlist"},
+    {"packets.pins", "tui.preferences.packets_pins"},
+    {"packets.filters", "tui.preferences.packets_filters"},
+    {"bytes", "tui.preferences.byte_inspector"}
 }};
 
 inline std::string_view tui_layout_key(TuiLayoutView view) {
@@ -74,6 +76,7 @@ struct TuiPaneSize {
 struct TuiPreferences {
     bool packet_colors = true;
     std::map<std::string, TuiPaneSize> panes;
+    std::string language = "en";
     bool operator==(const TuiPreferences&) const = default;
 };
 

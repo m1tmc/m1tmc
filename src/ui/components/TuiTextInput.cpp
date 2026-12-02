@@ -2,6 +2,8 @@
 
 #include "ui/components/TuiTextInput.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <ftxui/screen/string.hpp>
 
 #include <algorithm>
@@ -193,15 +195,15 @@ bool TuiTextInput::failed() const {
 
 string TuiTextInput::error() const {
     if (overflow) {
-        return "Input exceeds its byte limit. Ctrl+U clears; Esc cancels.";
+        return community_messages().text("tui.textinput.input_exceeds_its_byte_limit_ctrl_u_clears_esc");
     }
 
     if (invalid) {
-        return "Invalid UTF-8 input. Ctrl+U clears; Esc cancels.";
+        return community_messages().text("tui.textinput.invalid_utf_8_input_ctrl_u_clears_esc_cancels");
     }
 
     if (!pending.empty()) {
-        return "Incomplete UTF-8 character. Finish it or use Backspace.";
+        return community_messages().text("tui.textinput.incomplete_utf_8_character_finish_it_or_use_backspace");
     }
 
     return {};

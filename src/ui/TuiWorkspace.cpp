@@ -2,6 +2,8 @@
 
 #include "ui/TuiWorkspace.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -44,7 +46,7 @@ void TuiWorkspace::set_preferences_file(std::filesystem::path file) {
     preferences_error = loaded ? "" : loaded.error();
 
     if (!loaded) {
-        notice = preferences_error + " Using defaults.";
+        notice = community_messages().text("tui.workspace.using_defaults", {{"preferences_error", preferences_error}});
     }
 
     view_dirty = true;
@@ -99,7 +101,7 @@ void TuiWorkspace::save_preferences() {
     const auto saved = persist_preferences(preferences);
 
     if (!saved) {
-        notice = "Using preferences for this workbench; save failed: " + preferences_error;
+        notice = community_messages().text("tui.workspace.using_preferences_for_this_workbench_save_failed", {{"preferences_error", preferences_error}});
     }
 }
 
@@ -254,7 +256,7 @@ void TuiWorkspace::select_page(Page next) {
     view_dirty = true;
 
     if (input_active()) {
-        notice = "Finish the edit or press Esc before switching workspaces.";
+        notice = community_messages().text("tui.workspace.finish_the_edit_or_press_esc_before_switching_workspaces");
         return;
     }
 
@@ -335,7 +337,7 @@ void TuiWorkspace::select_page(Page next) {
 
 void TuiWorkspace::create_draft() {
     if (!model.session) {
-        model.message = "Select a packet in an active connection.";
+        model.message = community_messages().text("tui.workspace.select_a_packet_in_an_active_connection");
         return;
     }
 
@@ -355,7 +357,7 @@ void TuiWorkspace::create_draft() {
     } else if (model.packet_list_visible() && !model.history.entries.empty()) {
         repeater.create(model.history.entries[model.selected]);
     } else {
-        model.message = "No packet selected. Clear the filters or wait for Play traffic.";
+        model.message = community_messages().text("tui.workspace.no_packet_selected_clear_the_filters_or_wait_for");
         return;
     }
 
@@ -370,7 +372,7 @@ void TuiWorkspace::create_catalog_draft(bool from_template) {
     const auto entry = catalog.selected_packet();
 
     if (!entry || !model.session || !catalog.can_create_draft()) {
-        catalog.message = "Select a Play type matching the active connection protocol.";
+        catalog.message = community_messages().text("tui.workspace.select_a_play_type_matching_the_active_connection_protocol");
         return;
     }
 
@@ -400,7 +402,7 @@ void TuiWorkspace::create_catalog_draft(bool from_template) {
     }
 
     if (!source) {
-        catalog.message = "No retained example of this type. Wait for matching traffic or use a supported template.";
+        catalog.message = community_messages().text("tui.workspace.no_retained_example_of_this_type_wait_for_matching");
         return;
     }
 
@@ -414,7 +416,7 @@ void TuiWorkspace::create_catalog_draft(bool from_template) {
     select_page(Page::Repeater);
 
     if (from_template) {
-        repeater.message = "Created local template. Review its defaults before sending.";
+        repeater.message = community_messages().text("tui.workspace.created_local_template_review_its_defaults_before_sending");
     }
 }
 
@@ -441,7 +443,7 @@ void TuiWorkspace::open_inspector() {
         intercept.open_bytes(inspector);
     } else if (page == Page::Packets && model.packet_list_visible() && !model.history.entries.empty()) {
         const auto& packet = model.history.entries[model.selected];
-        inspector.open(*model.session, packet, "sequence " + to_string(packet.sequence));
+        inspector.open(*model.session, packet, community_messages().text("tui.workspace.sequence", {{"packet_sequence", to_string(packet.sequence)}}));
         model.paused = true;
     }
 }

@@ -11,6 +11,7 @@
 #include "platform/Files.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "ui/localization/Localization.hpp"
+#include "ui/TuiPreferences.hpp"
 #include "ui/workspaces/CaptureBrowser.hpp"
 
 #include <charconv>
@@ -317,7 +318,12 @@ int main(int argc, char* argv[]) {
 
     try {
         const char* environment_language = std::getenv("M1TMC_LANGUAGE");
-        string_view language = environment_language && *environment_language ? environment_language : "en";
+        const auto preferences = m1tmc::load_tui_preferences(m1tmc::default_tui_preferences_path());
+        string language = preferences ? preferences->language : "en";
+
+        if (environment_language && *environment_language) {
+            language = environment_language;
+        }
 
         if (!arguments.empty() && arguments.front() == "--language") {
             if (arguments.size() < 2) {

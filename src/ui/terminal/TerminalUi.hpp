@@ -35,7 +35,7 @@ struct TerminalView {
 
 class TerminalUi {
 public:
-    using StatusReader = std::function<std::vector<std::string>()>;
+    using StatusReader = std::function<std::vector<ConnectionStatusLine>()>;
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
 
     TerminalUi(boost::asio::io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts = {}, StatusReader status = {}, InterceptionWorkspaceAccess interception = {}, ScriptWorkspaceAccess scripts = {}, ProxyConnectionAccess connection = {});

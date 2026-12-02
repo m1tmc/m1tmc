@@ -47,7 +47,9 @@ std::optional<std::set<std::string>> parameters(std::string_view text) {
     return names;
 }
 
-bool valid_language(std::string_view language) {
+}
+
+bool Localization::valid_language(std::string_view language) {
     return !language.empty() && language.size() <= 35 &&
         std::ranges::all_of(language, [](unsigned char character) {
             return (character >= 'a' && character <= 'z') ||
@@ -55,6 +57,35 @@ bool valid_language(std::string_view language) {
         }) && language.front() != '-' && language.back() != '-' && language.find("--") == std::string_view::npos;
 }
 
+std::vector<std::string> Localization::available_languages(const std::filesystem::path& directory) {
+    std::vector<std::string> languages{"en"};
+
+    if (directory.empty()) {
+        return languages;
+    }
+
+    std::error_code error;
+    std::filesystem::directory_iterator entry(directory, error);
+    const std::filesystem::directory_iterator end;
+
+    while (!error && entry != end) {
+        const auto file = entry->path();
+        const auto tag = file.stem().string();
+
+        if (file.extension() == ".json" && tag != "en" && valid_language(tag) && entry->is_regular_file(error)) {
+            const Localization candidate(tag, directory);
+
+            if (candidate.warning().empty()) {
+                languages.push_back(tag);
+            }
+        }
+
+        entry.increment(error);
+    }
+
+    std::ranges::sort(languages.begin() + 1, languages.end());
+
+    return languages;
 }
 
 Localization::Localization() {

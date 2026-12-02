@@ -2,6 +2,8 @@
 
 #include "ui/TuiPreferences.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "platform/Files.hpp"
 
 #include <nlohmann/json.hpp>
@@ -54,7 +56,7 @@ expected<optional<size_t>, string> parse_tui_pane_percent(std::string_view text)
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), percent);
 
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !valid_percent(percent)) {
-        return unexpected("Enter a whole percentage from 10 to 90, or auto for the default layout.");
+        return unexpected(community_messages().text("tui.preferences.enter_a_whole_percentage_from_10_to_90_or"));
     }
 
     return optional<size_t>{percent};
@@ -76,7 +78,7 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
     const bool exists = std::filesystem::exists(file, error);
 
     if (error) {
-        return unexpected("Could not read workbench preferences: " + error.message());
+        return unexpected(community_messages().text("tui.preferences.could_not_read_workbench_preferences", {{"error_message", error.message()}}));
     }
 
     if (!exists) {
@@ -86,7 +88,7 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
     const auto size = std::filesystem::file_size(file, error);
 
     if (error || size > MAXIMUM_PREFERENCE_BYTES) {
-        return unexpected("Workbench preferences must be a readable file within 16 KiB.");
+        return unexpected(community_messages().text("tui.preferences.workbench_preferences_must_be_a_readable_file_within_16"));
     }
 
     ifstream input(file, std::ios::binary);
@@ -100,27 +102,33 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
         text.empty() ||
         text.size() > MAXIMUM_PREFERENCE_BYTES
     ) {
-        return unexpected("Could not read workbench preferences.");
+        return unexpected(community_messages().text("tui.preferences.could_not_read_workbench_preferences_2"));
     }
 
     try {
         const auto document = json::parse(text);
 
         if (!document.is_object() || document.at("version") != 1) {
-            return unexpected("Workbench preferences use an invalid or unsupported format.");
+            return unexpected(community_messages().text("tui.preferences.workbench_preferences_use_an_invalid_or_unsupported_format"));
         }
 
         TuiPreferences preferences;
         preferences.packet_colors = document.value("packet_colors", true);
+        preferences.language = document.value("language", std::string("en"));
+
+        if (!Localization::valid_language(preferences.language)) {
+            return unexpected(community_messages().text("tui.preferences.invalid_language"));
+        }
+
         const auto panes = document.value("panes", json::object());
 
         if (!panes.is_object() || panes.size() > MAXIMUM_PANE_VIEWS) {
-            return unexpected("Invalid workbench pane preferences.");
+            return unexpected(community_messages().text("tui.preferences.invalid_workbench_pane_preferences"));
         }
 
         for (const auto& [name, value] : panes.items()) {
             if (!valid_view(name) || !value.is_object()) {
-                return unexpected("Invalid workbench pane preferences.");
+                return unexpected(community_messages().text("tui.preferences.invalid_workbench_pane_preferences"));
             }
 
             TuiPaneSize size;
@@ -131,7 +139,7 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
                     !number.is_number_unsigned() ||
                     !valid_percent(number.get<size_t>())
                 ) {
-                    return unexpected("Pane proportions must be integers from 10 to 90 percent.");
+                    return unexpected(community_messages().text("tui.preferences.pane_proportions_must_be_integers_from_10_to_90"));
                 }
 
                 const auto percent = number.get<size_t>();
@@ -148,24 +156,28 @@ expected<TuiPreferences, string> load_tui_preferences(const path& file) {
 
         return preferences;
     } catch (const json::exception&) {
-        return unexpected("Workbench preferences contain invalid JSON or values.");
+        return unexpected(community_messages().text("tui.preferences.workbench_preferences_contain_invalid_json_or_values"));
     }
 }
 
 expected<void, string> save_tui_preferences(const path& file, const TuiPreferences& preferences) {
     if (file.empty()) {
-        return unexpected("No configuration directory is available.");
+        return unexpected(community_messages().text("tui.preferences.no_configuration_directory_is_available"));
     }
 
     if (preferences.panes.size() > MAXIMUM_PANE_VIEWS) {
-        return unexpected("Too many saved pane views.");
+        return unexpected(community_messages().text("tui.preferences.too_many_saved_pane_views"));
     }
 
-    json document{{"version", 1}, {"packet_colors", preferences.packet_colors}, {"panes", json::object()}};
+    if (!Localization::valid_language(preferences.language)) {
+        return unexpected(community_messages().text("tui.preferences.invalid_language"));
+    }
+
+    json document{{"version", 1}, {"packet_colors", preferences.packet_colors}, {"panes", json::object()}, {"language", preferences.language}};
 
     for (const auto& [name, size] : preferences.panes) {
         if (!valid_view(name) || !valid_percent(size.width_percent) || !valid_percent(size.height_percent)) {
-            return unexpected("Invalid pane preferences were not saved.");
+            return unexpected(community_messages().text("tui.preferences.invalid_pane_preferences_were_not_saved"));
         }
 
         auto& pane = document["panes"][name] = json::object();

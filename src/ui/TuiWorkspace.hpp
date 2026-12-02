@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ui/TuiModel.hpp"
+#include "control/ProxyConnection.hpp"
 #include "ui/TuiPreferences.hpp"
 #include "ui/components/TuiTextInput.hpp"
 #include "ui/terminal/TerminalLogView.hpp"
@@ -22,7 +23,7 @@ namespace m1tmc {
 class TuiWorkspace {
 public:
     using SessionReader = std::function<std::vector<SessionSnapshot>()>;
-    using StatusReader = std::function<std::vector<std::string>()>;
+    using StatusReader = std::function<std::vector<ConnectionStatusLine>()>;
 
     TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs);
     TuiWorkspace(const TuiWorkspace&) = delete;
@@ -119,7 +120,7 @@ private:
     bool handle_navigation_key(unsigned char value);
     void handle_page_key(unsigned char value);
     std::vector<std::string> help_lines() const;
-    std::vector<std::string> help_reference() const;
+    std::vector<std::string> help_reference(bool workflow_only = false) const;
     void show_help(bool visible);
     TuiPage render_info(std::size_t rows, std::size_t columns);
     TuiPage active_view(std::size_t rows, std::size_t columns);

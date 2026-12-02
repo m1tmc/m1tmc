@@ -60,7 +60,7 @@ string describe_variable_integer(span<const byte> bytes, size_t maximum_bytes) {
         const unsigned int part = to_integer<unsigned int>(bytes[index]);
 
         if (index == maximum_bytes - 1 && ((part & 0x80) || (part & 0x7f) > final_mask)) {
-            return "invalid (overflow or excessive length)";
+            return community_messages().text("tui.packetbyteinspection.invalid_overflow_or_excessive_length");
         }
 
         value |= static_cast<uint64_t>(part & 0x7f) << (index * 7);
@@ -74,21 +74,21 @@ string describe_variable_integer(span<const byte> bytes, size_t maximum_bytes) {
                 number = to_string(bit_cast<int64_t>(value));
             }
 
-            return number + " (" + to_string(index + 1) + "B consumed)";
+            return community_messages().text("tui.packetbyteinspection.b_consumed", {{"number", number}, {"index", to_string(index + 1)}});
         }
     }
 
-    return "incomplete within selection";
+    return community_messages().text("tui.packetbyteinspection.incomplete_within_selection");
 }
 
 }
 
 vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian) {
     vector<string> lines;
-    lines.push_back("Candidate interpretations of selection prefixes (not decoded fields)");
+    lines.push_back(community_messages().text("tui.packetbyteinspection.candidate_interpretations_of_selection_prefixes_not_decoded_fields"));
 
     if (bytes.empty()) {
-        lines.push_back("No bytes selected.");
+        lines.push_back(community_messages().text("tui.packetbyteinspection.no_bytes_selected"));
 
         return lines;
     }
@@ -105,28 +105,26 @@ vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian
             extended |= ~uint64_t{0} << (count * 8);
         }
 
-        lines.push_back(to_string(count) + "B integer: unsigned=" + to_string(value) + " signed=" + to_string(bit_cast<int64_t>(extended)));
+        lines.push_back(community_messages().text("tui.packetbyteinspection.b_integer_unsigned_signed", {{"count", to_string(count)}, {"value", to_string(value)}, {"int64_t_extended", to_string(bit_cast<int64_t>(extended))}}));
     }
-
-    ostringstream floats;
-    floats << setprecision(numeric_limits<double>::max_digits10);
 
     if (bytes.size() >= 4) {
         const uint32_t bits = static_cast<uint32_t>(read_integer_prefix(bytes.first(4), little_endian));
-        floats << "4B float=" << bit_cast<float>(bits);
+        ostringstream float_value;
+        float_value << setprecision(numeric_limits<double>::max_digits10) << bit_cast<float>(bits);
+
+        if (bytes.size() >= 8) {
+            const uint64_t double_bits = read_integer_prefix(bytes.first(8), little_endian);
+            ostringstream double_value;
+            double_value << setprecision(numeric_limits<double>::max_digits10) << bit_cast<double>(double_bits);
+            lines.push_back(community_messages().text("tui.packetbyteinspection.floating_values", {{"float", float_value.str()}, {"double", double_value.str()}}));
+        } else {
+            lines.push_back(community_messages().text("tui.packetbyteinspection.float_value", {{"float", float_value.str()}}));
+        }
     }
 
-    if (bytes.size() >= 8) {
-        const uint64_t bits = read_integer_prefix(bytes.first(8), little_endian);
-        floats << "  8B double=" << bit_cast<double>(bits);
-    }
-
-    if (!floats.str().empty()) {
-        lines.push_back(floats.str());
-    }
-
-    lines.push_back("VarInt: " + describe_variable_integer(bytes, 5));
-    lines.push_back("VarLong: " + describe_variable_integer(bytes, 10));
+    lines.push_back(community_messages().text("tui.packetbyteinspection.varint", {{"describe_variable_integer_bytes", describe_variable_integer(bytes, 5)}}));
+    lines.push_back(community_messages().text("tui.packetbyteinspection.varlong", {{"describe_variable_integer_bytes", describe_variable_integer(bytes, 10)}}));
 
     string bits;
     const unsigned int first_byte = to_integer<unsigned int>(bytes.front());
@@ -135,7 +133,7 @@ vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian
         bits += (first_byte & (1U << bit)) ? '1' : '0';
     }
 
-    lines.push_back("First byte bits: " + bits + " (bit 7 -> bit 0)");
+    lines.push_back(community_messages().text("tui.packetbyteinspection.first_byte_bits_bit_7_bit_0", {{"bits", bits}}));
 
     string ascii;
 
@@ -144,7 +142,7 @@ vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian
         ascii += character >= 32 && character <= 126 ? static_cast<char>(character) : '.';
     }
 
-    lines.push_back("ASCII (. = non-printable): " + ascii);
+    lines.push_back(community_messages().text("tui.packetbyteinspection.ascii_non_printable", {{"ascii", ascii}}));
 
     return lines;
 }

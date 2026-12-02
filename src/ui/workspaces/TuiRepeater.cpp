@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiRepeater.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "codec/Hex.hpp"
 #include "control/PacketHex.hpp"
 #include "control/PacketInjection.hpp"
@@ -44,7 +46,7 @@ void TuiRepeater::refresh(optional<uint64_t> current_session, bool ready) {
 
     if (!send_ready && input_mode == InputMode::SendConfirmation) {
         cancel_input();
-        message = "Connection is no longer ready; pending send cancelled.";
+        message = community_messages().text("tui.repeater.connection_is_no_longer_ready_pending_send_cancelled");
     }
 
     if (session != current_session) {
@@ -57,7 +59,7 @@ void TuiRepeater::refresh(optional<uint64_t> current_session, bool ready) {
         message.clear();
 
         if (session) {
-            message = "Connection changed; pending edit/send cancelled.";
+            message = community_messages().text("tui.repeater.connection_changed_pending_edit_send_cancelled");
         }
 
         session = current_session;
@@ -68,7 +70,7 @@ void TuiRepeater::refresh(optional<uint64_t> current_session, bool ready) {
 
 void TuiRepeater::create(const PacketHistoryEntry& entry) {
     if (!session || !access.create) {
-        message = "No active draft workspace.";
+        message = community_messages().text("tui.mutations.no_active_draft_workspace");
         return;
     }
 
@@ -86,7 +88,7 @@ void TuiRepeater::create(const PacketHistoryEntry& entry) {
 
     cancel_input();
     detail_offset = 0;
-    message = "Created draft " + to_string(*created) + ".";
+    message = community_messages().text("tui.repeater.created_draft", {{"created", to_string(*created)}});
 
     reload();
 }
@@ -147,7 +149,7 @@ void TuiRepeater::key(unsigned char value) {
                 const auto& field = fields.fields[selected_field];
 
                 if (!field.encoding || packet_field_value_type(*field.encoding).empty()) {
-                    message = "This structural or opaque field has no supported encoder. Choose an editable field.";
+                    message = community_messages().text("tui.repeater.this_structural_or_opaque_field_has_no_supported_encoder");
                     return;
                 }
 
@@ -176,7 +178,7 @@ void TuiRepeater::key(unsigned char value) {
     const PacketDraft* draft = selected_draft();
 
     if (!draft) {
-        message = "No draft selected. F1 opens packets; n creates a draft.";
+        message = community_messages().text("tui.repeater.no_draft_selected_f1_opens_packets_n_creates_a");
         return;
     }
 
@@ -191,8 +193,8 @@ void TuiRepeater::key(unsigned char value) {
 
             if (fields.status != StructuredDecodeStatus::Complete || fields.fields.empty()) {
                 message = fields.status == StructuredDecodeStatus::Malformed
-                    ? "Payload is incomplete or invalid. Create a valid catalog template or use a complete captured packet."
-                    : "No complete structured layout is available. Supported raw edits remain in e Edit hex.";
+                    ? community_messages().text("tui.repeater.payload_is_incomplete_or_invalid_create_a_valid_catalog")
+                    : community_messages().text("tui.repeater.no_complete_structured_layout_is_available_supported_raw_edits");
                 break;
             }
 
@@ -210,7 +212,7 @@ void TuiRepeater::key(unsigned char value) {
             break;
         case 's': {
             if (!send_ready || !access.send) {
-                message = "Sending is unavailable for this connection. You can still edit the draft.";
+                message = community_messages().text("tui.repeater.sending_is_unavailable_for_this_connection_you_can_still");
                 break;
             }
 
@@ -372,7 +374,7 @@ void TuiRepeater::reload() {
     if (selected_draft()) {
         if (input_mode == InputMode::SendConfirmation && !reviewed_draft_matches()) {
             cancel_input();
-            message = "Draft changed; pending send cancelled. Review the current payload.";
+            message = community_messages().text("tui.repeater.draft_changed_pending_send_cancelled_review_the_current_payload");
         }
 
         return;
@@ -420,7 +422,7 @@ bool TuiRepeater::reviewed_draft_matches() const {
 
 bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, string expression) {
     if (!session || !selected || !access.change) {
-        message = "Select a draft in an active connection.";
+        message = community_messages().text("tui.repeater.select_a_draft_in_an_active_connection");
         return false;
     }
 
@@ -435,16 +437,16 @@ bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, stri
 
     switch (action) {
         case DraftAction::Edit:
-            message = "Draft updated.";
+            message = community_messages().text("tui.repeater.draft_updated");
             break;
         case DraftAction::EditField:
-            message = "Field updated.";
+            message = community_messages().text("tui.repeater.field_updated");
             break;
         case DraftAction::Reset:
-            message = "Draft restored to its original payload.";
+            message = community_messages().text("tui.repeater.draft_restored_to_its_original_payload");
             break;
         case DraftAction::Delete:
-            message = "Draft deleted.";
+            message = community_messages().text("tui.repeater.draft_deleted");
             break;
     }
 
@@ -463,13 +465,13 @@ void TuiRepeater::edit_key(unsigned char value) {
         reload();
 
         if (!reviewed_draft_matches()) {
-            message = "Draft changed while editing. Cancel and reopen its current value.";
+            message = community_messages().text("tui.repeater.draft_changed_while_editing_cancel_and_reopen_its_current");
             return;
         }
 
         if (input_mode == InputMode::FieldEdit) {
             if (selected_field >= fields.fields.size()) {
-                message = "Draft changed while choosing a field. Cancel and reopen Edit field.";
+                message = community_messages().text("tui.repeater.draft_changed_while_choosing_a_field_cancel_and_reopen");
                 return;
             }
 
@@ -507,7 +509,7 @@ void TuiRepeater::apply_document() {
     const PacketDraft* draft = selected_draft();
 
     if (!draft || !document.matches(*draft)) {
-        document.message = "Draft changed while editing; cancel and reopen its current value.";
+        document.message = community_messages().text("tui.repeater.draft_changed_while_editing_cancel_and_reopen_its_current_2");
         return;
     }
 
@@ -528,12 +530,12 @@ void TuiRepeater::apply_document() {
 
 void TuiRepeater::send_selected() {
     if (!session || !selected || !access.send) {
-        message = "Select a draft in an active connection.";
+        message = community_messages().text("tui.repeater.select_a_draft_in_an_active_connection");
         return;
     }
 
     if (!send_ready) {
-        message = "Sending is unavailable for this connection. You can still edit the draft.";
+        message = community_messages().text("tui.repeater.sending_is_unavailable_for_this_connection_you_can_still");
         return;
     }
 
@@ -554,7 +556,7 @@ expected<vector<byte>, string> parse_draft_hex(string_view text) {
     }
 
     if (text.empty() || text.size() > MAXIMUM_HEX_INPUT_CHARACTERS) {
-        return unexpected("Use complete hex byte pairs (max 64 KiB), or - for an empty payload.");
+        return unexpected(community_messages().text("tui.repeater.use_complete_hex_byte_pairs_max_64_kib_or"));
     }
 
     return decode_hex(text, MAXIMUM_HEX_INPUT_CHARACTERS / 2, true);

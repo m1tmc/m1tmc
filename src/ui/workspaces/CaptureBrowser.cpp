@@ -222,7 +222,7 @@ void CaptureBrowser::load() {
         const auto result = search_capture_bytes(*current, *options.hex, options.payload_selection);
 
         if (result.match) {
-            details.push_back("Hex match: " + string(capture_payload_name(result.match->source)) + " payload offset " + to_string(result.match->offset));
+            details.push_back(community_messages().text("tui.capturebrowser.hex_match_payload_offset", {{"match_source", string(capture_payload_name(result.match->source))}, {"match_offset", to_string(result.match->offset)}}));
             payload_variant = result.match->source;
         }
     }
@@ -241,7 +241,7 @@ void CaptureBrowser::load() {
 
 std::expected<CapturedPacketSnapshot, string> CaptureBrowser::selected_snapshot() const {
     if (!current || matches.empty()) {
-        return std::unexpected("No readable packet selected.");
+        return std::unexpected(community_messages().text("tui.capturebrowser.no_readable_packet_selected"));
     }
 
     return snapshot_capture_packet(*current, payload_variant, index.name(), index.entries()[matches[selected]].location.line);
@@ -252,7 +252,7 @@ void CaptureBrowser::refresh_comparison() {
     detail_offset = 0;
 
     if (!baseline) {
-        comparison.push_back("Pin a baseline with b first.");
+        comparison.push_back(community_messages().text("tui.capturebrowser.pin_a_baseline_with_b_first"));
 
         return;
     }
@@ -289,7 +289,7 @@ void CaptureBrowser::back() {
         editing = Input::None;
         input.clear();
         text_input.reset();
-        message = "Filter edit cancelled.";
+        message = community_messages().text("tui.workspace.filter_edit_cancelled");
 
         return;
     }
@@ -297,7 +297,7 @@ void CaptureBrowser::back() {
     if (searching) {
         searching = false;
         search_cancelled = true;
-        message = "Hex search cancelled; results and statistics are partial. Change a filter to search again.";
+        message = community_messages().text("tui.capturebrowser.hex_search_cancelled_results_and_statistics_are_partial_change");
     } else {
         message.clear();
     }
@@ -503,22 +503,22 @@ void CaptureBrowser::open_byte_inspector() {
     const CapturedPacket* packet = payload();
 
     if (!packet) {
-        message = "This lifecycle record has no packet payload.";
+        message = community_messages().text("tui.capturebrowser.this_lifecycle_record_has_no_packet_payload");
 
         return;
     }
 
     if (!packet->payload) {
-        message = "Metadata only: payload bytes were not recorded.";
+        message = community_messages().text("tui.capturebrowser.metadata_only_payload_bytes_were_not_recorded");
 
         return;
     }
 
     const PacketHistoryEntry entry{current->sequence, current->context, {packet->identifier, *packet->payload}, false};
-    const string label = "offline " + string(capture_payload_name(payload_variant));
+    const string label = community_messages().text("tui.capturebrowser.offline", {{"capture_payload_name_payload_variant", string(capture_payload_name(payload_variant))}});
 
     if (!inspector.open(index.entries()[matches[selected]].session + 1, entry, label)) {
-        message = "Byte inspector supports up to 64 KiB; decoded details remain available.";
+        message = community_messages().text("tui.capturebrowser.byte_inspector_supports_up_to_64_kib_decoded_details");
     }
 }
 
@@ -658,7 +658,7 @@ bool CaptureBrowser::key(unsigned char value) {
         clear_filters();
     } else if (value == 'h' && !matches.empty()) {
         if (hidden_types.size() >= MAXIMUM_HIDDEN_PACKET_TYPES) {
-            message = "Hidden type limit reached; x clears hidden types.";
+            message = community_messages().text("tui.capturebrowser.hidden_type_limit_reached_x_clears_hidden_types");
         } else {
             const auto& entry = index.entries()[matches[selected]];
             hidden_types.push_back({entry.context, entry.identifier});
@@ -674,7 +674,7 @@ bool CaptureBrowser::key(unsigned char value) {
             message = selected.error();
         } else {
             baseline = move(*selected);
-            message = "Pinned baseline L" + to_string(baseline->line) + " " + string(capture_payload_name(baseline->variant)) + ". b replaces it; B clears it.";
+            message = community_messages().text("tui.capturebrowser.pinned_baseline_l_b_replaces_it_b_clears_it", {{"baseline_line", to_string(baseline->line)}, {"baseline_variant", string(capture_payload_name(baseline->variant))}});
 
             if (comparison_view) {
                 refresh_comparison();
@@ -684,10 +684,10 @@ bool CaptureBrowser::key(unsigned char value) {
         baseline.reset();
         comparison.clear();
         comparison_view = false;
-        message = "Baseline cleared.";
+        message = community_messages().text("tui.capturebrowser.baseline_cleared");
     } else if (value == 'c') {
         if (!baseline) {
-            message = "Pin a baseline with b first.";
+            message = community_messages().text("tui.capturebrowser.pin_a_baseline_with_b_first");
         } else {
             comparison_view = !comparison_view;
             statistics_view = false;
@@ -702,7 +702,7 @@ bool CaptureBrowser::key(unsigned char value) {
     } else if (value == 'u') {
         open_byte_inspector();
     } else if (value == 'e' || value == 'E' || value == 's' || value == 'n' || value == 't') {
-        message = "Offline captures are read-only. Editing, interception and sending are unavailable.";
+        message = community_messages().text("tui.capturebrowser.offline_captures_are_read_only_editing_interception_and_sending");
     }
 
     return false;
@@ -710,7 +710,7 @@ bool CaptureBrowser::key(unsigned char value) {
 
 int run_capture_browser(const CaptureInspectionOptions& options, std::ostream&, std::ostream& errors) {
     if (!TerminalUi::supported()) {
-        errors << community_messages().text("cli.capture.terminal");
+        errors << community_messages().text("tui.capturebrowser.offline_tui_requires_an_interactive_terminal_omit_tui_for");
 
         return 1;
     }
@@ -727,7 +727,7 @@ int run_capture_browser(const CaptureInspectionOptions& options, std::ostream&, 
 
         return files.exit_status();
     } catch (const std::exception& error) {
-        errors << community_messages().text("cli.capture.browser_failed", {{"reason", error.what()}});
+        errors << community_messages().text("tui.capturebrowser.offline_browser_failed", {{"reason", error.what()}});
 
         return 1;
     }

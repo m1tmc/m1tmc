@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiScripts.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include <algorithm>
 
 namespace m1tmc {
@@ -19,16 +21,16 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     const bool local = script && !experiment_requires_session(*script);
     page.investigation = true;
     page.primary.focused = true;
-    page.title = string(file_view ? "Scripts | saved files | buffer: " : "Scripts | ") + (name.empty() ? string("untitled") : name + ".m1t");
+    page.title = string(file_view ? community_messages().text("tui.scripts.scripts_saved_files_buffer") : community_messages().text("tui.scripts.scripts")) + (name.empty() ? community_messages().text("tui.scripts.untitled") : name + ".m1t");
 
     if (text != saved) {
-        page.title += " *unsaved*";
+        page.title += community_messages().text("tui.scripts.unsaved");
     }
 
     if (local) {
-        page.title += " | local";
+        page.title += community_messages().text("tui.scripts.local");
     } else if (!session) {
-        page.title += " | no connection";
+        page.title += community_messages().text("tui.scripts.no_connection");
     }
 
     const auto run = access.snapshot ? optional<ExperimentSnapshot>{access.snapshot()} : std::nullopt;
@@ -36,11 +38,11 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     string syntax;
 
     if (text.empty()) {
-        syntax = "No script content | open a saved script or create one";
+        syntax = community_messages().text("tui.scripts.no_script_content_open_a_saved_script_or_create");
     } else if (script) {
-        syntax = "Syntax: valid | " + string(runnable ? "execution available" : "execution unavailable");
+        syntax = (runnable ? community_messages().text("tui.scripts.syntax_valid_execution_available") : community_messages().text("tui.scripts.syntax_valid_execution_unavailable"));
     } else {
-        syntax = "Syntax: " + script.error();
+        syntax = community_messages().text("tui.scripts.syntax", {{"script_error", script.error()}});
     }
 
     page.status.push_back(syntax);
@@ -52,77 +54,75 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
 
         switch (run->phase) {
             case ExperimentPhase::Idle:
-                state = "Idle";
+                state = community_messages().text("tui.scripts.idle");
                 break;
             case ExperimentPhase::Running:
-                state = "Running";
+                state = community_messages().text("tui.scripts.running");
                 tone = TuiTone::Value;
                 break;
             case ExperimentPhase::AwaitingPacket:
-                state = "Waiting for packet";
+                state = community_messages().text("tui.scripts.waiting_for_packet");
                 tone = TuiTone::Modified;
                 break;
             case ExperimentPhase::AwaitingReplacement:
-                state = "Interception armed / waiting";
+                state = community_messages().text("tui.scripts.interception_armed_waiting");
                 tone = TuiTone::Modified;
                 break;
             case ExperimentPhase::Stopped:
-                state = "Stopped";
+                state = community_messages().text("tui.connection.stopped_2");
                 break;
             case ExperimentPhase::Completed:
-                state = "Completed steps";
+                state = community_messages().text("tui.scripts.completed_steps");
                 tone = TuiTone::Value;
                 break;
             case ExperimentPhase::Failed:
-                state = "Failed";
+                state = community_messages().text("tui.experimentstyle.failed");
                 tone = TuiTone::Error;
                 break;
             case ExperimentPhase::TimedOut:
-                state = "Timed out";
+                state = community_messages().text("tui.scripts.timed_out");
                 tone = TuiTone::Error;
                 break;
         }
 
-        page.status.push_back("Runner: " + state + (run->run_id ? " | run #" + to_string(run->run_id) +
-            (run->session ? " | session #" + to_string(run->session) : " | local") : ""));
+        page.status.push_back((run->run_id ? (run->session ? community_messages().text("tui.scripts.runner_run_session", {{"state", state}, {"run_run_id", to_string(run->run_id)}, {"run_session", to_string(run->session)}}) : community_messages().text("tui.scripts.runner_run_local", {{"state", state}, {"run_run_id", to_string(run->run_id)}})) : community_messages().text("tui.scripts.runner_2", {{"state", state}})));
         page.status_tones.push_back(tone);
 
-        if (run->phase == ExperimentPhase::Stopped && run->message != "stopped" && !run->message.empty()) {
-            page.status.push_back("Run stopped: " + terminal_text(run->message, 256));
+        if (run->phase == ExperimentPhase::Stopped && run->message != community_messages().text("tui.scripts.stopped_2") && !run->message.empty()) {
+            page.status.push_back(community_messages().text("tui.scripts.run_stopped", {{"run_message", terminal_text(run->message, 256)}}));
             page.status_tones.push_back(TuiTone::Muted);
         }
 
         if (run->queued || run->write_failed) {
-            page.status.push_back("Transport: queued " + to_string(run->queued) + " | written " + to_string(run->written) +
-                " | failed " + to_string(run->write_failed) + " | acceptance unknown");
+            page.status.push_back(community_messages().text("tui.scripts.transport_queued_written_failed_acceptance_unknown", {{"run_queued", to_string(run->queued)}, {"run_written", to_string(run->written)}, {"run_write_failed", to_string(run->write_failed)}}));
             page.status_tones.push_back(run->write_failed ? TuiTone::Error : TuiTone::Muted);
         }
 
         if (run->phase == ExperimentPhase::Failed || run->phase == ExperimentPhase::TimedOut) {
-            page.status.push_back("Submitted run error" + (run->failure_source_line ? " at line " + to_string(run->failure_source_line) : "") + ": " + terminal_text(run->message, 256));
+            page.status.push_back((run->failure_source_line ? community_messages().text("tui.scripts.submitted_run_error_at_line", {{"run_failure_source_line", to_string(run->failure_source_line)}, {"run_message", terminal_text(run->message, 256)}}) : community_messages().text("tui.scripts.submitted_run_error_2", {{"run_message", terminal_text(run->message, 256)}})));
             page.status_tones.push_back(TuiTone::Error);
         }
     } else {
-        page.status.push_back("Runner: " + (access.status ? access.status() : "unavailable"));
+        page.status.push_back((access.status ? community_messages().text("tui.scripts.runner_2", {{"state", access.status()}}) : community_messages().text("tui.scripts.runner_unavailable")));
         page.status_tones.push_back(TuiTone::Muted);
     }
 
     if (run && run->run_id && run->run_id == submitted_run) {
-        page.status.push_back("Submitted: " + submitted_name + (submitted_text == text ? " | buffer matches" : " | buffer differs; run uses its accepted snapshot"));
+        page.status.push_back((submitted_text == text ? community_messages().text("tui.scripts.submitted_buffer_matches", {{"submitted_name", submitted_name}}) : community_messages().text("tui.scripts.submitted_buffer_differs_run_uses_its_accepted_snapshot", {{"submitted_name", submitted_name}})));
         page.status_tones.push_back(TuiTone::Muted);
     }
 
     if (file_view && !access.directory.empty()) {
-        page.status.push_back("Directory: " + access.directory.string());
+        page.status.push_back(community_messages().text("tui.campaigns.directory", {{"directory_string", access.directory.string()}}));
     }
 
     page.message = message;
     page.message_tone = message_error ? TuiTone::Error : TuiTone::Modified;
-    page.shortcuts = {"Arrows scroll | Esc back | Unsaved edits are retained"};
+    page.shortcuts = {community_messages().text("tui.scripts.arrows_scroll_esc_back_unsaved_edits_are_retained")};
     page.primary.wrap = false;
 
     if (file_view) {
-        page.primary.title = "Saved scripts";
+        page.primary.title = community_messages().text("tui.help.saved_scripts");
         page.primary.selectable = true;
         page.primary.double_click_opens = true;
 
@@ -130,18 +130,18 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             string state;
 
             if (file == name + ".m1t") {
-                state = text == saved ? "  [loaded]" : "  [modified buffer]";
+                state = text == saved ? community_messages().text("tui.scripts.loaded") : community_messages().text("tui.scripts.modified_buffer");
             }
 
             page.primary.lines.push_back(file + state);
         }
 
-        page.secondary.title = "Script context";
+        page.secondary.title = community_messages().text("tui.scripts.script_context");
         page.secondary.lines = {
-            files.empty() ? "No saved scripts" : "Selected file: " + files[selected],
-            "Working buffer: " + (name.empty() ? string("untitled") : name + ".m1t"),
-            string("Buffer: ") + (name.empty() ? "not saved" : text == saved ? "saved snapshot" : "modified; not saved"),
-            "Format: .m1t experiment script"
+            files.empty() ? community_messages().text("tui.scripts.no_saved_scripts") : community_messages().text("tui.scripts.selected_file", {{"files_selected", files[selected]}}),
+            (name.empty() ? community_messages().text("tui.scripts.working_buffer_untitled") : community_messages().text("tui.scripts.working_buffer_m1t", {{"name", name}})),
+            (name.empty() ? community_messages().text("tui.scripts.buffer_not_saved") : (text == saved ? community_messages().text("tui.scripts.buffer_saved_snapshot") : community_messages().text("tui.scripts.buffer_modified_not_saved"))),
+            community_messages().text("tui.scripts.format_m1t_experiment_script")
         };
 
         if (!files.empty()) {
@@ -155,39 +155,39 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             if (!preview_error.empty()) {
                 page.secondary.lines.push_back(preview_error);
             } else {
-                page.secondary.lines.push_back("Selected file preview | opening does not execute:");
+                page.secondary.lines.push_back(community_messages().text("tui.scripts.selected_file_preview_opening_does_not_execute"));
                 const auto preview = wrap_terminal_lines(preview_text, MAXIMUM_PANEL_LINE_CHARACTERS);
                 page.secondary.lines.insert(page.secondary.lines.end(), preview.begin(), preview.begin() + std::min(size_t{6}, preview.size()));
             }
         }
 
         if (!files.empty() && files[selected] == name + ".m1t" && text.starts_with('#')) {
-            page.secondary.lines.push_back("Buffer note: " + terminal_text(string_view(text).substr(1, text.find('\n') - 1), 160));
+            page.secondary.lines.push_back(community_messages().text("tui.scripts.buffer_note", {{"find_n", terminal_text(string_view(text).substr(1, text.find('\n') - 1), 160)}}));
         }
 
         page.resizable = !files.empty();
         page.stacked = columns < 110;
         page.primary_columns = columns * 45 / 100;
-        page.shortcuts = {"Click selects | Double-click/Enter opens | Opening a script does not run it"};
+        page.shortcuts = {community_messages().text("tui.scripts.click_selects_double_click_enter_opens_opening_a_script")};
 
         if (files.empty()) {
             page.primary.selectable = false;
             page.primary.double_click_opens = false;
-            page.primary.lines = {"No saved scripts. (._.)"};
+            page.primary.lines = {community_messages().text("tui.scripts.no_saved_scripts_2")};
             page.primary.compact = true;
             page.secondary = {};
         } else {
             page.primary.selected = selected;
         }
     } else if (trace_view) {
-        page.primary.title = "Execution trace";
+        page.primary.title = community_messages().text("tui.scripts.execution_trace");
 
         if (access.trace) {
             page.primary.lines = access.trace();
         }
 
         if (page.primary.lines.empty()) {
-            page.primary.lines = {"No execution trace retained."};
+            page.primary.lines = {community_messages().text("tui.scripts.no_execution_trace_retained")};
         }
 
         const size_t count = page.primary.lines.size();
@@ -197,10 +197,10 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         page.primary.offset = end > visible ? end - visible : 0;
     } else {
         if (editing) {
-            page.primary.title = "Editing script";
+            page.primary.title = community_messages().text("tui.scripts.editing_script");
         } else {
-            const string state = name.empty() ? "not saved" : text == saved ? "saved snapshot" : "modified";
-            page.primary.title = "Script buffer | " + state;
+            const string state = name.empty() ? community_messages().text("tui.scripts.not_saved") : text == saved ? community_messages().text("tui.scripts.saved_snapshot") : community_messages().text("tui.scripts.modified");
+            page.primary.title = community_messages().text("tui.scripts.script_buffer", {{"state", state}});
         }
 
         render_buffer(page, columns);
@@ -208,49 +208,49 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
 
     if (file_view) {
         page.actions = {
-            {"Enter Open script", '\r', !files.empty()},
-            {"n New script", 'n', text == saved},
-            {"f Script buffer", 'f'},
-            {"s Save buffer", 's', text != saved},
-            {"t Last run", 't'},
-            {"D Remove file", 'D', !files.empty()},
-            {"l Reload buffer", 'l', !name.empty() && text == saved},
-            {"y Copy script", 'y', !files.empty()}
+            {community_messages().text("tui.scripts.enter_open_script"), '\r', !files.empty()},
+            {community_messages().text("tui.scripts.n_new_script"), 'n', text == saved},
+            {community_messages().text("tui.scripts.f_script_buffer"), 'f'},
+            {community_messages().text("tui.scripts.s_save_buffer"), 's', text != saved},
+            {community_messages().text("tui.scripts.t_last_run"), 't'},
+            {community_messages().text("tui.scripts.d_remove_file"), 'D', !files.empty()},
+            {community_messages().text("tui.scripts.l_reload_buffer"), 'l', !name.empty() && text == saved},
+            {community_messages().text("tui.scripts.y_copy_script"), 'y', !files.empty()}
         };
     } else {
         page.actions = {
-            {"e Edit", 'e'},
-            {"f Saved scripts", 'f'},
-            {"n New script", 'n', text == saved},
-            {trace_view ? "t Script buffer" : "t Trace", 't'}
+            {community_messages().text("tui.scripts.e_edit"), 'e'},
+            {community_messages().text("tui.scripts.f_saved_scripts"), 'f'},
+            {community_messages().text("tui.scripts.n_new_script"), 'n', text == saved},
+            {trace_view ? community_messages().text("tui.scripts.t_script_buffer") : community_messages().text("tui.scripts.t_trace"), 't'}
         };
 
         if (access.stop && (!run || run->active())) {
-            page.actions.push_back({"x Stop", 'x'});
+            page.actions.push_back({community_messages().text("tui.mutations.x_stop"), 'x'});
         }
     }
 
     if (!file_view && !trace_view) {
         const bool needs_save = text != saved || name.empty();
-        page.actions.insert(page.actions.begin(), {needs_save ? "R Save and run" : "r Run", static_cast<unsigned char>(needs_save ? 'R' : 'r'), runnable});
-        page.actions.push_back({"Ctrl+S Save", TERMINAL_KEY_SAVE});
+        page.actions.insert(page.actions.begin(), {needs_save ? community_messages().text("tui.scripts.r_save_and_run") : community_messages().text("tui.scripts.r_run"), static_cast<unsigned char>(needs_save ? 'R' : 'r'), runnable});
+        page.actions.push_back({community_messages().text("tui.scripts.ctrl_s_save"), TERMINAL_KEY_SAVE});
 
         if (!name.empty()) {
-            page.actions.push_back({"s Save as", 's'});
+            page.actions.push_back({community_messages().text("tui.scripts.s_save_as"), 's'});
         }
 
         if (text != saved) {
-            page.actions.push_back({"d Discard", 'd'});
+            page.actions.push_back({community_messages().text("tui.scripts.d_discard"), 'd'});
         } else if (!name.empty()) {
-            page.actions.push_back({"l Reload file", 'l'});
+            page.actions.push_back({community_messages().text("tui.scripts.l_reload_file"), 'l'});
         }
 
         if ((!script && diagnostic_line(script.error())) || (run && run->failure_source_line && submitted_text == text)) {
-            page.actions.push_back({"g Error position", 'g'});
+            page.actions.push_back({community_messages().text("tui.scripts.g_error_position"), 'g'});
         }
 
         if (!text.empty()) {
-            page.actions.push_back({"y Copy script", 'y'});
+            page.actions.push_back({community_messages().text("tui.scripts.y_copy_script"), 'y'});
         }
     }
 
@@ -260,8 +260,8 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         (run->phase == ExperimentPhase::Failed || run->phase == ExperimentPhase::TimedOut || run->write_failed) &&
         !input_active()
     ) {
-        page.secondary.title = "Last run error | #" + to_string(run->run_id);
-        page.secondary.lines = wrap_terminal_lines(run->message + (run->write_error.empty() ? "" : "\n" + run->write_error), 4096);
+        page.secondary.title = community_messages().text("tui.scripts.last_run_error", {{"run_run_id", to_string(run->run_id)}});
+        page.secondary.lines = wrap_terminal_lines(run->message + (run->write_error.empty() ? "" : community_messages().text("tui.scripts.summary", {{"run_write_error", run->write_error}})), 4096);
 
         for (const auto& line : page.secondary.lines) {
             page.secondary.styles.push_back({{0, line.size(), TuiTone::Error}});
@@ -271,24 +271,24 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     }
 
     if (removing) {
-        page.prompt = "Remove " + removing_file + "? Working buffer is retained.";
-        page.actions = {{"Enter Remove file", '\r', true, false, true}, {"Esc Keep file", TERMINAL_KEY_ESCAPE}};
+        page.prompt = community_messages().text("tui.scripts.remove_working_buffer_is_retained", {{"removing_file", removing_file}});
+        page.actions = {{community_messages().text("tui.scripts.enter_remove_file"), '\r', true, false, true}, {community_messages().text("tui.scripts.esc_keep_file"), TERMINAL_KEY_ESCAPE}};
     } else if (naming) {
-        page.prompt = string(pending_run ? "Save and run as (without .m1t): " : "Save name (without .m1t): ") + input.substr(0, name_cursor) + '_' + input.substr(name_cursor);
-        page.actions = {{pending_run ? "Enter Save and run" : "Enter Save", '\r'}, {"Esc Cancel", TERMINAL_KEY_ESCAPE}};
+        page.prompt = string(pending_run ? community_messages().text("tui.scripts.save_and_run_as_without_m1t") : community_messages().text("tui.scripts.save_name_without_m1t")) + input.substr(0, name_cursor) + '_' + input.substr(name_cursor);
+        page.actions = {{pending_run ? community_messages().text("tui.scripts.enter_save_and_run") : community_messages().text("tui.scripts.enter_save"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     } else if (discarding) {
-        page.prompt = "Discard unsaved edits? y/N";
-        page.actions = {{"y Discard", 'y'}, {"n Keep", 'n'}};
+        page.prompt = community_messages().text("tui.scripts.discard_unsaved_edits_y_n");
+        page.actions = {{community_messages().text("tui.scripts.y_discard"), 'y'}, {community_messages().text("tui.scripts.n_keep"), 'n'}};
     } else if (editing) {
         page.shortcuts = {
-            "Click to position | Arrows/Home/End/Delete | Enter newline | Ctrl+U clear",
-            "Ctrl+E finish | Ctrl+S save | Ctrl+G save and run | Shift+drag: terminal selection"
+            community_messages().text("tui.documenteditor.click_to_position_arrows_home_end_delete_enter_newline"),
+            community_messages().text("tui.scripts.ctrl_e_finish_ctrl_s_save_ctrl_g_save")
         };
         page.actions = {
-            {"Ctrl+E Finish", TERMINAL_KEY_FINISH},
-            {"Ctrl+S Save", TERMINAL_KEY_SAVE},
-            {"Ctrl+G Save and run", 7, runnable},
-            {"Esc Finish", TERMINAL_KEY_ESCAPE}
+            {community_messages().text("tui.scripts.ctrl_e_finish"), TERMINAL_KEY_FINISH},
+            {community_messages().text("tui.scripts.ctrl_s_save"), TERMINAL_KEY_SAVE},
+            {community_messages().text("tui.scripts.ctrl_g_save_and_run"), 7, runnable},
+            {community_messages().text("tui.scripts.esc_finish"), TERMINAL_KEY_ESCAPE}
         };
     }
 
@@ -297,7 +297,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
 
 void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
     const auto position = tui_editor_panel(page.primary, text, cursor, columns, first_column, editing && !naming && !discarding);
-    page.status.push_back("line " + to_string(position.row + 1) + ", column " + to_string(position.column + 1));
+    page.status.push_back(community_messages().text("tui.scripts.line_column", {{"position_row", to_string(position.row + 1)}, {"position_column", to_string(position.column + 1)}}));
     page.primary.styles.resize(page.primary.lines.size());
 
     for (size_t row = 0; row < page.primary.lines.size(); ++row) {
@@ -320,7 +320,7 @@ void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
     }
 
     if (first_column) {
-        page.status.back() += " | view from column " + to_string(first_column + 1);
+        page.status.back() += community_messages().text("tui.documenteditor.view_from_column", {{"first_column", to_string(first_column + 1)}});
     }
 }
 

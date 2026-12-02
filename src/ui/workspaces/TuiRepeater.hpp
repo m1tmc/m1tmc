@@ -8,6 +8,8 @@
 #include "ui/components/TuiLayout.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
+#include <utility>
+
 namespace m1tmc {
 
 class TuiRepeater {
@@ -48,7 +50,7 @@ private:
     void apply_document();
     void edit_key(unsigned char value);
     bool reviewed_draft_matches() const;
-    std::string describe_send(std::uint64_t id) const;
+    std::pair<std::string, TuiTone> describe_send(std::uint64_t id) const;
     void reload();
 
     TuiTextInput text_input;

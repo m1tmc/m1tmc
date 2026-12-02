@@ -2,6 +2,8 @@
 
 #include "ui/workspaces/TuiFingerprint.hpp"
 
+#include "ui/localization/Localization.hpp"
+
 #include "control/FingerprintInspection.hpp"
 #include "research/FingerprintContext.hpp"
 #include "research/CommandEvidence.hpp"
@@ -205,7 +207,7 @@ void TuiFingerprint::rebuild() {
                            string(fingerprint_finding_kind_name(finding.kind)) + " " + (finding.confidence ? string(fingerprint_confidence_name(*finding.confidence)) : ""));
 
         if (finding.confidence) {
-            text += *finding.confidence == FingerprintConfidence::Medium ? " moderate hint" : " weak hint";
+            text += *finding.confidence == FingerprintConfidence::Medium ? community_messages().text("tui.fingerprint.moderate_hint") : community_messages().text("tui.fingerprint.weak_hint");
         }
 
         for (const auto& match : finding.signature_matches) {
@@ -344,7 +346,7 @@ void TuiFingerprint::reload() {
             parent.reset();
             clear_packet();
             view = View::Findings;
-            message = "Supporting evidence was evicted; showing retained findings.";
+            message = community_messages().text("tui.fingerprint.supporting_evidence_was_evicted_showing_retained_findings");
         }
     }
 
@@ -367,7 +369,7 @@ void TuiFingerprint::reload() {
         if (found != evidence_rows.end()) {
             selected = static_cast<size_t>(found - evidence_rows.begin());
         } else {
-            message = "Selected evidence was evicted; showing the retained evidence list.";
+            message = community_messages().text("tui.fingerprint.selected_evidence_was_evicted_showing_the_retained_evidence_list");
         }
     }
 }
@@ -412,7 +414,7 @@ void TuiFingerprint::open_evidence() {
     const auto* finding = selected_finding();
 
     if (!finding) {
-        message = "Select a finding first.";
+        message = community_messages().text("tui.fingerprint.select_a_finding_first");
 
         return;
     }
@@ -431,7 +433,7 @@ void TuiFingerprint::open_packet(bool bytes) {
     const auto* evidence = selected_evidence();
 
     if (!evidence) {
-        message = "Select retained evidence first; Enter opens a finding's evidence.";
+        message = community_messages().text("tui.fingerprint.select_retained_evidence_first_enter_opens_a_finding_s");
 
         return;
     }
@@ -443,13 +445,13 @@ void TuiFingerprint::open_packet(bool bytes) {
         evidence->first.packet_id != evidence->sample.identifier ||
         evidence->first.session != evidence->last.session
     ) {
-        message = "Evidence provenance does not match an original server packet.";
+        message = community_messages().text("tui.fingerprint.evidence_provenance_does_not_match_an_original_server_packet");
 
         return;
     }
 
     if (evidence->sample.payload.size() > MAXIMUM_EVIDENCE_INSPECTION_BYTES) {
-        message = "Packet exceeds the 128 KiB evidence inspection limit.";
+        message = community_messages().text("tui.fingerprint.packet_exceeds_the_128_kib_evidence_inspection_limit");
 
         return;
     }
@@ -467,8 +469,8 @@ void TuiFingerprint::open_packet(bool bytes) {
     if (bytes) {
         const PacketHistoryEntry packet{pinned->first.play_sequence.value_or(0), pinned->first.context, pinned->sample, false};
 
-        if (!inspector.open(pinned->first.session, packet, "evidence " + to_string(pinned->id) + " original")) {
-            message = "Byte inspection is limited to 64 KiB; the original evidence sample remains retained.";
+        if (!inspector.open(pinned->first.session, packet, community_messages().text("tui.fingerprint.evidence_original", {{"pinned_id", to_string(pinned->id)}}))) {
+            message = community_messages().text("tui.fingerprint.byte_inspection_is_limited_to_64_kib_the_original");
         }
     } else {
         inspector.close();
@@ -479,7 +481,7 @@ void TuiFingerprint::open_request() {
     const auto* evidence = selected_evidence();
 
     if (!evidence || !evidence->request || !completion_context(*evidence)) {
-        message = "No validated autocomplete request is retained for this evidence.";
+        message = community_messages().text("tui.fingerprint.no_validated_autocomplete_request_is_retained_for_this_evidence");
 
         return;
     }
@@ -492,13 +494,13 @@ void TuiFingerprint::open_request() {
     const auto& request = *pinned->request;
     const PacketHistoryEntry packet{request.source.play_sequence.value_or(0), request.source.context, request.sample, false};
 
-    if (inspector.open(request.source.session, packet, "evidence " + to_string(pinned->id) + " matched request")) {
+    if (inspector.open(request.source.session, packet, community_messages().text("tui.fingerprint.evidence_matched_request", {{"pinned_id", to_string(pinned->id)}}))) {
         view = View::Packet;
         paused = true;
         detail_offset = 0;
         message.clear();
     } else {
-        message = "Could not inspect the retained request.";
+        message = community_messages().text("tui.fingerprint.could_not_inspect_the_retained_request");
     }
 }
 
@@ -645,7 +647,7 @@ void TuiFingerprint::begin_file(Input purpose) {
         }
 
         if (purpose == Input::Compare && fingerprint_sessions(current->snapshot).size() > 1) {
-            message = "Select one current session with Tab before comparing.";
+            message = community_messages().text("tui.fingerprint.select_one_current_session_with_tab_before_comparing");
 
             return;
         }
@@ -664,7 +666,7 @@ void TuiFingerprint::begin_file(Input purpose) {
     message.clear();
 
     if (purpose == Input::Export || purpose == Input::Compare) {
-        message = "Uses all retained evidence in the session scope; view filters do not limit it.";
+        message = community_messages().text("tui.fingerprint.uses_all_retained_evidence_in_the_session_scope_view");
     }
 }
 
@@ -679,7 +681,7 @@ void TuiFingerprint::export_snapshot() {
 
     const auto count = pending_current->snapshot.entries.size();
     cancel_input();
-    message = "Saved " + to_string(count) + " evidence rows, findings and original samples.";
+    message = community_messages().text("tui.fingerprint.saved_evidence_rows_findings_and_original_samples", {}, count);
 }
 
 void TuiFingerprint::select_baseline_session() {
@@ -691,7 +693,7 @@ void TuiFingerprint::select_baseline_session() {
         number.ptr != input.data() + input.size() ||
         !selected_session
     ) {
-        message = "Baseline session must be a positive integer.";
+        message = community_messages().text("tui.fingerprint.baseline_session_must_be_a_positive_integer");
 
         return;
     }
@@ -731,12 +733,12 @@ void TuiFingerprint::show_archive(FingerprintArchive loaded) {
     filter.clear();
     category = Category::All;
     rebuild();
-    message = "Opened saved fingerprint. Read-only; l returns to live evidence.";
+    message = community_messages().text("tui.fingerprint.opened_saved_fingerprint_read_only_l_returns_to_live");
 }
 
 void TuiFingerprint::finish_file_input() {
     if (input.empty()) {
-        message = "A file path or baseline session is required.";
+        message = community_messages().text("tui.fingerprint.a_file_path_or_baseline_session_is_required");
 
         return;
     }
@@ -773,7 +775,7 @@ void TuiFingerprint::finish_file_input() {
     if (baseline_sessions.size() > 1) {
         input_purpose = Input::BaselineSession;
         input.clear();
-        message = "Baseline sessions:";
+        message = community_messages().text("tui.fingerprint.baseline_sessions");
 
         for (const auto number : baseline_sessions) {
             message += " " + to_string(number);
@@ -938,7 +940,7 @@ void TuiFingerprint::page_key(unsigned char value) {
         message.clear();
     } else if (value == ' ' && view != View::Packet && !comparison_evidence) {
         if (archive) {
-            message = "Saved snapshot is read-only; l returns to live evidence.";
+            message = community_messages().text("tui.fingerprint.saved_snapshot_is_read_only_l_returns_to_live");
         } else {
             paused = !paused;
 
