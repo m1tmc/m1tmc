@@ -119,7 +119,7 @@ void tui_highlight_packet(TuiPanel& panel, size_t row, string_view name) {
     panel.packet_labels[row] = TuiPacketLabel{offset, name.size(), tui_packet_family(name)};
 }
 
-std::vector<TuiStyledRange> tui_packet_field_styles(string_view line, TuiTone name_tone) {
+std::vector<TuiStyledRange> tui_packet_field_styles(string_view line) {
     const auto value = line.find(": ");
     const auto type = line.rfind(" [");
 
@@ -129,22 +129,6 @@ std::vector<TuiStyledRange> tui_packet_field_styles(string_view line, TuiTone na
             {value + 2, type - value - 2, TuiTone::Value},
             {type, line.size() - type, TuiTone::Type}
         };
-    }
-
-    if (line.starts_with("Structure: ")) {
-        TuiTone tone = TuiTone::Modified;
-
-        if (line.contains("malformed")) {
-            tone = TuiTone::Error;
-        } else if (line.contains("fully decoded")) {
-            tone = TuiTone::Value;
-        }
-
-        return {{0, line.size(), tone}};
-    }
-
-    if (line.starts_with("Name: ")) {
-        return {{6, line.size() - 6, name_tone}};
     }
 
     return {};

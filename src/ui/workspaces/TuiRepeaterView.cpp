@@ -206,8 +206,8 @@ TuiPage TuiRepeater::render(size_t rows, size_t columns, const vector<string>& c
         page.shortcuts = {community_messages().text("tui.repeater.enter_saves_locally_esc_cancels_ctrl_u_clears_enter")};
         page.actions = {{community_messages().text("tui.workspace.enter_apply"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     } else if (input_mode == InputMode::SendConfirmation && draft) {
-        const string target = draft->context.direction == PacketDirection::ClientToServer ? "server" : "client";
-        page.prompt = community_messages().text("tui.repeater.send_draft_to_on_session", {{"draft_id", to_string(draft->id)}, {"target", target}, {"session_value_or", to_string(session.value_or(0))}});
+        const auto confirmation_key = draft->context.direction == PacketDirection::ClientToServer ? "tui.repeater.send_draft_to_server" : "tui.repeater.send_draft_to_client";
+        page.prompt = community_messages().text(confirmation_key, {{"draft_id", to_string(draft->id)}, {"session_value_or", to_string(session.value_or(0))}});
         page.shortcuts = {community_messages().text("tui.repeater.enter_sends_once_esc_cancels")};
         page.actions = {{community_messages().text("tui.repeater.enter_send_once"), '\r', true, false, true}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     }

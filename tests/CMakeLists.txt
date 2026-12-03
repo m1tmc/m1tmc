@@ -27,6 +27,16 @@ if(TARGET m1tmc)
             "-DTEST_DIRECTORY=${PROJECT_BINARY_DIR}/test-data/localization"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/ui/LocalizationCliTests.cmake"
         )
+        add_test(NAME localization_installed_tests COMMAND "${CMAKE_COMMAND}"
+            "-DBUILD_DIRECTORY=${PROJECT_BINARY_DIR}"
+            "-DBUILD_CONFIG=$<CONFIG>"
+            "-DTEST_DIRECTORY=${PROJECT_BINARY_DIR}/test-data/localization-installed"
+            "-DBIN_DIRECTORY=${CMAKE_INSTALL_BINDIR}"
+            "-DDATA_DIRECTORY=${CMAKE_INSTALL_DATAROOTDIR}"
+            "-DCATALOG=${PROJECT_SOURCE_DIR}/translations/en.json"
+            "-DCLI_TEST=${CMAKE_CURRENT_SOURCE_DIR}/ui/LocalizationCliTests.cmake"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/ui/LocalizationInstalledTests.cmake"
+        )
     endif()
 
     add_test(NAME application_version_tests COMMAND m1tmc --version)
@@ -141,6 +151,12 @@ target_sources(m1tmc_world_tracker_tests PRIVATE
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 
 if(Python3_Interpreter_FOUND)
+    add_test(NAME catalog_consistency_tests COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/CatalogConsistencyTests.py"
+        --source "${PROJECT_SOURCE_DIR}"
+        --embedded "${PROJECT_BINARY_DIR}/generated/EnglishCatalog.hpp"
+    )
+
     add_test(NAME world_fixture_generation_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/world/generate.py" --check)
     set_tests_properties(world_fixture_generation_tests PROPERTIES TIMEOUT 60)
 

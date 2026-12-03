@@ -73,7 +73,7 @@ private:
 
     const SessionSnapshot* find_session(std::uint64_t number) const;
     std::string packet_row(const PacketHistoryEntry& entry, bool current, std::size_t sequence_width, std::size_t identifier_width, std::size_t size_width) const;
-    std::vector<std::string> packet_details() const;
+    TuiPanel packet_details() const;
     std::string size_filter_text() const;
     std::string filter_summary() const;
     std::vector<std::string> filter_details() const;

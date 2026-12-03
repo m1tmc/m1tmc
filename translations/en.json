@@ -48,7 +48,6 @@
         "cli.campaign_settings_usage": "Usage: m1tmc inspect-campaign-settings <settings.json>\n",
         "cli.campaign_usage": "Usage: m1tmc inspect-campaign <evidence.json> [case-index]\n",
         "cli.capture.absent_result": "Result: absent; consult transform and processing status.\n",
-        "cli.capture.browser_failed": "Offline browser failed: {reason}\n",
         "cli.capture.counter_overflow": "counter overflow",
         "cli.capture.delivery": "Delivery status describes queue/socket activity, not Minecraft acceptance.\n",
         "cli.capture.diagnostics": {
@@ -109,7 +108,6 @@
         "cli.capture.statistics.overflow": "INCOMPLETE TOTALS: counter overflow; affected counters were saturated.",
         "cli.capture.statistics.packets": "Packets: received={received} injected={injected} original_payload_bytes={bytes} metadata_only={metadata}",
         "cli.capture.statistics.writes": "Write receipts: written={written} failed={failed} (socket outcomes, not Minecraft acceptance).",
-        "cli.capture.terminal": "Offline TUI requires an interactive terminal; omit --tui for text output.\n",
         "cli.capture.timestamp": "Timestamp (Unix us): {timestamp}, elapsed us: {elapsed}, dropped events before: {dropped}\n",
         "cli.compare.absent": "Selected {variant} packet variant is absent from this record",
         "cli.compare.bytes": "Byte differences (left -> right, payload-relative; positional comparison, not insertion alignment):\n",
@@ -132,10 +130,6 @@
         "cli.compare.right_error": "Right line {line}: {reason}\n",
         "cli.compare.title": "CAPTURED PACKET COMPARISON | read-only snapshots\n",
         "cli.compare.variant": "Select one payload variant for comparison",
-        "cli.connection.closed": "TUI closed. Proxy stopped.\n",
-        "cli.connection.interactive": "Launching without arguments requires an interactive terminal. Use --mode and endpoints for headless operation.",
-        "cli.connection.resolve": "Could not resolve target host {host}:{port}.",
-        "cli.connection.terminal": "TUI requires an interactive terminal with TERM set (not dumb).",
         "cli.coverage.help": "Usage: m1tmc protocol-coverage [--protocol number] [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\nm1tmc protocol-coverage --list-protocols\nStatic audit of a bundled Play schema; no connection or capture required.\n",
         "cli.coverage.matching": "Matching packets:",
         "cli.coverage.missing_value": "Missing coverage option value.\n",
@@ -1787,7 +1781,6 @@
         "tui.model.type_restored_to_live_subject_to_its_other_filters": "Type restored to Live, subject to its other filters.",
         "tui.model.u_bytes": "u Bytes",
         "tui.model.unavailable": "unavailable",
-        "tui.model.undecoded_bytes": "Undecoded bytes:",
         "tui.model.unknown": "Unknown",
         "tui.model.use_up_to_32_ids_s2c_0x26_c2s_0x1b": "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs hide both directions.",
         "tui.model.use_up_to_32_ids_s2c_0x26_c2s_0x1b_2": "Use up to 32 IDs: s2c:0x26,c2s:0x1b. Bare IDs watch both directions.",
@@ -2103,7 +2096,6 @@
         "tui.repeater.s_send_once": "s Send once",
         "tui.repeater.select_a_draft_in_an_active_connection": "Select a draft in an active connection.",
         "tui.repeater.selected_draft": "Selected draft",
-        "tui.repeater.send_draft_to_on_session": "SEND draft {draft_id} to {target} on session #{session_value_or}?",
         "tui.repeater.sending_is_unavailable_for_this_connection_you_can_still": "Sending is unavailable for this connection. You can still edit the draft.",
         "tui.repeater.set": "Set {selected_field_path} = ",
         "tui.repeater.template": "[template]",
@@ -2367,7 +2359,11 @@
         "tui.workspace.using_defaults": "{preferences_error} Using defaults.",
         "tui.workspace.using_preferences_for_this_workbench_save_failed": "Using preferences for this workbench; save failed: {preferences_error}",
         "tui.workspace.watch_play_ids": "Watch Play IDs",
-        "tui.workspace.workflow": "Workflow"
+        "tui.workspace.workflow": "Workflow",
+        "tui.mutations.read_only_candidate": "mutation {batch}:{index} read-only candidate",
+        "tui.repeater.send_draft_to_server": "SEND draft {draft_id} to server on session #{session_value_or}?",
+        "tui.repeater.send_draft_to_client": "SEND draft {draft_id} to client on session #{session_value_or}?",
+        "tui.entities.relative_update": " | relative update | absolute baseline #{sequence}"
     },
     "plural_rule": "one-other"
 }

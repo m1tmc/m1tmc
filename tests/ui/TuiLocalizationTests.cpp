@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "control/PacketInspection.hpp"
 #include "ui/TuiNavigationTestSupport.hpp"
 #include "ui/localization/Localization.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
+#include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiRepeater.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -225,12 +228,106 @@ void test_translated_workspaces() {
     require(tui_pad_columns("界é", 6) == "界é   " && tui_pad_columns("世界", 3) == "世 ", "Cell padding must use display width and preserve combining characters while clipping wide text.");
 }
 
+void test_translated_packet_semantics() {
+    Directory directory;
+    write_catalog(directory.root, "expanded", {
+        {"tui.model.name", "{entry_context} — 名前 é"},
+        {"cli.packet.name", "{name} — 名前 é\n"},
+        {"cli.packet.structure_complete", "malformed は単なる翻訳: {bytes}/{consumed}\n"},
+        {"cli.packet.structure_malformed", "fully decoded は単なる翻訳: {bytes}/{consumed}\n"},
+        {"cli.packet.undecoded", "残り {bytes} — @{offset}\n"},
+        {"tui.model.payload_preview", "名前に依存しないバイト表示 é"},
+        {"tui.mutations.read_only_candidate", "候補 {index} — {batch} 読み取り専用"},
+        {"tui.repeater.send_draft_to_server", "草稿 {draft_id} — サーバー — #{session_value_or}?"},
+        {"tui.repeater.send_draft_to_client", "草稿 {draft_id} — クライアント — #{session_value_or}?"},
+        {"tui.entities.relative_update", " | 相対移動 — 基準 #{sequence}"}
+    });
+    community_messages() = Localization("expanded", directory.root);
+    test::navigation::WorkspaceFixture fixture;
+    const auto event = test::navigation::packet(1, 0);
+    TuiModel model;
+    model.refresh({fixture.sessions.back()}, [&](auto, const auto& filter) { return fixture.history.snapshot(filter); });
+    const auto page = model.render(120, 40);
+    const auto& panel = page.secondary;
+
+    require(panel.lines.front() == packet_name({event.original.identifier, event.original.payload}, event.original.context) + " — 名前 é", "Packet names must stay raw beside translated labels.");
+    require(panel.styles.front().front().tone == TuiTone::Accent && panel.styles.front().front().offset == 0, "Packet name styling must follow its value after parameter reordering.");
+    require(panel.lines[3].starts_with("malformed") && panel.styles[3].front().tone == TuiTone::Value, "Structure styling must use decode status rather than translated words.");
+    require(panel.divider_row && panel.lines[*panel.divider_row] == "名前に依存しないバイト表示 é", "The byte divider must follow the actual preview row.");
+
+    const PacketHistoryEntry original{1, event.original.context, {event.original.identifier, event.original.payload}, false};
+    const auto details = tui_packet_details(original.packet, original.context);
+    require(details.styles[1].front().tone == TuiTone::Value, "Shared packet panels must use decode status with translated headings.");
+    const auto malformed = tui_packet_details({original.packet.identifier, {}}, original.context);
+    require(malformed.styles[1].front().tone == TuiTone::Error, "A translated complete-looking heading must not hide malformed structure.");
+
+    for (const auto columns : {59U, 79U, 119U}) {
+        check_frame(render_tui_page(page, columns, 24), columns, 24);
+    }
+
+    TuiRepeater repeater(fixture.draft_access());
+
+    for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
+        auto source = original;
+        source.context.direction = direction;
+        repeater.refresh(2);
+        repeater.create(source);
+        repeater.key('s');
+        const auto prompt = repeater.render(40, 120).prompt;
+        require(prompt.contains(direction == PacketDirection::ClientToServer ? "サーバー" : "クライアント"), "Send confirmations must translate the actual destination.");
+        repeater.key(27);
+    }
+
+    require(fixture.sends == 0, "Translated confirmations must still require explicit send intent.");
+
+    PacketMutationBatch batch;
+    batch.id = "raw-batch";
+    batch.source = {1, 1, original.context, original.packet};
+    PacketMutationCase item{};
+    item.index = 7;
+    item.packet = original.packet;
+    batch.cases.push_back(item);
+    MutationWorkspaceAccess mutations;
+    mutations.generate = [batch](auto, auto, const auto&) -> std::expected<PacketMutationBatch, string> { return batch; };
+    TuiMutations experiment(mutations, directory.root);
+    PacketDraft draft{};
+    draft.id = 1;
+    draft.context = original.context;
+    draft.packet = original.packet;
+    experiment.open(2, draft);
+    experiment.key('g');
+    experiment.key('\r');
+    experiment.key('u');
+    require(experiment.render(40, 160).title.contains("候補 7 — raw-batch"), "Candidate inspection must translate its title while retaining the batch and case identities.");
+
+    EntityWorkspaceAccess entities;
+    entities.snapshot = [](auto, auto, auto) {
+        EntitySnapshot snapshot;
+        snapshot.enabled = true;
+        snapshot.matches = 1;
+        EntityRecord entity{};
+        entity.id = 42;
+        entity.state = EntityState::Spawned;
+        entity.position = EntityPosition{};
+        entity.position->relative = true;
+        entity.position->anchor_sequence = 17;
+        snapshot.entries.push_back(entity);
+
+        return snapshot;
+    };
+    TuiEntities browser(entities);
+    browser.open(2);
+    browser.key('m');
+    require(test::contains_line(browser.render(40, 160).secondary.lines, "相対移動 — 基準 #17"), "Relative position evidence must translate its explanation and retain the anchor sequence.");
+}
+
 }
 
 int main() {
     return m1tmc::test::run([] {
         test_language_settings();
         test_translated_workspaces();
+        test_translated_packet_semantics();
 
         return 0;
     });

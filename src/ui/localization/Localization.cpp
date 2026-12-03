@@ -145,7 +145,7 @@ Localization::Localization(std::string_view language, const std::filesystem::pat
 
             if (!source.plural && entry->is_string()) {
                 message.one = entry->get<std::string>();
-            } else if (source.plural && entry->is_object() && entry->contains("other") && entry->at("other").is_string()) {
+            } else if (source.plural && entry->is_object() && entry->size() == (singular_one ? 2 : 1) && entry->contains("other") && entry->at("other").is_string()) {
                 message.other = entry->at("other").get<std::string>();
 
                 if (singular_one && entry->contains("one") && entry->at("one").is_string()) {

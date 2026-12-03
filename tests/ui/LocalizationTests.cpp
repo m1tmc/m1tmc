@@ -79,6 +79,51 @@ void test_localization() {
     write_catalog({{"language", "test"}, {"plural_rule", "other"}, {"messages", {{"tui.clients", {{"other", "{count} 接続"}}}}}});
     require(Localization("test", directory).text("tui.clients", {}, 1) == "1 接続", "An other-only language must use other for one too.");
 
+    write_catalog({{"language", "test"}, {"plural_rule", "other"}, {"messages", {{"cli.start_failed", "{reason} / {reason}"}}}});
+    require(Localization("test", directory).text("cli.start_failed", {{"reason", "{reason}"}}) == "{reason} / {reason}", "Parameters may repeat without interpreting replacement text.");
+
+    for (const nlohmann::json& entry : {
+        nlohmann::json(""),
+        nlohmann::json(42),
+        nlohmann::json("{unexpected}"),
+        nlohmann::json("{reason"),
+        nlohmann::json("reason}"),
+        nlohmann::json("{{reason}}"),
+        nlohmann::json{{"other", "{reason}"}}
+    }) {
+        write_catalog({{"language", "test"}, {"plural_rule", "other"}, {"messages", {{"cli.start_failed", entry}}}});
+        require(Localization("test", directory).text("cli.start_failed", {{"reason", "raw"}}) == "m1tmc could not start: raw", "Invalid scalar entries must fall back as complete messages.");
+    }
+
+    for (const nlohmann::json& entry : {
+        nlohmann::json("{count} clients"),
+        nlohmann::json{{"other", "{count} clients"}},
+        nlohmann::json{{"one", "one"}, {"other", "{count} clients"}},
+        nlohmann::json{{"one", "{count} client"}, {"other", ""}},
+        nlohmann::json{{"one", "{count} client"}, {"other", 42}},
+        nlohmann::json{{"one", "{count} client"}, {"other", "{count} clients"}, {"few", "{count} clients"}}
+    }) {
+        write_catalog({{"language", "test"}, {"plural_rule", "one-other"}, {"messages", {{"tui.clients", entry}}}});
+        const Localization invalid("test", directory);
+
+        for (const auto count : {0U, 1U, 2U}) {
+            require(invalid.text("tui.clients", {}, count) == english.text("tui.clients", {}, count), "Invalid plural definitions must fall back with the English rule.");
+        }
+    }
+
+    write_catalog({{"language", "test"}, {"plural_rule", "other"}, {"messages", {{"tui.clients", {{"other", ""}}}}}});
+    require(Localization("test", directory).text("tui.clients", {}, 1) == english.text("tui.clients", {}, 1), "An invalid other-only entry must use the complete English singular fallback.");
+
+    write_catalog({{"language", "different"}, {"plural_rule", "other"}, {"messages", nlohmann::json::object()}});
+    require(Localization("test", directory).language() == "en", "A catalog identity must match its selected tag.");
+
+    {
+        std::ofstream output(directory / "test.json", std::ios::binary);
+        output << std::string(1024 * 1024 + 1, ' ');
+    }
+
+    require(Localization("test", directory).language() == "en", "Oversized catalogs must respect the bounded reader and fall back.");
+
     write_catalog({{"language", "test"}, {"plural_rule", "unsupported"}, {"messages", nlohmann::json::object()}});
     require(Localization("test", directory).language() == "en", "Unsupported plural rules must fall back honestly.");
 

@@ -230,64 +230,80 @@ string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current, size_
     return row.str();
 }
 
-vector<string> TuiModel::packet_details() const {
+TuiPanel TuiModel::packet_details() const {
+    TuiPanel panel;
+
     if (history.entries.empty()) {
         const auto* current = session ? find_session(*session) : nullptr;
 
         if (!current) {
-            return sessions.empty() ? vector<string>{community_messages().text("tui.model.no_connection_selected"), community_messages().text("tui.model.start_on_home_then_connect_minecraft_to_the_join")}
-                                    : vector<string>{community_messages().text("tui.model.choose_a_connection_with_tab"), community_messages().text("tui.model.packet_actions_use_only_the_chosen_connection")};
+            panel.lines = sessions.empty() ? vector<string>{community_messages().text("tui.model.no_connection_selected"), community_messages().text("tui.model.start_on_home_then_connect_minecraft_to_the_join")}
+                                          : vector<string>{community_messages().text("tui.model.choose_a_connection_with_tab"), community_messages().text("tui.model.packet_actions_use_only_the_chosen_connection")};
+
+            return panel;
         }
 
         if (bookmarks_only) {
-            return {
+            panel.lines = {
                 community_messages().text("tui.model.no_pinned_packets_match_this_view"),
                 community_messages().text("tui.model.b_pins_a_selected_packet_b_returns_to_all"),
                 community_messages().text("tui.model.pins_survive_history_eviction_but_expire_with_their_session"),
                 community_messages().text("tui.model.ctrl_f_reviews_filters_a_clears_them")
             };
+
+            return panel;
         }
 
         if (!current->inspecting) {
-            return {
+            panel.lines = {
                 community_messages().text("tui.model.this_session_is_relaying_traffic_without_packet_inspection"),
                 community_messages().text("tui.model.choose_an_inspection_mode_in_settings_then_restart_the")
             };
+
+            return panel;
         }
 
         if (current->state != ProtocolState::Play) {
-            return {
+            panel.lines = {
                 community_messages().text("tui.model.waiting_for_play_packets"),
                 community_messages().text("tui.model.current_phase", {{"current_state", state_name(current->state)}}),
                 community_messages().text("tui.model.packet_history_appears_after_login_and_configuration_finish")
             };
+
+            return panel;
         }
 
         if (watch_traffic) {
-            return {
+            panel.lines = {
                 community_messages().text("tui.model.no_retained_packets_match_this_watched_type"),
                 community_messages().text("tui.model.wait_for_matching_traffic_or_press_esc_to_choose"),
                 community_messages().text("tui.model.watching_does_not_recover_evicted_or_skipped_packets_space")
             };
+
+            return panel;
         }
 
         if (!filter_summary().empty()) {
-            return {
+            panel.lines = {
                 community_messages().text("tui.model.no_packets_match_these_display_filters"),
                 community_messages().text("tui.model.ctrl_f_reviews_the_filters_a_clears_all_filters"),
                 community_messages().text("tui.model.filtering_this_view_does_not_change_traffic_or_file")
             };
+
+            return panel;
         }
 
-        return {
+        panel.lines = {
             paused ? community_messages().text("tui.model.the_view_is_paused_with_no_retained_packets") : community_messages().text("tui.model.no_play_packets_retained_yet"),
             community_messages().text("tui.model.space_resumes_the_view_traffic_continues_while_the_view"),
             community_messages().text("tui.model.f8_shows_history_retention_and_file_capture_status")
         };
+
+        return panel;
     }
 
     const auto& entry = history.entries[selected];
-    vector<string> detail;
+    auto& detail = panel.lines;
     detail.push_back(community_messages().text("tui.model.name", {{"entry_context", packet_name(entry.packet, entry.context)}}));
     detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
     const char* origin_key = "tui.model.bytes_received_traffic_to_client";
@@ -301,9 +317,35 @@ vector<string> TuiModel::packet_details() const {
     detail.push_back(community_messages().text(origin_key, {{"packet_payload_count", to_string(entry.packet.payload.size())}}));
     const auto decoded = decode_packet_structure(entry.packet, entry.context);
     const auto fields = wrap_terminal_lines(describe_packet_structure(decoded, entry.packet.payload.size(), {}, false), 4096);
+    const auto structure_row = detail.size();
     detail.insert(detail.end(), fields.begin(), fields.end());
 
+    panel.styles.resize(detail.size());
+
+    for (size_t row = 0; row < detail.size(); ++row) {
+        detail[row] = terminal_text(detail[row], 4096);
+        panel.styles[row] = tui_packet_field_styles(detail[row]);
+    }
+
+    const auto name = packet_name(entry.packet, entry.context);
+    const auto name_offset = detail.front().find(name);
+
+    if (name_offset != string::npos) {
+        panel.styles.front() = {{name_offset, name.size(), TuiTone::Accent}};
+    }
+
+    if (!fields.empty()) {
+        const auto tone = decoded.status == StructuredDecodeStatus::Malformed ? TuiTone::Error : decoded.status == StructuredDecodeStatus::Complete ? TuiTone::Value : TuiTone::Modified;
+        panel.styles[structure_row] = {{0, detail[structure_row].size(), tone}};
+    }
+
+    if (decoded.consumed < entry.packet.payload.size() && !fields.empty()) {
+        panel.styles.back() = {{0, detail.back().size(), TuiTone::Muted}};
+    }
+
+    panel.divider_row = detail.size();
     detail.push_back(community_messages().text("tui.model.payload_preview"));
+    panel.styles.push_back({{0, detail.back().size(), TuiTone::Muted}});
     constexpr size_t PREVIEW_BYTES = 32;
 
     for (size_t start = 0; start < min(entry.packet.payload.size(), PREVIEW_BYTES); start += 8) {
@@ -328,13 +370,14 @@ vector<string> TuiModel::packet_details() const {
 
         preview << " |" << ascii << '|';
         detail.push_back(preview.str());
+        panel.styles.push_back({{0, 10, TuiTone::Muted}, {10, detail.back().size() - 10, TuiTone::Data}});
     }
 
     if (entry.packet.payload.size() > PREVIEW_BYTES) {
         detail.push_back(community_messages().text("tui.model.bytes_u_opens_the_complete_payload", {{"size_preview_bytes", to_string(entry.packet.payload.size() - PREVIEW_BYTES)}}));
     }
 
-    return detail;
+    return panel;
 }
 
 string TuiModel::filter_summary() const {
@@ -624,31 +667,20 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
 
     page.stacked = columns < 110;
     page.primary_columns = columns * 55 / 100;
+
+    if (filters_visible) {
+        page.secondary.lines = filter_details();
+    } else {
+        page.secondary = packet_details();
+    }
+
     page.secondary.title = filters_visible ? community_messages().text("tui.model.display_filters_2") : community_messages().text("tui.model.packet_details");
-    page.secondary.lines = filters_visible ? filter_details() : packet_details();
     page.secondary.offset = detail_offset;
     page.secondary.styles.resize(page.secondary.lines.size());
 
     if (!filters_visible) {
-        for (size_t row = 0; row < page.secondary.lines.size(); ++row) {
-            auto& line = page.secondary.lines[row];
+        for (auto& line : page.secondary.lines) {
             line = terminal_text(line, 4096);
-            auto& styles = page.secondary.styles[row];
-            styles = tui_packet_field_styles(line, TuiTone::Accent);
-
-            if (
-                line.size() >= 10 &&
-                line.substr(0, 8).find_first_not_of("0123456789abcdef") == string::npos &&
-                line.substr(8, 2) == "  "
-            ) {
-                styles.push_back({0, 10, TuiTone::Muted});
-                styles.push_back({10, line.size() - 10, TuiTone::Data});
-            } else if (line.starts_with(community_messages().text("tui.model.payload_preview"))) {
-                page.secondary.divider_row = row;
-                styles.push_back({0, line.size(), TuiTone::Muted});
-            } else if (line.starts_with(community_messages().text("tui.model.undecoded_bytes"))) {
-                styles.push_back({0, line.size(), TuiTone::Muted});
-            }
         }
     }
 

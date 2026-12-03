@@ -233,7 +233,7 @@ void position_lines(vector<string>& lines, const optional<EntityPosition>& posit
 
     if (position) {
         lines.push_back(community_messages().text("tui.entities.position_evidence_sequence", {{"position_packet_name", position->packet_name}, {"position_sequence", to_string(position->sequence)}, {"position_elapsed_us", elapsed(position->elapsed_us)}}));
-        lines.push_back(string(position->direction == PacketDirection::ClientToServer ? community_messages().text("tui.entities.client_reported") : community_messages().text("tui.entities.server_reported")) + (position->relative ? " | relative update | absolute baseline #" + to_string(position->anchor_sequence) : community_messages().text("tui.entities.absolute_update")));
+        lines.push_back(string(position->direction == PacketDirection::ClientToServer ? community_messages().text("tui.entities.client_reported") : community_messages().text("tui.entities.server_reported")) + (position->relative ? community_messages().text("tui.entities.relative_update", {{"sequence", to_string(position->anchor_sequence)}}) : community_messages().text("tui.entities.absolute_update")));
     }
 }
 

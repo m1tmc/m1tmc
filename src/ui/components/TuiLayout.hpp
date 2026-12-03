@@ -249,7 +249,7 @@ void tui_highlight_packet(TuiPanel& panel, std::size_t row, std::string_view nam
 
 struct MinecraftPacket;
 struct PacketContext;
-std::vector<TuiStyledRange> tui_packet_field_styles(std::string_view line, TuiTone name_tone = TuiTone::Field);
+std::vector<TuiStyledRange> tui_packet_field_styles(std::string_view line);
 TuiPanel tui_packet_details(const MinecraftPacket& packet, const PacketContext& context);
 TuiPanel tui_packet_comparison(const MinecraftPacket& original, const MinecraftPacket& edited, const PacketContext& context);
 

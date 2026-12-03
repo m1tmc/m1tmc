@@ -323,7 +323,7 @@ void TuiMutations::key(unsigned char value) {
             message = community_messages().text("tui.mutations.rejected_candidate");
         } else {
             const PacketHistoryEntry candidate{batch->source.source_sequence, batch->source.context, *item.packet, false};
-            const auto title = "mutation " + batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS) + ":" + to_string(item.index) + " read-only candidate";
+            const auto title = community_messages().text("tui.mutations.read_only_candidate", {{"batch", batch->id.substr(0, MUTATION_DISPLAY_ID_CHARACTERS)}, {"index", to_string(item.index)}});
             inspector.open(session.value_or(0), candidate, title);
         }
     } else if (value == 'w' || value == 'S') {
