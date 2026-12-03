@@ -119,6 +119,7 @@ jobs:
           test -s bin/geometry/ExtractGeometry.java
           test -s bin/geometry/LegacyGeometryMappings.json
           cmp bin/geometry/LegacyGeometryMappings.json "$GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json"
+          cmp share/m1tmc/translations/en.json "$GITHUB_WORKSPACE/translations/en.json"
 
           test -s README.md
           test -s LICENSE
@@ -142,6 +143,7 @@ jobs:
                   ./bin/geometry/ExtractGeometry.java|\
                   ./bin/geometry/LegacyGeometryMappings.json|\
                   ./share/m1tmc/m1tmc-agent.jar|\
+                  ./share/m1tmc/translations/en.json|\
                   ./share/licenses/m1tmc/*) ;;
                   *)
                       printf 'Unexpected bundle file: %s\n' "$file"

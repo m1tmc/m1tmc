@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/m1tmc-logo-dark.svg">
-    <img src="docs/m1tmc-logo-light.svg" alt="m1tmc Community" width="240">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-logo-light.svg" alt="m1tmc Community" width="240">
   </picture>
 </h1>
 
@@ -17,13 +17,13 @@
 
 It runs locally. You don't need a server plugin or a Minecraft mod. To inspect encrypted online-mode traffic, you do need the bundled Java agent in your Minecraft launch configuration; [setup is below](#inspecting-encrypted-traffic).
 
-![m1tmc Community showing live packets, decoded fields and a hex preview](docs/m1tmc-community.png)
+![m1tmc Community showing live packets, decoded fields and a hex preview](https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-community.png)
 
 ## Get started
 
 ### 1. Download and run
 
-Grab the archive for your system from **[GitHub Releases](https://github.com/m1tmc/m1tmc/releases)**. No compilation required.
+Check **[GitHub Releases](https://github.com/m1tmc/m1tmc/releases)** for available downloads. The configured bundle targets are below, downloaded binaries require no compilation. The bundle workflows currently run manually and upload internal CI artifacts, publishing a release is a separate step.
 
 | Platform | Release archive |
 | --- | --- |
@@ -44,7 +44,7 @@ cd m1tmc-community-linux-x86_64-ubuntu-24.04
 ./bin/m1tmc
 ```
 
-Use a modern terminal at least 80×24 characters in size. m1tmc itself doesn't require Java. The Java agent is only needed for inspecting encrypted connections. See [platform requirements](#platform-requirements) if you're on Linux or using an older system.
+Use a modern terminal at least 80×24 characters in size. The native CLI and TUI starts without Java. Encrypted inspection uses the Java agent in your Minecraft JVM, optional local entity-reference preparation also uses the agent JAR and Java. See [platform requirements](#platform-requirements) for details.
 
 ### 2. Tell m1tmc where to connect
 
@@ -79,20 +79,20 @@ When the session reaches **Play**, open **F1 Packets** to see the live stream. Y
 
 **F2 Repeater - Change a packet.** Create a draft from a packet, edit supported fields or raw bytes, compare the original with your changes, and explicitly send it when ready. The hex/ASCII inspector maps bytes back to decoded fields, including packed bitfields.
 
-![m1tmc Repeater showing a locally modified packet draft and byte inspection](docs/m1tmc-repeater.png)
+![m1tmc Repeater showing a locally modified packet draft and byte inspection](https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-repeater.png)
 
 **F3 Intercept - Catch a packet.** Hold a matching live packet, inspect it, change a value, and then forward it (with or without your edits) or drop it. Interception is explicit: a held packet stays held until a decision or the applicable safety rule releases it.
 
-![m1tmc Intercept holding a packet with a locally modified coordinate](docs/m1tmc-intercept.png)
+![m1tmc Intercept holding a packet with a locally modified coordinate](https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-intercept.png)
 
 **F4 Entities - See what's around the player.** Browse observed entity types, positions, and distances. Inspect movement, health, metadata, and other available observations, or give recurring entities local names. The list updates live, including while you select an entity.
 
-![m1tmc Entities listing nearby entities and details for a selected cat](docs/m1tmc-entities.png)
+![m1tmc Entities listing nearby entities and details for a selected cat](https://raw.githubusercontent.com/m1tmc/m1tmc/HEAD/docs/m1tmc-entities.png)
 
 There's more under the other tabs:
 
 - **F5 Server:** investigate observed server details, commands, channels and supporting packet evidence.
-- **F6 Scripts:** write and run experiments packet automation, with explicit execution controls.
+- **F6 Scripts:** write and run packet automation, with explicit execution controls.
 - **F7 Runs:** manage saved experiments, variants, results and comparisons.
 - **F8 Status / F9 Logs:** inspect connection and capture health, diagnostics and operational events.
 
@@ -182,7 +182,7 @@ On Windows, replace `./bin/m1tmc` with `.\bin\m1tmc.exe`. From a source build, t
 <details>
 <summary>Build Community from source</summary>
 
-On Linux, you'll need a **C++23** toolchain, **CMake 3.20+**, Boost, nlohmann_json, OpenSSL, and Zlib. CMake can fetch **FTXUI 7.0.3** for the terminal interface.
+On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. The Linux bundle workflow uses GCC 14. CMake fetches **FTXUI 7.0.3** unless that exact package is installed, QuickJS-NG is vendored. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation/generation tests.
 
 From the `community/` source directory:
 
@@ -198,18 +198,33 @@ To build the Java agent yourself, use **JDK 21** and run from `agent/`:
 ./gradlew build
 ```
 
-The agent is produced at `agent/build/libs/m1tmc-agent.jar`. The CMake install step does not install that JAR automatically. Official release bundles include it under `share/m1tmc/`.
+The agent is produced at `agent/build/libs/m1tmc-agent.jar`. The CMake install step does not install that JAR automatically. Release bundle workflows add it under `share/m1tmc/`.
 
-For a Windows source build, see the [Windows bundle workflow](.github/workflows/windows-bundle.yml) (Visual Studio 2022 with ClangCL).
+To stage a local installation on Linux after both builds:
+
+```bash
+cmake --install build --prefix /absolute/path/to/m1tmc
+install -Dm644 agent/build/libs/m1tmc-agent.jar /absolute/path/to/m1tmc/share/m1tmc/m1tmc-agent.jar
+```
+
+CMake installs `bin/m1tmc`, the `bin/m1tmc-geometry` helper, three geometry setup resources under `bin/geometry/`, the English reference catalog under `share/m1tmc/translations/`, and Community/vendored dependency notices. Runtime libraries remain system dependencies on Linux. Bundle workflows also add this README, package notices and a `SOURCE.txt` identifying the source commit, then archive and checksum the result. A CMake installation alone is not the complete release bundle.
+
+For a Windows source build, see the [Windows bundle workflow](https://github.com/m1tmc/m1tmc/blob/HEAD/.github/workflows/windows-bundle.yml) (Visual Studio 2022 with ClangCL).
 
 </details>
 
 <details>
-<summary>Platform requirements and verifying release downloads</summary>
+<summary id="platform-requirements">Platform requirements and verifying release downloads</summary>
 
 **Windows:** x64, support for Unix-domain sockets, and a modern terminal (Windows Terminal recommended). The release executable statically links its C++ runtime and third-party libraries.
 
 **Linux:** x86-64 with libraries compatible with the **Ubuntu 24.04** build, including glibc, libstdc++, libgcc, OpenSSL 3, and Zlib. Older distributions, musl/Alpine, and ARM aren't established release targets.
+
+**macOS:** the source contains POSIX/macOS paths, but there is no macOS bundle workflow or established binary release target. Native build, installation, terminal and Java-agent behavior still need verification.
+
+**Optional Java tools:** entity-reference preparation also needs the packaged agent JAR and local Java. Geometry extraction requires JDK 17+ or the Minecraft release's Java requirement, whichever is newer, preparation may download verified runtime/artifact inputs into the user's cache. These requirements are separate from Java 8+ agent attachment. No JVM, Minecraft runtime or generated geometry cache is bundled.
+
+**Languages:** English is embedded and shipped as a reference catalog. Optional catalogs go in the application's configuration directory under `translations/<tag>.json`; select one with a leading `--language <tag>`, `M1TMC_LANGUAGE`, or Settings (next launch). Test translations are excluded.
 
 On Ubuntu 24.04, the runtime dependencies can be installed with:
 
@@ -236,7 +251,7 @@ Release bundles also include `LICENSE`, `THIRD_PARTY_NOTICES.md` and `SOURCE.txt
 
 ## Contributing and license
 
-Bug reports and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+Bug reports and focused pull requests are welcome. See [CONTRIBUTING.md](https://github.com/m1tmc/m1tmc/blob/HEAD/CONTRIBUTING.md) for contribution guidelines.
 
 m1tmc Community is open source under the **[Mozilla Public License 2.0](LICENSE)**. Third-party components retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
