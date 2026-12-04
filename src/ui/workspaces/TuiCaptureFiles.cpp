@@ -26,7 +26,6 @@ using ftxui::separator;
 using ftxui::vbox;
 using ftxui::Dimension::Fixed;
 using std::make_unique;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -42,7 +41,7 @@ constexpr size_t MAXIMUM_CAPTURE_FILES = 128;
 }
 
 TuiCaptureFiles::TuiCaptureFiles(CaptureInspectionOptions options, bool home)
-    : initial_options(move(options)), home(home), action_bar([this](unsigned char value) { key(value); }) {
+    : initial_options(std::move(options)), home(home), action_bar([this](unsigned char value) { key(value); }) {
     root = Renderer(action_bar.component(), [this] {
         const size_t reserved = action_bar.rows(render_columns) + 1;
 
@@ -104,11 +103,11 @@ void TuiCaptureFiles::open(path suggestion) {
         folder = std::filesystem::current_path();
     }
 
-    list_files(move(folder));
+    list_files(std::move(folder));
 }
 
 void TuiCaptureFiles::list_files(path folder) {
-    directory = move(folder);
+    directory = std::move(folder);
     files.clear();
     selected = 0;
 
@@ -176,7 +175,7 @@ void TuiCaptureFiles::start_load(path file, bool reload_requested) {
         return;
     }
 
-    pending_path = move(file);
+    pending_path = std::move(file);
 
     if (!reload_requested) {
         input = pending_path.string();
@@ -246,7 +245,7 @@ void TuiCaptureFiles::refresh() {
         }
 
         const bool use_initial = !index && pending_path == initial_options.path;
-        auto next_index = move(*result);
+        auto next_index = std::move(*result);
         auto options = use_initial ? initial_options : CaptureInspectionOptions{};
         options.path = next_index->file_path();
 
@@ -254,10 +253,10 @@ void TuiCaptureFiles::refresh() {
         file_access.open = [this] { open(); };
         file_access.reload = [this] { reload(); };
         file_access.home = home;
-        auto next_browser = make_unique<CaptureBrowser>(*next_index, move(options), move(file_access));
+        auto next_browser = make_unique<CaptureBrowser>(*next_index, std::move(options), std::move(file_access));
 
-        browser = move(next_browser);
-        index = move(next_index);
+        browser = std::move(next_browser);
+        index = std::move(next_index);
         editing = false;
         choosing = false;
         failed = false;
@@ -351,7 +350,7 @@ bool TuiCaptureFiles::key(unsigned char value) {
                 folder = parent.empty() ? directory : parent;
             }
 
-            list_files(move(folder));
+            list_files(std::move(folder));
         } else if (value == '\r' || value == '\n') {
             if (!text_input.ready()) {
                 message = text_input.error();
@@ -438,7 +437,7 @@ string TuiCaptureFiles::render(size_t columns, size_t rows) {
         error.primary.lines = {message, community_messages().text("tui.capturefiles.esc_returns_to_the_previous_snapshot_o_opens_another")};
         error.actions = {{community_messages().text("tui.capturefiles.esc_previous_snapshot"), TERMINAL_KEY_ESCAPE}, {community_messages().text("tui.capturebrowser.o_open_capture"), 'O'}, {community_messages().text("tui.capturefiles.r_retry_reload"), 'r'}};
 
-        return render_page(move(error), columns, rows);
+        return render_page(std::move(error), columns, rows);
     }
 
     TuiPage page;
@@ -490,7 +489,7 @@ string TuiCaptureFiles::render(size_t columns, size_t rows) {
         };
     }
 
-    return render_page(move(page), columns, rows);
+    return render_page(std::move(page), columns, rows);
 }
 
 string TuiCaptureFiles::render_page(TuiPage page, size_t columns, size_t rows) {
@@ -503,7 +502,7 @@ string TuiCaptureFiles::render_page(TuiPage page, size_t columns, size_t rows) {
 
     render_columns = std::min(columns - 1, MAXIMUM_TERMINAL_COLUMNS - 1);
     render_rows = std::min(rows, MAXIMUM_TERMINAL_ROWS);
-    displayed = move(page);
+    displayed = std::move(page);
     action_bar.set(displayed.actions);
     auto screen = Screen::Create(Fixed(static_cast<int>(render_columns)), Fixed(static_cast<int>(render_rows)));
     Render(screen, root->Render());

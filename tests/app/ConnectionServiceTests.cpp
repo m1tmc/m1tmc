@@ -24,6 +24,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <thread>
 
 namespace {
@@ -553,14 +554,14 @@ void test_restart_before_cancelled_startup_completes() {
     require(status.state == ProxyConnectionState::Listening && status.listen == "127.0.0.1:" + settings.listen_port, "Cancelled lookup and deadline callbacks must leave the replacement listener intact.");
 }
 
-void test_live_observer() {
+void test_live_observer(bool retain_capture) {
     LifecycleServiceHarness service;
     auto& context = service.io_context();
     tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     auto settings = relay_settings(context, upstream.local_endpoint().port());
     settings.mode = "offline-intercept";
     std::vector<PlayPacketEvent> observed;
-    service.set_packet_observer([&](std::uint64_t session, const PlayPacketEvent& event) {
+    const auto observe = [&](std::uint64_t session, const PlayPacketEvent& event) {
         require(session == 1, "The service observer must preserve the session number.");
 
         observed.push_back(event);
@@ -568,7 +569,21 @@ void test_live_observer() {
         if (event.original.context.state == ProtocolState::Play) {
             service.set_packet_observer({});
         }
-    });
+    };
+    auto callback_owner = std::make_shared<int>(42);
+    const std::weak_ptr<int> callback_lifetime = callback_owner;
+
+    if (retain_capture) {
+        service.set_packet_observer([&, observe, owner = callback_owner](std::uint64_t session, const PlayPacketEvent& event) {
+            observe(session, event);
+
+            require(!callback_lifetime.expired() && *owner == 42, "Self-unregistration must retain the active callback's captured resources until it returns.");
+        });
+    } else {
+        service.set_packet_observer(observe);
+    }
+
+    callback_owner.reset();
 
     require(service.begin_start(settings).has_value(), "The live observer fixture must start.");
 
@@ -605,6 +620,7 @@ void test_live_observer() {
         "The service observer must receive each original protocol phase, including generation-zero Handshake and Login, before Play."
     );
     require(observed.back().original.identifier == 32767 && observed.back().original.payload == std::vector{std::byte{0x41}}, "Live observers must receive unknown packet bytes without a file capture.");
+    require(callback_lifetime.expired(), "An unregistered callback must release its captured resources after returning.");
 
     send(peer, {32766, {std::byte{0x42}}});
     context.restart();
@@ -806,21 +822,26 @@ void test_server_display_endpoints() {
 }
 
 int main(int argc, char** argv) {
-    test_server_display_endpoints();
-    test_script_results_survive_stop();
-    test_late_input_readiness();
-    test_chunk_loading_does_not_overflow_workflow_events();
+    return m1tmc::test::run([&] {
+        m1tmc::test::run_case("test_server_display_endpoints", test_server_display_endpoints);
+        m1tmc::test::run_case("test_script_results_survive_stop", test_script_results_survive_stop);
+        m1tmc::test::run_case("test_late_input_readiness", test_late_input_readiness);
+        m1tmc::test::run_case("test_chunk_loading_does_not_overflow_workflow_events", test_chunk_loading_does_not_overflow_workflow_events);
 
-    if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {
+        if (argc == 2 && std::string_view(argv[1]) == "--scripts-only") {
+            return 0;
+        }
+
+        m1tmc::test::run_case("test_start_stop_and_sessions", test_start_stop_and_sessions);
+        m1tmc::test::run_case("test_errors_and_cancelled_startup", test_errors_and_cancelled_startup);
+        m1tmc::test::run_case("test_restart_before_cancelled_startup_completes", test_restart_before_cancelled_startup_completes);
+        m1tmc::test::run_case("test_capture_cannot_be_overwritten", test_capture_cannot_be_overwritten);
+        m1tmc::test::run_case("test_live_observer", [] { test_live_observer(false); });
+        m1tmc::test::run_case("test_live_observer_capture_lifetime", [] { test_live_observer(true); });
+        m1tmc::test::run_case("test_partial_start_cleanup_and_recovery", test_partial_start_cleanup_and_recovery);
+        m1tmc::test::run_case("test_listener_preparation_capture_policy", test_listener_preparation_capture_policy);
+        m1tmc::test::run_case("test_agent_socket_error_context", test_agent_socket_error_context);
+
         return 0;
-    }
-
-    test_start_stop_and_sessions();
-    test_errors_and_cancelled_startup();
-    test_restart_before_cancelled_startup_completes();
-    test_capture_cannot_be_overwritten();
-    test_live_observer();
-    test_partial_start_cleanup_and_recovery();
-    test_listener_preparation_capture_policy();
-    test_agent_socket_error_context();
+    });
 }

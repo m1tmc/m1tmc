@@ -11,7 +11,6 @@ namespace m1tmc {
 
 using std::lock_guard;
 using std::make_shared;
-using std::move;
 using std::string;
 using std::uint64_t;
 
@@ -61,7 +60,7 @@ std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
     }
 
     pick = {
-        move(binding),
+        std::move(binding),
         WorldPickPhase::Waiting,
         {},
         "Waiting for a block interaction, dig start or entity interaction in Minecraft"
@@ -215,7 +214,7 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
         corner.client_camera = true;
 
         const auto index = pick.corners[0] ? 1u : 0u;
-        pick.corners[index] = move(corner);
+        pick.corners[index] = std::move(corner);
 
         if (index == 1) {
             pick.completed_regions.push_back({sequence, pick.corners});
@@ -232,7 +231,7 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
             return false;
         }
 
-        pick.client_target = make_shared<const WorldTargetResult>(move(result));
+        pick.client_target = make_shared<const WorldTargetResult>(std::move(result));
 
         if (binding.entity) {
             pick.client_inputs.push_back({sequence, pick.client_target});
@@ -290,7 +289,7 @@ std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request,
     corner.orientation_evidence = result.orientation.angles;
     corner.continuity_evidence = result.orientation.continuity;
 
-    return capture_corner(move(corner), after_sequence);
+    return capture_corner(std::move(corner), after_sequence);
 }
 
 void WorldActivity::cancel_pick_locked(const string& reason) {
@@ -346,7 +345,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
                 unavailable.selectable = false;
                 unavailable.message = "Entity target unavailable: its observed lifetime ended or lost continuity";
                 const auto previous = input.target;
-                input.target = make_shared<const WorldTargetResult>(move(unavailable));
+                input.target = make_shared<const WorldTargetResult>(std::move(unavailable));
 
                 if (pick.client_target == previous) {
                     pick.client_target = input.target;
@@ -387,7 +386,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
             WorldPickCorner corner;
             corner.position = *entry.block;
             corner.interaction = entry;
-            const auto captured = capture_corner(move(corner), entry.sequence);
+            const auto captured = capture_corner(std::move(corner), entry.sequence);
 
             if (!captured) {
                 pick.message = captured.error();
@@ -434,7 +433,7 @@ std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner
         last_region_attempt = corner.interaction->elapsed_us;
     }
 
-    pick.corners[index] = move(corner);
+    pick.corners[index] = std::move(corner);
     pick.binding.after_sequence = std::max(pick.binding.after_sequence, after_sequence);
     pick.phase = index == 0 ? WorldPickPhase::Waiting : WorldPickPhase::Observed;
     pick.message = index == 0 ? "Select second corner: interact with a block, start digging or use Look target" : "Both block corners captured; client attempts and ray geometry do not confirm server acceptance";

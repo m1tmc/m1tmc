@@ -13,7 +13,6 @@ using std::errc;
 using std::expected;
 using std::from_chars;
 using std::int32_t;
-using std::move;
 using std::set;
 using std::string;
 using std::string_view;
@@ -132,7 +131,7 @@ expected<void, string> apply_capture_option(PlayPacketCaptureOptions& options, s
             return unexpected(identifiers.error());
         }
 
-        options.packet_ids = move(*identifiers);
+        options.packet_ids = std::move(*identifiers);
         return {};
     }
 

@@ -14,7 +14,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::move;
 using std::ostringstream;
 using std::size_t;
 using std::span;
@@ -143,7 +142,7 @@ expected<CapturedPacketSnapshot, string> snapshot_capture_packet(const CaptureRe
     }
 
     const uint64_t timestamp = record.fields["timestamp_unix_us"].get<uint64_t>();
-    return CapturedPacketSnapshot{move(source), line, record.session, record.sequence, timestamp, record.context, variant, *packet};
+    return CapturedPacketSnapshot{std::move(source), line, record.session, record.sequence, timestamp, record.context, variant, *packet};
 }
 
 string compare_captured_packets(const CapturedPacketSnapshot& left, const CapturedPacketSnapshot& right) {

@@ -33,7 +33,6 @@ using std::int32_t;
 using std::int64_t;
 using std::map;
 using std::min;
-using std::move;
 using std::nullopt;
 using std::numeric_limits;
 using std::optional;
@@ -176,7 +175,7 @@ public:
 
     PacketField read(const json& definition, string name, Symbols& symbols, size_t depth = 0) {
         PacketField field;
-        field.name = move(name);
+        field.name = std::move(name);
         field.offset = position;
 
         if (stopped) {
@@ -268,7 +267,7 @@ public:
                 }
             }
 
-            field.children.push_back(move(length));
+            field.children.push_back(std::move(length));
         } else if (kind == "varint" || kind == "varlong") {
             read_variable_integer(field, kind);
         } else if (kind == "UUID") {
@@ -313,7 +312,7 @@ public:
         }
 
         channel.encoding.reset();
-        root.children.push_back(move(channel));
+        root.children.push_back(std::move(channel));
 
         const json* layout = packet_definition.is_string() ? find_alias(packet_definition.get<string>()) : &packet_definition;
 
@@ -332,7 +331,7 @@ public:
                 length.offset = position;
                 const auto count = read_count(length, data[1], symbols, 1);
                 length.length = position - length.offset;
-                root.children.push_back(move(length));
+                root.children.push_back(std::move(length));
 
                 if (!stopped && count && *count != bytes.size() - position) {
                     fail(StructuredDecodeStatus::Malformed, "Custom Payload byte count does not match its data");
@@ -406,7 +405,7 @@ private:
                 }
             }
 
-            field.children.push_back(move(child));
+            field.children.push_back(std::move(child));
 
             if (stopped) {
                 break;
@@ -468,7 +467,7 @@ private:
         auto present = read("bool", "present", symbols, depth + 1);
         const bool enabled = present.integer.value_or(0) != 0;
         present.encoding.reset();
-        field.children.push_back(move(present));
+        field.children.push_back(std::move(present));
         field.value = enabled ? "present" : "absent";
 
         if (!stopped && enabled) {
@@ -490,7 +489,7 @@ private:
             if (to_integer<unsigned int>(bytes[position]) == terminator) {
                 auto end = read("u8", "terminator", symbols, depth + 1);
                 end.encoding.reset();
-                field.children.push_back(move(end));
+                field.children.push_back(std::move(end));
                 break;
             }
 
@@ -542,7 +541,7 @@ private:
                 }
             }
 
-            field.children.push_back(move(entry));
+            field.children.push_back(std::move(entry));
 
             if ((header & 0x80) == 0) {
                 break;
@@ -567,7 +566,7 @@ private:
             }
 
             length.encoding.reset();
-            field.children.push_back(move(length));
+            field.children.push_back(std::move(length));
 
             return count;
         }
@@ -673,7 +672,7 @@ private:
             tag.value = to_string(*tag.integer);
             tag.encoding = PacketFieldEncoding{"registry_id", tag.offset, tag.length, 0, 0, {}};
             field.value = "registry reference";
-            field.children.push_back(move(tag));
+            field.children.push_back(std::move(tag));
             return;
         }
 
@@ -701,12 +700,12 @@ private:
                     fail(StructuredDecodeStatus::Malformed, "Negative registry set entry");
                 }
 
-                entries.children.push_back(move(entry));
+                entries.children.push_back(std::move(entry));
             }
         }
 
         entries.length = position - entries.offset;
-        field.children.push_back(move(entries));
+        field.children.push_back(std::move(entries));
     }
 
     void read_bitflags(PacketField& field, const json& parameters, Symbols& symbols, size_t depth) {
@@ -716,7 +715,7 @@ private:
         field.value = raw.value;
         const size_t start = raw.offset;
         const size_t length = raw.length;
-        field.children.push_back(move(raw));
+        field.children.push_back(std::move(raw));
         const auto& flags = parameters.at("flags");
 
         if (stopped) {
@@ -744,7 +743,7 @@ private:
             flag.integer = (static_cast<uint64_t>(*field.integer) >> index) & 1;
             flag.value = *flag.integer ? "true" : "false";
             flag.encoding = PacketFieldEncoding{"bit", flag.offset, 1, 1, index % 8, {}};
-            field.children.push_back(move(flag));
+            field.children.push_back(std::move(flag));
         }
     }
 
@@ -801,7 +800,7 @@ private:
                 child.encoding->choices = part.at("mappings").get<map<string, string>>();
             }
 
-            field.children.push_back(move(child));
+            field.children.push_back(std::move(child));
         }
     }
 
@@ -846,7 +845,7 @@ private:
         }
 
         const auto steps = static_cast<uint32_t>(*properties.integer) >> 1;
-        field.children.push_back(move(properties));
+        field.children.push_back(std::move(properties));
         const json coordinates = json::array({
             {{"name", "dX"}, {"type", "i16"}},
             {{"name", "dY"}, {"type", "i16"}},
@@ -855,14 +854,14 @@ private:
 
         if (steps == 0) {
             auto linear = read(json::array({"container", coordinates}), "linear", symbols, depth + 1);
-            field.children.push_back(move(linear));
+            field.children.push_back(std::move(linear));
         } else {
             auto entries = coordinates;
             const json ticks{{"name", "ticks"}, {"type", "varint"}};
             entries.insert(entries.begin(), ticks);
             const json path_type = json::array({"array", {{"count", steps}, {"type", json::array({"container", entries})}}});
             auto path = read(path_type, "steps", symbols, depth + 1);
-            field.children.push_back(move(path));
+            field.children.push_back(std::move(path));
         }
 
         field.value = steps == 0 ? "Linear delta" : to_string(steps) + " delta steps";
@@ -986,7 +985,7 @@ private:
 
     PacketField read_nbt_scalar(string_view kind, string name, size_t depth) {
         Symbols symbols;
-        auto result = read(string(kind), move(name), symbols, depth);
+        auto result = read(string(kind), std::move(name), symbols, depth);
         result.encoding.reset();
 
         return result;
@@ -1034,7 +1033,7 @@ private:
 
     PacketField read_nbt_string(string name, size_t depth, bool editable = false) {
         PacketField field;
-        field.name = move(name);
+        field.name = std::move(name);
         field.type = "NBT string (modified UTF-8)";
         field.offset = position;
 
@@ -1089,7 +1088,7 @@ private:
 
     PacketField read_nbt_tag(string name, bool named, size_t depth) {
         PacketField field;
-        field.name = move(name);
+        field.name = std::move(name);
         field.type = named ? "NBT named tag" : "NBT anonymous tag";
         field.offset = position;
 
@@ -1099,7 +1098,7 @@ private:
 
         auto tag = read_nbt_scalar("u8", "tag", depth + 1);
         const int64_t kind = tag.integer.value_or(0);
-        field.children.push_back(move(tag));
+        field.children.push_back(std::move(tag));
 
         if (!stopped && kind > NBT_TAG_LONG_ARRAY) {
             fail(StructuredDecodeStatus::Malformed, "Unknown NBT tag ID");
@@ -1138,7 +1137,7 @@ private:
         static constexpr string_view scalar_kinds[]{"void", "i8", "i16", "i32", "i64", "f32", "f64"};
 
         PacketField field;
-        field.name = move(name);
+        field.name = std::move(name);
         field.offset = position;
         field.type = "NBT " + string(tag <= NBT_TAG_LONG_ARRAY ? labels[tag] : "invalid");
 
@@ -1211,12 +1210,12 @@ private:
         if (tag == NBT_TAG_LIST) {
             auto element_type = read_nbt_scalar("u8", "element_type", depth + 1);
             element = static_cast<unsigned int>(element_type.integer.value_or(0));
-            field.children.push_back(move(element_type));
+            field.children.push_back(std::move(element_type));
         }
 
         auto count = read_nbt_scalar("i32", "length", depth + 1);
         const int64_t length = count.integer.value_or(0);
-        field.children.push_back(move(count));
+        field.children.push_back(std::move(count));
 
         if (!stopped && (length < 0 || element > NBT_TAG_LONG_ARRAY || (element == NBT_TAG_END && length != 0))) {
             fail(StructuredDecodeStatus::Malformed, "Invalid NBT array/list length or element tag");
@@ -1261,7 +1260,7 @@ private:
 
         stopped = true;
         status = failure_status;
-        message = move(reason);
+        message = std::move(reason);
     }
 
     void bind(Symbols& symbols, const string& path, const PacketField& field) {
@@ -1298,7 +1297,7 @@ StructuredPacket decode_nbt_structure(span<const byte> bytes, StructuredDecodeLi
     Symbols symbols;
     auto root = decoder.read(named ? "nbt" : "anonymousNbt", "nbt", symbols);
 
-    return {decoder.status, {move(root)}, decoder.position, move(decoder.message)};
+    return {decoder.status, {std::move(root)}, decoder.position, std::move(decoder.message)};
 }
 
 StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const PacketContext& context, StructuredDecodeLimits limits) {
@@ -1407,10 +1406,10 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
         root = decoder.read(*layout, "packet", symbols);
     }
 
-    result.fields = move(root.children);
+    result.fields = std::move(root.children);
     result.consumed = decoder.position;
     result.status = decoder.status;
-    result.message = move(decoder.message);
+    result.message = std::move(decoder.message);
 
     if (result.status == StructuredDecodeStatus::Complete && result.consumed != packet.payload.size()) {
         result.status = StructuredDecodeStatus::Malformed;

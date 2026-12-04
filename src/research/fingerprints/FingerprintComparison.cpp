@@ -16,7 +16,6 @@ namespace m1tmc {
 using nlohmann::json;
 using std::expected;
 using std::map;
-using std::move;
 using std::ostringstream;
 using std::pair;
 using std::size_t;
@@ -68,7 +67,7 @@ vector<string> semantic_values(const vector<FingerprintFinding>& findings) {
             {"value", finding.value},
             {"confidence", finding.confidence ? json(fingerprint_confidence_name(*finding.confidence)) : json(nullptr)},
             {"reason", finding.reason},
-            {"signature_matches", move(matches)}
+            {"signature_matches", std::move(matches)}
         };
         values.push_back(value.dump());
     }
@@ -147,7 +146,7 @@ expected<FingerprintComparison, string> compare_fingerprint_archives(const Finge
         return unexpected(right.error());
     }
 
-    FingerprintComparison comparison{move(*left), move(*right), {}};
+    FingerprintComparison comparison{std::move(*left), std::move(*right), {}};
     map<pair<FingerprintFindingKind, string>, FingerprintChange> groups;
 
     for (const auto& finding : analyze_fingerprint(comparison.before.snapshot).findings) {
@@ -179,7 +178,7 @@ expected<FingerprintComparison, string> compare_fingerprint_archives(const Finge
             group.change = FingerprintChangeKind::Changed;
         }
 
-        comparison.changes.push_back(move(group));
+        comparison.changes.push_back(std::move(group));
     }
 
     return comparison;

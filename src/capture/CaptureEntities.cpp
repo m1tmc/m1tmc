@@ -10,7 +10,6 @@ namespace m1tmc {
 using std::expected;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::numeric_limits;
 using std::optional;
 using std::size_t;
@@ -132,7 +131,7 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         event.sequence = record->sequence;
         event.elapsed_us = result.elapsed_us;
         event.timestamp_unix_us = static_cast<int64_t>(timestamp);
-        event.original = {record->context, record->original->identifier, {}, move(*record->original->payload)};
+        event.original = {record->context, record->original->identifier, {}, std::move(*record->original->payload)};
 
         result.tracker.record(event);
     }

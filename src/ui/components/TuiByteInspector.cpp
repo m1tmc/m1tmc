@@ -15,7 +15,6 @@ using std::byte;
 using std::expected;
 using std::max;
 using std::min;
-using std::move;
 using std::size_t;
 using std::span;
 using std::string;
@@ -75,7 +74,7 @@ bool TuiByteInspector::open(std::uint64_t number, const PacketHistoryEntry& pack
     close();
     session = number;
     entry = packet;
-    label = move(title);
+    label = std::move(title);
 
     fields = make_packet_field_map(entry.packet, entry.context);
     selected_field = 0;
@@ -98,7 +97,7 @@ bool TuiByteInspector::open_draft(std::uint64_t number, const PacketDraft& sourc
     }
 
     draft = source;
-    access = move(workspace);
+    access = std::move(workspace);
 
     return true;
 }
@@ -109,7 +108,7 @@ bool TuiByteInspector::open_held(std::uint64_t number, const InterceptionSnapsho
     }
 
     held = source;
-    held_access = move(workspace);
+    held_access = std::move(workspace);
 
     if (source.edited) {
         entry.packet = *source.edited;
@@ -346,14 +345,14 @@ void TuiByteInspector::apply_edit() {
         }
 
         replacement_bytes = replacement->size();
-        auto edited = edited_payload(move(*replacement));
+        auto edited = edited_payload(std::move(*replacement));
 
         if (!edited) {
             message = edited.error();
             return;
         }
 
-        payload = move(*edited);
+        payload = std::move(*edited);
     }
 
     string path;
@@ -406,12 +405,12 @@ void TuiByteInspector::apply_edit() {
             return;
         }
 
-        draft = move(updated);
+        draft = std::move(updated);
     }
 
     grid_editing = false;
-    entry.packet.payload = move(payload);
-    fields = move(mapped);
+    entry.packet.payload = std::move(payload);
+    fields = std::move(mapped);
     length = max(size_t{1}, replacement_bytes);
     offset = entry.packet.payload.empty() ? 0 : min(offset, entry.packet.payload.size() - 1);
 

@@ -107,6 +107,95 @@ int main() {
 }
 ]=] "${CMAKE_CURRENT_SOURCE_DIR}/src/codec/FloatParsing.cpp")
 
+m1tmc_check_macos_cxx(SHARED_SNAPSHOT [=[
+#include <memory>
+#include <mutex>
+
+int main() {
+    std::mutex mutex;
+    std::shared_ptr<const int> published;
+
+    {
+        const std::lock_guard lock(mutex);
+
+        published = std::make_shared<const int>(42);
+    }
+
+    const std::lock_guard lock(mutex);
+    const auto snapshot = published;
+
+    return *snapshot == 42 ? 0 : 1;
+}
+]=])
+
+m1tmc_check_macos_cxx(SYNCHRONIZED_OUTPUT [=[
+#include "platform/SynchronizedOutput.hpp"
+
+#include <sstream>
+
+int main() {
+    std::ostringstream destination;
+
+    {
+        m1tmc::SynchronizedOutput output(destination);
+        output << "complete " << 42 << '\n';
+    }
+
+    return destination.str() == "complete 42\n" ? 0 : 1;
+}
+]=])
+
+m1tmc_check_macos_cxx(FORMAT [=[
+#include <format>
+
+int main() {
+    return std::format("{:x}", 255) == "ff" ? 0 : 1;
+}
+]=])
+
+m1tmc_check_macos_cxx(BARRIER [=[
+#include <barrier>
+#include <thread>
+
+int main() {
+    std::barrier ready(2);
+    std::thread worker([&] { ready.arrive_and_wait(); });
+
+    ready.arrive_and_wait();
+    worker.join();
+
+    return 0;
+}
+]=])
+
+m1tmc_check_macos_cxx(LIBRARY [=[
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <filesystem>
+#include <future>
+#include <source_location>
+#include <span>
+#include <string>
+#include <variant>
+
+int main() {
+    std::array values{3, 1, 2};
+    std::span view(values);
+
+    std::ranges::sort(view);
+
+    const std::string text = "compatibility";
+    const std::variant<int, std::string> value(42);
+    const auto location = std::source_location::current();
+    auto task = std::async(std::launch::async, [] { return std::filesystem::temp_directory_path(); });
+
+    return text.contains("compat") && std::get<int>(value) == 42 &&
+        std::popcount(3u) == 2 && location.line() && !task.get().empty() &&
+        std::ranges::equal(view, std::array{1, 2, 3}) ? 0 : 1;
+}
+]=])
+
 if(M1TMC_MACOS_CXX_FAILURES)
     message(FATAL_ERROR "macOS C++ compatibility checks failed: ${M1TMC_MACOS_CXX_FAILURES}. Compiler diagnostics are above and in ${M1TMC_MACOS_CXX_LOG}. Xcode 26 or newer and a deployment target of at least macOS 13.3 are required; inspect the failed checks before changing toolchain or deployment settings.")
 endif()

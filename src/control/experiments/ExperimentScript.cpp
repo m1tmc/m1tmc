@@ -27,7 +27,6 @@ namespace m1tmc {
 
 using std::expected;
 using std::istringstream;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -294,7 +293,7 @@ public:
                 return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
             }
 
-            script.steps.push_back(move(step));
+            script.steps.push_back(std::move(step));
         }
 
         const bool inline_interception = std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
@@ -327,7 +326,7 @@ public:
             return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
 
-        return move(script);
+        return std::move(script);
     }
 
 private:

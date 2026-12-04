@@ -503,8 +503,12 @@ void test_shutdown_preserves_replaced_path() {
         old_receiver.start();
 
         require(std::filesystem::remove(directory.socket_path()), "The test must unlink the old socket pathname.");
+        require(!agent_socket_path_exists(directory.socket_path()), "Unlinking must free the pathname before binding its replacement.");
 
-        stream_protocol::acceptor replacement(context, stream_protocol::endpoint(directory.socket_path().string()));
+        stream_protocol::acceptor replacement(context);
+        replacement.open();
+        replacement.bind(stream_protocol::endpoint(directory.socket_path().string()));
+        replacement.listen();
         stream_protocol::socket connection(context);
         replacement.async_accept(connection, [&](const error_code& error) {
             require(!error, "The replacement socket must accept the connection.");
@@ -537,6 +541,7 @@ void test_shutdown_preserves_replaced_path() {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
 
         require(std::filesystem::remove(directory.socket_path()), "The test must unlink the second socket pathname.");
+        require(!agent_socket_path_exists(directory.socket_path()), "Unlinking must free the pathname before creating a replacement file.");
 
         {
             ofstream replacement(directory.socket_path());
@@ -972,31 +977,29 @@ void test_input_status_acknowledgements() {
 }
 
 int main() {
-    try {
-        test_input_protocol_on_existing_endpoint();
-        test_input_status_acknowledgements();
+    return m1tmc::test::run([&] {
+        m1tmc::test::run_case("test_input_protocol_on_existing_endpoint", test_input_protocol_on_existing_endpoint);
+        m1tmc::test::run_case("test_input_status_acknowledgements", test_input_status_acknowledgements);
 #ifndef _WIN32
-        test_abnormal_termination_recovery();
-        test_unrecorded_socket_is_preserved();
+        m1tmc::test::run_case("test_abnormal_termination_recovery", test_abnormal_termination_recovery);
+        m1tmc::test::run_case("test_unrecorded_socket_is_preserved", test_unrecorded_socket_is_preserved);
 #endif
-        test_fragmented_message_and_repeated_start();
-        test_invalid_and_truncated_messages();
-        test_idle_and_partial_connections_expire();
-        test_connection_limit_waits_for_a_slot();
-        test_destroy_with_pending_operations_and_rebind();
-        test_stop_with_ready_message();
-        test_message_dispatched_after_deadline();
-        test_handler_finishes_after_deadline();
-        test_shutdown_preserves_replaced_path();
-        test_rejected_registration_acknowledgement();
-        test_invalid_configuration_and_existing_path();
+        m1tmc::test::run_case("test_fragmented_message_and_repeated_start", test_fragmented_message_and_repeated_start);
+        m1tmc::test::run_case("test_invalid_and_truncated_messages", test_invalid_and_truncated_messages);
+        m1tmc::test::run_case("test_idle_and_partial_connections_expire", test_idle_and_partial_connections_expire);
+        m1tmc::test::run_case("test_connection_limit_waits_for_a_slot", test_connection_limit_waits_for_a_slot);
+        m1tmc::test::run_case("test_destroy_with_pending_operations_and_rebind", test_destroy_with_pending_operations_and_rebind);
+        m1tmc::test::run_case("test_stop_with_ready_message", test_stop_with_ready_message);
+        m1tmc::test::run_case("test_message_dispatched_after_deadline", test_message_dispatched_after_deadline);
+        m1tmc::test::run_case("test_handler_finishes_after_deadline", test_handler_finishes_after_deadline);
+        m1tmc::test::run_case("test_shutdown_preserves_replaced_path", test_shutdown_preserves_replaced_path);
+        m1tmc::test::run_case("test_rejected_registration_acknowledgement", test_rejected_registration_acknowledgement);
+        m1tmc::test::run_case("test_invalid_configuration_and_existing_path", test_invalid_configuration_and_existing_path);
 #ifdef _WIN32
-        test_privileged_inherited_socket_acl();
-        test_insecure_inherited_socket_acl();
+        m1tmc::test::run_case("test_privileged_inherited_socket_acl", test_privileged_inherited_socket_acl);
+        m1tmc::test::run_case("test_insecure_inherited_socket_acl", test_insecure_inherited_socket_acl);
 #endif
-    } catch (const std::exception& error) {
-        std::cerr << "Agent receiver tests failed: " << error.what() << '\n';
 
-        return 1;
-    }
+        return 0;
+    });
 }

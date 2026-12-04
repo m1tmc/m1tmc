@@ -60,7 +60,6 @@ using std::equal;
 using std::function;
 using std::int32_t;
 using std::make_shared;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::shared_ptr;
@@ -93,14 +92,14 @@ inline vector<byte> framed(const MinecraftPacket& packet, optional<int32_t> comp
 
         require(compressed.has_value(), "Fixture packet must compress.");
 
-        data = move(*compressed);
+        data = std::move(*compressed);
     }
 
     auto frame = encode_minecraft_frame(*data);
 
     require(frame.has_value(), "Fixture packet must frame.");
 
-    return move(*frame);
+    return std::move(*frame);
 }
 
 inline vector<byte> encrypted(AesCfb8Cipher& cipher, span<const byte> data) {
@@ -108,7 +107,7 @@ inline vector<byte> encrypted(AesCfb8Cipher& cipher, span<const byte> data) {
 
     require(output.has_value(), "Fixture encryption/decryption must succeed.");
 
-    return move(*output);
+    return std::move(*output);
 }
 
 struct Network {
@@ -118,7 +117,7 @@ struct Network {
     ProxyServer server;
 
     Network(ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, ProxyTimeouts timeouts)
-        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, move(events), keys, timeouts) {
+        : server(context, {address_v4::loopback(), 0}, {"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, mode, std::move(events), keys, timeouts) {
         server.enable_history();
         server.start();
     }
@@ -147,10 +146,10 @@ struct Fixture {
     std::source_location scenario;
 
     Fixture(ProxyMode mode = ProxyMode::AgentIntercept, shared_ptr<PlayPacketEventDispatcher> events = {}, int32_t version = 772, ProxyTimeouts timeouts = {}, std::source_location scenario = std::source_location::current())
-        : Fixture(make_shared<Network>(mode, move(events), timeouts), version, SECRET, byte{44}, scenario) {}
+        : Fixture(make_shared<Network>(mode, std::move(events), timeouts), version, SECRET, byte{44}, scenario) {}
 
     Fixture(shared_ptr<Network> network, int32_t version, MinecraftSharedSecret secret, byte ciphertext_byte, std::source_location scenario = std::source_location::current())
-        : network(move(network)),
+        : network(std::move(network)),
           protocol_version(version),
           shared_secret(secret),
           ciphertext_byte(ciphertext_byte),
@@ -331,7 +330,7 @@ struct Fixture {
             login_payload.resize(login_payload.size() + 16);
         }
 
-        const auto login = framed({0, move(login_payload)});
+        const auto login = framed({0, std::move(login_payload)});
         write(client, buffer(joined(span<const byte>(frame).subspan(1), login)));
 
         require(receive(peer, expected.size() + login.size()) == joined(expected, login),
@@ -354,7 +353,7 @@ struct Fixture {
             request_payload.push_back(byte{1});
         }
 
-        const auto request = framed({1, move(request_payload)});
+        const auto request = framed({1, std::move(request_payload)});
         write(peer, buffer(request));
 
         require(receive(client, request.size()) == request, "Encryption Request must remain unchanged.");
@@ -378,7 +377,7 @@ struct Fixture {
             response_payload.insert(response_payload.end(), {byte{1}, byte{45}});
         }
 
-        const auto response = framed({1, move(response_payload)});
+        const auto response = framed({1, std::move(response_payload)});
         const auto trailing = framed({127, {byte{46}}});
         write(client, buffer(joined(response, encrypted(client_encryptor, trailing))));
         const auto forwarded = receive(peer, response.size() + trailing.size());

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "app/ConnectionService.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <algorithm>
 #include <iostream>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -12,9 +12,7 @@ namespace m1tmc {
 using std::cout;
 using std::expected;
 using std::make_unique;
-using std::move;
 using std::optional;
-using std::osyncstream;
 using std::string;
 using std::to_string;
 using std::uint64_t;
@@ -47,7 +45,7 @@ void ConnectionService::start_experiments() {
         };
 
         const auto replace_packet = [this](uint64_t session, const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout, ReplacementCompletion completion, ExecutionPermission permission) -> expected<void, string> {
-            return proxy ? proxy->script_replace(session, packet, direction, timeout, move(completion), move(permission)) : unexpected("Proxy stopped.");
+            return proxy ? proxy->script_replace(session, packet, direction, timeout, std::move(completion), std::move(permission)) : unexpected("Proxy stopped.");
         };
 
         const auto cancel_replacement = [this](uint64_t session) {
@@ -59,13 +57,13 @@ void ConnectionService::start_experiments() {
         const auto read_entity = [this](uint64_t session, std::int32_t id) -> optional<EntityRecord> {
             auto snapshot = proxy ? proxy->entity_snapshot(session, "id:" + to_string(id), false, 1) : EntitySnapshot{};
 
-            return snapshot.entries.empty() ? std::nullopt : optional<EntityRecord>{move(snapshot.entries.front())};
+            return snapshot.entries.empty() ? std::nullopt : optional<EntityRecord>{std::move(snapshot.entries.front())};
         };
 
         const auto read_world = [this](uint64_t session) { return world_snapshot(session); };
         const auto write_trace = [this](const string& line) { record_script_trace(line); };
         const auto change_network_delay = [this](const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) -> expected<void, string> {
-            return proxy ? proxy->set_network_delay(binding, c2s, s2c, move(valid)) : unexpected("Proxy stopped.");
+            return proxy ? proxy->set_network_delay(binding, c2s, s2c, std::move(valid)) : unexpected("Proxy stopped.");
         };
 
         experiment = make_unique<ExperimentRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay);
@@ -126,7 +124,7 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
             start_experiments();
         }
 
-        return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, move(permission), inputs);
+        return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, std::move(permission), inputs);
     }
 
     if (!proxy || !experiment) {
@@ -135,7 +133,7 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
 
     for (const auto& session : proxy->session_snapshots()) {
         if (session.number == number) {
-            return accept_script(session, source, event, move(permission), inputs);
+            return accept_script(session, source, event, std::move(permission), inputs);
         }
     }
 
@@ -160,7 +158,7 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
     }
 
     const auto before = experiment->snapshot().run_id;
-    const auto result = experiment->run(session.number, *session.protocol, source, event, move(permission), inputs);
+    const auto result = experiment->run(session.number, *session.protocol, source, event, std::move(permission), inputs);
     const auto after = experiment->snapshot();
 
     if (after.run_id == before) {
@@ -205,7 +203,7 @@ void ConnectionService::record_script_trace(const string& line) {
 
     const auto phase = experiment ? experiment->phase() : ExperimentPhase::Idle;
     const bool failed = phase == ExperimentPhase::Failed || phase == ExperimentPhase::TimedOut;
-    osyncstream(cout) << (failed ? "[ERROR] [Experiment] " : "[INFO] [Experiment] ") << line << '\n';
+    SynchronizedOutput(cout) << (failed ? "[ERROR] [Experiment] " : "[INFO] [Experiment] ") << line << '\n';
 }
 
 expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
@@ -233,7 +231,7 @@ expected<uint64_t, string> ConnectionService::arm_interception_rule(const Sessio
     PacketReplacementRequest request{step.packet};
     request.rule = *rule;
 
-    return proxy->arm_interception_rule(binding, request, step.direction, step.wait_ms, move(name), move(permission));
+    return proxy->arm_interception_rule(binding, request, step.direction, step.wait_ms, std::move(name), std::move(permission));
 }
 
 void ConnectionService::disarm_interception_rule(const SessionSnapshot& binding, uint64_t id) {
@@ -265,7 +263,7 @@ expected<uint64_t, string> ConnectionService::start_campaign(const SessionSnapsh
         return unexpected("The approved campaign connection or protocol generation is no longer current.");
     }
 
-    return accept_campaign(binding.number, batch, options, move(permission), false);
+    return accept_campaign(binding.number, batch, options, std::move(permission), false);
 }
 
 expected<uint64_t, string> ConnectionService::accept_campaign(uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission, bool replay_source) {
@@ -277,7 +275,7 @@ expected<uint64_t, string> ConnectionService::accept_campaign(uint64_t session, 
         return unexpected("Stop the active Script or Workflow run before starting a campaign.");
     }
 
-    const auto started = campaign->start(session, batch, options, move(permission));
+    const auto started = campaign->start(session, batch, options, std::move(permission));
 
     if (!started) {
         return unexpected(started.error());

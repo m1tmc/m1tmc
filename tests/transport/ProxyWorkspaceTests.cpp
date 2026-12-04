@@ -45,7 +45,6 @@ using m1tmc::test::proxy::S2C;
 using m1tmc::test::v772::CLIENTBOUND_PLAY_PACKET_NAMES;
 using m1tmc::test::v772::find_play_packet_identifier;
 using std::byte;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -134,7 +133,7 @@ void test_encrypted_campaign() {
         m1tmc::test::append_big_endian(position_payload, 0, 4);
     }
 
-    const MinecraftPacket position{find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "position"), move(position_payload)};
+    const MinecraftPacket position{find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "position"), std::move(position_payload)};
     const auto position_frame = framed(position, COMPRESSION);
 
     fixture.server_packet(position_frame);

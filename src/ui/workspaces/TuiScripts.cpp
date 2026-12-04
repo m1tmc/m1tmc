@@ -17,7 +17,6 @@
 namespace m1tmc {
 
 using std::expected;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -48,7 +47,7 @@ bool valid_name(string_view name) {
 
 }
 
-TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(move(access)) {
+TuiScripts::TuiScripts(ScriptWorkspaceAccess access) : access(std::move(access)) {
 }
 
 void TuiScripts::open(optional<uint64_t> value) {
@@ -65,7 +64,7 @@ void TuiScripts::close() {
 
 void TuiScripts::refresh(optional<uint64_t> value, optional<SessionSnapshot> current) {
     session = value;
-    connection = move(current);
+    connection = std::move(current);
 }
 
 std::optional<std::int32_t> TuiScripts::execution_protocol() const {
@@ -421,7 +420,7 @@ void TuiScripts::load(const string& filename) {
         return;
     }
 
-    saved = move(*contents);
+    saved = std::move(*contents);
     text = saved;
 
     text_input.reset();

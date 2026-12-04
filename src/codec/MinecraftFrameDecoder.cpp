@@ -15,7 +15,6 @@ namespace m1tmc {
 
 using std::byte;
 using std::expected;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::ptrdiff_t;
@@ -85,7 +84,7 @@ expected<optional<MinecraftFrame>, MinecraftFrameDecodeError> MinecraftFrameDeco
         read_offset = 0;
     }
 
-    return optional<MinecraftFrame>{move(decoded_frame)};
+    return optional<MinecraftFrame>{std::move(decoded_frame)};
 }
 
 vector<byte> MinecraftFrameDecoder::take_buffered_data() {
@@ -93,7 +92,7 @@ vector<byte> MinecraftFrameDecoder::take_buffered_data() {
         buffered_data.erase(buffered_data.begin(), buffered_data.begin() + static_cast<ptrdiff_t>(read_offset));
     }
 
-    vector<byte> result = move(buffered_data);
+    vector<byte> result = std::move(buffered_data);
     clear();
 
     return result;

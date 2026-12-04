@@ -149,8 +149,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 string(REGEX REPLACE "(..)" "0x\\1," M1TMC_BLOCK_STATES "${M1TMC_BLOCK_STATES}")
 configure_file("src/protocol/data/BlockStateData.hpp.in" "generated/BlockStateData.hpp" @ONLY)
 
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/translations/en.json" M1TMC_ENGLISH_CATALOG)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/translations/en.json" M1TMC_ENGLISH_CATALOG HEX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/translations/en.json")
+string(REPEAT "[0-9a-f][0-9a-f]" 16 M1TMC_ENGLISH_CATALOG_LINE)
+string(REGEX REPLACE "(${M1TMC_ENGLISH_CATALOG_LINE})" "\\1\n" M1TMC_ENGLISH_CATALOG "${M1TMC_ENGLISH_CATALOG}")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "'\\\\x\\1'," M1TMC_ENGLISH_CATALOG "${M1TMC_ENGLISH_CATALOG}")
+string(REPLACE "\n" "\n    " M1TMC_ENGLISH_CATALOG "${M1TMC_ENGLISH_CATALOG}")
+set(M1TMC_ENGLISH_CATALOG "    ${M1TMC_ENGLISH_CATALOG}")
 configure_file("src/ui/localization/EnglishCatalog.hpp.in" "generated/EnglishCatalog.hpp" @ONLY)
 install(DIRECTORY translations/ DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/m1tmc/translations" FILES_MATCHING PATTERN "*.json")
 

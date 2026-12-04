@@ -3,9 +3,9 @@
 #include "ui/TuiTests.hpp"
 #include "ui/TuiTestSupport.hpp"
 #include "ui/terminal/TerminalLogView.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <ostream>
-#include <syncstream>
 #include <thread>
 
 namespace m1tmc::test::tui {
@@ -23,7 +23,7 @@ void test_log_filters_and_concurrent_retention() {
     for (int worker = 0; worker < 4; ++worker) {
         writers.emplace_back([&output, worker] {
             for (int index = 0; index < 200; ++index) {
-                std::osyncstream(output) << "[INFO] [Worker] " << worker << ':' << index << " complete\n";
+                m1tmc::SynchronizedOutput(output) << "[INFO] [Worker] " << worker << ':' << index << " complete\n";
             }
         });
     }

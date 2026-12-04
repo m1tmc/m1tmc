@@ -57,7 +57,6 @@ using std::cout;
 using std::errc;
 using std::exception;
 using std::from_chars;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -288,13 +287,13 @@ int run_proxy(span<const string_view> arguments) {
         string settings_error;
 
         if (settings) {
-            initial_settings = move(*settings);
+            initial_settings = std::move(*settings);
         } else {
             settings_error = settings.error();
         }
 
         ProxyApplication application({});
-        application.run_interactive(move(initial_settings), file, move(settings_error));
+        application.run_interactive(std::move(initial_settings), file, std::move(settings_error));
         return 0;
     }
 
@@ -305,7 +304,7 @@ int run_proxy(span<const string_view> arguments) {
         return 1;
     }
 
-    ProxyApplication application(move(*options));
+    ProxyApplication application(std::move(*options));
     application.run();
 
     return 0;

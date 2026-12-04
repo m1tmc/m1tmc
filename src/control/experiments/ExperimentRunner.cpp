@@ -26,7 +26,6 @@ using boost::asio::io_context;
 using boost::system::error_code;
 using boost::system::system_error;
 using std::expected;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -72,14 +71,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay)
         : timer(context),
-          send(move(send)),
-          output(move(output)),
-          replace(move(replace)),
-          cancel(move(cancel)),
-          read_session(move(session)),
-          read_entity(move(entity)),
-          read_world(move(world)),
-          network_delay(move(network_delay)) {}
+          send(std::move(send)),
+          output(std::move(output)),
+          replace(std::move(replace)),
+          cancel(std::move(cancel)),
+          read_session(std::move(session)),
+          read_entity(std::move(entity)),
+          read_world(std::move(world)),
+          network_delay(std::move(network_delay)) {}
 
     bool active() const {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
@@ -499,7 +498,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const auto write_output = output;
 
         if (write_output) {
-            write_output(move(line));
+            write_output(std::move(line));
         }
 
         return generation == emitting_generation;
@@ -772,7 +771,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             session, request, direction, step.wait_ms,
             [weak = weak_from_this(), armed_generation, armed_step](expected<uint64_t, string> result) {
                 if (const auto self = weak.lock()) {
-                    self->dispatch_callback([&] { self->replacement_finished(move(result), armed_generation, armed_step); });
+                    self->dispatch_callback([&] { self->replacement_finished(std::move(result), armed_generation, armed_step); });
                 }
             },
             permission);
@@ -1782,7 +1781,7 @@ expected<nlohmann::json, string> ExperimentRunner::State::prepare_event_input(co
 }
 
 ExperimentRunner::ExperimentRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay)
-    : state(std::make_shared<State>(context, move(send), move(output), move(replace), move(cancel), move(session), move(entity), move(world), move(network_delay))) {
+    : state(std::make_shared<State>(context, std::move(send), std::move(output), std::move(replace), std::move(cancel), std::move(session), std::move(entity), std::move(world), std::move(network_delay))) {
 }
 
 ExperimentRunner::~ExperimentRunner() {
@@ -1921,7 +1920,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         state->permission->store(false);
     }
 
-    state->permission = move(permission);
+    state->permission = std::move(permission);
     state->binding = std::move(binding);
     state->spatial_binding = event ? event->spatial : std::nullopt;
     state->block_binding = event ? event->block : std::nullopt;

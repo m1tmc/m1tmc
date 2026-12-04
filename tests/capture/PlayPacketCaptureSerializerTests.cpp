@@ -27,7 +27,6 @@ using m1tmc::ProtocolState;
 using m1tmc::serialize_play_packet_event_json;
 using nlohmann::json;
 using std::byte;
-using std::move;
 using std::size_t;
 using std::string;
 using std::vector;
@@ -91,7 +90,7 @@ void test_large_payload_and_escaped_metadata() {
         expected_hex += digits[value & 15];
     }
 
-    auto event = source.make_event(MinecraftPacket{0x7FFF, move(payload)}, CLIENTBOUND);
+    auto event = source.make_event(MinecraftPacket{0x7FFF, std::move(payload)}, CLIENTBOUND);
     event.session_id = "session\"\\\n";
     const json record = json::parse(serialize_play_packet_event_json(event));
 

@@ -19,7 +19,6 @@ namespace m1tmc {
 using std::clamp;
 using std::hex;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::ostringstream;
 using std::size_t;
@@ -35,7 +34,7 @@ constexpr size_t MAXIMUM_FIELD_EDIT_CHARACTERS = 8192;
 
 }
 
-TuiInterception::TuiInterception(InterceptionWorkspaceAccess access) : access(move(access)) {
+TuiInterception::TuiInterception(InterceptionWorkspaceAccess access) : access(std::move(access)) {
 }
 
 void TuiInterception::refresh(optional<uint64_t> next_session) {
@@ -76,7 +75,7 @@ void TuiInterception::refresh_browser(const std::vector<SessionSnapshot>& sessio
          browser_connection->protocol_generation != connection->protocol_generation);
     const bool changed = session != selected_session || browser_protocol != protocol || replaced;
 
-    browser_connection = move(connection);
+    browser_connection = std::move(connection);
     refresh(selected_session);
     catalog.refresh(sessions, selected_session);
 

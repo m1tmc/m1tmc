@@ -9,7 +9,7 @@
 #include <zlib.h>
 
 #include <algorithm>
-#include <atomic>
+#include <mutex>
 #include <stdexcept>
 
 namespace m1tmc {
@@ -19,7 +19,8 @@ namespace {
 constexpr std::size_t maximum_block_metadata_bytes = 64 * 1024 * 1024;
 constexpr std::size_t maximum_catalog_states = 9 * 65536;
 
-std::atomic<std::shared_ptr<const BlockStateMapping>> published_mapping;
+std::mutex mapping_mutex;
+std::shared_ptr<const BlockStateMapping> published_mapping;
 
 }
 
@@ -237,7 +238,9 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
 }
 
 std::shared_ptr<const BlockStateMapping> available_block_states() {
-    return published_mapping.load();
+    const std::lock_guard lock(mapping_mutex);
+
+    return published_mapping;
 }
 
 std::shared_ptr<const BlockStateMapping> builtin_block_states() {
@@ -283,7 +286,11 @@ std::shared_ptr<const BlockStateMapping> builtin_block_states() {
         return decoded ? std::make_shared<const BlockStateMapping>(std::move(*decoded)) : nullptr;
     }();
 
-    published_mapping.store(mapping);
+    {
+        const std::lock_guard lock(mapping_mutex);
+
+        published_mapping = mapping;
+    }
 
     return mapping;
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "app/ConnectionObservations.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/post.hpp>
 
 #include <atomic>
 #include <iostream>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -87,7 +87,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
             }
 
             if (event.dropped_events_before) {
-                std::osyncstream(std::cout) << "[WARN] [Output] Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
+                m1tmc::SynchronizedOutput(std::cout) << "[WARN] [Output] Event output queue overflow: " << event.dropped_events_before << " packet events were lost.\n";
             }
 
             log_play_packet_event(event, log);
@@ -103,9 +103,9 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
             }
 
             if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
-                std::osyncstream(std::cout) << "[WARN] [Capture] Capture size limit reached; file capture stopped. Proxy remains active.\n";
+                m1tmc::SynchronizedOutput(std::cout) << "[WARN] [Capture] Capture size limit reached; file capture stopped. Proxy remains active.\n";
             } else {
-                std::osyncstream(std::cout) << "[ERROR] [Capture] Play packet capture failed; file capture has been disabled.\n";
+                m1tmc::SynchronizedOutput(std::cout) << "[ERROR] [Capture] Play packet capture failed; file capture has been disabled.\n";
             }
 
             writer.reset();

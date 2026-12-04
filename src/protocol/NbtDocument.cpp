@@ -18,7 +18,6 @@ using std::byte;
 using std::hex;
 using std::int64_t;
 using std::isfinite;
-using std::move;
 using std::numeric_limits;
 using std::ostringstream;
 using std::runtime_error;
@@ -387,7 +386,7 @@ json read_nbt_value(const PacketField& field, unsigned int type, const vector<by
                 item["element"] = NBT_TYPES[nested_element];
             }
 
-            values.push_back(move(item));
+            values.push_back(std::move(item));
         } else {
             values.push_back(read_nbt_value(child, element, bytes));
         }
@@ -508,14 +507,14 @@ vector<byte> encode_nbt_tag(const json& value, bool named) {
     NbtWriter writer;
     writer.write_tag(value, named);
 
-    return move(writer.bytes);
+    return std::move(writer.bytes);
 }
 
 vector<byte> encode_nbt_text(const json& value) {
     NbtWriter writer;
     writer.write_text(value);
 
-    return move(writer.bytes);
+    return std::move(writer.bytes);
 }
 
 }

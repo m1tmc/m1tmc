@@ -31,7 +31,6 @@ using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
 using std::byte;
 using std::expected;
-using std::move;
 using std::size_t;
 using std::span;
 using std::string;
@@ -94,7 +93,7 @@ void test_status_passthrough() {
 
     const string json = R"({ "version": {"name":"test", "protocol":772}, "players":{"max":20,"online":1}, "description":{"text":"Original server description"} })";
     const auto payload = m1tmc::test::encode_minecraft_string(json);
-    const auto response = framed({0, move(payload)});
+    const auto response = framed({0, std::move(payload)});
     const auto pong = framed({1, vector<byte>(8, byte{42})});
     write(fixture.peer, buffer(response.data(), 3));
     fixture.context.restart();

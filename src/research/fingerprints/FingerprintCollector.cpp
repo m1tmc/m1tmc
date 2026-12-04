@@ -24,7 +24,6 @@ using std::byte;
 using std::int32_t;
 using std::int64_t;
 using std::make_shared;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -250,7 +249,7 @@ void FingerprintCollector::record_frame(span<const byte> packet_data, Fingerprin
     }
 
     source.packet_id = (**decoded).value;
-    record(packet_data.subspan((**decoded).encoded_byte_count), move(source));
+    record(packet_data.subspan((**decoded).encoded_byte_count), std::move(source));
 }
 
 void FingerprintCollector::record_play(const PlayPacketEvent& event, uint64_t session) {
@@ -438,14 +437,14 @@ void FingerprintCollector::append(FingerprintSignal signal, string value, span<c
     FingerprintEvidence entry;
     entry.id = next_id++;
     entry.signal = signal;
-    entry.value = move(value);
+    entry.value = std::move(value);
     entry.observations = 1;
     entry.first = source;
     entry.last = source;
     entry.sample = {source.packet_id, vector<byte>(payload.begin(), payload.end())};
-    entry.command_tree = move(command_tree);
-    entry.request = move(request);
-    evidence.push_back(move(entry));
+    entry.command_tree = std::move(command_tree);
+    entry.request = std::move(request);
+    evidence.push_back(std::move(entry));
     retained_bytes += bytes;
 }
 
@@ -543,7 +542,7 @@ void FingerprintCollector::record_registered_channels(span<const byte> data, spa
             return;
         }
 
-        channels.push_back(move(current));
+        channels.push_back(std::move(current));
         current.clear();
     }
 
@@ -552,7 +551,7 @@ void FingerprintCollector::record_registered_channels(span<const byte> data, spa
     channels.erase(duplicates.begin(), duplicates.end());
 
     for (string& name : channels) {
-        append(FingerprintSignal::RegisteredChannel, move(name), payload, source);
+        append(FingerprintSignal::RegisteredChannel, std::move(name), payload, source);
     }
 }
 
@@ -623,7 +622,7 @@ optional<FingerprintRequest> FingerprintCollector::take_request(const CommandEvi
 
     if (found != requests.end()) {
         if (!found->ambiguous && match_completion(found->request, source, commands)) {
-            request = move(found->request);
+            request = std::move(found->request);
         }
 
         requests.erase(found);
@@ -656,7 +655,7 @@ void FingerprintCollector::record_commands(span<const byte> payload, const Finge
 
     if (is_play_packet(source.packet_id, "declare_commands", source.context)) {
         const auto summary = decoded.summary;
-        append(FingerprintSignal::CommandTree, summary, payload, source, make_shared<CommandEvidence>(move(decoded)));
+        append(FingerprintSignal::CommandTree, summary, payload, source, make_shared<CommandEvidence>(std::move(decoded)));
         return;
     }
 
@@ -702,7 +701,7 @@ void FingerprintCollector::record_request(span<const byte> payload, const Finger
         ++counters.requests_evicted;
     }
 
-    requests.push_back({{source, move(packet)}, *decoded->transaction});
+    requests.push_back({{source, std::move(packet)}, *decoded->transaction});
 }
 
 void FingerprintCollector::record_gameplay(span<const byte> payload, const FingerprintSource& source) {

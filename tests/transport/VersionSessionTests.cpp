@@ -45,7 +45,6 @@ using std::expected;
 using std::ifstream;
 using std::int32_t;
 using std::make_shared;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -91,7 +90,7 @@ MinecraftPacket brand_packet(const ProtocolDefinition& definition, PacketDirecti
 
     payload.insert(payload.end(), brand.begin(), brand.end());
 
-    return {play_packet_identifier(definition.version, direction, "custom_payload"), move(payload)};
+    return {play_packet_identifier(definition.version, direction, "custom_payload"), std::move(payload)};
 }
 
 void verify_capture(const path& file, const vector<PlayPacketEvent>& events, int32_t version) {

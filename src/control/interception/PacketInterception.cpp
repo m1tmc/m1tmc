@@ -14,7 +14,6 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -60,22 +59,22 @@ expected<void, string> PacketInterception::arm(PacketDirection direction, int32_
 
 InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, const PacketContext& context, uint64_t sequence, vector<byte> frame, Clock::time_point now) {
     if (context.direction != selected_direction) {
-        return {InterceptionStep::Pass, move(frame)};
+        return {InterceptionStep::Pass, std::move(frame)};
     }
 
     if (expired(now)) {
         vector<byte> output = disable();
         output.insert(output.end(), frame.begin(), frame.end());
 
-        return {InterceptionStep::TimeoutForward, move(output)};
+        return {InterceptionStep::TimeoutForward, std::move(output)};
     }
 
     if (held_packet && selected_policy == InterceptionPolicy::SelectedOnly) {
-        return {InterceptionStep::Pass, move(frame)};
+        return {InterceptionStep::Pass, std::move(frame)};
     }
 
     if (!held_packet && (!rule_armed || packet.identifier != selected_identifier)) {
-        return {InterceptionStep::Pass, move(frame)};
+        return {InterceptionStep::Pass, std::move(frame)};
     }
 
     const bool first_match = !held_packet;
@@ -87,7 +86,7 @@ InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, cons
         vector<byte> output = disable();
         output.insert(output.end(), frame.begin(), frame.end());
 
-        return {InterceptionStep::OverflowForward, move(output)};
+        return {InterceptionStep::OverflowForward, std::move(output)};
     }
 
     if (first_match) {
@@ -97,7 +96,7 @@ InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, cons
     }
 
     buffered_bytes += frame.size();
-    held_frames.push_back(move(frame));
+    held_frames.push_back(std::move(frame));
 
     return {first_match ? InterceptionStep::Held : InterceptionStep::Buffered, {}};
 }
@@ -132,7 +131,7 @@ expected<vector<byte>, string> PacketInterception::forward(uint64_t sequence, op
     }
 
     buffered_bytes = follower_bytes + replacement->size();
-    held_frames.front() = move(*replacement);
+    held_frames.front() = std::move(*replacement);
 
     return drain(false);
 }
@@ -177,7 +176,7 @@ expected<void, string> PacketInterception::edit(uint64_t sequence, const vector<
     if (payload == held_packet->packet.payload) {
         edited_packet.reset();
     } else {
-        edited_packet = move(replacement);
+        edited_packet = std::move(replacement);
     }
 
     ++edit_revision;

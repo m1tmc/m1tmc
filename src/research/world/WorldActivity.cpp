@@ -10,7 +10,6 @@ namespace m1tmc {
 
 using std::lock_guard;
 using std::make_shared;
-using std::move;
 using std::shared_ptr;
 using std::string;
 using std::uint64_t;
@@ -104,7 +103,7 @@ void WorldActivity::record(const PlayPacketEvent& event) {
             entry.packet_name = entry.position->packet_name;
         }
 
-        append(move(entry));
+        append(std::move(entry));
     }
 }
 
@@ -192,7 +191,7 @@ shared_ptr<const WorldActivitySnapshot> WorldActivity::snapshot(const string& se
         result->dispatcher_failures = failures;
         result->evicted_sessions = evicted_sessions;
         result->entries.assign(state.entries.begin(), state.entries.end());
-        state.published = move(result);
+        state.published = std::move(result);
     }
 
     return state.published;
@@ -244,7 +243,7 @@ void WorldActivity::append(WorldActivityEntry entry) {
             previous.last_sequence = entry.sequence;
             previous.last_elapsed_us = entry.elapsed_us;
             previous.last_timestamp_unix_us = entry.timestamp_unix_us;
-            previous.position = move(entry.position);
+            previous.position = std::move(entry.position);
             ++previous.observations;
             ++state.counters.coalesced;
 
@@ -287,7 +286,7 @@ void WorldActivity::append(WorldActivityEntry entry) {
     entry.last_elapsed_us = entry.elapsed_us;
     entry.last_timestamp_unix_us = entry.timestamp_unix_us;
     consider_pick(entry);
-    state.entries.push_back(move(entry));
+    state.entries.push_back(std::move(entry));
     state.movements += movement;
 }
 

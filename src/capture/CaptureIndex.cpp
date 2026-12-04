@@ -10,7 +10,6 @@
 namespace m1tmc {
 
 using std::expected;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -97,7 +96,7 @@ expected<CaptureRecord, string> load_indexed_record(std::istream& input, const C
 
 }
 
-CaptureIndex::CaptureIndex(std::filesystem::path path, size_t maximum_records) : path(move(path)), maximum_records(maximum_records) {
+CaptureIndex::CaptureIndex(std::filesystem::path path, size_t maximum_records) : path(std::move(path)), maximum_records(maximum_records) {
 }
 
 expected<void, string> CaptureIndex::open(std::stop_token cancellation) {

@@ -51,7 +51,6 @@ using std::byte;
 using std::cout;
 using std::expected;
 using std::function;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -116,7 +115,7 @@ struct CampaignFixture {
     void deliver(uint64_t sequence, bool written = true, uint64_t number = 1, string error = {}) {
         PlayPacketEvent event;
         event.original.context = batch.source.context;
-        event.delivery = PlayPacketDelivery{sequence, written, move(error)};
+        event.delivery = PlayPacketDelivery{sequence, written, std::move(error)};
         runner.observer()(number, event);
     }
 
@@ -501,7 +500,7 @@ void test_tui_run_controls() {
     access.campaign = [&] {
         return fixture.runner.snapshot();
     };
-    TuiMutations ui(move(access));
+    TuiMutations ui(std::move(access));
     const auto& source = fixture.batch.source;
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');

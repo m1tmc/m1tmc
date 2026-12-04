@@ -58,7 +58,6 @@ using std::byte;
 using std::cout;
 using std::expected;
 using std::ifstream;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -90,7 +89,7 @@ PlayPacketEvent response(string_view name, vector<byte> payload, uint64_t sequen
     event.timestamp_unix_us = 123456789;
     event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
     event.original.identifier = m1tmc::test::play_packet_identifier(MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, PacketDirection::ServerToClient, name);
-    event.original.payload = move(payload);
+    event.original.payload = std::move(payload);
 
     require(event.original.identifier >= 0, "Fixture packet name must be bundled.");
 
@@ -395,7 +394,7 @@ void test_tui(const path& directory) {
     access.campaign = [&] {
         return fixture.runner.snapshot();
     };
-    TuiMutations ui(move(access));
+    TuiMutations ui(std::move(access));
     const auto& source = fixture.batch.source;
     ui.open(1, PacketDraft{source.draft_id, source.source_sequence, source.context, source.packet, source.packet.payload});
     ui.key('g');

@@ -23,7 +23,6 @@ using std::array;
 using std::getline;
 using std::istringstream;
 using std::min;
-using std::move;
 using std::ostringstream;
 using std::pair;
 using std::size_t;
@@ -55,7 +54,7 @@ vector<string> lines(string_view text) {
     istringstream input{string(text)};
 
     for (string line; getline(input, line);) {
-        result.push_back(move(line));
+        result.push_back(std::move(line));
     }
 
     return result;
@@ -163,7 +162,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns, const TuiPaneSize& b
             ostringstream row_text;
             row_text << std::left << tui_pad_columns(kind, 9) << std::setw(9) << ("#" + to_string(finding.session)) << tui_pad_columns(shown_field, field_width + 1) << terminal_text(summary, 512);
             string label = row_text.str();
-            page.primary.lines.push_back(move(label));
+            page.primary.lines.push_back(std::move(label));
             page.primary.styles.push_back({{0, page.primary.lines.back().size(), tone}});
         }
     } else {
@@ -405,7 +404,7 @@ vector<string> TuiFingerprint::details() const {
             empty_message = community_messages().text("tui.fingerprint.fingerprint_collection_is_unavailable_start_with_tui_on_before");
         }
 
-        return {move(empty_message), category_description(), community_messages().text("tui.fingerprint.1_shows_all_categories_x_clears_the_text_filter"),
+        return {std::move(empty_message), category_description(), community_messages().text("tui.fingerprint.1_shows_all_categories_x_clears_the_text_filter"),
                 community_messages().text("tui.fingerprint.missing_evidence_does_not_prove_that_software_is_absent"),
                 community_messages().text("tui.fingerprint.this_view_is_passive_it_sends_no_probes")};
     }
@@ -478,7 +477,7 @@ vector<string> TuiFingerprint::details() const {
         ids += (ids.back() == ' ' ? "" : ", ") + to_string(id);
     }
 
-    result.push_back(move(ids));
+    result.push_back(std::move(ids));
 
     return result;
 }

@@ -29,7 +29,6 @@ using ftxui::separator;
 using ftxui::vbox;
 using ftxui::Dimension::Fixed;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;

@@ -17,7 +17,6 @@ namespace m1tmc {
 
 using std::int32_t;
 using std::min;
-using std::move;
 using std::ostringstream;
 using std::size_t;
 using std::string;
@@ -650,7 +649,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             empty = community_messages().text("tui.model.paused_snapshot_is_empty_space_follows_live_traffic");
         }
 
-        page.primary.lines = {move(empty)};
+        page.primary.lines = {std::move(empty)};
         page.primary.selected.reset();
         page.primary.selectable = false;
     }

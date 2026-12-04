@@ -14,7 +14,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -208,7 +207,7 @@ expected<string, StructuredDecodeStatus> fingerprint_gameplay_value(const Minecr
         const auto provided_title = std::ranges::find(layout.fields, "useProvidedTitle", &PacketField::name);
 
         if (!decoded.is_discarded() || provided_title == layout.fields.end()) {
-            component = move(decoded);
+            component = std::move(decoded);
         }
     }
 

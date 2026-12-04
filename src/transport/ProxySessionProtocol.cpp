@@ -11,6 +11,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 #include "transport/ProxyPolicy.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +19,6 @@
 #include <optional>
 #include <span>
 #include <string_view>
-#include <syncstream>
 #include <utility>
 #include <vector>
 
@@ -26,10 +26,8 @@ namespace m1tmc {
 
 using std::byte;
 using std::cout;
-using std::move;
 using std::nullopt;
 using std::optional;
-using std::osyncstream;
 using std::size_t;
 using std::span;
 using std::string_view;
@@ -66,7 +64,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const auto packet_length_result = decode_varint(initial_client_data_buffer);
 
     if (!packet_length_result) {
-        osyncstream(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake has a malformed packet length.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake has a malformed packet length.\n";
         close_connection();
         return;
     }
@@ -79,7 +77,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const auto packet_length = **packet_length_result;
 
     if (packet_length.value <= 0 || static_cast<size_t>(packet_length.value) > MAXIMUM_INITIAL_HANDSHAKE_PACKET_SIZE) {
-        osyncstream(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake packet length is invalid.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake packet length is invalid.\n";
         close_connection();
         return;
     }
@@ -96,7 +94,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const auto handshake_result = decode_handshake_packet(packet_data);
 
     if (!handshake_result) {
-        osyncstream(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake could not be decoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Initial Minecraft Handshake could not be decoded.\n";
         close_connection();
         return;
     }
@@ -116,7 +114,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const auto rewritten_packet = encode_handshake_packet(rewritten_handshake);
 
     if (!rewritten_packet) {
-        osyncstream(cout) << "[ERROR] [Protocol] Rewritten Minecraft Handshake could not be encoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Rewritten Minecraft Handshake could not be encoded.\n";
         close_connection();
         return;
     }
@@ -124,7 +122,7 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
     const auto rewritten_frame = encode_minecraft_frame(*rewritten_packet);
 
     if (!rewritten_frame) {
-        osyncstream(cout) << "[ERROR] [Protocol] Rewritten Minecraft Handshake frame could not be encoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Rewritten Minecraft Handshake frame could not be encoded.\n";
         close_connection();
         return;
     }
@@ -145,12 +143,12 @@ void ProxySession::process_initial_client_handshake_data(span<const byte> receiv
         transformed_data.insert(transformed_data.end(), trailing_data.begin(), trailing_data.end());
     }
 
-    osyncstream(cout) << "[INFO] [Protocol] Rewritten upstream Handshake:\n"
+    SynchronizedOutput(cout) << "[INFO] [Protocol] Rewritten upstream Handshake:\n"
                       << "  Server address: " << rewritten_handshake.server_address << '\n'
                       << "  Server port:    " << rewritten_handshake.server_port << '\n';
 
     initial_client_data_buffer = vector<byte>{};
-    forward(PacketDirection::ClientToServer, move(transformed_data));
+    forward(PacketDirection::ClientToServer, std::move(transformed_data));
 }
 
 void ProxySession::inspect_received_data(span<const byte> received_data, PacketDirection direction) {
@@ -166,7 +164,7 @@ void ProxySession::inspect_received_data(span<const byte> received_data, PacketD
     const auto direction_name = get_packet_direction_name(direction);
 
     if (!decoder.append(received_data)) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame buffer limit reached.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame buffer limit reached.\n";
         handle_inspection_failure();
         return;
     }
@@ -175,7 +173,7 @@ void ProxySession::inspect_received_data(span<const byte> received_data, PacketD
         const auto decoded_frame = decoder.next_frame();
 
         if (!decoded_frame) {
-            osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame stream could not be decoded.\n";
+            SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame stream could not be decoded.\n";
             handle_inspection_failure();
             return;
         }
@@ -192,12 +190,12 @@ void ProxySession::inspect_received_data(span<const byte> received_data, PacketD
             auto packet_data = decode_compressed_packet(wire_frame.packet_data, *compression_threshold);
 
             if (!packet_data) {
-                osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " compressed Minecraft packet could not be decoded.\n";
+                SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " compressed Minecraft packet could not be decoded.\n";
                 handle_inspection_failure();
                 return;
             }
 
-            decompressed_frame.packet_data = move(*packet_data);
+            decompressed_frame.packet_data = std::move(*packet_data);
         }
 
         const auto& packet_frame = compression_threshold ? decompressed_frame : wire_frame;
@@ -221,7 +219,7 @@ void ProxySession::inspect_frame(const MinecraftFrame& frame, PacketDirection di
             if (from_client) {
                 inspect_handshake_frame(frame);
             } else if (auto packet = decode_minecraft_packet(frame.packet_data)) {
-                publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, direction}));
+                publish_event(play_event_source.make_received_event(std::move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, direction}));
             }
 
             return;
@@ -248,11 +246,11 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     }
 
     if (auto packet = decode_minecraft_packet(frame.packet_data)) {
-        publish_event(play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, PacketDirection::ClientToServer}));
+        publish_event(play_event_source.make_received_event(std::move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Handshake, PacketDirection::ClientToServer}));
     }
 
     if (!handshake_result) {
-        osyncstream(cout) << "[ERROR] [Protocol] Handshake inspection failed because the packet was malformed or unsupported.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Handshake inspection failed because the packet was malformed or unsupported.\n";
         handle_inspection_failure();
         return;
     }
@@ -260,7 +258,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     const HandshakePacket& handshake_packet = *handshake_result;
 
     if (!supports_protocol_for_mode(proxy_mode, handshake_packet.protocol_version)) {
-        osyncstream(cout) << "[WARN] [Protocol] Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
+        SynchronizedOutput(cout) << "[WARN] [Protocol] Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
                           << "  Use m1tmc protocol-coverage --list-protocols to list supported versions.\n";
 
         close_connection();
@@ -273,7 +271,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         set_protocol_state(ProtocolState::Login);
     }
 
-    osyncstream(cout) << "[INFO] [Protocol] Handshake:\n"
+    SynchronizedOutput(cout) << "[INFO] [Protocol] Handshake:\n"
                       << "  Protocol version: " << handshake_packet.protocol_version << '\n'
                       << "  Server address:    " << handshake_packet.server_address << '\n'
                       << "  Server port:       " << handshake_packet.server_port << '\n'
@@ -282,7 +280,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
     if (proxy_mode == ProxyMode::Relay && !is_supported_interception_protocol(handshake_packet.protocol_version)) {
         disable_frame_inspection();
 
-        osyncstream(cout) << "[INFO] [Protocol] Relay mode: protocol " << handshake_packet.protocol_version
+        SynchronizedOutput(cout) << "[INFO] [Protocol] Relay mode: protocol " << handshake_packet.protocol_version
                           << " is not supported for packet inspection; continuing as raw relay.\n";
     }
 }
@@ -295,17 +293,17 @@ void ProxySession::inspect_status_frame(const MinecraftFrame& frame, PacketDirec
     auto packet = decode_minecraft_packet(frame.packet_data);
 
     if (!packet) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << get_packet_direction_name(direction) << " Status packet identifier could not be decoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << get_packet_direction_name(direction) << " Status packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
 
-    auto event = play_event_source.make_received_event(move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Status, direction});
+    auto event = play_event_source.make_received_event(std::move(*packet), {client_protocol_version.value_or(-1), ProtocolState::Status, direction});
     const bool invalid = event.decode_error.has_value() || !event.original.name;
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (invalid) {
-        osyncstream(cout) << "[ERROR] [Protocol] Status packet was malformed or unsupported.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Status packet was malformed or unsupported.\n";
         handle_inspection_failure();
     }
 }
@@ -321,13 +319,13 @@ void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, Pack
     auto packet = decode_minecraft_packet(frame.packet_data);
 
     if (!packet) {
-        osyncstream(cout) << "[ERROR] [Protocol] Configuration packet identifier could not be decoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Configuration packet identifier could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
 
     const bool finish = get_finish_configuration_identifier(context) == packet->identifier;
-    auto event = play_event_source.make_received_event(move(*packet), context);
+    auto event = play_event_source.make_received_event(std::move(*packet), context);
     const bool out_of_order = finish && (from_server ? finish_configuration_received : !finish_configuration_received);
 
     if (out_of_order) {
@@ -335,10 +333,10 @@ void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, Pack
     }
 
     const bool invalid = event.decode_error.has_value();
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (invalid) {
-        osyncstream(cout) << "[ERROR] [Protocol] Finish Configuration was malformed or out of order.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Finish Configuration was malformed or out of order.\n";
         handle_inspection_failure();
         return;
     }
@@ -349,10 +347,10 @@ void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, Pack
 
     if (from_server) {
         finish_configuration_received = true;
-        osyncstream(cout) << "[INFO] [Protocol] Server -> client FINISH CONFIGURATION\n";
+        SynchronizedOutput(cout) << "[INFO] [Protocol] Server -> client FINISH CONFIGURATION\n";
     } else {
         set_protocol_state(ProtocolState::Play);
-        osyncstream(cout) << "[INFO] [Protocol] Client -> server FINISH CONFIGURATION\nProtocol state: Configuration -> Play\n";
+        SynchronizedOutput(cout) << "[INFO] [Protocol] Client -> server FINISH CONFIGURATION\nProtocol state: Configuration -> Play\n";
     }
 }
 
@@ -360,7 +358,7 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
     auto packet = decode_minecraft_packet(frame.packet_data);
 
     if (!packet) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << get_packet_direction_name(direction) << " Play packet could not be decoded.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << get_packet_direction_name(direction) << " Play packet could not be decoded.\n";
         handle_inspection_failure();
         return;
     }
@@ -373,10 +371,10 @@ void ProxySession::inspect_play_frame(const MinecraftFrame& frame, PacketDirecti
         return;
     }
 
-    auto event = play_event_source.make_received_event(move(*packet), context);
+    auto event = play_event_source.make_received_event(std::move(*packet), context);
     event.protocol_generation = observed_generation;
     const bool decoding_failed = event.decode_error.has_value();
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (decoding_failed) {
         handle_inspection_failure();
@@ -392,7 +390,7 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
     const bool unexpected_transition = from_server ? configuration_restart_requested : !configuration_restart_requested;
 
     if (!packet.payload.empty() || unexpected_transition || interception.head()) {
-        osyncstream(cout) << "[ERROR] [Protocol] Play Configuration transition was malformed, out of order, or blocked by an active held packet.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] Play Configuration transition was malformed, out of order, or blocked by an active held packet.\n";
         handle_inspection_failure();
 
         return true;
@@ -406,11 +404,11 @@ bool ProxySession::inspect_play_state_change(const MinecraftPacket& packet, cons
         ++protocol_generation;
         update_protocol_timeout();
         publish_session_state();
-        osyncstream(cout) << "[INFO] [Protocol] Server requested Configuration; awaiting the client's acknowledgement.\n";
+        SynchronizedOutput(cout) << "[INFO] [Protocol] Server requested Configuration; awaiting the client's acknowledgement.\n";
     } else {
         finish_configuration_received = false;
         set_protocol_state(ProtocolState::Configuration);
-        osyncstream(cout) << "[INFO] [Protocol] Protocol state: Play -> Configuration\n";
+        SynchronizedOutput(cout) << "[INFO] [Protocol] Protocol state: Play -> Configuration\n";
     }
 
     for (auto& completion : completions) {
@@ -430,7 +428,7 @@ void ProxySession::disable_frame_inspection() {
         cancel_protocol_timeout();
     }
 
-    osyncstream(cout) << "[WARN] [Protocol] Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
+    SynchronizedOutput(cout) << "[WARN] [Protocol] Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
 }
 
 void ProxySession::handle_inspection_failure() {
@@ -453,7 +451,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
     const auto direction_name = get_packet_direction_name(direction);
 
     if (!decoder.append(plaintext_data)) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame buffer limit reached.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame buffer limit reached.\n";
         handle_inspection_failure();
 
         return nullopt;
@@ -465,7 +463,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
         const auto decoded_frame = decoder.next_frame();
 
         if (!decoded_frame) {
-            osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame stream could not be decoded.\n";
+            SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame stream could not be decoded.\n";
             handle_inspection_failure();
 
             return nullopt;
@@ -491,13 +489,13 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
             auto packet_data = decode_compressed_packet(wire_frame.packet_data, *frame_compression);
 
             if (!packet_data) {
-                osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " compressed Minecraft packet could not be decoded.\n";
+                SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " compressed Minecraft packet could not be decoded.\n";
                 handle_inspection_failure();
 
                 return nullopt;
             }
 
-            decompressed_frame.packet_data = move(*packet_data);
+            decompressed_frame.packet_data = std::move(*packet_data);
         }
 
         const auto& packet_frame = frame_compression ? decompressed_frame : wire_frame;
@@ -516,7 +514,7 @@ optional<vector<byte>> ProxySession::process_intercepted_data(span<const byte> p
             const auto encoded_frame = encode_minecraft_frame(wire_frame.packet_data);
 
             if (!encoded_frame) {
-                osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame could not be encoded.\n";
+                SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " Minecraft frame could not be encoded.\n";
                 close_connection();
 
                 return nullopt;
@@ -541,7 +539,7 @@ optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byt
     const auto direction_name = get_packet_direction_name(direction);
 
     if (!decryptor || !encryptor) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " agent encryption path is missing a cipher.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " agent encryption path is missing a cipher.\n";
         close_connection();
 
         return nullopt;
@@ -550,7 +548,7 @@ optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byt
     auto plaintext = decryptor->process(encrypted_data);
 
     if (!plaintext) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " agent decryption failed.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " agent decryption failed.\n";
         close_connection();
 
         return nullopt;
@@ -565,13 +563,13 @@ optional<vector<byte>> ProxySession::process_agent_encrypted_data(span<const byt
     auto encrypted_output = encryptor->process(*forwarded_data);
 
     if (!encrypted_output) {
-        osyncstream(cout) << "[ERROR] [Protocol] " << direction_name << " agent re-encryption failed.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] " << direction_name << " agent re-encryption failed.\n";
         close_connection();
 
         return nullopt;
     }
 
-    return move(*encrypted_output);
+    return std::move(*encrypted_output);
 }
 
 }

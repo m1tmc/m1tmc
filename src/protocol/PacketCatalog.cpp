@@ -24,7 +24,6 @@ using std::byte;
 using std::expected;
 using std::int32_t;
 using std::map;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -284,7 +283,7 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
 
     vector<PacketCatalogEntry> entries;
     const auto add = [&entries, protocol](ProtocolState state, PacketDirection direction, int32_t id, string name, vector<string> fields) {
-        entries.push_back({{protocol, state, direction}, id, move(name), move(fields)});
+        entries.push_back({{protocol, state, direction}, id, std::move(name), std::move(fields)});
     };
 
     constexpr auto c2s = PacketDirection::ClientToServer;
@@ -312,7 +311,7 @@ vector<PacketCatalogEntry> packet_catalog(int32_t protocol) {
         start.push_back(definition->login_layout.uuid == LoginUuidMode::Required ? "player_uuid: UUID" : "player_uuid: Optional UUID");
     }
 
-    add(ProtocolState::Login, c2s, definition->login.start, "login_start", move(start));
+    add(ProtocolState::Login, c2s, definition->login.start, "login_start", std::move(start));
     add(ProtocolState::Login, c2s, definition->login.encryption_response, "encryption_response", {
         "shared_secret: Encrypted byte array",
         definition->login_layout.signed_encryption_response ? "verify_token or signed response: selected by boolean" : "verify_token: Encrypted byte array",
@@ -460,7 +459,7 @@ expected<MinecraftPacket, string> make_packet_template(const PacketCatalogEntry&
         return unexpected("This layout needs observed packet data. Create a draft from a captured packet with the same protocol and direction.");
     }
 
-    MinecraftPacket packet{entry.identifier, move(schema.payload)};
+    MinecraftPacket packet{entry.identifier, std::move(schema.payload)};
 
     if (
         decode_packet_structure(packet, entry.context).status != StructuredDecodeStatus::Complete ||

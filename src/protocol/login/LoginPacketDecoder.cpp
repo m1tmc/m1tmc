@@ -16,7 +16,6 @@ using std::byte;
 using std::copy;
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::span;
@@ -101,7 +100,7 @@ expected<array<byte, PLAYER_UUID_BYTE_COUNT>, LoginPacketDecodeError> read_uuid(
             return unexpected(LoginPacketDecodeError::InvalidPacketData);
         }
 
-        bytes = move(*value);
+        bytes = std::move(*value);
     } else {
         const auto value = reader.read_string(36);
 
@@ -132,7 +131,7 @@ expected<array<byte, PLAYER_UUID_BYTE_COUNT>, LoginPacketDecodeError> read_uuid(
             return unexpected(LoginPacketDecodeError::InvalidPacketData);
         }
 
-        bytes = move(*decoded);
+        bytes = std::move(*decoded);
     }
 
     if (bytes.size() != PLAYER_UUID_BYTE_COUNT) {
@@ -234,7 +233,7 @@ expected<LoginStartPacket, LoginPacketDecodeError> decode_login_start_packet(spa
         return unexpected(LoginPacketDecodeError::TrailingPacketData);
     }
 
-    return LoginStartPacket{move(*username), uuid};
+    return LoginStartPacket{std::move(*username), uuid};
 }
 
 expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_request_packet(span<const byte> packet_data, const PacketContext& context) {
@@ -275,7 +274,7 @@ expected<EncryptionRequestPacket, LoginPacketDecodeError> decode_encryption_requ
         return unexpected(LoginPacketDecodeError::TrailingPacketData);
     }
 
-    return EncryptionRequestPacket{move(*server_identifier), move(*public_key), move(*verify_token), should_authenticate};
+    return EncryptionRequestPacket{std::move(*server_identifier), std::move(*public_key), std::move(*verify_token), should_authenticate};
 }
 
 expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_response_packet(span<const byte> packet_data, const PacketContext& context) {
@@ -314,7 +313,7 @@ expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_res
             return unexpected(LoginPacketDecodeError::InvalidPacketData);
         }
 
-        token = move(*value);
+        token = std::move(*value);
     } else {
         const auto salt = reader.read_signed_64_bit_integer();
 
@@ -337,7 +336,7 @@ expected<EncryptionResponsePacket, LoginPacketDecodeError> decode_encryption_res
         return unexpected(LoginPacketDecodeError::TrailingPacketData);
     }
 
-    return EncryptionResponsePacket{move(*secret), move(token)};
+    return EncryptionResponsePacket{std::move(*secret), std::move(token)};
 }
 
 expected<SetCompressionPacket, LoginPacketDecodeError> decode_set_compression_packet(span<const byte> packet_data, const PacketContext& context) {
@@ -404,7 +403,7 @@ expected<LoginSuccessPacket, LoginPacketDecodeError> decode_login_success_packet
         return unexpected(LoginPacketDecodeError::TrailingPacketData);
     }
 
-    return LoginSuccessPacket{move(*username), *uuid};
+    return LoginSuccessPacket{std::move(*username), *uuid};
 }
 
 expected<void, LoginPacketDecodeError> decode_login_acknowledged_packet(span<const byte> packet_data, const PacketContext& context) {

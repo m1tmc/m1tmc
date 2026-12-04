@@ -3,11 +3,11 @@
 #include "app/ProxyApplication.hpp"
 
 #include "ui/localization/Localization.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <csignal>
 #include <iostream>
 #include <stdexcept>
-#include <syncstream>
 #include <system_error>
 #include <utility>
 
@@ -17,8 +17,6 @@ using boost::asio::ip::tcp;
 using boost::system::error_code;
 using std::cout;
 using std::make_unique;
-using std::move;
-using std::osyncstream;
 using std::runtime_error;
 using std::string;
 using std::to_string;
@@ -26,7 +24,7 @@ using std::uint64_t;
 using std::vector;
 using std::filesystem::path;
 
-ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(move(options)), signals(context, SIGINT, SIGTERM) {
+ProxyApplication::ProxyApplication(ProxyOptions options) : ConnectionService(std::move(options)), signals(context, SIGINT, SIGTERM) {
     enable_entity_reference_preparation();
 
     signals.async_wait([this](const error_code& error, int) {
@@ -64,9 +62,9 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
     }
 
     ProxyConnectionAccess connection;
-    connection.settings = move(settings);
+    connection.settings = std::move(settings);
     connection.settings_path = settings_file.string();
-    connection.message = move(message);
+    connection.message = std::move(message);
 
     std::error_code settings_error;
     connection.settings_saved = !connection.settings.server_address.empty() &&
@@ -95,7 +93,7 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
         return save_proxy_settings(settings_file, settings);
     };
 
-    start_ui(move(connection));
+    start_ui(std::move(connection));
     context.run();
 
     shutdown();
@@ -161,7 +159,7 @@ void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
         return lines;
     };
 
-    tui = make_unique<TerminalUi>(context, read_sessions, read_history, move(drafts), read_status, move(interception), move(scripts), move(connection));
+    tui = make_unique<TerminalUi>(context, read_sessions, read_history, std::move(drafts), read_status, std::move(interception), std::move(scripts), std::move(connection));
     configure_research_workspaces(script_directory);
     tui->start();
 }
@@ -194,7 +192,7 @@ void ProxyApplication::shutdown() {
     stop_proxy();
 
     if (tui) {
-        osyncstream(cout) << community_messages().text("tui.proxyapplication.tui_closed_proxy_stopped");
+        SynchronizedOutput(cout) << community_messages().text("tui.proxyapplication.tui_closed_proxy_stopped");
     }
 }
 

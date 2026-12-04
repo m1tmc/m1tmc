@@ -28,7 +28,6 @@ using ftxui::Container::Vertical;
 using ftxui::Dimension::Fixed;
 using std::array;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -369,7 +368,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             beginning = end + 3;
         }
 
-        hint = move(remaining);
+        hint = std::move(remaining);
     }
 
     std::erase(result.shortcuts, string{});

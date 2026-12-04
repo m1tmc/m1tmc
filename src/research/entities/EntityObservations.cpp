@@ -22,7 +22,6 @@ using std::byte;
 using std::int32_t;
 using std::isfinite;
 using std::map;
-using std::move;
 using std::numeric_limits;
 using std::optional;
 using std::ostringstream;
@@ -193,7 +192,7 @@ optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
         }
     }
 
-    return ObservedItem{move(result), move(display)};
+    return ObservedItem{std::move(result), std::move(display)};
 }
 
 optional<EntityObservationMeaning> metadata_meaning(const ProtocolDefinition& definition, string_view name, const PacketField& value, const vector<byte>& payload, string_view serializer, string_view entity_type, const map<string, vector<string>>& registries) {
@@ -520,8 +519,8 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
             summary += (summary.empty() ? "" : ", ") + (meaning ? meaning->label + '=' + meaning->value : key + '=' + value);
         }
 
-        auto& observation = entity.observations[move(key)];
-        observation = {move(value), string(packet_name), event.sequence, event.elapsed_us, false, move(meaning)};
+        auto& observation = entity.observations[std::move(key)];
+        observation = {std::move(value), string(packet_name), event.sequence, event.elapsed_us, false, std::move(meaning)};
 
         return &observation;
     };
@@ -794,7 +793,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                     meaning = metadata_meaning(*definition, *name, *value, event.original.payload, serializer_name, *entity.type_name, metadata_registries);
                 }
 
-                observation = save(move(key), text.empty() ? value->value : move(text), move(meaning));
+                observation = save(std::move(key), text.empty() ? value->value : std::move(text), std::move(meaning));
             }
 
             if (observation) {
@@ -845,7 +844,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
         }
 
         for (auto& update : updates) {
-            save("Equipment: " + update.slot, move(update.item.raw), EntityObservationMeaning{EntityObservationGroup::Equipment, readable_name(update.slot), move(update.item.display)});
+            save("Equipment: " + update.slot, std::move(update.item.raw), EntityObservationMeaning{EntityObservationGroup::Equipment, readable_name(update.slot), std::move(update.item.display)});
         }
     }
 
@@ -907,7 +906,7 @@ string EntityTracker::record_observations(EntityRecord& entity, const PlayPacket
                 }
             }
 
-            save(key, value, EntityObservationMeaning{EntityObservationGroup::Effects, name ? readable_name(*name) : "Unknown effect #" + to_string(*id), move(display)});
+            save(key, value, EntityObservationMeaning{EntityObservationGroup::Effects, name ? readable_name(*name) : "Unknown effect #" + to_string(*id), std::move(display)});
         } else {
             invalidate_observations(event, packet_name, &packet);
         }

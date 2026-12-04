@@ -13,7 +13,6 @@
 namespace m1tmc {
 
 using std::array;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -141,7 +140,7 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
                 item.label = community_messages().text("tui.workspace.review_interception_target");
             }
 
-            actions.push_back(move(item));
+            actions.push_back(std::move(item));
         }
     }
 

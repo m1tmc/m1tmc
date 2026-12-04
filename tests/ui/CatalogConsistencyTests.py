@@ -196,8 +196,10 @@ def main():
 
     if options.embedded:
         header = options.embedded.read_text(encoding='utf-8')
-        embedded = header.split('R"catalog(', 1)[1].split(')catalog"', 1)[0]
-        require(embedded == canonical_file.read_text(encoding='utf-8'), 'Embedded English differs from the canonical catalog; reconfigure the build')
+        initializer = header.split('ENGLISH_CATALOG_DATA[] = {', 1)[1].split('};', 1)[0]
+        require(re.fullmatch(r"(?:\s*'\\x[0-9a-f]{2}',)+\s*", initializer), 'Embedded English must use individual byte character literals')
+        embedded = bytes(int(value, 16) for value in re.findall(r"'\\x([0-9a-f]{2})'", initializer))
+        require(embedded == canonical_file.read_bytes(), 'Embedded English differs from the canonical catalog; reconfigure the build')
 
     calls, dynamic = check_sources(options.source, messages)
     plurals = sum(isinstance(entry, dict) for entry in messages.values())

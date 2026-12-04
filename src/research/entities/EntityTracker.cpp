@@ -13,7 +13,6 @@
 namespace m1tmc {
 
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -415,7 +414,7 @@ EntityRecord* EntityTracker::create(int32_t id, const PlayPacketEvent& event) {
     record.protocol = event.original.context.protocol_version;
     current[id] = record.generation;
 
-    return &entities.emplace(record.generation, move(record)).first->second;
+    return &entities.emplace(record.generation, std::move(record)).first->second;
 }
 
 EntityRecord* EntityTracker::reference(int32_t id, const PlayPacketEvent& event) {
@@ -447,7 +446,7 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
                 entity.id,
                 entity.generation,
                 entity.world,
-                move(kind),
+                std::move(kind),
                 valid_position ? entity.position : std::nullopt,
                 dimension,
                 world_sequence
@@ -485,15 +484,15 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
     entry.direction = event.original.context.direction;
     entry.packet_id = event.original.identifier;
     entry.packet_name = packet_name;
-    entry.action = move(action);
-    entry.detail = move(detail);
+    entry.action = std::move(action);
+    entry.detail = std::move(detail);
     entry.uuid = entity.uuid;
     entry.name = entity.name;
     entry.state = entity.state;
     entry.type_name = entity.type_name;
     entry.position = entity.position;
     entry.position_issue = entity.position_issue;
-    timeline.push_back(move(entry));
+    timeline.push_back(std::move(entry));
 }
 
 void EntityTracker::record_partial_reference(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
@@ -564,7 +563,7 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
             summary = detail;
         }
 
-        append(*entity, event, packet_name, string(action), move(summary));
+        append(*entity, event, packet_name, string(action), std::move(summary));
     }
 }
 
@@ -663,8 +662,8 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
         details["resolution"] = "Target has no reliably observed spawned lifetime in this world";
     }
 
-    observed.action_details = move(details);
-    spatial->activity.push_back(move(observed));
+    observed.action_details = std::move(details);
+    spatial->activity.push_back(std::move(observed));
 }
 
 }

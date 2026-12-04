@@ -30,7 +30,6 @@ using std::cout;
 using std::enable_shared_from_this;
 using std::make_shared;
 using std::make_unique;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::streambuf;
@@ -55,12 +54,12 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         : context(context),
           terminal(context),
           timer(context),
-          sessions(move(sessions)),
-          history(move(history)),
-          drafts(move(drafts)),
-          status(move(status)),
-          interception(move(interception)),
-          scripts(move(scripts)) {
+          sessions(std::move(sessions)),
+          history(std::move(history)),
+          drafts(std::move(drafts)),
+          status(std::move(status)),
+          interception(std::move(interception)),
+          scripts(std::move(scripts)) {
         reset_workspaces();
     }
 
@@ -366,7 +365,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
                 selected_session = active.front();
             }
 
-            connection->refresh(move(selected_session), active.size());
+            connection->refresh(std::move(selected_session), active.size());
 
             if (connection->quit_requested()) {
                 context.stop();
@@ -461,7 +460,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             contents += "\x1b[0 q";
         }
 
-        auto frame = make_shared<string>(move(contents));
+        auto frame = make_shared<string>(std::move(contents));
         writing = true;
         terminal.async_write(frame, [self = shared_from_this()](const error_code& error) {
             self->writing = false;
@@ -525,7 +524,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 };
 
 TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
-    : state(make_shared<State>(context, move(sessions), move(history), move(drafts), move(status), move(interception), move(scripts))) {
+    : state(make_shared<State>(context, std::move(sessions), std::move(history), std::move(drafts), std::move(status), std::move(interception), std::move(scripts))) {
     if (connection.start) {
         TuiPreferencesAccess preferences;
         preferences.read = [owner = state.get()] { return owner->workspace->preferences_access().read(); };
@@ -534,7 +533,7 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
         };
         preferences.file = default_tui_preferences_path();
 
-        state->connection = make_unique<TuiConnection>(move(connection), move(preferences));
+        state->connection = make_unique<TuiConnection>(std::move(connection), std::move(preferences));
     }
 
     state->initialize();
@@ -542,7 +541,7 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
 
 TerminalUi::TerminalUi(io_context& context, TerminalView view)
     : state(make_shared<State>(context, SessionReader{}, HistorySnapshotReader{}, DraftWorkspaceAccess{}, StatusReader{}, InterceptionWorkspaceAccess{}, ScriptWorkspaceAccess{})) {
-    state->view = move(view);
+    state->view = std::move(view);
     state->initialize();
 }
 
@@ -567,7 +566,7 @@ void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {
     state->entities = access;
 
     if (state->workspace) {
-        state->workspace->set_entities(move(access));
+        state->workspace->set_entities(std::move(access));
     }
 }
 
@@ -575,7 +574,7 @@ void TerminalUi::set_fingerprint_workspace(FingerprintWorkspaceAccess access) {
     state->fingerprints = access;
 
     if (state->workspace) {
-        state->workspace->set_fingerprint(move(access));
+        state->workspace->set_fingerprint(std::move(access));
     }
 }
 
@@ -584,7 +583,7 @@ void TerminalUi::set_mutation_workspace(MutationWorkspaceAccess access, std::fil
     state->script_directory = script_directory;
 
     if (state->workspace) {
-        state->workspace->set_mutations(move(access), move(script_directory));
+        state->workspace->set_mutations(std::move(access), std::move(script_directory));
     }
 }
 

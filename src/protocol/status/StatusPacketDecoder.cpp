@@ -14,7 +14,6 @@ namespace m1tmc {
 
 using std::byte;
 using std::expected;
-using std::move;
 using std::span;
 using std::unexpected;
 
@@ -59,7 +58,7 @@ expected<StatusResponsePacket, StatusPacketDecodeError> decode_status_response_p
         return unexpected(StatusPacketDecodeError::TrailingPacketData);
     }
 
-    return StatusResponsePacket{move(*response_json)};
+    return StatusResponsePacket{std::move(*response_json)};
 }
 
 expected<StatusPingPacket, StatusPacketDecodeError> decode_status_ping_packet(span<const byte> packet_data) {

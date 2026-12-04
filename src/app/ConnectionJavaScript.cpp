@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "app/ConnectionService.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <iostream>
 #include <stdexcept>
-#include <syncstream>
 
 namespace m1tmc {
 
@@ -37,7 +37,7 @@ void ConnectionService::start_javascript() {
         throw std::runtime_error("Could not load JavaScript: " + loaded.error());
     }
 
-    std::osyncstream(std::cout) << "[INFO] [Script] JavaScript loaded: " << options.script_path->string() << '\n';
+    m1tmc::SynchronizedOutput(std::cout) << "[INFO] [Script] JavaScript loaded: " << options.script_path->string() << '\n';
 
     javascript_reporter = [owner = std::weak_ptr<JavaScriptRuntime>(javascript), output = std::make_shared<JavaScriptOutputState>()] {
         const auto runtime = owner.lock();
@@ -47,13 +47,13 @@ void ConnectionService::start_javascript() {
         }
 
         for (const auto& message : runtime->take_messages()) {
-            std::osyncstream(std::cout) << (message.error ? "[ERROR] [Script] JavaScript error: " : "[INFO] [Script] JavaScript: ") << message.text << '\n';
+            m1tmc::SynchronizedOutput(std::cout) << (message.error ? "[ERROR] [Script] JavaScript error: " : "[INFO] [Script] JavaScript: ") << message.text << '\n';
         }
 
         const auto status = runtime->snapshot();
 
         if (status.dropped_packets != output->dropped_packets || status.dropped_messages != output->dropped_messages) {
-            std::osyncstream(std::cout) << "[WARN] [Script] JavaScript dropped events: " << status.dropped_packets << "; dropped log messages: " << status.dropped_messages
+            m1tmc::SynchronizedOutput(std::cout) << "[WARN] [Script] JavaScript dropped events: " << status.dropped_packets << "; dropped log messages: " << status.dropped_messages
                                         << ". Proxy forwarding is unchanged.\n";
             output->dropped_packets = status.dropped_packets;
             output->dropped_messages = status.dropped_messages;

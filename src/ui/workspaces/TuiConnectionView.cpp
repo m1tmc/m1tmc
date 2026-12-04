@@ -59,7 +59,6 @@ using ftxui::Dimension::Fixed;
 using std::array;
 using std::make_shared;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -72,7 +71,7 @@ constexpr size_t MINIMUM_CONNECTION_COLUMNS = 60;
 constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 
 Element field(string label, const Component& component) {
-    auto name = paragraph(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
+    auto name = paragraph(std::move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
                 color(tui_tone_color(component->Focused() ? TuiTone::Accent : TuiTone::Muted));
     auto contents = component->Render() | color(tui_tone_color(TuiTone::Data)) | flex;
 
@@ -85,18 +84,18 @@ Element field(string label, const Component& component) {
 }
 
 Element value(string label, string contents, TuiTone tone = TuiTone::Data) {
-    auto name = paragraph(move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted));
+    auto name = paragraph(std::move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) | color(tui_tone_color(TuiTone::Muted));
     auto contents_view = paragraph(terminal_text(contents, MAXIMUM_PANEL_LINE_CHARACTERS)) | color(tui_tone_color(tone)) | flex;
 
     return hbox({name, contents_view});
 }
 
 Element group(string label) {
-    return text(move(label)) | bold | color(tui_tone_color(TuiTone::Type));
+    return text(std::move(label)) | bold | color(tui_tone_color(TuiTone::Type));
 }
 
 Component unavailable(string label) {
-    return Renderer([label = move(label)] { return text("[" + label + "]") | color(tui_tone_color(TuiTone::Muted)) | dim; });
+    return Renderer([label = std::move(label)] { return text("[" + label + "]") | color(tui_tone_color(TuiTone::Muted)) | dim; });
 }
 
 string capture_limit_label(string_view input) {
@@ -195,7 +194,7 @@ Component TuiConnection::navigation_button(string label, Page destination) {
         return tui_button_label(state, page == destination);
     };
 
-    return Button(move(label), [this, destination] { select_page(destination); }, style);
+    return Button(std::move(label), [this, destination] { select_page(destination); }, style);
 }
 
 void TuiConnection::build_home() {
@@ -272,7 +271,7 @@ void TuiConnection::build_home() {
 Component TuiConnection::input(string& contents, string placeholder, SettingsCategory category) {
     auto style = InputOption::Default();
     style.multiline = false;
-    auto component = Input(&contents, move(placeholder), style);
+    auto component = Input(&contents, std::move(placeholder), style);
     auto state = make_shared<TuiTextInput>();
     input_states.push_back(state);
     auto control = CatchEvent(component, [this, &contents, component, state](Event event) { return input_event(component, contents, *state, event); });
@@ -525,7 +524,7 @@ Element TuiConnection::screen_view() {
                      color(tui_tone_color(TuiTone::Muted));
     contents.push_back(shortcuts);
 
-    return tui_shell(vbox(move(contents)));
+    return tui_shell(vbox(std::move(contents)));
 }
 
 Element TuiConnection::navigation_view() {
@@ -640,11 +639,11 @@ Element TuiConnection::home_view() {
 
     if (mouse_columns >= 110) {
         const auto left_columns = static_cast<int>((mouse_columns - 3) / 2);
-        overview = hbox({vbox(move(connection_lines)) | size(ftxui::WIDTH, ftxui::EQUAL, left_columns), text("   "), vbox(move(lines)) | flex});
+        overview = hbox({vbox(std::move(connection_lines)) | size(ftxui::WIDTH, ftxui::EQUAL, left_columns), text("   "), vbox(std::move(lines)) | flex});
     } else {
         connection_lines.push_back(text(""));
         connection_lines.insert(connection_lines.end(), lines.begin(), lines.end());
-        overview = vbox(move(connection_lines));
+        overview = vbox(std::move(connection_lines));
     }
 
     return vbox({
@@ -696,7 +695,7 @@ Element TuiConnection::help_view() {
     lines.push_back(setup_controls->Render());
     lines.push_back(text(community_messages().text("tui.connection.f9_logs_failures_f8_status_readme_md_launcher_socket")) | color(tui_tone_color(TuiTone::Muted)));
 
-    return vbox(move(lines)) | yframe | flex;
+    return vbox(std::move(lines)) | yframe | flex;
 }
 
 Element TuiConnection::settings_view() {
@@ -808,16 +807,16 @@ Element TuiConnection::settings_view() {
         }
     }
 
-    auto details = vbox(move(lines));
+    auto details = vbox(std::move(lines));
 
     if (settings_scroll) {
         details = details | ftxui::focusPosition(0, *settings_scroll);
     }
 
-    settings_document = move(details);
+    settings_document = std::move(details);
     heading.push_back(settings_document | ftxui::vscroll_indicator | yframe | flex | ftxui::reflect(settings_viewport_area));
 
-    return vbox(move(heading));
+    return vbox(std::move(heading));
 }
 
 }

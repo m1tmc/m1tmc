@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "transport/ProxySession.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/write.hpp>
 
 #include <chrono>
 #include <iostream>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -20,9 +20,7 @@ using std::cout;
 using std::expected;
 using std::int32_t;
 using std::make_shared;
-using std::move;
 using std::optional;
-using std::osyncstream;
 using std::shared_ptr;
 using std::size_t;
 using std::string;
@@ -42,21 +40,21 @@ expected<void, string> ProxySession::queue_packet_write(PlayPacketEvent event, v
         held_sequence = event.interception->held_sequence;
     }
 
-    const bool queued = queue_write(context.direction, move(data), [this, context, identifier, sequence, held_sequence](const error_code& error, size_t) {
+    const bool queued = queue_write(context.direction, std::move(data), [this, context, identifier, sequence, held_sequence](const error_code& error, size_t) {
         string error_message;
 
         if (error) {
             error_message = error.message();
         }
 
-        publish_event(play_event_source.make_delivery_event(sequence, context, identifier, !error, move(error_message), held_sequence));
+        publish_event(play_event_source.make_delivery_event(sequence, context, identifier, !error, std::move(error_message), held_sequence));
     });
 
     if (!queued) {
         return unexpected("Packet write rejected; session closed.");
     }
 
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (connection_closed) {
         return unexpected("Session closed before packet write completed.");
@@ -73,7 +71,7 @@ bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, Pac
     refresh_network_delay();
     auto& output = outbound(direction);
     const auto milliseconds = output.delay.milliseconds;
-    const auto write = make_shared<PendingPacketWrite>(PendingPacketWrite{move(data), move(completion)});
+    const auto write = make_shared<PendingPacketWrite>(PendingPacketWrite{std::move(data), std::move(completion)});
 
     if (milliseconds) {
         write->ready_at = steady_clock::now() + std::chrono::milliseconds(milliseconds);
@@ -84,7 +82,7 @@ bool ProxySession::queue_write(PacketDirection direction, vector<byte> data, Pac
             delay_error = "Output exceeded 128 writes or 64 MiB per direction during simulated delay. Session closed; waiting traffic discarded.";
         }
 
-        osyncstream(cout) << "[ERROR] [Forwarding] Output queue exceeded 128 writes or 64 MiB per direction; closing session and discarding queued traffic.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Forwarding] Output queue exceeded 128 writes or 64 MiB per direction; closing session and discarding queued traffic.\n";
         close_connection();
 
         return false;
@@ -135,7 +133,7 @@ void ProxySession::start_write(PacketDirection direction) {
             return;
         }
 
-        osyncstream(cout) << "[WARN] [Forwarding] Socket write timed out; closing session.\n";
+        SynchronizedOutput(cout) << "[WARN] [Forwarding] Socket write timed out; closing session.\n";
         session->close_connection();
     });
     async_write(output.socket, buffer(pending_write->data), [session, direction, pending_write](const error_code& error, size_t count) {

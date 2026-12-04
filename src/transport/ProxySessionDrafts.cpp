@@ -9,7 +9,6 @@
 namespace m1tmc {
 
 using std::expected;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -158,7 +157,7 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
     event.replay_of = replay_of;
     event.draft_id = draft_id;
     const uint64_t sequence = event.sequence;
-    const auto queued = queue_packet_write(move(event), move(*encrypted));
+    const auto queued = queue_packet_write(std::move(event), std::move(*encrypted));
 
     if (!queued) {
         return unexpected(queued.error());

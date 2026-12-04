@@ -3,6 +3,7 @@
 #include "transport/ProxySession.hpp"
 
 #include "protocol/ProtocolVersion.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/error.hpp>
 #include <boost/system/system_error.hpp>
@@ -10,7 +11,6 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -25,9 +25,7 @@ using std::byte;
 using std::cout;
 using std::function;
 using std::invalid_argument;
-using std::move;
 using std::optional;
-using std::osyncstream;
 using std::shared_ptr;
 using std::string_view;
 using std::uint64_t;
@@ -37,17 +35,17 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 ProxySession::ProxySession(tcp::socket client, io_context& context, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
-    : client_endpoint(move(client), context),
+    : client_endpoint(std::move(client), context),
       server_endpoint(tcp::socket(context), context),
       interception_timer(context),
       protocol_timer(context),
       inactivity_timer(context),
       delay_rule_timer(context),
       timeouts(timeouts),
-      upstream_target(move(target)),
+      upstream_target(std::move(target)),
       proxy_mode(mode),
-      play_event_dispatcher(move(events)),
-      agent_key_store(move(keys)) {
+      play_event_dispatcher(std::move(events)),
+      agent_key_store(std::move(keys)) {
     if (!timeouts.valid()) {
         throw invalid_argument("Proxy timeouts must be positive.");
     }
@@ -81,7 +79,7 @@ bool ProxySession::is_closed() const {
 }
 
 void ProxySession::set_closed_callback(function<void()> callback) {
-    closed_callback = move(callback);
+    closed_callback = std::move(callback);
 }
 
 bool ProxySession::can_inject() const {
@@ -102,12 +100,12 @@ void ProxySession::handle_server_connect(const error_code& error) {
     }
 
     if (error) {
-        osyncstream(cout) << "[ERROR] [Connection] Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Connection] Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
         close_connection();
         return;
     }
 
-    osyncstream(cout) << "[INFO] [Connection] Server connection established | session=" << play_event_source.identity() << '\n';
+    SynchronizedOutput(cout) << "[INFO] [Connection] Server connection established | session=" << play_event_source.identity() << '\n';
     start_relay();
 }
 
@@ -171,7 +169,7 @@ void ProxySession::close_connection() {
     }
 
     auto completions = cancel_script_replacements("Session closed before replacement.");
-    const function<void()> callback = move(closed_callback);
+    const function<void()> callback = std::move(closed_callback);
     optional<PlayPacketEvent> interception_closed;
 
     if (interception.head()) {
@@ -201,13 +199,13 @@ void ProxySession::close_connection() {
     }
 
     if (interception_closed) {
-        publish_event(move(*interception_closed));
+        publish_event(std::move(*interception_closed));
     }
 
     client_endpoint.queue.cancel(operation_aborted);
     server_endpoint.queue.cancel(operation_aborted);
 
-    osyncstream(cout) << "[INFO] [Connection] Session closed. Client -> server: " << server_endpoint.written_bytes
+    SynchronizedOutput(cout) << "[INFO] [Connection] Session closed. Client -> server: " << server_endpoint.written_bytes
                       << " bytes, server -> client: " << client_endpoint.written_bytes << " bytes | session=" << play_event_source.identity() << '\n';
     if (callback) {
         callback();
@@ -241,7 +239,7 @@ void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase)
             return;
         }
 
-        osyncstream(cout) << "[WARN] [Connection] Session timed out while " << phase << ".\n";
+        SynchronizedOutput(cout) << "[WARN] [Connection] Session timed out while " << phase << ".\n";
         session->close_connection();
     });
 }
@@ -308,7 +306,7 @@ void ProxySession::schedule_inactivity_timeout() {
         }
 
         if (steady_clock::now() - session->last_activity >= session->timeouts.inactivity) {
-            osyncstream(cout) << "[WARN] [Connection] Session timed out with no network activity.\n";
+            SynchronizedOutput(cout) << "[WARN] [Connection] Session timed out with no network activity.\n";
             session->close_connection();
             return;
         }

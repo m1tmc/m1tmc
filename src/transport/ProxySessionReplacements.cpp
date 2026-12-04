@@ -13,7 +13,6 @@ using std::byte;
 using std::expected;
 using std::int64_t;
 using std::max;
-using std::move;
 using std::shared_ptr;
 using std::size_t;
 using std::string;
@@ -24,7 +23,7 @@ using std::chrono::duration_cast;
 using std::chrono::milliseconds;
 
 expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
-    const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", move(completion), move(permission), false);
+    const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", std::move(completion), std::move(permission), false);
 
     if (!armed) {
         return unexpected(armed.error());
@@ -54,7 +53,7 @@ expected<uint64_t, string> ProxySession::arm_interception_rule(const PacketRepla
         return unexpected("A native rule requires an immutable compiled rule and a name of 1..96 bytes.");
     }
 
-    return add_script_replacement(packet, direction, timeout_ms, move(name), {}, move(permission), true);
+    return add_script_replacement(packet, direction, timeout_ms, std::move(name), {}, std::move(permission), true);
 }
 
 void ProxySession::disarm_interception_rule(uint64_t id) {
@@ -82,7 +81,7 @@ vector<PacketReplacementSnapshot> ProxySession::interception_rules() {
                 view.remaining_ms = max<int64_t>(0, duration_cast<milliseconds>(rule.packet.deadline() - PacketReplacement::Clock::now()).count());
             }
 
-            result.push_back(move(view));
+            result.push_back(std::move(view));
         }
     }
 
@@ -130,10 +129,10 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
     }
 
     entry.managed = managed;
-    entry.completion = move(completion);
+    entry.completion = std::move(completion);
     entry.view.id = ++next_replacement;
     entry.view.protocol_generation = protocol_generation;
-    entry.view.name = move(name);
+    entry.view.name = std::move(name);
     entry.view.context = context;
     entry.view.identifier = packet.packet.identifier;
     entry.view.continuous = packet.rule && packet.rule->continuous;
@@ -151,7 +150,7 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
     }
 
     const auto id = entry.view.id;
-    script_replacements.push_back(move(entry));
+    script_replacements.push_back(std::move(entry));
     schedule_script_replacement_timeout();
 
     return id;
@@ -162,7 +161,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     const uint64_t sequence = event.sequence;
     expire_script_replacement();
     PacketReplacementResult result;
-    result.frame = move(frame);
+    result.frame = std::move(frame);
     ReplacementCompletion completion;
     bool reschedule_timeout = false;
 
@@ -171,7 +170,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
             continue;
         }
 
-        auto offered = rule.packet.offer(outgoing, context, sequence, move(result.frame), compression_threshold, PacketReplacement::Clock::now(), &event);
+        auto offered = rule.packet.offer(outgoing, context, sequence, std::move(result.frame), compression_threshold, PacketReplacement::Clock::now(), &event);
         const bool active = rule.packet.active();
         const bool selected = rule.managed ? offered.selected || (offered.completion && !*offered.completion) : offered.completion.has_value();
 
@@ -189,7 +188,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
                     rule.view.message = offered.completion->error();
                 }
 
-                completion = active ? rule.completion : move(rule.completion);
+                completion = active ? rule.completion : std::move(rule.completion);
             }
 
             if (!active && rule.view.permission) {
@@ -197,7 +196,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
             }
         }
 
-        result = move(offered);
+        result = std::move(offered);
 
         if (selected) {
             break;
@@ -211,7 +210,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
         schedule_script_replacement_timeout();
     }
 
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (!connection_closed) {
         output.insert(output.end(), result.frame.begin(), result.frame.end());
@@ -221,9 +220,9 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
                 result.decision = "script_replacement_failed";
             }
 
-            auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, move(result.decision), 0, 0);
-            decision.interception->replacement = move(result.replacement);
-            publish_event(move(decision));
+            auto decision = play_event_source.make_interception_event(context, outgoing.identifier, sequence, std::move(result.decision), 0, 0);
+            decision.interception->replacement = std::move(result.replacement);
+            publish_event(std::move(decision));
         }
     }
 
@@ -231,7 +230,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
         if (connection_closed) {
             completion(unexpected("Session closed before replacement."));
         } else if (result.completion) {
-            completion(move(*result.completion));
+            completion(std::move(*result.completion));
         }
     }
 }
@@ -300,7 +299,7 @@ void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_poin
         }
 
         if (rule.completion) {
-            completions.emplace_back(move(rule.completion), rule.view.message);
+            completions.emplace_back(std::move(rule.completion), rule.view.message);
         }
     }
 
@@ -309,7 +308,7 @@ void ProxySession::expire_script_replacement(PacketReplacement::Clock::time_poin
     }
 
     for (auto& [completion, reason] : completions) {
-        completion(unexpected(move(reason)));
+        completion(unexpected(std::move(reason)));
     }
 }
 
@@ -330,7 +329,7 @@ vector<ReplacementCompletion> ProxySession::cancel_script_replacements(const str
         }
 
         if (rule.completion) {
-            completions.push_back(move(rule.completion));
+            completions.push_back(std::move(rule.completion));
         }
     }
 

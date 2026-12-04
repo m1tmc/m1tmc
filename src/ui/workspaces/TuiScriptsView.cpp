@@ -9,7 +9,6 @@
 namespace m1tmc {
 
 using std::optional;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -148,7 +147,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             if (preview_name != files[selected]) {
                 preview_name = files[selected];
                 auto contents = read_script(access.directory / preview_name);
-                preview_text = contents ? move(*contents) : "";
+                preview_text = contents ? std::move(*contents) : "";
                 preview_error = contents ? "" : contents.error();
             }
 

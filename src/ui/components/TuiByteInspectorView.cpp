@@ -15,7 +15,6 @@ namespace m1tmc {
 using std::byte;
 using std::max;
 using std::min;
-using std::move;
 using std::ostringstream;
 using std::size_t;
 using std::span;
@@ -99,10 +98,10 @@ vector<string> TuiByteInspector::field_details(const PacketFieldRange& field) co
         }
     }
 
-    lines.push_back(move(masks));
+    lines.push_back(std::move(masks));
 
     if (bits != bits_label) {
-        lines.push_back(move(bits));
+        lines.push_back(std::move(bits));
     }
 
     return lines;
@@ -192,7 +191,7 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
                 line += community_messages().text("tui.byteinspector.partial_2");
             }
 
-            panel.lines.push_back(move(line));
+            panel.lines.push_back(std::move(line));
         }
 
         if (selected_field < fields.fields.size()) {

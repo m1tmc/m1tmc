@@ -4,6 +4,7 @@
 
 #include "protocol/play/PlayPacketName.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -12,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <syncstream>
 
 namespace m1tmc {
 
@@ -20,7 +20,6 @@ using std::byte;
 using std::cout;
 using std::int32_t;
 using std::min;
-using std::osyncstream;
 using std::size_t;
 using std::span;
 using std::string;
@@ -101,7 +100,7 @@ void log_play_packet_observation(const PlayPacketEvent& event, PlayLogMode log_m
         return;
     }
 
-    osyncstream output(cout);
+    SynchronizedOutput output(cout);
     output << "[INFO] [Packet] " << get_direction_name(observation.context.direction) << ' ' << phase_name(observation.context.state)
            << " packet | " << observation.name.value_or("unknown") << " | id=" << observation.identifier
            << " | " << observation.payload.size() << " bytes | session=" << event.session_id << " | sequence=" << event.sequence;
@@ -148,14 +147,14 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
 
     if (event.interception) {
         const auto& decision = *event.interception;
-        osyncstream(cout) << "[INFO] [Interception] Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
+        SynchronizedOutput(cout) << "[INFO] [Interception] Interception " << decision.held_sequence << ": " << decision.action << ", " << get_direction_name(direction)
                           << ", buffered=" << decision.buffered_frames << " frames/" << decision.buffered_bytes << " bytes, session=" << event.session_id
                           << '\n';
         return;
     }
 
     if (event.delivery) {
-        osyncstream output(cout);
+        SynchronizedOutput output(cout);
         const auto& delivery = *event.delivery;
 
         output << (delivery.written ? "[INFO] [Forwarding] " : "[ERROR] [Forwarding] ");
@@ -176,13 +175,13 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     }
 
     if (event.injected) {
-        osyncstream(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
+        SynchronizedOutput(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
                           << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
         return;
     }
 
     if (event.decode_error) {
-        osyncstream(cout) << "[WARN] [Protocol] " << get_direction_name(direction) << ' ' << phase_name(event.original.context.state)
+        SynchronizedOutput(cout) << "[WARN] [Protocol] " << get_direction_name(direction) << ' ' << phase_name(event.original.context.state)
                           << " packet failed validation | id=" << event.original.identifier << " | session=" << event.session_id
                           << " | sequence=" << event.sequence << '\n';
         return;

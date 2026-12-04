@@ -14,7 +14,6 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::max;
-using std::move;
 using std::nullopt;
 using std::numeric_limits;
 using std::optional;
@@ -56,7 +55,7 @@ expected<uint64_t, string> PacketDraftStore::create(const PacketHistoryEntry& en
 
     const uint64_t id = next_id++;
     PacketDraft draft{id, entry.sequence, entry.context, entry.packet, entry.packet.payload};
-    drafts.emplace(id, move(draft));
+    drafts.emplace(id, std::move(draft));
     retained_bytes += required_bytes;
 
     return id;
@@ -86,7 +85,7 @@ expected<void, string> PacketDraftStore::edit(uint64_t id, const vector<byte>& p
         return unexpected(encoded.error());
     }
 
-    draft.packet = move(replacement);
+    draft.packet = std::move(replacement);
     retained_bytes = other_draft_bytes + required_bytes;
 
     return {};

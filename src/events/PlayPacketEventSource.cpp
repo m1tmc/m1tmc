@@ -21,7 +21,6 @@ namespace m1tmc {
 
 using std::atomic;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -130,14 +129,14 @@ PlayPacketEvent PlayPacketEventSource::make_event(MinecraftPacket packet, const 
         name = "custom_payload";
     }
 
-    event.original = {context, packet.identifier, name, move(packet.payload)};
+    event.original = {context, packet.identifier, name, std::move(packet.payload)};
 
     return event;
 }
 
 PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packet, const PacketContext& context) {
     const auto received_at = steady_clock::now();
-    auto event = make_event(move(packet), context);
+    auto event = make_event(std::move(packet), context);
 
     event.received_at = received_at;
     event.origin = PlayPacketOrigin::Received;
@@ -146,7 +145,7 @@ PlayPacketEvent PlayPacketEventSource::make_received_event(MinecraftPacket packe
 }
 
 PlayPacketEvent PlayPacketEventSource::make_injected_event(MinecraftPacket packet, const PacketContext& context) {
-    auto event = make_event(move(packet), context);
+    auto event = make_event(std::move(packet), context);
     event.origin = PlayPacketOrigin::Injected;
     event.injected = true;
 
@@ -157,7 +156,7 @@ PlayPacketEvent PlayPacketEventSource::make_delivery_event(uint64_t send_sequenc
     auto event = make_base_event();
     event.original.context = context;
     event.original.identifier = identifier;
-    event.delivery = PlayPacketDelivery{send_sequence, written, move(error), held_sequence};
+    event.delivery = PlayPacketDelivery{send_sequence, written, std::move(error), held_sequence};
 
     return event;
 }
@@ -166,7 +165,7 @@ PlayPacketEvent PlayPacketEventSource::make_interception_event(const PacketConte
     auto event = make_base_event();
     event.original.context = context;
     event.original.identifier = identifier;
-    event.interception = PlayPacketInterception{held_sequence, move(action), frames, bytes};
+    event.interception = PlayPacketInterception{held_sequence, std::move(action), frames, bytes};
 
     return event;
 }

@@ -6,6 +6,10 @@
 
 namespace m1tmc {
 
-inline constexpr std::string_view ENGLISH_CATALOG = R"catalog(@M1TMC_ENGLISH_CATALOG@)catalog";
+inline constexpr char ENGLISH_CATALOG_DATA[] = {
+@M1TMC_ENGLISH_CATALOG@
+};
+
+inline constexpr std::string_view ENGLISH_CATALOG{ENGLISH_CATALOG_DATA, sizeof(ENGLISH_CATALOG_DATA)};
 
 }

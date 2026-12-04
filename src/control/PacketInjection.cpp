@@ -18,7 +18,6 @@ using std::errc;
 using std::expected;
 using std::from_chars;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::string;
 using std::string_view;
@@ -91,7 +90,7 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
             return unexpected("Packet compression failed.");
         }
 
-        *encoded = move(*compressed);
+        *encoded = std::move(*compressed);
     }
 
     auto frame = encode_minecraft_frame(*encoded);
@@ -100,7 +99,7 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
         return unexpected("Packet framing failed.");
     }
 
-    return move(*frame);
+    return std::move(*frame);
 }
 
 }

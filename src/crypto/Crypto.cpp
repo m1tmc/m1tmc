@@ -17,7 +17,6 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::make_unique;
-using std::move;
 using std::numeric_limits;
 using std::size_t;
 using std::span;
@@ -73,7 +72,7 @@ expected<vector<byte>, CryptoError> AesCfb8Cipher::process(span<const byte> inpu
     return output_data;
 }
 
-AesCfb8Cipher::AesCfb8Cipher(unique_ptr<Implementation> implementation) : implementation(move(implementation)) {
+AesCfb8Cipher::AesCfb8Cipher(unique_ptr<Implementation> implementation) : implementation(std::move(implementation)) {
 }
 
 expected<AesCfb8Cipher, CryptoError> AesCfb8Cipher::create(const MinecraftSharedSecret& shared_secret, bool encrypt) {
@@ -93,7 +92,7 @@ expected<AesCfb8Cipher, CryptoError> AesCfb8Cipher::create(const MinecraftShared
         return unexpected(CryptoError::CipherInitializationFailed);
     }
 
-    return AesCfb8Cipher(move(implementation));
+    return AesCfb8Cipher(std::move(implementation));
 }
 
 expected<Sha256Digest, CryptoError> sha256_digest(span<const byte> bytes) {

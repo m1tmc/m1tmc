@@ -44,7 +44,6 @@ using std::array;
 using std::byte;
 using std::expected;
 using std::make_shared;
-using std::move;
 using std::mt19937;
 using std::size_t;
 using std::string;
@@ -641,7 +640,7 @@ void test_session_lifetime_after_stop() {
     tcp::socket client(context);
     client.connect(listener.local_endpoint());
     auto accepted = listener.accept();
-    auto session = make_shared<ProxySession>(move(accepted), context,
+    auto session = make_shared<ProxySession>(std::move(accepted), context,
                                              m1tmc::UpstreamTarget{"127.0.0.1", upstream.local_endpoint().port(), upstream.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
     const weak_ptr<ProxySession> lifetime = session;
     size_t closures = 0;
@@ -702,7 +701,7 @@ void test_connect_timeout_and_refusal() {
         auto accepted = listener.accept();
         ProxyTimeouts timeouts;
         timeouts.connect = milliseconds(100);
-        auto session = make_shared<ProxySession>(move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", endpoint.port(), endpoint}, ProxyMode::Relay, nullptr, nullptr, timeouts);
+        auto session = make_shared<ProxySession>(std::move(accepted), context, m1tmc::UpstreamTarget{"127.0.0.1", endpoint.port(), endpoint}, ProxyMode::Relay, nullptr, nullptr, timeouts);
         const weak_ptr<ProxySession> lifetime = session;
         size_t closures = 0;
         session->set_closed_callback([&] { ++closures; });

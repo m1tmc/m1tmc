@@ -11,7 +11,6 @@ namespace m1tmc {
 
 using std::expected;
 using std::make_unique;
-using std::move;
 using std::optional;
 using std::shared_ptr;
 using std::size_t;
@@ -27,7 +26,7 @@ constexpr uint64_t MAXIMUM_AGENT_CLICK_AGE_MS = 250;
 }
 
 void ConnectionService::set_block_observer(BlockObserver observer) {
-    block_observer = move(observer);
+    block_observer = std::move(observer);
     configure_block_observer();
 }
 
@@ -84,7 +83,7 @@ shared_ptr<const WorldActivitySnapshot> ConnectionService::world_activity_snapsh
 
 void ConnectionService::enable_entity_reference_preparation(EntityReferencePreparation::Generate generate) {
     if (!entity_references) {
-        entity_references = make_unique<EntityReferencePreparation>(context, move(generate));
+        entity_references = make_unique<EntityReferencePreparation>(context, std::move(generate));
     }
 }
 
@@ -220,7 +219,7 @@ expected<void, string> ConnectionService::arm_world_pick(uint64_t number, WorldP
 
         binding.after_sequence = session.observation_sequence;
         const auto drops = observations->dropped_events();
-        const auto armed = observations->activity().arm_pick(move(binding));
+        const auto armed = observations->activity().arm_pick(std::move(binding));
 
         if (armed) {
             pick_session = number;
@@ -674,7 +673,7 @@ void ConnectionService::advance_agent_pick(const AgentInput& input, const WorldP
         }
     }
 
-    observations->activity().capture_client_target(binding.request, input.sequence, move(result));
+    observations->activity().capture_client_target(binding.request, input.sequence, std::move(result));
     world_pick_snapshot();
 }
 

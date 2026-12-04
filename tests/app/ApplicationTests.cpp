@@ -39,7 +39,6 @@ using std::array;
 using std::byte;
 using std::make_shared;
 using std::make_unique;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -250,7 +249,7 @@ void test_stopped_session_connect() {
     listener.accept(accepted);
 
     auto session = make_shared<ProxySession>(
-        move(accepted), context, UpstreamTarget{"127.0.0.1", listener.local_endpoint().port(), listener.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
+        std::move(accepted), context, UpstreamTarget{"127.0.0.1", listener.local_endpoint().port(), listener.local_endpoint()}, ProxyMode::Relay, nullptr, nullptr);
     const weak_ptr<ProxySession> lifetime = session;
     int closures = 0;
     session->set_closed_callback([&closures] {

@@ -19,7 +19,6 @@ namespace m1tmc {
 
 using std::array;
 using std::map;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::pair;
@@ -374,7 +373,7 @@ void detect_family_conflicts(FingerprintReport& report, size_t maximum) {
         }
 
         if (report.findings.size() < maximum) {
-            report.findings.push_back(move(conflict));
+            report.findings.push_back(std::move(conflict));
         } else {
             ++report.omitted_findings;
         }
@@ -484,7 +483,7 @@ FingerprintReport analyze_fingerprint(const FingerprintSnapshot& snapshot, Finge
         }
 
         if (context->commands) {
-            command_trees.push_back({&entry, move(*context->commands)});
+            command_trees.push_back({&entry, std::move(*context->commands)});
         }
 
         if (single_claim(entry.signal)) {

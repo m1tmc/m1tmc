@@ -12,7 +12,6 @@ namespace m1tmc {
 using std::expected;
 using std::lock_guard;
 using std::make_shared;
-using std::move;
 using std::ofstream;
 using std::shared_ptr;
 using std::uint64_t;
@@ -27,7 +26,7 @@ constexpr auto CAPTURE_FLUSH_INTERVAL = milliseconds(250);
 
 }
 
-PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPacketCaptureOptions options) : options(move(options)), output_stream(move(output_stream)) {
+PlayPacketCaptureWriter::PlayPacketCaptureWriter(ofstream output_stream, PlayPacketCaptureOptions options) : options(std::move(options)), output_stream(std::move(output_stream)) {
 }
 
 expected<void, PlayPacketCaptureError> PlayPacketCaptureWriter::write(const PlayPacketEvent& event) {
@@ -119,7 +118,7 @@ expected<shared_ptr<PlayPacketCaptureWriter>, PlayPacketCaptureError> create_pla
         return unexpected(PlayPacketCaptureError::OpenFailed);
     }
 
-    return make_shared<PlayPacketCaptureWriter>(move(output_stream), move(options));
+    return make_shared<PlayPacketCaptureWriter>(std::move(output_stream), std::move(options));
 }
 
 }

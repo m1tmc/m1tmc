@@ -57,7 +57,6 @@ using ftxui::Container::Horizontal;
 using ftxui::Dimension::Fixed;
 using std::array;
 using std::min;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -329,7 +328,7 @@ Element panel_view(const TuiPanel& panel, size_t columns, size_t rows, TuiPanelA
     auto body = vbox(content);
 
     if (area) {
-        area->source_rows = move(source_rows);
+        area->source_rows = std::move(source_rows);
         area->first_row = first;
         area->visible_rows = min(visible, count > first ? count - first : 0);
         area->maximum_offset = count > visible ? count - visible : 0;
@@ -803,7 +802,7 @@ Element tui_button_rows(const vector<Component>& buttons, const vector<string>& 
     return vbox(rows) | color(tui_tone_color(TuiTone::Muted)) | bgcolor(tui_colors().surface);
 }
 
-TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(move(activate)), controls(Horizontal({})) {
+TuiActionBar::TuiActionBar(std::function<void(unsigned char)> activate) : activate(std::move(activate)), controls(Horizontal({})) {
 }
 
 void TuiActionBar::set(const vector<TuiAction>& next, bool next_toolbar) {

@@ -13,7 +13,6 @@ namespace m1tmc {
 using std::find_if;
 using std::int32_t;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string_view;
 using std::uint64_t;
@@ -90,7 +89,7 @@ bool parse_packet_types(string_view text, vector<PacketHistoryExclusion>& types)
         }
     }
 
-    types = move(excluded);
+    types = std::move(excluded);
 
     return true;
 }
@@ -123,7 +122,7 @@ void TuiModel::reset_view() {
 }
 
 void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history, std::optional<int32_t> protocol) {
-    sessions = move(active_sessions);
+    sessions = std::move(active_sessions);
 
     for (auto bookmark = bookmarks.begin(); bookmark != bookmarks.end();) {
         if (find_session(bookmark->first.session)) {

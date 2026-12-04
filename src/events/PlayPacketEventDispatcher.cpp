@@ -13,7 +13,6 @@ namespace m1tmc {
 
 using std::invalid_argument;
 using std::lock_guard;
-using std::move;
 using std::size_t;
 using std::thread;
 using std::uint64_t;
@@ -66,11 +65,11 @@ size_t event_storage_size(const PlayPacketEvent& event) {
 }
 
 PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
-    : sink(move(sink)),
-      poll(move(poll)),
+    : sink(std::move(sink)),
+      poll(std::move(poll)),
       poll_interval(poll_interval),
-      session_sink(move(session_sink)),
-      loss_sink(move(loss_sink)),
+      session_sink(std::move(session_sink)),
+      loss_sink(std::move(loss_sink)),
       maximum_events(maximum_events),
       maximum_bytes(maximum_bytes) {
     if (!this->sink || maximum_events == 0 || maximum_bytes == 0 || poll_interval.count() <= 0) {
@@ -81,7 +80,7 @@ PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_e
 }
 
 PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
-    : PlayPacketEventDispatcher(move(sink), DEFAULT_MAXIMUM_EVENTS, DEFAULT_MAXIMUM_BYTES, move(poll), move(session_sink), move(loss_sink), poll_interval) {
+    : PlayPacketEventDispatcher(std::move(sink), DEFAULT_MAXIMUM_EVENTS, DEFAULT_MAXIMUM_BYTES, std::move(poll), std::move(session_sink), std::move(loss_sink), poll_interval) {
 }
 
 PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
@@ -113,7 +112,7 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
             event.original.name &&
             *event.original.name == "map_chunk";
 
-        queue.push_back(QueuedEvent{move(event), bytes, chunk});
+        queue.push_back(QueuedEvent{std::move(event), bytes, chunk});
         ++accepted_count;
         queued_chunks += chunk;
         queued_bytes += bytes;
@@ -205,7 +204,7 @@ void PlayPacketEventDispatcher::run() {
             }
 
             if (!queue.empty()) {
-                item = move(queue.front());
+                item = std::move(queue.front());
                 queue.pop_front();
                 queued_bytes -= item->bytes;
             }

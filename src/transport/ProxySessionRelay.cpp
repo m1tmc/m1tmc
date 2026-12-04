@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "transport/ProxySession.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/error.hpp>
 
 #include <chrono>
 #include <iostream>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -17,10 +17,8 @@ using boost::asio::error::eof;
 using boost::system::error_code;
 using std::byte;
 using std::cout;
-using std::move;
 using std::nullopt;
 using std::optional;
-using std::osyncstream;
 using std::shared_ptr;
 using std::size_t;
 using std::span;
@@ -90,7 +88,7 @@ void ProxySession::process_client_data(span<const byte> received_data) {
             return;
         }
 
-        forward(PacketDirection::ClientToServer, move(*transformed_data));
+        forward(PacketDirection::ClientToServer, std::move(*transformed_data));
         return;
     }
 
@@ -107,7 +105,7 @@ void ProxySession::process_client_data(span<const byte> received_data) {
         auto forwarded_data = process_client_encryption_boundary(received_data);
 
         if (forwarded_data) {
-            forward(PacketDirection::ClientToServer, move(*forwarded_data));
+            forward(PacketDirection::ClientToServer, std::move(*forwarded_data));
         }
 
         return;
@@ -124,13 +122,13 @@ optional<vector<byte>> ProxySession::process_client_encryption_boundary(span<con
     }
 
     if (encrypted_tail.size() > received_data.size()) {
-        osyncstream(cout) << "[ERROR] [Forwarding] Agent encryption boundary is inconsistent.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Forwarding] Agent encryption boundary is inconsistent.\n";
         close_connection();
 
         return nullopt;
     }
 
-    osyncstream(cout) << "[INFO] [Forwarding] Agent encryption boundary contained " << encrypted_tail.size() << " trailing encrypted bytes.\n";
+    SynchronizedOutput(cout) << "[INFO] [Forwarding] Agent encryption boundary contained " << encrypted_tail.size() << " trailing encrypted bytes.\n";
     const auto encrypted_output = process_agent_encrypted_data(encrypted_tail, PacketDirection::ClientToServer);
 
     if (!encrypted_output) {
@@ -159,7 +157,7 @@ void ProxySession::process_server_data(span<const byte> received_data) {
             return;
         }
 
-        forward(PacketDirection::ServerToClient, move(*transformed_data));
+        forward(PacketDirection::ServerToClient, std::move(*transformed_data));
         return;
     }
 
@@ -176,7 +174,7 @@ void ProxySession::process_server_data(span<const byte> received_data) {
         if (forwarded_data->empty()) {
             read_from_source(PacketDirection::ServerToClient);
         } else {
-            forward(PacketDirection::ServerToClient, move(*forwarded_data));
+            forward(PacketDirection::ServerToClient, std::move(*forwarded_data));
         }
 
         return;
@@ -199,7 +197,7 @@ void ProxySession::forward(PacketDirection direction, vector<byte> data) {
         };
     }
 
-    if (queue_write(direction, move(data), move(resume_read)) && read_ahead) {
+    if (queue_write(direction, std::move(data), std::move(resume_read)) && read_ahead) {
         read_from_source(direction);
     }
 }

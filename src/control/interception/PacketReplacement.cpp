@@ -14,7 +14,6 @@ namespace m1tmc {
 using std::byte;
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::string;
@@ -97,8 +96,8 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
         }
     }
 
-    permission = move(allowed);
-    request = move(validated);
+    permission = std::move(allowed);
+    request = std::move(validated);
     selected_context = context;
     replacement_deadline = selected.rule && selected.rule->continuous ? Clock::time_point::max() : now + milliseconds(timeout_ms);
 
@@ -107,7 +106,7 @@ expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& se
 
 PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing, const PacketContext& context, uint64_t sequence, vector<byte> frame, optional<int32_t> compression, Clock::time_point now, const PlayPacketEvent* event) {
     PacketReplacementResult result;
-    result.frame = move(frame);
+    result.frame = std::move(frame);
 
     if (!request) {
         return result;
@@ -181,7 +180,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
                 return result;
             }
 
-            inputs.emplace(rule.input, move(*packet));
+            inputs.emplace(rule.input, std::move(*packet));
         }
 
         const auto condition = evaluate_experiment_input(rule.condition, {}, false, inputs);
@@ -226,7 +225,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
                     return result;
                 }
 
-                assignments.push_back({edit.field, move(*value)});
+                assignments.push_back({edit.field, std::move(*value)});
             }
 
             const auto edited = edit_packet_fields(outgoing, context, assignments, MAXIMUM_PAYLOAD_BYTES);
@@ -266,8 +265,8 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
     }
 
     if (decision == "modify") {
-        result.frame = move(*encoded);
-        result.replacement = move(replacement);
+        result.frame = std::move(*encoded);
+        result.replacement = std::move(replacement);
     } else if (decision == "drop") {
         result.frame.clear();
     }

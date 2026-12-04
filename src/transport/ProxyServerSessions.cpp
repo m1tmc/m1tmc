@@ -10,7 +10,6 @@ namespace m1tmc {
 
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::shared_ptr;
 using std::size_t;
@@ -235,7 +234,7 @@ expected<void, string> ProxyServer::script_replace(uint64_t number, const Packet
         return unexpected("Session is no longer active or does not exist.");
     }
 
-    return session->arm_script_replacement(packet, direction, timeout_ms, move(completion), move(permission));
+    return session->arm_script_replacement(packet, direction, timeout_ms, std::move(completion), std::move(permission));
 }
 
 void ProxyServer::cancel_script_replacement(uint64_t number) {
@@ -253,7 +252,7 @@ expected<uint64_t, string> ProxyServer::arm_interception_rule(const SessionSnaps
         return unexpected("Session or protocol generation changed; rule not armed.");
     }
 
-    return session->arm_interception_rule(packet, direction, timeout_ms, move(name), move(permission));
+    return session->arm_interception_rule(packet, direction, timeout_ms, std::move(name), std::move(permission));
 }
 
 void ProxyServer::disarm_interception_rule(const SessionSnapshot& binding, uint64_t id) {
@@ -280,7 +279,7 @@ std::expected<void, string> ProxyServer::set_network_delay(const SessionSnapshot
         return unexpected("Network Delay session or protocol generation changed.");
     }
 
-    return session->set_network_delay(c2s, s2c, move(valid));
+    return session->set_network_delay(c2s, s2c, std::move(valid));
 }
 
 shared_ptr<ProxySession> ProxyServer::active_session(uint64_t number) const {

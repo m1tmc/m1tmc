@@ -5,6 +5,7 @@
 #include "platform/Files.hpp"
 #include "protocol/LocalEntityReference.hpp"
 #include "protocol/LocalGeometry.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
@@ -20,7 +21,6 @@
 #include <optional>
 #include <random>
 #include <stdexcept>
-#include <syncstream>
 #include <thread>
 #include <vector>
 
@@ -105,7 +105,7 @@ struct EntityReferencePreparation::State {
     void finish(const Result& prepared) {
         if (!prepared) {
             failures[current->release] = {std::chrono::steady_clock::now(), prepared.error()};
-            std::osyncstream(std::cout) << "[INFO] [Entity geometry] Minecraft " << current->release << ": " << prepared.error() << '\n';
+            m1tmc::SynchronizedOutput(std::cout) << "[INFO] [Entity geometry] Minecraft " << current->release << ": " << prepared.error() << '\n';
         } else {
             failures.erase(current->release);
         }

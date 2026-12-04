@@ -13,7 +13,6 @@ namespace m1tmc {
 using nlohmann::json;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::set;
 using std::size_t;
 using std::string;
@@ -276,7 +275,7 @@ vector<PacketSchemaCoverage> audit_play_schema(int32_t protocol_version) {
                 item.reasons.insert(item.reasons.end(), audit.conditions.begin(), audit.conditions.end());
             }
 
-            result.push_back(move(item));
+            result.push_back(std::move(item));
         }
     }
 

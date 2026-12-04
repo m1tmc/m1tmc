@@ -48,6 +48,11 @@ m1tmc_add_test(tui_localization_tests ui/TuiLocalizationTests.cpp m1tmc_ui)
 m1tmc_add_test(cli_localization_tests app/CliLocalizationTests.cpp m1tmc_connection)
 
 m1tmc_add_test(platform_files_tests core/PlatformFilesTests.cpp m1tmc_core)
+m1tmc_add_test(synchronized_output_tests core/SynchronizedOutputTests.cpp m1tmc_core)
+
+m1tmc_add_test(english_catalog_tests ui/EnglishCatalogTests.cpp m1tmc_core)
+target_include_directories(m1tmc_english_catalog_tests PRIVATE "${PROJECT_BINARY_DIR}/generated")
+target_compile_definitions(m1tmc_english_catalog_tests PRIVATE M1TMC_ENGLISH_CATALOG_FILE="${PROJECT_SOURCE_DIR}/translations/en.json")
 
 if(WIN32 AND TARGET m1tmc_ui)
     m1tmc_add_test(terminal_io_tests ui/TerminalIoWindowsTests.cpp m1tmc_ui)
@@ -66,6 +71,8 @@ m1tmc_add_test(configuration_tests protocol/ConfigurationPacketDecoderTests.cpp 
 m1tmc_add_test(packet_tests protocol/MinecraftPacketDecoderTests.cpp m1tmc_core)
 m1tmc_add_test(protocol_version_tests protocol/ProtocolVersionTests.cpp m1tmc_transport)
 m1tmc_add_test(packet_catalog_tests protocol/PacketCatalogTests.cpp m1tmc_core)
+m1tmc_add_test(block_state_publication_tests protocol/BlockStatePublicationTests.cpp m1tmc_core)
+set_tests_properties(block_state_publication_tests PROPERTIES TIMEOUT 30)
 m1tmc_add_test(protocol_coverage_tests protocol/ProtocolCoverageTests.cpp m1tmc_core)
 m1tmc_add_test(packet_structure_tests protocol/StructuredPacketTests.cpp m1tmc_core)
 m1tmc_add_test(packet_field_tests protocol/PacketFieldEditorTests.cpp m1tmc_core)
@@ -160,6 +167,8 @@ if(Python3_Interpreter_FOUND)
 
     add_test(NAME world_fixture_generation_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/world/generate.py" --check)
     set_tests_properties(world_fixture_generation_tests PROPERTIES TIMEOUT 60)
+
+    add_test(NAME world_fixture_comparison_tests COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/world/GenerationTests.py")
 
     find_package(Java 17 QUIET COMPONENTS Development)
     if(Java_FOUND AND UNIX)

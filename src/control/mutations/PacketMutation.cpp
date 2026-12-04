@@ -26,7 +26,6 @@ using std::byte;
 using std::expected;
 using std::from_chars;
 using std::istringstream;
-using std::move;
 using std::size_t;
 using std::span;
 using std::string;
@@ -426,7 +425,7 @@ expected<void, string> generate_field_cases(PacketMutationBatch& batch, const St
         }
 
         validate_case(item, source);
-        batch.cases.push_back(move(item));
+        batch.cases.push_back(std::move(item));
     }
 
     return {};
@@ -469,9 +468,9 @@ expected<void, string> generate_byte_cases(PacketMutationBatch& batch) {
         PacketMutationCase item{};
         item.index = batch.cases.size() + 1;
         item.change = "payload[" + to_string(offset) + "] xor " + to_string(mask);
-        item.packet = move(packet);
+        item.packet = std::move(packet);
         validate_case(item, source);
-        batch.cases.push_back(move(item));
+        batch.cases.push_back(std::move(item));
     }
 
     if (batch.cases.size() != recipe.count) {

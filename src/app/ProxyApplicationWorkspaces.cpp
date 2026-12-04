@@ -10,7 +10,6 @@ namespace m1tmc {
 
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -165,7 +164,7 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         return proxy->packet_snapshot(number, sequence);
     };
 
-    tui->set_entity_workspace(move(entities));
+    tui->set_entity_workspace(std::move(entities));
 
     FingerprintWorkspaceAccess fingerprints;
     fingerprints.snapshot = [this] {
@@ -176,7 +175,7 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         return proxy->fingerprint_snapshot();
     };
     fingerprints.target = options.target_host + ':' + to_string(options.target_port);
-    tui->set_fingerprint_workspace(move(fingerprints));
+    tui->set_fingerprint_workspace(std::move(fingerprints));
 
     MutationWorkspaceAccess mutations;
     mutations.generate = [this](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) -> expected<PacketMutationBatch, string> {
@@ -230,7 +229,7 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         return campaign->snapshot();
     };
 
-    tui->set_mutation_workspace(move(mutations), script_directory);
+    tui->set_mutation_workspace(std::move(mutations), script_directory);
 }
 
 }

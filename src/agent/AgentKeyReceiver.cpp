@@ -35,7 +35,6 @@ using std::byte;
 using std::enable_shared_from_this;
 using std::invalid_argument;
 using std::make_shared;
-using std::move;
 using std::nullopt;
 using std::numeric_limits;
 using std::optional;
@@ -137,9 +136,9 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     bool accepting = false;
 
     State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
-        : socket_file(move(socket_path)),
+        : socket_file(std::move(socket_path)),
           acceptor(input_output_context),
-          key_handler(move(key_handler)),
+          key_handler(std::move(key_handler)),
           registration_timeout(registration_timeout),
           maximum_connections(maximum_connections) {
     }
@@ -365,7 +364,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
 };
 
 AgentKeyReceiver::AgentKeyReceiver(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
-    : state(make_shared<State>(input_output_context, socket_path, move(key_handler), registration_timeout, maximum_connections)) {
+    : state(make_shared<State>(input_output_context, socket_path, std::move(key_handler), registration_timeout, maximum_connections)) {
     state->open(socket_path);
 }
 
@@ -374,11 +373,11 @@ AgentKeyReceiver::~AgentKeyReceiver() {
 }
 
 void AgentKeyReceiver::set_input_handler(InputHandler handler) {
-    state->input_handler = move(handler);
+    state->input_handler = std::move(handler);
 }
 
 void AgentKeyReceiver::set_input_status_handler(InputStatusHandler handler) {
-    state->input_status_handler = move(handler);
+    state->input_status_handler = std::move(handler);
 }
 
 void AgentKeyReceiver::start() {

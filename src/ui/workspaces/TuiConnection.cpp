@@ -22,7 +22,6 @@ using ftxui::Event;
 using ftxui::Mouse;
 using std::array;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -69,7 +68,7 @@ string TuiConnection::endpoint(const string& host, const string& port) {
 }
 
 TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access)
-    : access(move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(move(preferences_access)), notice(this->access.message) {
+    : access(std::move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(std::move(preferences_access)), notice(this->access.message) {
     captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
     notice_error = !notice.empty();
 
@@ -567,7 +566,7 @@ bool TuiConnection::validate_settings() {
 }
 
 void TuiConnection::refresh(std::optional<SessionSnapshot> selected_session, size_t active_connections) {
-    session = move(selected_session);
+    session = std::move(selected_session);
     connections = active_connections;
     captures->refresh();
 

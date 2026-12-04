@@ -19,7 +19,6 @@ namespace m1tmc {
 
 using boost::system::error_code;
 using std::lock_guard;
-using std::move;
 using std::unique_lock;
 
 namespace {
@@ -57,7 +56,7 @@ struct TerminalIo::State {
                 return;
             }
 
-            auto handler = move(read_handler);
+            auto handler = std::move(read_handler);
             const auto bytes = read_bytes;
             lock.unlock();
 
@@ -71,7 +70,7 @@ struct TerminalIo::State {
                 error = boost::asio::error::eof;
             }
 
-            boost::asio::post(context, [handler = move(handler), error, count] { handler(error, count); });
+            boost::asio::post(context, [handler = std::move(handler), error, count] { handler(error, count); });
         }
     }
 
@@ -84,8 +83,8 @@ struct TerminalIo::State {
                 return;
             }
 
-            auto handler = move(write_handler);
-            auto frame = move(write_frame);
+            auto handler = std::move(write_handler);
+            auto frame = std::move(write_frame);
             lock.unlock();
 
             std::size_t offset = 0;
@@ -108,7 +107,7 @@ struct TerminalIo::State {
                 offset += written;
             }
 
-            boost::asio::post(context, [handler = move(handler), error] { handler(error); });
+            boost::asio::post(context, [handler = std::move(handler), error] { handler(error); });
         }
     }
 
@@ -220,7 +219,7 @@ void TerminalIo::async_read(std::span<char> bytes, ReadHandler handler) {
     }
 
     state->read_bytes = bytes;
-    state->read_handler = move(handler);
+    state->read_handler = std::move(handler);
     state->changed.notify_all();
 }
 
@@ -231,8 +230,8 @@ void TerminalIo::async_write(std::shared_ptr<std::string> frame, WriteHandler ha
         throw std::logic_error("Terminal output is stopped or already pending");
     }
 
-    state->write_frame = move(frame);
-    state->write_handler = move(handler);
+    state->write_frame = std::move(frame);
+    state->write_handler = std::move(handler);
     state->changed.notify_all();
 }
 

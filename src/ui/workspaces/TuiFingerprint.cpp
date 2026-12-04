@@ -19,7 +19,6 @@ namespace m1tmc {
 
 using std::clamp;
 using std::min;
-using std::move;
 using std::optional;
 using std::set;
 using std::size_t;
@@ -78,7 +77,7 @@ int finding_order(FingerprintFindingKind kind) {
 
 }
 
-TuiFingerprint::TuiFingerprint(FingerprintWorkspaceAccess access) : access(move(access)) {
+TuiFingerprint::TuiFingerprint(FingerprintWorkspaceAccess access) : access(std::move(access)) {
 }
 
 void TuiFingerprint::open() {
@@ -251,7 +250,7 @@ void TuiFingerprint::rebuild() {
             finding_groups[found->second].push_back(index);
         }
 
-        finding_rows = move(grouped_rows);
+        finding_rows = std::move(grouped_rows);
     }
 
     const auto& source = evidence_snapshot();
@@ -656,7 +655,7 @@ void TuiFingerprint::begin_file(Input purpose) {
             current->saved_at_unix_us = archive->saved_at_unix_us;
         }
 
-        pending_current = move(*current);
+        pending_current = std::move(*current);
     }
 
     input_purpose = purpose;
@@ -707,13 +706,13 @@ void TuiFingerprint::select_baseline_session() {
     }
 
     chosen->saved_at_unix_us = pending_baseline->saved_at_unix_us;
-    pending_baseline = move(*chosen);
+    pending_baseline = std::move(*chosen);
     open_comparison();
 }
 
 void TuiFingerprint::show_archive(FingerprintArchive loaded) {
     cancel_input();
-    archive = move(loaded);
+    archive = std::move(loaded);
     snapshot = archive->snapshot;
     findings = analyze_fingerprint(snapshot);
     sessions = fingerprint_sessions(snapshot);
@@ -764,12 +763,12 @@ void TuiFingerprint::finish_file_input() {
     }
 
     if (input_purpose == Input::Open) {
-        show_archive(move(*loaded));
+        show_archive(std::move(*loaded));
 
         return;
     }
 
-    pending_baseline = move(*loaded);
+    pending_baseline = std::move(*loaded);
     const auto baseline_sessions = fingerprint_sessions(pending_baseline->snapshot);
 
     if (baseline_sessions.size() > 1) {
@@ -795,7 +794,7 @@ void TuiFingerprint::open_comparison() {
     }
 
     cancel_input();
-    comparison = move(*result);
+    comparison = std::move(*result);
     comparing = true;
     comparison_evidence = false;
     comparison_after = true;

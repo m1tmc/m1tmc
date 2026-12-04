@@ -9,7 +9,6 @@
 
 namespace m1tmc {
 
-using std::move;
 using std::size_t;
 using std::string;
 using std::to_string;
@@ -17,14 +16,14 @@ using std::vector;
 
 TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, TerminalLog& logs)
     : context_menu([this](unsigned char value) { activate_context_action(value); }),
-      sessions(move(sessions)),
-      history(move(history)),
+      sessions(std::move(sessions)),
+      history(std::move(history)),
       drafts(drafts),
-      status(move(status)),
+      status(std::move(status)),
       logs(logs),
-      repeater(move(drafts)),
-      intercept(move(interception)),
-      scripts(move(scripts)),
+      repeater(std::move(drafts)),
+      intercept(std::move(interception)),
+      scripts(std::move(scripts)),
       action_bar([this](unsigned char value) { key(value); }),
       section_bar([this](unsigned char value) { key(value); }) {
     build_controls();
@@ -32,7 +31,7 @@ TuiWorkspace::TuiWorkspace(SessionReader sessions, HistorySnapshotReader history
 
 void TuiWorkspace::set_preferences_file(std::filesystem::path file) {
     cancel_drag();
-    preferences_file = move(file);
+    preferences_file = std::move(file);
 
     const auto loaded = load_tui_preferences(preferences_file);
     preferences = loaded ? *loaded : TuiPreferences{};
@@ -107,19 +106,19 @@ void TuiWorkspace::save_preferences() {
 
 void TuiWorkspace::set_entities(EntityWorkspaceAccess access) {
     view_dirty = true;
-    entities = TuiEntities(move(access));
+    entities = TuiEntities(std::move(access));
 }
 
 void TuiWorkspace::set_fingerprint(FingerprintWorkspaceAccess access) {
     view_dirty = true;
-    fingerprint = TuiFingerprint(move(access));
+    fingerprint = TuiFingerprint(std::move(access));
 }
 
 void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem::path directory) {
     file_click.reset();
     view_dirty = true;
     campaigns = TuiCampaigns(directory.empty() ? std::filesystem::path("m1tmc-campaigns") : directory.parent_path() / "campaigns");
-    mutations = TuiMutations(move(access), move(directory));
+    mutations = TuiMutations(std::move(access), std::move(directory));
 }
 
 std::optional<std::uint64_t> TuiWorkspace::selected_session() const {

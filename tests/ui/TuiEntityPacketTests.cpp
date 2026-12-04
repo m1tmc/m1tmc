@@ -51,7 +51,6 @@ using std::byte;
 using std::cout;
 using std::expected;
 using std::int32_t;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -110,7 +109,7 @@ struct EntityPacketFixture {
         packet.sequence = sequence;
         packet.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, event.direction};
         packet.original.identifier = event.packet_id;
-        packet.original.payload = move(payload);
+        packet.original.payload = std::move(payload);
         history.record(packet);
     }
 
@@ -127,7 +126,7 @@ struct EntityPacketFixture {
                     record.name = "Bob";
                 }
 
-                snapshot.entries.push_back(move(record));
+                snapshot.entries.push_back(std::move(record));
                 snapshot.matches = 1;
             }
 
@@ -146,8 +145,8 @@ struct EntityPacketFixture {
                     entry.name = "Bob";
                 }
 
-                snapshot.lifetimes.push_back(move(lifetime));
-                snapshot.entries.push_back(move(entry));
+                snapshot.lifetimes.push_back(std::move(lifetime));
+                snapshot.entries.push_back(std::move(entry));
                 snapshot.matching_lifetimes = 1;
                 snapshot.matching_events = 1;
             }

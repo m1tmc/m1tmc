@@ -5,10 +5,10 @@
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <algorithm>
 #include <iostream>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -20,9 +20,7 @@ using std::expected;
 using std::int32_t;
 using std::int64_t;
 using std::max;
-using std::move;
 using std::optional;
-using std::osyncstream;
 using std::shared_ptr;
 using std::size_t;
 using std::string;
@@ -162,7 +160,7 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
     auto packet = decode_minecraft_packet(packet_frame.packet_data);
 
     if (!packet) {
-        osyncstream(cout) << "[WARN] [Interception] " << direction << " Play packet could not be decoded for inspection.\n";
+        SynchronizedOutput(cout) << "[WARN] [Interception] " << direction << " Play packet could not be decoded for inspection.\n";
         handle_inspection_failure();
 
         return false;
@@ -175,11 +173,11 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
         return false;
     }
 
-    auto event = play_event_source.make_received_event(move(*packet), context);
+    auto event = play_event_source.make_received_event(std::move(*packet), context);
     event.protocol_generation = observed_generation;
 
     if (event.decode_error) {
-        publish_event(move(event));
+        publish_event(std::move(event));
         handle_inspection_failure();
 
         return false;
@@ -199,7 +197,7 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
                                context.direction == interception.direction();
 
     if (!script_active && !manual_active) {
-        publish_event(move(event));
+        publish_event(std::move(event));
 
         if (connection_closed) {
             return false;
@@ -213,9 +211,9 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
     const MinecraftPacket outgoing{event.original.identifier, event.original.payload};
 
     if (script_active) {
-        stage_script_replacement(move(event), outgoing, move(*frame), output);
+        stage_script_replacement(std::move(event), outgoing, std::move(*frame), output);
     } else {
-        stage_manual_interception(move(event), outgoing, move(*frame), output);
+        stage_manual_interception(std::move(event), outgoing, std::move(*frame), output);
     }
 
     return !connection_closed;
@@ -228,14 +226,14 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
     const int32_t held_identifier = previous_head ? previous_head->packet.identifier : outgoing.identifier;
     const size_t held_frames = interception.queued_frames();
     const size_t held_bytes = interception.queued_bytes();
-    auto result = interception.offer(outgoing, context, event.sequence, move(frame), PacketInterception::Clock::now());
+    auto result = interception.offer(outgoing, context, event.sequence, std::move(frame), PacketInterception::Clock::now());
 
     if (result.step == InterceptionStep::Held) {
         interception_generation = protocol_generation;
         interception_compression = compression_threshold;
     }
 
-    publish_event(move(event));
+    publish_event(std::move(event));
 
     if (connection_closed) {
         return;
@@ -253,7 +251,7 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
 
             schedule_interception_timeout();
             auto decision = play_event_source.make_interception_event(head->context, head->packet.identifier, head->sequence, "held", interception.queued_frames(), interception.queued_bytes());
-            publish_event(move(decision));
+            publish_event(std::move(decision));
             break;
         }
         case InterceptionStep::TimeoutForward:
@@ -327,7 +325,7 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
             return release_failed("Interception encryption failed; session closed.");
         }
 
-        encrypted_output = move(*encrypted);
+        encrypted_output = std::move(*encrypted);
     }
 
     string decision_action;
@@ -347,14 +345,14 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
             break;
     }
 
-    auto decision = play_event_source.make_interception_event(context, identifier, sequence, move(decision_action), frames, bytes);
+    auto decision = play_event_source.make_interception_event(context, identifier, sequence, std::move(decision_action), frames, bytes);
     const bool edited = replacement.has_value();
-    decision.interception->replacement = move(replacement);
+    decision.interception->replacement = std::move(replacement);
 
     if (encrypted_output.empty()) {
-        publish_event(move(decision));
+        publish_event(std::move(decision));
     } else {
-        const auto queued = queue_packet_write(move(decision), move(encrypted_output));
+        const auto queued = queue_packet_write(std::move(decision), std::move(encrypted_output));
 
         if (!queued) {
             return queued.error();

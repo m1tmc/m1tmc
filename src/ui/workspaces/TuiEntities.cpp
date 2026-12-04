@@ -18,7 +18,6 @@ namespace m1tmc {
 using std::clamp;
 using std::getline;
 using std::istringstream;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -42,7 +41,7 @@ size_t shifted(size_t index, int offset, size_t count) {
 
 }
 
-TuiEntities::TuiEntities(EntityWorkspaceAccess access) : access(move(access)) {
+TuiEntities::TuiEntities(EntityWorkspaceAccess access) : access(std::move(access)) {
     if (!this->access.aliases_file.empty()) {
         const auto loaded = aliases.load(this->access.aliases_file);
 
@@ -125,7 +124,7 @@ bool TuiEntities::retain_packet() {
         return false;
     }
 
-    packet = move(*retained);
+    packet = std::move(*retained);
     paused = true;
     message.clear();
 
@@ -144,7 +143,7 @@ void TuiEntities::open_packet(bool bytes) {
         istringstream description(describe_packet(packet->packet, packet->context));
 
         for (string line; getline(description, line);) {
-            packet_description.push_back(move(line));
+            packet_description.push_back(std::move(line));
         }
     }
 
@@ -160,7 +159,7 @@ optional<PacketHistoryEntry> TuiEntities::packet_for_draft() {
 }
 
 void TuiEntities::report(string text) {
-    message = move(text);
+    message = std::move(text);
 }
 
 void TuiEntities::open(optional<uint64_t> next_session) {
@@ -342,7 +341,7 @@ void TuiEntities::reload_history() {
     const auto* previous = selected_event();
     const auto sequence = previous ? previous->sequence : 0;
     auto all = access.history(*session, *history_id, 0);
-    lifetimes = move(all.lifetimes);
+    lifetimes = std::move(all.lifetimes);
     matching_lifetimes = all.matching_lifetimes;
     timeline = access.history(*session, *history_id, history_generation);
 

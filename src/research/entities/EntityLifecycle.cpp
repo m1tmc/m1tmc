@@ -17,7 +17,6 @@ namespace m1tmc {
 
 using std::byte;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::ostringstream;
 using std::size_t;
@@ -150,7 +149,7 @@ void EntityTracker::set_local_profile(string name, const std::array<byte, 16>& u
     }
 
     local_uuid = output.str();
-    local_name = move(name);
+    local_name = std::move(name);
 }
 
 void EntityTracker::record_world_change(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
@@ -404,7 +403,7 @@ void EntityTracker::record_profiles(const PlayPacketEvent& event, const Structur
         }
 
         auto skin = read_skin(profile ? profile->children : item.children, event.original.payload, event.sequence);
-        updates.emplace_back(uuid->value, Profile{*name, event.sequence, move(skin), {}});
+        updates.emplace_back(uuid->value, Profile{*name, event.sequence, std::move(skin), {}});
     }
 
     for (const auto& [uuid, profile] : updates) {

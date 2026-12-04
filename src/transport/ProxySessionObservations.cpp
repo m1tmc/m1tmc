@@ -10,7 +10,6 @@ namespace m1tmc {
 using std::expected;
 using std::int32_t;
 using std::make_shared;
-using std::move;
 using std::optional;
 using std::shared_ptr;
 using std::string;
@@ -133,14 +132,14 @@ void ProxySession::enable_history() {
 
 void ProxySession::set_packet_observer(PacketObserver observer) {
     if (observer) {
-        packet_observer = make_shared<PacketObserver>(move(observer));
+        packet_observer = make_shared<PacketObserver>(std::move(observer));
     } else {
         packet_observer.reset();
     }
 }
 
 void ProxySession::set_fingerprint_collector(shared_ptr<FingerprintCollector> collector, uint64_t session) {
-    fingerprint_collector = move(collector);
+    fingerprint_collector = std::move(collector);
     fingerprint_session = session;
 }
 
@@ -223,7 +222,7 @@ void ProxySession::publish_event(PlayPacketEvent event) {
     }
 
     if (play_event_dispatcher) {
-        play_event_dispatcher->publish(move(event));
+        play_event_dispatcher->publish(std::move(event));
     }
 }
 

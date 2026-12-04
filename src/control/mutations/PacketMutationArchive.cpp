@@ -19,7 +19,6 @@ using nlohmann::json;
 using std::expected;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::runtime_error;
 using std::size_t;
 using std::string;
@@ -105,7 +104,7 @@ json case_json(const PacketMutationCase& item, const string& batch_id) {
         {"change", item.change},
         {"status", packet_mutation_status_name(item.status)},
         {"reason", item.reason},
-        {"payload_hex", move(payload)}
+        {"payload_hex", std::move(payload)}
     };
 }
 
@@ -122,7 +121,7 @@ json batch_json(const PacketMutationBatch& batch) {
         {"batch_id", batch.id},
         {"source", source_json(batch.source)},
         {"recipe", recipe_json(batch.recipe)},
-        {"cases", move(cases)}
+        {"cases", std::move(cases)}
     };
 }
 
@@ -142,7 +141,7 @@ PacketMutationSource read_source(const json& saved) {
     source.packet.identifier = static_cast<int32_t>(unsigned_number(saved.at("packet_id"), std::numeric_limits<int32_t>::max()));
     auto payload = parse_packet_hex(text_value(saved.at("payload_hex"), 2 * MAXIMUM_MUTATION_PAYLOAD));
     check(payload.has_value(), "Source payload contains invalid hexadecimal bytes.");
-    source.packet.payload = move(*payload);
+    source.packet.payload = std::move(*payload);
 
     return source;
 }

@@ -6,7 +6,6 @@
 
 namespace m1tmc {
 
-using std::move;
 using std::size_t;
 using std::string;
 using std::uint64_t;
@@ -56,7 +55,7 @@ void add_field_range(const PacketField& field, const string& path, size_t payloa
     }
 
     if (range.length != 0) {
-        ranges.push_back(move(range));
+        ranges.push_back(std::move(range));
     }
 }
 

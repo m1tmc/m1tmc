@@ -23,7 +23,6 @@ using std::istringstream;
 using std::make_shared;
 using std::max;
 using std::min;
-using std::move;
 using std::nullopt;
 using std::size_t;
 using std::string;
@@ -163,7 +162,7 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         Responses
     };
 
-    State(io_context& context, Send send, SessionReader sessions) : timer(context), send(move(send)), sessions(move(sessions)) {}
+    State(io_context& context, Send send, SessionReader sessions) : timer(context), send(std::move(send)), sessions(std::move(sessions)) {}
 
     bool pending_write() const {
         return any_of(record.cases.begin(), record.cases.end(), [](const PacketCampaignCase& item) {
@@ -225,7 +224,7 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
         cancel_timer();
 
         record.status = status;
-        record.message = move(message);
+        record.message = std::move(message);
         cancel_remaining_cases();
     }
 
@@ -532,7 +531,7 @@ struct PacketCampaignRunner::State : std::enable_shared_from_this<State> {
     steady_clock::time_point response_deadline;
 };
 
-PacketCampaignRunner::PacketCampaignRunner(io_context& context, Send send, SessionReader sessions) : state(make_shared<State>(context, move(send), move(sessions))) {
+PacketCampaignRunner::PacketCampaignRunner(io_context& context, Send send, SessionReader sessions) : state(make_shared<State>(context, std::move(send), std::move(sessions))) {
 }
 
 PacketCampaignRunner::~PacketCampaignRunner() {
@@ -607,7 +606,7 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
             item.error = candidate.reason.substr(0, MAXIMUM_CAMPAIGN_ERROR_CHARACTERS);
         }
 
-        record.cases.push_back(move(item));
+        record.cases.push_back(std::move(item));
     }
 
     if (sendable == 0) {
@@ -616,7 +615,7 @@ expected<void, string> PacketCampaignRunner::start(uint64_t number, const Packet
 
     state->cancel_timer();
     record.run_id = state->next_run++;
-    state->record = move(record);
+    state->record = std::move(record);
     state->batch = batch;
     state->binding = *active;
     state->permission = std::move(permission);

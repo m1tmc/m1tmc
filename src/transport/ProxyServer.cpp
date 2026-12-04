@@ -3,10 +3,10 @@
 #include "transport/ProxyServer.hpp"
 
 #include "transport/ProxySession.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <iostream>
 #include <stdexcept>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -17,8 +17,6 @@ using boost::system::error_code;
 using std::cout;
 using std::invalid_argument;
 using std::make_shared;
-using std::move;
-using std::osyncstream;
 using std::shared_ptr;
 using std::uint64_t;
 using std::weak_ptr;
@@ -26,11 +24,11 @@ using std::weak_ptr;
 ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, shared_ptr<PlayPacketEventDispatcher> events, shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts)
     : context(context),
       acceptor(context),
-      target(move(target)),
+      target(std::move(target)),
       mode(mode),
       timeouts(timeouts),
-      events(move(events)),
-      keys(move(keys)) {
+      events(std::move(events)),
+      keys(std::move(keys)) {
     acceptor.open(listen_endpoint.protocol());
 #ifndef _WIN32
     acceptor.set_option(tcp::acceptor::reuse_address(true));
@@ -54,8 +52,8 @@ void ProxyServer::start() {
 
     started = true;
     const auto endpoint = listen_endpoint();
-    osyncstream(cout) << "[INFO] [Listener] Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
-    osyncstream(cout) << "[INFO] [Listener] Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port()
+    SynchronizedOutput(cout) << "[INFO] [Listener] Listening on " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
+    SynchronizedOutput(cout) << "[INFO] [Listener] Forwarding to " << target.host << ':' << target.port << " (" << target.endpoint.address().to_string() << ':' << target.endpoint.port()
                       << ")\n";
     accept_client();
 }
@@ -69,7 +67,7 @@ void ProxyServer::stop() {
     error_code ignored;
     acceptor.close(ignored);
 
-    SessionMap closing_sessions = move(*sessions);
+    SessionMap closing_sessions = std::move(*sessions);
     sessions->clear();
     packet_observer.reset();
     const shared_ptr<SessionClosedObserver> observer_lifetime = session_closed_observer;
@@ -98,7 +96,7 @@ void ProxyServer::enable_history() {
 }
 
 void ProxyServer::set_packet_observer(PacketObserver observer) {
-    packet_observer = make_shared<PacketObserver>(move(observer));
+    packet_observer = make_shared<PacketObserver>(std::move(observer));
 
     for (const auto& [number, session] : *sessions) {
         observe_session(number, session);
@@ -106,7 +104,7 @@ void ProxyServer::set_packet_observer(PacketObserver observer) {
 }
 
 void ProxyServer::set_session_closed_observer(SessionClosedObserver observer) {
-    *session_closed_observer = move(observer);
+    *session_closed_observer = std::move(observer);
 }
 
 void ProxyServer::observe_session(uint64_t number, const shared_ptr<ProxySession>& session) {
@@ -132,7 +130,7 @@ void ProxyServer::accept_client() {
             return;
         }
 
-        server->handle_client_accept(move(*client), error);
+        server->handle_client_accept(std::move(*client), error);
     });
 }
 
@@ -142,7 +140,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     }
 
     if (error) {
-        osyncstream(cout) << "[ERROR] [Listener] Client accept failed: " << error.message() << '\n';
+        SynchronizedOutput(cout) << "[ERROR] [Listener] Client accept failed: " << error.message() << '\n';
         accept_client();
         return;
     }
@@ -150,7 +148,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     if (sessions->size() >= MAXIMUM_ACTIVE_SESSIONS) {
         error_code ignored_error;
         client.close(ignored_error);
-        osyncstream(cout) << "[WARN] [Listener] Active session limit reached; new connection rejected.\n";
+        SynchronizedOutput(cout) << "[WARN] [Listener] Active session limit reached; new connection rejected.\n";
         accept_client();
         return;
     }
@@ -159,10 +157,10 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     const tcp::endpoint endpoint = client.remote_endpoint(endpoint_error);
 
     if (!endpoint_error) {
-        osyncstream(cout) << "[INFO] [Listener] Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
+        SynchronizedOutput(cout) << "[INFO] [Listener] Client connected from " << endpoint.address().to_string() << ':' << endpoint.port() << '\n';
     }
 
-    const auto session = make_shared<ProxySession>(move(client), context, target, mode, events, keys, timeouts);
+    const auto session = make_shared<ProxySession>(std::move(client), context, target, mode, events, keys, timeouts);
     const uint64_t number = next_session++;
     sessions->emplace(number, session);
 
@@ -195,7 +193,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         session->enable_history();
     }
 
-    osyncstream(cout) << "[INFO] [Listener] Session " << number << " opened.\n";
+    SynchronizedOutput(cout) << "[INFO] [Listener] Session " << number << " opened.\n";
     session->connect_to_server();
     accept_client();
 }

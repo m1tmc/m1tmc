@@ -24,7 +24,6 @@ using std::byte;
 using std::expected;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::runtime_error;
 using std::size_t;
 using std::string;
@@ -157,7 +156,7 @@ vector<byte> read_payload(const json& value) {
         throw runtime_error(decoded.error());
     }
 
-    return move(*decoded);
+    return std::move(*decoded);
 }
 
 json packet_json(const MinecraftPacket& packet) {
@@ -261,7 +260,7 @@ json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 5) {
     json result{
         {"analyzed_evidence", report.analyzed_evidence},
         {"omitted_evidence", report.omitted_evidence},
-        {"findings", move(findings)}
+        {"findings", std::move(findings)}
     };
 
     if (version >= 2) {
@@ -479,7 +478,7 @@ vector<uint64_t> fingerprint_sessions(const FingerprintSnapshot& snapshot) {
 expected<FingerprintArchive, string> make_fingerprint_archive(const FingerprintSnapshot& snapshot, uint64_t session, string target) {
     FingerprintArchive archive;
     archive.snapshot = snapshot;
-    archive.target = move(target);
+    archive.target = std::move(target);
     archive.session = session;
     archive.saved_at_unix_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
@@ -515,7 +514,7 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
             {"target", archive.target},
             {"session_scope", archive.session},
             {"collector_totals", stats_json(archive.snapshot.stats)},
-            {"evidence", move(evidence)},
+            {"evidence", std::move(evidence)},
             {"report", report_json(archive.snapshot)}
         };
 

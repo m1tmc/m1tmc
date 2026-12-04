@@ -15,7 +15,6 @@ namespace m1tmc {
 
 using std::array;
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -129,7 +128,7 @@ void record_campaign_response(PacketCampaignResponses& responses, const PlayPack
     };
 
     responses.retained_bytes += retained;
-    responses.packets.push_back(move(response));
+    responses.packets.push_back(std::move(response));
 }
 
 string describe_campaign_responses(const PacketCampaignResponses& responses) {

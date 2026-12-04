@@ -20,7 +20,6 @@ namespace m1tmc {
 
 using std::int32_t;
 using std::min;
-using std::move;
 using std::optional;
 using std::ostringstream;
 using std::size_t;
@@ -229,7 +228,7 @@ void position_lines(vector<string>& lines, const optional<EntityPosition>& posit
         status += community_messages().text("tui.entities.paused_snapshot");
     }
 
-    lines.push_back(move(status));
+    lines.push_back(std::move(status));
 
     if (position) {
         lines.push_back(community_messages().text("tui.entities.position_evidence_sequence", {{"position_packet_name", position->packet_name}, {"position_sequence", to_string(position->sequence)}, {"position_elapsed_us", elapsed(position->elapsed_us)}}));
@@ -419,7 +418,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
             }
 
             page.primary.row_keys.push_back(to_string(entity.generation));
-            page.primary.lines.push_back(move(row));
+            page.primary.lines.push_back(std::move(row));
             page.primary.styles.push_back({
                 {12, identity.size(), TuiTone::Value},
                 {12 + identity.size(), page.primary.lines.back().size() - 12 - identity.size(), TuiTone::Field}
@@ -447,7 +446,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
             empty = community_messages().text("tui.entities.no_retained_lifetimes_earlier_entity_data_expired");
         }
 
-        page.primary.lines = {move(empty)};
+        page.primary.lines = {std::move(empty)};
     }
 
     if (packet_view) {

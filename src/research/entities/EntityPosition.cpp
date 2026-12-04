@@ -11,7 +11,6 @@ namespace m1tmc {
 
 using std::byte;
 using std::int32_t;
-using std::move;
 using std::optional;
 using std::size_t;
 using std::string;
@@ -215,7 +214,7 @@ void EntityTracker::record_position(EntityRecord& entity, const PlayPacketEvent&
     position.direction = event.original.context.direction;
     position.packet_name = packet_name;
     position.relative = relative;
-    entity.position = move(position);
+    entity.position = std::move(position);
     entity.position_issue.clear();
 
     if (

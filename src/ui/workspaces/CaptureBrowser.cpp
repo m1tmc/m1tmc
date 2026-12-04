@@ -20,7 +20,6 @@ namespace m1tmc {
 
 using ftxui::Renderer;
 using std::clamp;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -49,7 +48,7 @@ string lower(string text) {
 }
 
 CaptureBrowser::CaptureBrowser(CaptureIndex& index, CaptureInspectionOptions options, CaptureFileAccess files)
-    : index(index), options(move(options)), files(move(files)), action_bar([this](unsigned char value) { key(value); }) {
+    : index(index), options(std::move(options)), files(std::move(files)), action_bar([this](unsigned char value) { key(value); }) {
     root = Renderer(action_bar.component(), [this] { return screen_view(); });
     statistics_view = this->options.statistics;
     filter();
@@ -212,7 +211,7 @@ void CaptureBrowser::load() {
         return;
     }
 
-    current = move(*record);
+    current = std::move(*record);
 
     if (!current->original && current->replacement) {
         payload_variant = CapturePayloadSelection::Replacement;
@@ -231,7 +230,7 @@ void CaptureBrowser::load() {
     string line;
 
     while (std::getline(description, line)) {
-        details.push_back(move(line));
+        details.push_back(std::move(line));
     }
 
     if (comparison_view) {
@@ -269,7 +268,7 @@ void CaptureBrowser::refresh_comparison() {
     string line;
 
     while (std::getline(text, line)) {
-        comparison.push_back(move(line));
+        comparison.push_back(std::move(line));
     }
 }
 
@@ -401,7 +400,7 @@ void CaptureBrowser::apply_input() {
                 return;
             }
 
-            options.hex = move(*parsed);
+            options.hex = std::move(*parsed);
         }
     } else if (editing == Input::Name) {
         name_filter = lower(input);
@@ -673,7 +672,7 @@ bool CaptureBrowser::key(unsigned char value) {
         if (!selected) {
             message = selected.error();
         } else {
-            baseline = move(*selected);
+            baseline = std::move(*selected);
             message = community_messages().text("tui.capturebrowser.pinned_baseline_l_b_replaces_it_b_clears_it", {{"baseline_line", to_string(baseline->line)}, {"baseline_variant", string(capture_payload_name(baseline->variant))}});
 
             if (comparison_view) {

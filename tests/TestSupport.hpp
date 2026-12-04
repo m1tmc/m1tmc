@@ -56,6 +56,21 @@ inline void require(bool condition, string_view message, std::source_location lo
     }
 }
 
+template <typename Function>
+void run_case(string_view name, Function&& test) {
+    std::fprintf(stderr, "RUN: %.*s\n", static_cast<int>(name.size()), name.data());
+    std::fflush(stderr);
+
+    try {
+        std::forward<Function>(test)();
+    } catch (const std::exception& error) {
+        throw runtime_error(string(name) + ": " + error.what());
+    }
+
+    std::fprintf(stderr, "PASS: %.*s\n", static_cast<int>(name.size()), name.data());
+    std::fflush(stderr);
+}
+
 template <typename Context, typename Predicate>
 void run_until(Context& context, Predicate complete, string_view message, std::source_location location = std::source_location::current()) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);

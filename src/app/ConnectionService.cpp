@@ -3,6 +3,7 @@
 #include "app/ConnectionService.hpp"
 
 #include "ui/localization/Localization.hpp"
+#include "platform/SynchronizedOutput.hpp"
 
 #include <boost/asio/error.hpp>
 #include <boost/system/system_error.hpp>
@@ -10,7 +11,6 @@
 #include <exception>
 #include <iostream>
 #include <stdexcept>
-#include <syncstream>
 #include <utility>
 
 namespace m1tmc {
@@ -24,9 +24,7 @@ using std::cout;
 using std::expected;
 using std::make_shared;
 using std::make_unique;
-using std::move;
 using std::optional;
-using std::osyncstream;
 using std::runtime_error;
 using std::shared_ptr;
 using std::size_t;
@@ -69,7 +67,7 @@ void schedule_agent_key_expiry(const shared_ptr<AgentKeyStore>& store, const sha
 
 }
 
-ConnectionService::ConnectionService(ProxyOptions initial) : options(move(initial)) {
+ConnectionService::ConnectionService(ProxyOptions initial) : options(std::move(initial)) {
 }
 
 ConnectionService::~ConnectionService() {
@@ -78,7 +76,7 @@ ConnectionService::~ConnectionService() {
 }
 
 void ConnectionService::set_packet_observer(ProxyServer::PacketObserver observer) {
-    packet_observer = move(observer);
+    packet_observer = std::move(observer);
 }
 
 expected<void, string> ConnectionService::begin_start(const ProxySettings& settings) {
@@ -114,7 +112,7 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
         parsed->play_log = *log;
     }
 
-    options = move(*parsed);
+    options = std::move(*parsed);
     connection_status = {
         .state = ProxyConnectionState::Starting,
         .server = connection_address(options.target_host, options.target_port),
@@ -220,14 +218,14 @@ void ConnectionService::start_agent() {
     try {
         agent = make_unique<AgentKeyReceiver>(context, *options.agent_socket, [store = keys, deadline = agent_key_deadline](AgentKey key) {
             const auto process_identifier = key.process_identifier;
-            const bool accepted = store->store(move(key));
+            const bool accepted = store->store(std::move(key));
             key.clear_secret();
             schedule_agent_key_expiry(store, deadline);
 
             if (accepted) {
-                osyncstream(cout) << "[INFO] [Agent] Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
+                SynchronizedOutput(cout) << "[INFO] [Agent] Registered Minecraft login secret from JVM PID " << process_identifier << ".\n";
             } else {
-                osyncstream(cout) << "[WARN] [Agent] Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
+                SynchronizedOutput(cout) << "[WARN] [Agent] Rejected conflicting, invalid or excess agent login secret from JVM PID " << process_identifier << ".\n";
             }
 
             return accepted;
@@ -267,16 +265,16 @@ void ConnectionService::start_events() {
     ConnectionObservations::Outputs outputs{
         .log = options.play_log,
         .capture = capture,
-        .packets = move(javascript_sink),
-        .sessions = move(javascript_sessions),
-        .loss = move(javascript_loss),
+        .packets = std::move(javascript_sink),
+        .sessions = std::move(javascript_sessions),
+        .loss = std::move(javascript_loss),
         .poll = javascript_reporter
     };
     if (entity_references) {
         outputs.entity_release = [this](const WorldBlockObservation& observed) { prepare_entity_references(observed); };
     }
 
-    observations = make_unique<ConnectionObservations>(context, move(outputs));
+    observations = make_unique<ConnectionObservations>(context, std::move(outputs));
     configure_block_observer();
 }
 
@@ -298,7 +296,7 @@ void ConnectionService::fail_startup(std::string_view message, std::string_view 
     stop_proxy();
     connection_status.message.assign(message);
     connection_status.message.append(detail);
-    osyncstream(cout) << "[ERROR] [Listener] " << connection_status.message << '\n';
+    SynchronizedOutput(cout) << "[ERROR] [Listener] " << connection_status.message << '\n';
 }
 
 void ConnectionService::stop_proxy() {
@@ -337,7 +335,7 @@ void ConnectionService::stop_proxy() {
     string summary;
 
     if (capture && !capture->flush()) {
-        osyncstream(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
         summary = "Capture flush failed; the capture may be incomplete.";
     }
 
@@ -345,7 +343,7 @@ void ConnectionService::stop_proxy() {
     const auto failures = ending_observations ? observations->sink_failures() : 0;
 
     if (drops || failures) {
-        osyncstream(cout) << "[WARN] [Output] Event output summary: " << drops << " dropped, " << failures << " sink failures.\n";
+        SynchronizedOutput(cout) << "[WARN] [Output] Event output summary: " << drops << " dropped, " << failures << " sink failures.\n";
         summary += " Output events dropped: " + to_string(drops) + "; sink failures: " + to_string(failures) + '.';
     }
 
@@ -360,7 +358,7 @@ void ConnectionService::stop_proxy() {
     campaign.reset();
 
     if (proxy) {
-        osyncstream(cout) << "[INFO] [Listener] Local listener stopped.\n";
+        SynchronizedOutput(cout) << "[INFO] [Listener] Local listener stopped.\n";
     }
 
     proxy.reset();
@@ -369,12 +367,12 @@ void ConnectionService::stop_proxy() {
     capture.reset();
 
     connection_status = {};
-    connection_status.message = summary.empty() ? "Proxy stopped." : move(summary);
+    connection_status.message = summary.empty() ? "Proxy stopped." : std::move(summary);
     on_stopped();
 }
 
 expected<void, string> ConnectionService::set_network_delay(const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) {
-    return proxy ? proxy->set_network_delay(binding, c2s, s2c, move(valid)) : unexpected("Proxy stopped.");
+    return proxy ? proxy->set_network_delay(binding, c2s, s2c, std::move(valid)) : unexpected("Proxy stopped.");
 }
 
 expected<uint64_t, string> ConnectionService::send_packet_draft(uint64_t session, const PacketHistoryEntry& source, const vector<std::byte>& payload) {
@@ -476,7 +474,7 @@ vector<ConnectionStatusLine> ConnectionService::status_report() const {
             }
         }
 
-        lines.push_back({move(identifiers), true});
+        lines.push_back({std::move(identifiers), true});
         lines.push_back({community_messages().text("tui.connectionservice.byte_record_counters_cover_complete_records_accepted_by_the"), true});
     }
 
@@ -487,7 +485,7 @@ vector<ConnectionStatusLine> ConnectionService::status_report() const {
             lines.push_back({community_messages().text("tui.connectionservice.connection", {{"session_identity", session.identity}, {"status_diagnostic", status.diagnostic}})});
         }
         if (auto reference = entity_reference_status(session.number); !reference.empty()) {
-            lines.push_back({move(reference)});
+            lines.push_back({std::move(reference)});
         }
     }
 

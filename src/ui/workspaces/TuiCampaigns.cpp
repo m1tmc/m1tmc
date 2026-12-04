@@ -15,7 +15,6 @@
 namespace m1tmc {
 
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -67,7 +66,7 @@ string file_label(const path& file, std::optional<std::filesystem::file_time_typ
 
 }
 
-TuiCampaigns::TuiCampaigns(path directory) : directory(directory.empty() ? path("m1tmc-campaigns") : move(directory)) {
+TuiCampaigns::TuiCampaigns(path directory) : directory(directory.empty() ? path("m1tmc-campaigns") : std::move(directory)) {
 }
 
 void TuiCampaigns::open() {
@@ -374,7 +373,7 @@ void TuiCampaigns::refresh_files() {
 
     for (size_t index = 0; index < std::min(found.size(), MAXIMUM_SAVED_CAMPAIGN_FILES); ++index) {
         file_labels.push_back(file_label(found[index].second, found[index].first));
-        files.push_back(move(found[index].second));
+        files.push_back(std::move(found[index].second));
     }
 
     const auto selected_file = std::ranges::find(files, previous);
@@ -390,7 +389,7 @@ void TuiCampaigns::preview_file() {
 
     preview_path = files[selected];
     auto loaded = load_packet_investigation(preview_path);
-    preview = loaded ? std::optional<SavedPacketInvestigation>{move(*loaded)} : std::nullopt;
+    preview = loaded ? std::optional<SavedPacketInvestigation>{std::move(*loaded)} : std::nullopt;
     preview_error = loaded ? "" : loaded.error();
 }
 
@@ -407,15 +406,15 @@ bool TuiCampaigns::load_file(const path& file) {
     variants.reset();
 
     if (auto* run = std::get_if<PacketCampaignSnapshot>(&*result)) {
-        current = move(*run);
+        current = std::move(*run);
         view = View::Run;
         message = community_messages().text("tui.campaigns.historical_results_read_only");
     } else if (auto* preset = std::get_if<PacketCampaignSettings>(&*result)) {
-        settings = move(*preset);
+        settings = std::move(*preset);
         view = View::Settings;
         message = community_messages().text("tui.campaigns.read_only_settings_load_them_in_packet_experiments_to");
     } else {
-        variants = move(std::get<PacketMutationBatch>(*result));
+        variants = std::move(std::get<PacketMutationBatch>(*result));
         view = View::Variants;
         message = community_messages().text("tui.campaigns.saved_local_candidates_no_transmission_is_implied");
     }

@@ -40,7 +40,6 @@ using m1tmc::test::require;
 using std::array;
 using std::byte;
 using std::make_unique;
-using std::move;
 using std::size_t;
 using std::string;
 using std::uint64_t;
@@ -129,7 +128,7 @@ void test_overlapping_registrations() {
     io_context context;
     AgentKeyStore store;
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
-        return store.store(move(key));
+        return store.store(std::move(key));
     });
     receiver.start();
     const array<Registration, 3> registrations{registration(100, byte{11}), registration(200, byte{22}), registration(100, byte{33})};
@@ -168,7 +167,7 @@ void test_abandoned_registration_and_capacity_recovery() {
     AgentKeyStore::Clock::time_point now{};
     AgentKeyStore store(milliseconds(100), 1, [&] { return now; });
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
-        return store.store(move(key));
+        return store.store(std::move(key));
     });
     receiver.start();
     const auto abandoned = registration(100, byte{1});
@@ -217,7 +216,7 @@ void test_retry_acknowledgements_and_clear() {
     AgentKeyStore::Clock::time_point now{};
     AgentKeyStore store(milliseconds(100), 1, [&] { return now; });
     AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
-        return store.store(move(key));
+        return store.store(std::move(key));
     });
     receiver.start();
     const auto original = registration(100, byte{11});
@@ -243,7 +242,7 @@ void test_retry_acknowledgements_and_clear() {
     require(!store.take(original.key.fingerprint), "Proxy shutdown must make an accepted but unused key unavailable.");
 
     AgentKeyReceiver replacement(context, directory.socket_path(), [&](AgentKey key) {
-        return store.store(move(key));
+        return store.store(std::move(key));
     });
     replacement.start();
     exchange(original, byte{1});
@@ -258,7 +257,7 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     auto old_receiver = make_unique<AgentKeyReceiver>(context, directory.socket_path(), [&](AgentKey key) {
         ++registrations;
 
-        return old_store.store(move(key));
+        return old_store.store(std::move(key));
     });
     old_receiver->start();
     const auto previous = registration(100, byte{1});
@@ -276,7 +275,7 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     old_receiver.reset();
     AgentKeyStore fresh_store;
     AgentKeyReceiver fresh_receiver(context, directory.socket_path(), [&](AgentKey key) {
-        return fresh_store.store(move(key));
+        return fresh_store.store(std::move(key));
     });
     fresh_receiver.start();
     pump(context);

@@ -19,7 +19,6 @@ namespace m1tmc {
 using std::byte;
 using std::clamp;
 using std::expected;
-using std::move;
 using std::nullopt;
 using std::optional;
 using std::size_t;
@@ -38,7 +37,7 @@ constexpr long long MAXIMUM_REPEATER_DETAIL_LINES = 4096;
 
 }
 
-TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(move(access)) {
+TuiRepeater::TuiRepeater(DraftWorkspaceAccess access) : access(std::move(access)) {
 }
 
 void TuiRepeater::refresh(optional<uint64_t> current_session, bool ready) {
@@ -426,7 +425,7 @@ bool TuiRepeater::change_selected(DraftAction action, vector<byte> payload, stri
         return false;
     }
 
-    const DraftCommand command{action, *selected, move(payload), move(expression)};
+    const DraftCommand command{action, *selected, std::move(payload), std::move(expression)};
     const auto changed = access.change(*session, command);
 
     if (!changed) {

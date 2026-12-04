@@ -17,7 +17,6 @@ namespace m1tmc {
 
 using std::array;
 using std::byte;
-using std::move;
 using std::size_t;
 using std::span;
 using std::string;
@@ -342,7 +341,7 @@ void append_fingerprint_signatures(FingerprintReport& report, span<const Fingerp
             std::ranges::sort(match.evidence_ids);
         }
 
-        report.findings.push_back(move(candidate));
+        report.findings.push_back(std::move(candidate));
     }
 }
 

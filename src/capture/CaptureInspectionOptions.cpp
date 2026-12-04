@@ -14,7 +14,6 @@ using std::errc;
 using std::expected;
 using std::from_chars;
 using std::int32_t;
-using std::move;
 using std::numeric_limits;
 using std::size_t;
 using std::span;
@@ -76,7 +75,7 @@ expected<void, string> apply_option(CaptureInspectionOptions& options, string_vi
             return unexpected(parsed.error());
         }
 
-        options.hex = move(*parsed);
+        options.hex = std::move(*parsed);
     } else if (option == "--payload") {
         if (value == "any") {
             options.payload_selection = CapturePayloadSelection::Any;

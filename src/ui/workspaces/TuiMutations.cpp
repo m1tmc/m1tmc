@@ -17,7 +17,6 @@
 namespace m1tmc {
 
 using std::min;
-using std::move;
 using std::size_t;
 using std::string;
 using std::string_view;
@@ -32,7 +31,7 @@ constexpr size_t MUTATION_DISPLAY_ID_CHARACTERS = 12;
 
 }
 
-TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(move(access)), script_directory(move(script_directory)) {
+TuiMutations::TuiMutations(MutationWorkspaceAccess access, std::filesystem::path script_directory) : access(std::move(access)), script_directory(std::move(script_directory)) {
     campaign_directory = this->script_directory.empty() ? std::filesystem::path("m1tmc-campaigns") : this->script_directory.parent_path() / "campaigns";
 }
 
@@ -53,7 +52,7 @@ void TuiMutations::open(uint64_t number, const PacketDraft& draft) {
     if (map.status == StructuredDecodeStatus::Complete) {
         for (auto& field : map.fields) {
             if (field.encoding && !packet_field_value_type(*field.encoding).empty()) {
-                fields.push_back(move(field));
+                fields.push_back(std::move(field));
             }
         }
     }
@@ -515,7 +514,7 @@ bool TuiMutations::generate_cases(const PacketMutationRecipe& recipe) {
         }
     }
 
-    batch = move(*generated);
+    batch = std::move(*generated);
     form = Form::None;
     technical = false;
     campaign.reset();
@@ -627,7 +626,7 @@ void TuiMutations::refresh_campaign() {
         }
     }
 
-    campaign = move(current);
+    campaign = std::move(current);
 }
 
 bool TuiMutations::experiment_running() const {

@@ -15,7 +15,6 @@ namespace m1tmc {
 
 using nlohmann::json;
 using std::expected;
-using std::move;
 using std::size_t;
 using std::span;
 using std::string;
@@ -83,7 +82,7 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
             return 1;
         }
 
-        archive->snapshot = move(selected->snapshot);
+        archive->snapshot = std::move(selected->snapshot);
     }
 
     if (evidence) {

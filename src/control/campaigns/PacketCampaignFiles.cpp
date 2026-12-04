@@ -22,7 +22,6 @@ using nlohmann::json;
 using std::expected;
 using std::int32_t;
 using std::int64_t;
-using std::move;
 using std::numeric_limits;
 using std::runtime_error;
 using std::size_t;
@@ -211,7 +210,7 @@ json responses_json(const PacketCampaignSnapshot& campaign, const PacketCampaign
         {"inventory_update_packets", responses.inventory_updates},
         {"disconnect_packets", responses.disconnect_packets},
         {"session_closed_in_window", responses.session_closed},
-        {"packets", move(packets)}
+        {"packets", std::move(packets)}
     };
 }
 
@@ -294,7 +293,7 @@ json campaign_evidence_json(const PacketCampaignSnapshot& campaign) {
         {"observation_point", "original_server_packets_after_confirmed_socket_write"},
         {"causal_attribution", false},
         {"minecraft_acceptance_confirmed", false},
-        {"cases", move(cases)}
+        {"cases", std::move(cases)}
     };
 }
 
@@ -334,7 +333,7 @@ MinecraftPacket read_packet(const json& identifier, const json& payload, size_t 
 
     check(bytes.has_value(), "Payload must contain hexadecimal byte pairs.");
 
-    return {static_cast<int32_t>(unsigned_number(identifier, numeric_limits<int32_t>::max())), move(*bytes)};
+    return {static_cast<int32_t>(unsigned_number(identifier, numeric_limits<int32_t>::max())), std::move(*bytes)};
 }
 
 PacketCampaignStatus read_status(const json& value) {
@@ -428,7 +427,7 @@ PacketCampaignResponses read_responses(const json& saved) {
         response.kind = packet_campaign_response_kind(response.packet, response.context);
 
         responses.retained_bytes += response.packet.payload.size();
-        responses.packets.push_back(move(response));
+        responses.packets.push_back(std::move(response));
     }
 
     return responses;
@@ -578,7 +577,7 @@ expected<PacketCampaignSnapshot, string> parse_packet_campaign_evidence(string_v
             item.error = text_value(value.at("error"), MAXIMUM_CAMPAIGN_MESSAGE_CHARACTERS);
             item.responses = read_responses(value.at("responses"));
 
-            campaign.cases.push_back(move(item));
+            campaign.cases.push_back(std::move(item));
         }
 
         check(campaign_evidence_json(campaign) == saved, "Campaign evidence contains inconsistent or unknown fields.");
@@ -604,19 +603,19 @@ expected<SavedPacketInvestigation, string> load_packet_investigation(const path&
     auto run = parse_packet_campaign_evidence(*text);
 
     if (run) {
-        return SavedPacketInvestigation{move(*run)};
+        return SavedPacketInvestigation{std::move(*run)};
     }
 
     auto settings = parse_packet_campaign_settings(*text);
 
     if (settings) {
-        return SavedPacketInvestigation{move(*settings)};
+        return SavedPacketInvestigation{std::move(*settings)};
     }
 
     auto variants = parse_packet_mutations(*text);
 
     if (variants) {
-        return SavedPacketInvestigation{move(*variants)};
+        return SavedPacketInvestigation{std::move(*variants)};
     }
 
     return unexpected("Cannot open saved results, settings or variants. " + run.error() + " Settings: " + settings.error() + " Variants: " + variants.error());

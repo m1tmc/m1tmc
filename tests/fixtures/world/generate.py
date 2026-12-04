@@ -118,8 +118,15 @@ def main():
                 matches = False
                 continue
 
-            if existing != encoded:
-                print(f"Generated fixture differs: {output}", file=sys.stderr)
+            try:
+                identical = fixture_contents(protocol, existing) == fixture_contents(protocol, encoded)
+            except (ValueError, KeyError, TypeError, struct.error, zlib.error) as error:
+                print(f"Invalid fixture {output}: {error}", file=sys.stderr)
+                matches = False
+                continue
+
+            if not identical:
+                print(f"Generated fixture differs: {output} (zlib {zlib.ZLIB_RUNTIME_VERSION})", file=sys.stderr)
                 matches = False
 
             continue
@@ -131,6 +138,71 @@ def main():
         print(f"All {len(protocols)} generated world fixtures match.")
 
     return 0 if matches else 1
+
+
+def fixture_contents(protocol, encoded):
+    if FORMATS[protocol].arrays != "17":
+        return encoded
+
+    document = json.loads(encoded)
+
+    if json.dumps(document, separators=(",", ":")).encode() != encoded:
+        raise ValueError("Fixture JSON must retain its canonical byte representation")
+
+    for field in ("chunk", "chunk_nether", "partial", "partial_low", "unload", "unload_biomes", "bulk", "bulk_nether"):
+        normalized, compressed_end, inflated_end = legacy_packet_contents(document[field], field.startswith("bulk"))
+
+        if field == "bulk":
+            expected_offsets = {
+                "data": struct.calcsize(">iiBHHi"),
+                "bulk_meta": compressed_end,
+                "bulk_data": struct.calcsize(">HiB"),
+            }
+
+            if document["offsets"] != expected_offsets:
+                raise ValueError("Legacy fixture offsets must identify the exact packet boundaries")
+
+            document["offsets"]["bulk_meta"] = inflated_end
+
+        document[field] = normalized
+
+    return json.dumps(document, separators=(",", ":")).encode()
+
+
+def legacy_packet_contents(encoded, bulk):
+    packet = bytes.fromhex(encoded)
+
+    if packet.hex() != encoded:
+        raise ValueError("Legacy packet bytes must use canonical lowercase hexadecimal")
+
+    header_size = struct.calcsize(">HiB" if bulk else ">iiBHHi")
+
+    if len(packet) < header_size:
+        raise ValueError("Legacy packet header is truncated")
+
+    length_offset = 2 if bulk else header_size - 4
+    compressed_size = struct.unpack_from(">i", packet, length_offset)[0]
+    compressed_end = header_size + compressed_size
+
+    if compressed_size < 0 or compressed_end > len(packet):
+        raise ValueError("Legacy compressed length exceeds the packet boundary")
+
+    metadata = packet[compressed_end:]
+    metadata_size = struct.unpack_from(">H", packet)[0] * struct.calcsize(">iiHH") if bulk else 0
+
+    if len(metadata) != metadata_size:
+        raise ValueError("Legacy packet has truncated metadata or trailing bytes")
+
+    decoder = zlib.decompressobj()
+    inflated = decoder.decompress(packet[header_size:compressed_end])
+
+    if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("Legacy payload must contain exactly one complete zlib stream")
+
+    normalized = packet[:length_offset] + struct.pack(">i", len(inflated)) + packet[length_offset + 4:header_size]
+    normalized += inflated + metadata
+
+    return normalized.hex(), compressed_end, header_size + len(inflated)
 
 
 def make_fixture(protocol):
