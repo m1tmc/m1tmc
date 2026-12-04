@@ -743,7 +743,7 @@ void test_packet_context_transfers() {
         require(
             frame.contains("\x1b]52;c;") &&
             frame.contains("\x07") &&
-            contains_line(screen_lines(frame), "terminal support required"),
+            contains_line(screen_lines(frame), "Terminal support required"),
             "Copy must issue a bounded OSC 52 request and report its terminal dependency honestly."
         );
         require(!ui.render(width, 30).contains("\x1b]52;c;"), "A clipboard request must be emitted only once.");

@@ -149,7 +149,7 @@ ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::op
     result.received_at = orientation.received_at;
     result.discontinuity = orientation.correction_sequence;
 
-    result.description = "Local player · observed client position/look; eye origin estimated, server acceptance unconfirmed";
+    result.description = "Local player with observed client position and look. Estimated eye origin. Server acceptance unconfirmed.";
     result.available = true;
 
     return result;
@@ -236,7 +236,7 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
     result.pitch_evidence = rotation.pitch_evidence;
     result.discontinuity = rotation.teleport_sequence;
 
-    result.description = head ? "Remote reconstruction · observed head yaw and packet pitch; held between updates" : "Remote body-orientation reconstruction · observed entity yaw/pitch; head yaw unavailable or stale";
+    result.description = head ? "Remote reconstruction from observed head yaw and packet pitch. Held between updates." : "Remote body orientation from observed entity yaw and pitch. Head yaw unavailable or stale.";
 
     if (stale(result.observed_at, now)) {
         result.description += "; held / stale remote evidence, current perspective unconfirmed";

@@ -199,7 +199,7 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
             result.intersections.empty() ||
             !result.intersections.front().block
         ) {
-            pick.message = "Target unavailable — retry the current corner";
+            pick.message = "Target unavailable. Select the current corner again.";
 
             return true;
         }
@@ -220,9 +220,9 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
         if (index == 1) {
             pick.completed_regions.push_back({sequence, pick.corners});
             pick.corners = {};
-            pick.message = "Region selected — ready for another region";
+            pick.message = "Region selected. Select another region.";
         } else {
-            pick.message = "Corner A captured — select corner B";
+            pick.message = "Corner A selected. Select corner B.";
         }
     } else {
         if (binding.entity && pick.client_inputs.size() >= limits.client_inputs) {

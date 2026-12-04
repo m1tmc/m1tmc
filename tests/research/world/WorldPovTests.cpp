@@ -364,7 +364,7 @@ void check_remote(int protocol) {
         frame.pitch == -45 &&
         frame.eye_height == 1.62 &&
         !record.rotation.head_yaw &&
-        frame.description.find("body-orientation") != std::string::npos,
+        frame.description.find("body orientation") != std::string::npos,
         "Spawn yaw/pitch must be decoded as quantized body evidence; the ambiguously named spawn head field must not fabricate head yaw."
     );
 
@@ -473,7 +473,7 @@ void check_remote(int protocol) {
         frame.pitch == (protocol < 768 ? 45 : 27.5) &&
         frame.discontinuity &&
         record.rotation.head_stale &&
-        frame.description.find("body-orientation") != std::string::npos,
+        frame.description.find("body orientation") != std::string::npos,
         "Remote teleport relative-angle flags must use body baselines, mark a discontinuity and withhold stale head orientation."
     );
 

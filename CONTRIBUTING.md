@@ -2,7 +2,7 @@
 
 Submit bug reports and focused pull requests through
 [GitHub](https://github.com/m1tmc/m1tmc). Describe the change and the checks
-you ran; see the README for build instructions.
+you ran. See the README for build instructions.
 
 Unless explicitly agreed otherwise, contributions are submitted under the
 Mozilla Public License 2.0 ([LICENSE](LICENSE)). Contributors retain ownership

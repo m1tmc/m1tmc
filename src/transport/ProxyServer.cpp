@@ -174,7 +174,7 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
                 failures->erase(failures->begin());
             }
 
-            failures->push_back("Network Delay failure · connection " + std::to_string(number) + ": " + closed->network_delay_error());
+            failures->push_back("Network Delay failure on connection " + std::to_string(number) + ": " + closed->network_delay_error());
         }
 
         if (const auto active_sessions = registry.lock()) {

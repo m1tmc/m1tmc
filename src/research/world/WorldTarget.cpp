@@ -575,13 +575,13 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         result.selectable = true;
 
         if (input.client_camera && entity_hit) {
-            result.message = "Entity selected from Minecraft mouse input and actual camera · observed dimensions; last received position";
+            result.message = "Entity selected using Minecraft mouse input and camera. Observed dimensions and last received position.";
         } else if (input.client_camera) {
-            result.message = "Block selected from Minecraft mouse input and actual camera · observed outline geometry";
+            result.message = "Block selected using Minecraft mouse input and camera. Observed outline geometry.";
         } else if (entity_hit) {
-            result.message = "Looked-at entity candidate · approximate box and eye origin";
+            result.message = "Looked-at entity candidate with approximate box and eye origin";
         } else {
-            result.message = "Looked-at block candidate · full-voxel geometry and approximate eye origin";
+            result.message = "Looked-at block candidate with full voxel geometry and approximate eye origin";
         }
     }
 

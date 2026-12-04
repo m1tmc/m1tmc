@@ -571,7 +571,7 @@ private:
             if (!configuration.is_object() ||
                 configuration.empty() ||
                 configuration.size() > 2) {
-                return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
+                return unexpected("Network Delay requires a numeric input for c2s, s2c or both.");
             }
 
             for (const auto& [direction, expression] : configuration.items()) {
@@ -580,7 +580,7 @@ private:
                 if ((direction != "c2s" && direction != "s2c") ||
                     !checked ||
                     !checked->is_number()) {
-                    return unexpected("Network Delay requires c2s and/or s2c numeric inputs.");
+                    return unexpected("Network Delay requires a numeric input for c2s, s2c or both.");
                 }
 
                 if (expression.is_number()) {

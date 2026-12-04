@@ -105,7 +105,7 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
         const bool exists = std::filesystem::exists(*parsed->capture_path, error);
 
         if (error || exists) {
-            return unexpected("Choose a new capture file path; an existing capture will not be overwritten.");
+            return unexpected("Choose a new capture file path. Existing captures will not be overwritten.");
         }
     }
 

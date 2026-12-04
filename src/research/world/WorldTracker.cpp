@@ -548,7 +548,7 @@ void WorldTracker::record_play(State& state, const PlayPacketEvent& event, const
 
             decoded->sequence = event.sequence;
             replace(state, std::move(*decoded));
-            state.view.message = unloaded ? "Chunk unloaded by server" : "Observed terrain · colors identify block-state IDs; shapes are unit cubes";
+            state.view.message = unloaded ? "Chunk unloaded by server" : "Observed terrain. Colors identify block state IDs. Shapes are unit cubes.";
         } else {
             ++state.view.rejected;
             state.view.message = "Chunk unavailable: " + decoded.error();
@@ -576,7 +576,7 @@ void WorldTracker::record_play(State& state, const PlayPacketEvent& event, const
                 ++state.view.decoded_chunks;
             }
 
-            state.view.message = "Observed bulk chunk data · colors identify block-state IDs; shapes are unit cubes";
+            state.view.message = "Observed bulk chunk data. Colors identify block state IDs. Shapes are unit cubes.";
         }
     } else if (name == "update_light") {
         const auto decoded = validate_world_light_packet(packet.payload, state.view.dimension, layout);
