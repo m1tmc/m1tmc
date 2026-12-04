@@ -157,6 +157,10 @@ jobs:
           done < <(find . \( -type f -o -type l \) -print0)
 
           test -s share/licenses/m1tmc/ftxui/LICENSE
+          for license in LICENSE-APACHE LICENSE-BOOST LICENSE-MIT; do
+              test -s "share/licenses/m1tmc/fast_float/$license"
+              cmp "share/licenses/m1tmc/fast_float/$license" "$GITHUB_WORKSPACE/build-linux/_deps/fast_float-src/$license"
+          done
           test -s share/licenses/m1tmc/quickjs-ng/LICENSE
           test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
           test -s share/licenses/m1tmc/minecraft-data/LICENSE

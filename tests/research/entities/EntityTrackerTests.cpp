@@ -1098,11 +1098,11 @@ void test_bounds() {
     require(tracker.snapshot("bOb").entries.front().name == "Bob", "Name filtering must ignore ASCII case.");
     require(tracker.snapshot("uuid:000000000003").matches == 1, "Explicit UUID filtering must resolve observed profiles.");
 
-    EntityTracker small(EntityTrackerLimits{10, 10, 10, 1});
+    EntityTracker limited_tracker(EntityTrackerLimits{10, 10, 10, 1});
 
-    small.record(spawn(1, 1, 1));
+    limited_tracker.record(spawn(1, 1, 1));
 
-    require(small.snapshot().matches == 0 && small.snapshot().stats.skipped_packets == 1, "Oversized selected packets must not consume retention budgets.");
+    require(limited_tracker.snapshot().matches == 0 && limited_tracker.snapshot().stats.skipped_packets == 1, "Oversized selected packets must not consume retention budgets.");
 
     EntityTracker disabled(EntityTrackerLimits{0, 0, 0, 0});
 

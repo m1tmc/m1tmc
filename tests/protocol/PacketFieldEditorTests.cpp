@@ -33,6 +33,46 @@ using std::vector;
 constexpr PacketContext C2S{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ClientToServer};
 constexpr PacketContext S2C{MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, ProtocolState::Play, PacketDirection::ServerToClient};
 
+void test_float_bytes() {
+    struct Sample {
+        string kind;
+        string_view text;
+        std::uint64_t bits;
+        size_t length;
+    };
+
+    for (const Sample& sample : {
+        Sample{"f32", "-0", 0x80000000, 4},
+        Sample{"f32", "1.25e2", 0x42fa0000, 4},
+        Sample{"f32", "1.00000011920928955078125", 0x3f800001, 4},
+        Sample{"f32", "3.4028234663852886e38", 0x7f7fffff, 4},
+        Sample{"f32", "1.1754943508222875e-38", 0x00800000, 4},
+        Sample{"f32", "1.401298464324817e-45", 1, 4},
+        Sample{"f64", "-0.0", 0x8000000000000000ULL, 8},
+        Sample{"f64", "1.25e2", 0x405f400000000000ULL, 8},
+        Sample{"f64", "1.0000000000000002220446049250313080847263336181640625", 0x3ff0000000000001ULL, 8},
+        Sample{"f64", "1.7976931348623157e308", 0x7fefffffffffffffULL, 8},
+        Sample{"f64", "2.2250738585072014e-308", 0x0010000000000000ULL, 8},
+        Sample{"f64", "4.9406564584124654e-324", 1, 8}
+    }) {
+        vector<byte> expected;
+        m1tmc::test::append_big_endian(expected, sample.bits, sample.length);
+
+        const PacketFieldEncoding encoding{sample.kind, 0, sample.length, 0, 0, {}};
+        const auto encoded = encode_packet_field_value(encoding, sample.text, vector<byte>(sample.length));
+
+        require(encoded == expected, "Float and double fields must preserve exact big-endian IEEE bytes, including precision, signed zero and finite boundaries.");
+    }
+
+    for (const string kind : {"f32", "f64"}) {
+        const PacketFieldEncoding encoding{kind, 0, kind == "f32" ? size_t{4} : size_t{8}, 0, 0, {}};
+
+        for (const string_view text : {"", "-", ".", "+1", "1junk", "1e", "1e+", "1,5", "nan", "inf", "-infinity", "1e9999", "1e-9999"}) {
+            require(!encode_packet_field_value(encoding, text, vector<byte>(encoding.length)), "Fields must reject malformed, partial, nonfinite and out-of-range decimals.");
+        }
+    }
+}
+
 void test_scalars_and_flags() {
     MinecraftPacket position{0x1d, vector<byte>(25)};
     position.payload[24] = byte{0x82};
@@ -539,6 +579,7 @@ void test_field_conditions() {
 }
 
 int main() {
+    test_float_bytes();
     test_scalars_and_flags();
     test_registry_metadata();
     test_registry_sets_and_items();

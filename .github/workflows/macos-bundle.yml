@@ -166,6 +166,10 @@ jobs:
               cmp "$bundle/bin/geometry/$resource" "data-generation/$resource"
           done
           cmp translations/en.json "$bundle/share/m1tmc/translations/en.json"
+          for license in LICENSE-APACHE LICENSE-BOOST LICENSE-MIT; do
+              test -s "$bundle/share/licenses/m1tmc/fast_float/$license"
+              cmp "$bundle/share/licenses/m1tmc/fast_float/$license" "build-macos/_deps/fast_float-src/$license"
+          done
           cmp agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
           unzip -tq "$bundle/share/m1tmc/m1tmc-agent.jar"
           java -javaagent:"$bundle/share/m1tmc/m1tmc-agent.jar" -version

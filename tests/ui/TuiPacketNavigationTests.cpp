@@ -475,13 +475,13 @@ void test_small_terminal_and_row_selection() {
 
     ui.refresh();
 
-    const auto small = screen_lines(ui.render(80, 24, 2));
-    assert_layout(small, 22, 80);
+    const auto compact_screen = screen_lines(ui.render(80, 24, 2));
+    assert_layout(compact_screen, 22, 80);
 
     require(
-        small.size() == 22 &&
-        contains_line(small, "F7 Runs") &&
-        contains_line(small, "n New draft"),
+        compact_screen.size() == 22 &&
+        contains_line(compact_screen, "F7 Runs") &&
+        contains_line(compact_screen, "n New draft"),
         "An 80x24 terminal must retain workspace navigation and actions below the two-row header."
     );
 

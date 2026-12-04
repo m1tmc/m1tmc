@@ -18,6 +18,27 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(FetchContent)
+
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
+set(FASTFLOAT_TEST OFF CACHE BOOL "" FORCE)
+set(FASTFLOAT_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(FASTFLOAT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(fast_float
+    URL https://codeload.github.com/fastfloat/fast_float/tar.gz/refs/tags/v8.4.0
+    URL_HASH SHA256=0bf4277827259720028bbef6c11d400f07482608bea5952b289baaef6af141a4
+)
+FetchContent_MakeAvailable(fast_float)
+install(FILES
+    "${fast_float_SOURCE_DIR}/LICENSE-APACHE"
+    "${fast_float_SOURCE_DIR}/LICENSE-BOOST"
+    "${fast_float_SOURCE_DIR}/LICENSE-MIT"
+    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/m1tmc/fast_float"
+)
+
 if(APPLE)
     include(cmake/MacOS.cmake)
 endif()
@@ -40,12 +61,6 @@ if(M1TMC_BUILD_TUI)
 
     if(NOT ftxui_FOUND)
         message(STATUS "FTXUI 7.0.3 package not found; using FetchContent (source download requires GitHub access)")
-        include(FetchContent)
-
-        if(POLICY CMP0135)
-            cmake_policy(SET CMP0135 NEW)
-        endif()
-
         set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
@@ -142,6 +157,7 @@ install(DIRECTORY translations/ DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/m1tmc/
 add_library(m1tmc_core STATIC
     src/ui/localization/Localization.cpp
     ${M1TMC_FILES_SOURCE}
+    src/codec/FloatParsing.cpp
     src/codec/Hex.cpp
     src/codec/MinecraftCompression.cpp
     src/codec/MinecraftFrameDecoder.cpp
@@ -186,7 +202,7 @@ target_include_directories(m1tmc_core
 )
 target_link_libraries(m1tmc_core
     PUBLIC m1tmc_build_options nlohmann_json::nlohmann_json
-    PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads
+    PRIVATE FastFloat::fast_float OpenSSL::Crypto ZLIB::ZLIB Threads::Threads
 )
 
 add_library(m1tmc_agent STATIC

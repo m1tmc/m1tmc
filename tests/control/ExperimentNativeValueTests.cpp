@@ -5,6 +5,8 @@
 #include "events/PlayPacketEventSource.hpp"
 
 #include <bit>
+#include <cmath>
+#include <limits>
 
 namespace m1tmc::test::experiments {
 
@@ -62,12 +64,18 @@ void test_native_inputs() {
     };
 
     require(evaluate_experiment_input(convert("to_number", "-12.5e1"), {}).value() == -125, "Explicit numeric conversion must support complete signed decimal and exponent notation.");
+    require(evaluate_experiment_input(convert("to_number", "1.0000000000000002"), {}).value() == 0x1.0000000000001p0, "Numeric conversion must preserve full double precision.");
+    require(evaluate_experiment_input(convert("to_number", "4.9406564584124654e-324"), {}).value() == std::numeric_limits<double>::denorm_min(), "Numeric conversion must preserve representable subnormal values.");
+
+    const auto negative_zero = evaluate_experiment_input(convert("to_number", "-0"), {});
+
+    require(negative_zero && std::signbit(negative_zero->get<double>()), "Numeric conversion must preserve signed zero.");
     require(evaluate_experiment_input(convert("to_string", -12.5), {}).value() == "-12.5", "Number conversion must produce a readable decimal string.");
     require(evaluate_experiment_input(convert("to_string", true), {}).value() == "true", "Boolean string conversion must preserve its meaning.");
     require(evaluate_experiment_input(convert("to_boolean", "false"), {}).value() == false, "The string false must not become a truthy boolean.");
     require(evaluate_experiment_input(convert("to_boolean", convert("to_string", true)), {}).value() == true, "Primitive conversions must compose without implicit coercion.");
 
-    for (const auto& text : {"", " 5", "5 ", "5x", "0x10", "+5", "NaN", "inf", "1e999", "9007199254740992"}) {
+    for (const auto& text : {"", " 5", "5 ", "5x", "0x10", "+5", "NaN", "inf", "1e999", "1e-9999", "1e+", "1,5", "9007199254740992"}) {
         require(!evaluate_experiment_input(convert("to_number", text), {}), "Incomplete, non-decimal, nonfinite and out-of-budget numeric conversions must fail.");
     }
 
@@ -657,6 +665,14 @@ void test_values() {
 
     require(evaluate_experiment_value("-(x + 1) * 2 + 10 / 2", variables) == -7, "Expressions must honor precedence and unary signs.");
     require(evaluate_experiment_value("1e-3 + .5", variables) == 0.501, "Decimal and scientific notation must parse.");
+    require(evaluate_experiment_value("2.5e-2*4+.5", variables) == 0.6, "Numeric prefix parsing must retain adjacent expression operators.");
+    require(evaluate_experiment_value("1.0000000000000002", variables) == 0x1.0000000000001p0, "Expressions must preserve double precision.");
+    require(evaluate_experiment_value("4.9406564584124654e-324", variables) == std::numeric_limits<double>::denorm_min(), "Expressions must accept representable subnormal literals.");
+    require(evaluate_experiment_value("9007199254740991", variables) == 9007199254740991.0, "The exact expression bound must remain accepted.");
+
+    const auto negative_zero = evaluate_experiment_value("-0", variables);
+
+    require(negative_zero && std::signbit(*negative_zero), "Unary negation must preserve signed zero in expressions.");
 
     for (const auto& expression : {
         "x / zero",
@@ -666,6 +682,12 @@ void test_values() {
         "1)",
         "1 / 0",
         "1e309",
+        "1e-9999",
+        "1e+",
+        "1e-",
+        "1.2.3",
+        "1,5",
+        ".",
         "9007199254740991 * 2",
         "nan",
         "inf",

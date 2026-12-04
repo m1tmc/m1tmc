@@ -2,6 +2,7 @@
 
 #include "protocol/PacketFieldEditor.hpp"
 
+#include "codec/FloatParsing.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/NbtDocument.hpp"
 #include "protocol/PacketValidation.hpp"
@@ -256,7 +257,7 @@ expected<vector<byte>, string> encode_float_value(string_view kind, string_view 
 
     if (kind == "f32") {
         float number = 0;
-        const auto parsed = from_chars(value.data(), value.data() + value.size(), number);
+        const auto parsed = parse_float(value.data(), value.data() + value.size(), number);
 
         if (parsed.ec != errc{} || parsed.ptr != value.data() + value.size() || !isfinite(number)) {
             return unexpected("Expected a finite 32-bit floating-point number.");
@@ -265,7 +266,7 @@ expected<vector<byte>, string> encode_float_value(string_view kind, string_view 
         append_fixed_bytes(bytes, bit_cast<uint32_t>(number), 4);
     } else {
         double number = 0;
-        const auto parsed = from_chars(value.data(), value.data() + value.size(), number);
+        const auto parsed = parse_float(value.data(), value.data() + value.size(), number);
 
         if (parsed.ec != errc{} || parsed.ptr != value.data() + value.size() || !isfinite(number)) {
             return unexpected("Expected a finite 64-bit floating-point number.");

@@ -107,15 +107,15 @@ void check_nearest_and_occlusion() {
         "The nearest box entrance must win rather than entity iteration order or center distance."
     );
 
-    auto near = current.observed.entities.front();
-    near.id = 60;
-    near.position->x = 100;
-    near.dimensions = std::array<double, 2>{1, 1};
-    auto wide = near;
+    auto closer_entity = current.observed.entities.front();
+    closer_entity.id = 60;
+    closer_entity.position->x = 100;
+    closer_entity.dimensions = std::array<double, 2>{1, 1};
+    auto wide = closer_entity;
     wide.id = 61;
     wide.position->x = 101;
     wide.dimensions = std::array<double, 2>{5, 1};
-    current.observed.entities = {near, wide};
+    current.observed.entities = {closer_entity, wide};
     result = m1tmc::target_observed_world(current);
 
     require(
@@ -125,12 +125,12 @@ void check_nearest_and_occlusion() {
         "A farther center with a nearer scaled box surface must win at the exact intersection distance."
     );
 
-    current.observed.entities[1] = near;
+    current.observed.entities[1] = closer_entity;
     current.observed.entities[1].id = 61;
 
     require(!m1tmc::target_observed_world(current).selectable, "Equal hitbox intersections must remain explicitly ambiguous.");
 
-    current.observed.entities = {near};
+    current.observed.entities = {closer_entity};
     current.observed.entities[0].dimensions.reset();
 
     require(!m1tmc::target_observed_world(current).selectable, "Unknown hitboxes must never be replaced by a generic position cube.");

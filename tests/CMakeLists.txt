@@ -55,6 +55,7 @@ if(WIN32 AND TARGET m1tmc_ui)
 endif()
 
 m1tmc_add_test(codec_tests core/CodecTests.cpp m1tmc_core)
+m1tmc_add_test(float_parsing_tests core/FloatParsingTests.cpp m1tmc_core)
 m1tmc_add_test(compression_tests core/MinecraftCompressionTests.cpp m1tmc_core)
 m1tmc_add_test(crypto_tests core/CryptoTests.cpp m1tmc_core)
 

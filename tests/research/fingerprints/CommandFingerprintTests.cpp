@@ -359,9 +359,9 @@ void test_malformed_and_limits() {
         "Findings must be bounded and disclose omitted command coverage."
     );
 
-    const auto small = analyze_fingerprint(snapshot, {128, 512, 3});
+    const auto limited_analysis = analyze_fingerprint(snapshot, {128, 512, 3});
 
-    require(small.findings.size() == 3 && small.omitted_findings, "Custom finding budgets must preserve explicit partial coverage.");
+    require(limited_analysis.findings.size() == 3 && limited_analysis.omitted_findings, "Custom finding budgets must preserve explicit partial coverage.");
 
     vector<byte> brand;
     append_string(brand, "minecraft:brand");

@@ -184,7 +184,7 @@ On Windows, replace `./bin/m1tmc` with `.\bin\m1tmc.exe`. From a source build, t
 <details>
 <summary>Build Community from source</summary>
 
-On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. CMake fetches **FTXUI 7.0.3** unless that exact package is installed; QuickJS-NG is vendored. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation and generation tests.
+On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. CMake fetches **fast_float 8.4.0** for portable float and double parsing and **FTXUI 7.0.3** unless that exact FTXUI package is installed; QuickJS-NG is vendored. Downloads are pinned by SHA-256. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation and generation tests.
 
 On macOS, use **Xcode 26+**, Ninja and the same development dependencies. The minimum deployment target is **macOS 13.3**. Select Xcode with `DEVELOPER_DIR` if needed.
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "codec/FloatParsing.hpp"
 #include "protocol/EntityType.hpp"
 #include "research/EntityGeometry.hpp"
 
-#include <charconv>
 #include <cmath>
 
 namespace m1tmc {
@@ -23,7 +23,7 @@ std::optional<double> observed_entity_scale(const EntityRecord& entity) {
 
     const auto& text = found->second.value;
     double scale = 1;
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), scale);
+    const auto result = parse_float(text.data(), text.data() + text.size(), scale);
 
     if (
         result.ec != std::errc{} ||
@@ -92,7 +92,7 @@ std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecor
 
         double number = 0;
         const auto& text = entry->second.value;
-        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+        const auto parsed = parse_float(text.data(), text.data() + text.size(), number);
 
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(number)) {
             result.targetable = false;

@@ -3,6 +3,7 @@
 #include "control/ExperimentValue.hpp"
 
 #include "capture/CaptureReader.hpp"
+#include "codec/FloatParsing.hpp"
 #include "control/ExperimentScript.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -137,7 +138,7 @@ private:
         }
 
         double value = 0;
-        const auto parsed = std::from_chars(text.data() + offset, text.data() + text.size(), value);
+        const auto parsed = parse_float(text.data() + offset, text.data() + text.size(), value);
 
         if (parsed.ec != std::errc{} || parsed.ptr == text.data() + offset) {
             return unexpected("Invalid numeric literal.");
@@ -330,7 +331,7 @@ expected<nlohmann::json, string> evaluate_unary_operation(string_view operation,
     }
 
     double number = 0;
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+    const auto parsed = parse_float(text.data(), text.data() + text.size(), number);
 
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
         return unexpected("Number conversion requires a complete decimal number without whitespace.");

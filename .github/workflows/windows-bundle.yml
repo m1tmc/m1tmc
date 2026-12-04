@@ -278,6 +278,14 @@ jobs:
               exit $LASTEXITCODE
           }
 
+          foreach ($license in @('LICENSE-APACHE', 'LICENSE-BOOST', 'LICENSE-MIT')) {
+              $notice = "share/licenses/m1tmc/fast_float/$license"
+              $source = "$env:GITHUB_WORKSPACE/build-windows/_deps/fast_float-src/$license"
+              if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0 -or (Get-FileHash $notice).Hash -ne (Get-FileHash $source).Hash) {
+                  throw "Missing or altered fast_float notice: $license"
+              }
+          }
+
           foreach ($notice in @(
               'ftxui/LICENSE'
               'quickjs-ng/LICENSE'

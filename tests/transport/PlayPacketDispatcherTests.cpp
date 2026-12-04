@@ -181,13 +181,13 @@ void test_chunk_backlog_and_polling() {
 
 void test_byte_limit_and_sink_failure_isolation() {
     PlayPacketEventSource source;
-    PlayPacketEventDispatcher small([](const PlayPacketEvent&) {}, 10, 1);
+    PlayPacketEventDispatcher limited_dispatcher([](const PlayPacketEvent&) {}, 10, 1);
 
-    require(!small.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "Byte limit must reject oversized events independently of event count.");
+    require(!limited_dispatcher.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "Byte limit must reject oversized events independently of event count.");
 
-    small.close();
+    limited_dispatcher.close();
 
-    require(small.dropped_events() == 1, "Oversized event must be counted as lost.");
+    require(limited_dispatcher.dropped_events() == 1, "Oversized event must be counted as lost.");
 
     int received = 0;
     int losses = 0;

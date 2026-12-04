@@ -223,6 +223,36 @@ void verify_reference_targeting() {
         interaction->height == 0.75,
         "Interaction bounds must use observed dimensions with a compatible reference."
     );
+
+    record.observations["Metadata: width"].value = "2.25e0";
+    record.observations["Metadata: height"].value = "-0";
+    const auto exponent_dimensions = m1tmc::observed_entity_geometry(record, "1.21.8");
+
+    require(exponent_dimensions && exponent_dimensions->targetable && exponent_dimensions->width == 2.25 && exponent_dimensions->height == 0, "Observed dimensions must support exponent notation and zero.");
+
+    for (const auto text : {"", ".", "2tail", "2e+", "1,5", "nan", "inf", "1e9999", "1e-9999"}) {
+        record.observations["Metadata: width"].value = text;
+        const auto invalid = m1tmc::observed_entity_geometry(record, "1.21.8");
+
+        require(invalid && !invalid->targetable, "Malformed, partial, nonfinite and out-of-range dimension observations must withhold targeting.");
+    }
+
+    record.observations.clear();
+
+    for (const auto text : {"6.25e-2", "1.6e1", "1.0000000000000002"}) {
+        record.observations["Scale"].value = text;
+
+        require(m1tmc::observed_entity_scale(record).has_value(), "Scale must accept exact boundaries and full double precision.");
+    }
+
+    require(m1tmc::observed_entity_scale(record) == 0x1.0000000000001p0, "Scale parsing must retain the next representable double above one.");
+
+    for (const auto text : {"0.06249999999999999", "16.000000000000004", "-0", "2tail", "2e-", "+2", "nan", "inf", "1e9999", "1e-9999"}) {
+        record.observations["Scale"].value = text;
+        const auto invalid = m1tmc::observed_entity_geometry(record, "1.21.8");
+
+        require(!m1tmc::observed_entity_scale(record) && invalid && !invalid->targetable, "Invalid scale must preserve the existing bounds and prevent targeting.");
+    }
 }
 
 void verify_independent_references(const std::filesystem::path& directory) {

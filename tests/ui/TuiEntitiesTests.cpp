@@ -1155,16 +1155,16 @@ void test_event_identity_and_eviction() {
 
     require(contains_line(partial, "partial ID references: 72") && contains_line(partial, "packet body remains undecoded"), "Partial entity-ID references must not look like fully decoded metadata.");
 
-    EntityTracker small({1, 2, 10, 65536});
-    small.record(spawn(1, 42, 1));
+    EntityTracker limited_tracker({1, 2, 10, 65536});
+    limited_tracker.record(spawn(1, 42, 1));
 
-    EntityWorkspaceAccess access{[&small](auto, auto filter, bool closed) { return small.snapshot(filter, closed); },
-                                 [&small](auto, auto id, auto generation) { return small.history(id, generation); }};
+    EntityWorkspaceAccess access{[&limited_tracker](auto, auto filter, bool closed) { return limited_tracker.snapshot(filter, closed); },
+                                 [&limited_tracker](auto, auto id, auto generation) { return limited_tracker.history(id, generation); }};
     TuiEntities evicting(access);
 
     evicting.open(1);
     evicting.key('\n');
-    small.record(spawn(2, 43, 2));
+    limited_tracker.record(spawn(2, 43, 2));
     evicting.key(' ');
 
     require(
