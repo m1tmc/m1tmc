@@ -245,7 +245,7 @@ void check_region_backpressure() {
     require(activity.pick_snapshot().phase == WorldPickPhase::Unavailable && !activity.capture_client_target(3, 12, target), "Reported input loss must stop region capture before subsequent clicks can bridge the missing corner.");
 }
 
-void check_cancellation_and_identical() {
+void check_cancellation() {
     Service service;
     service.prepare(772, false);
     auto request = service.arm_region();
@@ -266,36 +266,72 @@ void check_cancellation_and_identical() {
     service.wait_observations(3);
 
     require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled, "Cancellation after one corner must clear pending coordinates without completing a region.");
+}
 
-    request = service.arm_region();
+void check_identical_interaction_timestamps() {
+    for (const std::int64_t pause : {249999, 250000, 260000}) {
+        m1tmc::WorldActivity activity;
+        m1tmc::WorldTracker tracker({}, [&](const m1tmc::WorldBlockObservation& observed) {
+            activity.record(observed);
+        });
+        const auto fixture = m1tmc::test::world::fixture(772);
+        tracker.record(m1tmc::test::world::registry(772, m1tmc::test::world::payload(fixture, "registry")));
+        tracker.record(m1tmc::test::world::event(772, "login", 2, m1tmc::test::world::payload(fixture, "login")));
+        const auto source = tracker.snapshot("world-connection");
 
-    service.send(block_action(772, "block_place", 0, {0, 70, 0}));
-    service.wait_corner();
+        require(source && source->dimension.available, "The timestamp fixture must decode its actual world identity.");
 
-    service.send(block_action(772, "block_dig", 0, {0, 70, 0}, 0));
-    service.wait_observations(5);
+        m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name, source->dimension_sequence, source->loss_epoch, source->observation_sequence};
+        binding.region = true;
 
-    require(service.pick().phase == WorldPickPhase::Waiting && !service.pick().corners[1], "Rapid same-block forms must not turn one gesture into a complete region.");
+        require(activity.arm_pick(binding).has_value(), "The timestamp fixture must arm against the decoded world.");
 
-    for (int repeat = 0; repeat < 3; ++repeat) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        auto sequence = source->observation_sequence;
+        const auto record = [&](std::int64_t elapsed, const std::string& kind = "block_place") {
+            auto event = block_action(772, kind, ++sequence, {0, 70, 0});
+            event.elapsed_us = elapsed;
+            event.timestamp_unix_us = 1700000000000000 + elapsed;
+            tracker.record(event);
+            const auto history = activity.snapshot(source->session, source->protocol_generation);
 
-        service.send(block_action(772, "block_place", 0, {0, 70, 0}));
-        service.wait_observations(6 + repeat);
+            require(history && history->entries.back().sequence == sequence && history->entries.back().elapsed_us == elapsed, "Decoded interactions must retain their exact observation time and input order.");
+        };
+        record(0);
+        record(1000, "block_dig");
 
-        require(service.pick().phase == WorldPickPhase::Waiting && !service.pick().corners[1], "A continuing burst of same-block repeats must not fill the second corner merely because the first-capture window elapsed.");
+        require(activity.pick_snapshot().phase == WorldPickPhase::Waiting && !activity.pick_snapshot().corners[1], "Rapid same-block forms must not turn one gesture into a complete region.");
+
+        for (const std::int64_t elapsed : {151000, 301000, 451000}) {
+            record(elapsed);
+            const auto result = activity.pick_snapshot();
+
+            require(result.phase == WorldPickPhase::Waiting && !result.corners[1], "A continuing burst of same-block repeats must not fill the second corner merely because the first-capture window elapsed.");
+            require(result.corners[0]->interaction->elapsed_us == 0, "Suppressed repeats must preserve the first corner's original evidence.");
+        }
+
+        auto elapsed = 451000 + pause;
+        record(elapsed);
+
+        if (pause < 250000) {
+            require(activity.pick_snapshot().phase == WorldPickPhase::Waiting && !activity.pick_snapshot().corners[1], "A repeat just inside the window from the latest interaction must remain suppressed.");
+
+            elapsed += 250000;
+            record(elapsed);
+        }
+
+        const auto result = activity.pick_snapshot();
+
+        require(
+            result.phase == WorldPickPhase::Observed &&
+            result.corners[0] &&
+            result.corners[1] &&
+            result.corners[0]->position == result.corners[1]->position &&
+            result.corners[1]->interaction->elapsed_us == elapsed &&
+            result.corners[1]->interaction->sequence == sequence &&
+            WorldBlockRegion::from_corners(result.corners[0]->position, result.corners[1]->position).volume() == 1,
+            "A deliberate repeated corner at or after the suppression boundary must produce a one-block cuboid with ordered evidence."
+        );
     }
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(260));
-
-    service.send(block_action(772, "block_place", 0, {0, 70, 0}));
-    const auto result = service.wait_pick();
-
-    require(
-        result.corners[0]->position == result.corners[1]->position &&
-        WorldBlockRegion::from_corners(result.corners[0]->position, result.corners[1]->position).volume() == 1,
-        "A deliberate repeated corner after duplicate suppression must produce a one-block cuboid."
-    );
 }
 
 void check_look_and_mixed() {
@@ -425,7 +461,8 @@ int main() {
 
         check_persistent_mouse_regions();
         check_region_backpressure();
-        check_cancellation_and_identical();
+        check_cancellation();
+        check_identical_interaction_timestamps();
         check_look_and_mixed();
         check_unloaded_corner();
         check_lifecycle();

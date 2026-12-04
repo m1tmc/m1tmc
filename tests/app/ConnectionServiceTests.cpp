@@ -3,6 +3,7 @@
 #include "TestSupport.hpp"
 #include "WorldFixtureSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
+#include "agent/AgentSocketTestSupport.hpp"
 #include "app/ConnectionService.hpp"
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
@@ -667,7 +668,7 @@ void test_partial_start_cleanup_and_recovery() {
     require(
         service.snapshot().message.contains("already in use") &&
         service.resources_stopped() &&
-        !std::filesystem::exists(socket),
+        !m1tmc::test::agent_socket_path_exists(socket),
         "Bind failure after capture, agent and observation initialization must close every resource and remove the owned agent socket."
     );
     require(std::filesystem::is_regular_file(failed_capture), "Failed startup must preserve the capture it created.");
@@ -688,7 +689,7 @@ void test_partial_start_cleanup_and_recovery() {
     require(
         service.snapshot().state == ProxyConnectionState::Listening &&
         std::filesystem::exists(capture) &&
-        std::filesystem::exists(socket),
+        m1tmc::test::is_agent_socket(socket),
         "Recovery must recreate the capture, agent registration endpoint and listener."
     );
 
@@ -697,7 +698,7 @@ void test_partial_start_cleanup_and_recovery() {
 
     require(
         service.resources_stopped() &&
-        !std::filesystem::exists(socket) &&
+        !m1tmc::test::agent_socket_path_exists(socket) &&
         std::filesystem::exists(capture) &&
         std::filesystem::exists(failed_capture),
         "Normal and repeated stop must release the recovered resources while retaining both capture files."

@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -41,7 +42,6 @@ namespace {
 using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::post;
-using boost::asio::read;
 using boost::asio::write;
 using boost::asio::local::stream_protocol;
 using boost::system::error_code;
@@ -224,11 +224,123 @@ void require_connection_closed(io_context& context, stream_protocol::socket& cli
     require(count == 0 && closed, string(message) + " Read bytes=" + std::to_string(count) + ", error=" + error.category().name() + ':' + std::to_string(error.value()) + " (" + error.message() + ").");
 }
 
-void send_message(io_context& context, const path& socket_path, const Message& message, size_t size = AGENT_REGISTRATION_BYTE_COUNT) {
+stream_protocol::socket send_message(io_context& context, const path& socket_path, const Message& message, size_t size = AGENT_REGISTRATION_BYTE_COUNT) {
     stream_protocol::socket client(context);
     client.connect(stream_protocol::endpoint(socket_path.string()));
     write(client, buffer(message.data(), size));
-    client.close();
+
+    return client;
+}
+
+void test_closed_clients_do_not_stop_acceptance() {
+    for (const bool accepted_before_close : {false, true}) {
+        for (const size_t bytes : {size_t{0}, size_t{3}, size_t{7}, size_t{59}, AGENT_REGISTRATION_BYTE_COUNT}) {
+            m1tmc::test::AgentSocketDirectory directory("m1r-");
+            io_context context;
+            vector<uint64_t> received;
+            AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+                received.push_back(key.process_identifier);
+
+                return true;
+            }, milliseconds(2000), 1);
+            receiver.start();
+            auto abandoned = send_message(context, directory.socket_path(), message_for(1), bytes);
+
+            if (accepted_before_close) {
+                context.poll();
+            }
+
+            abandoned.close();
+
+            const auto operation = string(accepted_before_close ? "Accepted" : "Queued") + " client closed after " + std::to_string(bytes) + " bytes; next acknowledgement";
+            stream_protocol::socket next(context);
+            auto connected = std::make_shared<std::optional<error_code>>();
+            next.async_connect(stream_protocol::endpoint(directory.socket_path().string()), [connected](const error_code& error) {
+                *connected = error;
+            });
+            m1tmc::test::run_until(context, [&] { return connected->has_value(); }, operation + ": connection must complete.");
+
+            require(!connected->value(), operation + ": connection failed: " + connected->value().message());
+
+            write(next, buffer(message_for(2)));
+            array<byte, 1> acknowledgement{};
+            m1tmc::test::read_agent_reply(context, next, acknowledgement, operation);
+
+            require(acknowledgement[0] == byte{1} && !received.empty() && received.back() == 2, operation + " must succeed.");
+            require(received.size() == 1 || (bytes == AGENT_REGISTRATION_BYTE_COUNT && received == vector<uint64_t>{1, 2}), "Only a complete abandoned message may reach the handler, at most once and before the next registration.");
+        }
+    }
+}
+
+void test_half_closed_message_and_truncated_eof() {
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
+    io_context context;
+    vector<uint64_t> received;
+    AgentKeyReceiver receiver(context, directory.socket_path(), [&](AgentKey key) {
+        received.push_back(key.process_identifier);
+
+        return true;
+    }, milliseconds(2000), 1);
+    receiver.start();
+
+    for (const size_t bytes : {size_t{3}, size_t{59}, AGENT_REGISTRATION_BYTE_COUNT}) {
+        auto client = send_message(context, directory.socket_path(), message_for(1), bytes);
+        client.shutdown(stream_protocol::socket::shutdown_send);
+
+        if (bytes == AGENT_REGISTRATION_BYTE_COUNT) {
+            array<byte, 1> acknowledgement{};
+            m1tmc::test::read_agent_reply(context, client, acknowledgement, "Complete registration followed by write EOF");
+
+            require(acknowledgement[0] == byte{1} && received == vector<uint64_t>{1}, "Write EOF after a complete message must preserve delivery and acknowledgement.");
+        } else {
+            require_connection_closed(context, client, "Truncated header or body followed by EOF must release its slot without an acknowledgement.");
+
+            require(received.empty(), "EOF before a complete registration must not publish a key.");
+        }
+    }
+
+    auto next = send_message(context, directory.socket_path(), message_for(2));
+    array<byte, 1> acknowledgement{};
+    m1tmc::test::read_agent_reply(context, next, acknowledgement, "Registration after half-closed clients");
+
+    require(acknowledgement[0] == byte{1} && received == vector<uint64_t>{1, 2}, "Every EOF and reply completion must release capacity for the next registration.");
+}
+
+void test_reply_completion_diagnostics() {
+    for (const int sent : {0, 1, -1}) {
+        m1tmc::test::AgentSocketDirectory directory("m1r-");
+        io_context context;
+        stream_protocol::acceptor acceptor(context);
+        acceptor.open();
+        acceptor.bind(stream_protocol::endpoint(directory.socket_path().string()));
+        acceptor.listen();
+        stream_protocol::socket client(context);
+        client.connect(stream_protocol::endpoint(directory.socket_path().string()));
+        stream_protocol::socket peer(context);
+        acceptor.accept(peer);
+        array<byte, 2> response{};
+
+        if (sent >= 0) {
+            write(peer, buffer(response.data(), static_cast<size_t>(sent)));
+            peer.shutdown(stream_protocol::socket::shutdown_send);
+        }
+
+        string failure;
+
+        try {
+            m1tmc::test::read_agent_reply(context, client, response, "Diagnostic fixture reply");
+        } catch (const std::runtime_error& error) {
+            failure = error.what();
+        }
+
+        const auto expected = sent < 0 ? "timed out waiting for 2 reply bytes" : "read " + std::to_string(sent) + "/2 reply bytes";
+
+        require(failure.contains("Diagnostic fixture reply") && failure.contains(expected), "Missing, truncated and closed replies must identify the operation and outcome: " + failure);
+
+        peer.close();
+        context.restart();
+        context.poll();
+    }
 }
 
 void test_fragmented_message_and_repeated_start() {
@@ -254,7 +366,8 @@ void test_fragmented_message_and_repeated_start() {
     require(received.empty(), "A partial message must not publish a key.");
 
     write(client, buffer(message.data() + 7, message.size() - 7));
-    pump(context);
+    array<byte, 1> acknowledgement{};
+    m1tmc::test::read_agent_reply(context, client, acknowledgement, "Fragmented registration acknowledgement");
 
     require(received.size() == 1 && received.front().first == 0x0102030405060708, "Fragmented messages must decode the big-endian PID exactly once.");
 
@@ -262,14 +375,13 @@ void test_fragmented_message_and_repeated_start() {
         require(received.front().second[index] == message[44 + index], "Received secret bytes must remain unchanged.");
     }
 
-    array<byte, 1> acknowledgement{};
-    read(client, buffer(acknowledgement));
-
     require(acknowledgement[0] == byte{1}, "Accepted registrations must be acknowledged after the handler runs.");
 
     client.close();
-    send_message(context, directory.socket_path(), message_for(42));
-    pump(context);
+    auto next = send_message(context, directory.socket_path(), message_for(42));
+    m1tmc::test::read_agent_reply(context, next, acknowledgement, "Next registration acknowledgement");
+
+    require(acknowledgement[0] == byte{1}, "The next complete registration must receive a success acknowledgement.");
 
     require(received.size() == 2 && received.back().first == 42, "Receiver must accept the next connection after a complete message.");
 
@@ -298,8 +410,11 @@ void test_invalid_and_truncated_messages() {
     send_message(context, directory.socket_path(), message_for(uint64_t{1} << 63));
     send_message(context, directory.socket_path(), message_for(2), 59);
     send_message(context, directory.socket_path(), message_for(3), 0);
-    send_message(context, directory.socket_path(), message_for(99));
-    pump(context);
+    auto valid = send_message(context, directory.socket_path(), message_for(99));
+    array<byte, 1> acknowledgement{};
+    m1tmc::test::read_agent_reply(context, valid, acknowledgement, "Registration after malformed and truncated clients");
+
+    require(acknowledgement[0] == byte{1}, "A valid registration after malformed clients must be acknowledged.");
 
     require(received == vector<uint64_t>{99}, "Malformed or incomplete messages must not publish secrets or prevent subsequent valid messages.");
 }
@@ -327,8 +442,11 @@ void test_idle_and_partial_connections_expire() {
         }
 
         context.poll();
-        send_message(context, directory.socket_path(), message_for(2));
-        pump(context, milliseconds(120));
+        auto queued = send_message(context, directory.socket_path(), message_for(2));
+        array<byte, 1> acknowledgement{};
+        m1tmc::test::read_agent_reply(context, queued, acknowledgement, "Registration after an expired connection releases capacity");
+
+        require(acknowledgement[0] == byte{1}, "The registration queued behind an expired connection must be acknowledged.");
 
         require(received == vector<uint64_t>{2}, "An expired connection must release its slot without publishing a partial secret.");
 
@@ -352,13 +470,20 @@ void test_connection_limit_waits_for_a_slot() {
     stream_protocol::socket first(context);
     first.connect(stream_protocol::endpoint(directory.socket_path().string()));
     context.poll();
-    send_message(context, directory.socket_path(), message_for(2));
+    auto queued = send_message(context, directory.socket_path(), message_for(2));
     pump(context);
 
     require(received.empty(), "A full receiver must not start reading additional connections.");
 
     write(first, buffer(message_for(1)));
-    pump(context);
+    array<byte, 1> acknowledgement{};
+    m1tmc::test::read_agent_reply(context, first, acknowledgement, "First registration at capacity");
+
+    require(acknowledgement[0] == byte{1}, "The occupied connection must be acknowledged.");
+
+    m1tmc::test::read_agent_reply(context, queued, acknowledgement, "Queued registration after capacity recovery");
+
+    require(acknowledgement[0] == byte{1}, "The queued connection must be acknowledged after capacity recovers.");
 
     require(received == vector<uint64_t>({1, 2}), "Queued connections must resume when an occupied slot is released.");
 }
@@ -388,9 +513,11 @@ void test_destroy_with_pending_operations_and_rebind() {
         return true;
     });
     replacement.start();
-    send_message(context, directory.socket_path(), message_for(2));
-    pump(context);
+    auto current = send_message(context, directory.socket_path(), message_for(2));
+    array<byte, 1> acknowledgement{};
+    m1tmc::test::read_agent_reply(context, current, acknowledgement, "Replacement receiver registration");
 
+    require(acknowledgement[0] == byte{1}, "The replacement receiver must acknowledge its registration.");
     require(callbacks == 1, "Cancelled callbacks must not access a destroyed receiver or publish stale keys.");
     require(is_agent_socket(directory.socket_path()), "Old callbacks must not remove a replacement receiver's socket.");
 }
@@ -412,7 +539,7 @@ void test_rejected_registration_acknowledgement() {
     write(client, buffer(message_for(1)));
     pump(context);
     array<byte, 1> acknowledgement{};
-    read(client, buffer(acknowledgement));
+    m1tmc::test::read_agent_reply(context, client, acknowledgement, "Registration acknowledgement");
 
     require(callbacks == 1 && acknowledgement[0] == byte{0}, "Rejected registrations must not receive a success acknowledgement.");
 }
@@ -519,8 +646,8 @@ void test_shutdown_preserves_replaced_path() {
 
         require(is_agent_socket(directory.socket_path()), "Stopping an old receiver must preserve a socket bound by its replacement.");
 
-        send_message(context, directory.socket_path(), message_for(2));
-        pump(context);
+        auto current = send_message(context, directory.socket_path(), message_for(2));
+        m1tmc::test::run_until(context, [&] { return callbacks == 1; }, "The replacement socket must accept before the client closes.");
 
         require(callbacks == 1, "The replacement receiver must remain reachable after the old receiver stops.");
 #ifndef _WIN32
@@ -690,7 +817,7 @@ void test_abnormal_termination_recovery() {
     write(client, buffer(message_for(42)));
     pump(context);
     array<byte, 1> acknowledgement{};
-    read(client, buffer(acknowledgement));
+    m1tmc::test::read_agent_reply(context, client, acknowledgement, "Registration acknowledgement");
 
     require(callbacks == 1 && acknowledgement[0] == byte{1}, "The recovered endpoint must retain registration and acknowledgement semantics.");
 
@@ -759,7 +886,7 @@ void test_privileged_inherited_socket_acl() {
     write(client, buffer(message_for(42)));
     pump(context);
     array<byte, 1> acknowledgement{};
-    read(client, buffer(acknowledgement));
+    m1tmc::test::read_agent_reply(context, client, acknowledgement, "Registration acknowledgement");
 
     require(callbacks == 1 && acknowledgement[0] == byte{1}, "Inherited system/admin ACEs must preserve registration and acknowledgement.");
 
@@ -871,7 +998,7 @@ void test_input_protocol_on_existing_endpoint() {
         write(client, buffer(message.data() + 3, message.size() - 3));
         pump(context);
         std::array<byte, 16> response{};
-        read(client, buffer(response));
+        m1tmc::test::read_agent_reply(context, client, response, "Input control reply");
 
         require(response == std::array<byte, 16>{byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{9}, byte{1}, byte{2}, byte{3}, byte{4}, byte{5}, byte{6}, byte{7}, byte{8}}, "Agent controls must retain both the monotonic revision and exact big-endian request identity.");
     }
@@ -890,7 +1017,7 @@ void test_input_protocol_on_existing_endpoint() {
     write(client, buffer(extended));
     pump(context);
     std::array<byte, 32> response{};
-    read(client, buffer(response));
+    m1tmc::test::read_agent_reply(context, client, response, "Extended input control reply");
     const array<byte, 32> expected{
         byte{0},
         byte{0},
@@ -954,17 +1081,7 @@ void test_input_status_acknowledgements() {
         write(client, buffer(message));
 
         array<byte, 1> response{};
-        bool completed = false;
-        boost::asio::async_read(client, buffer(response), [&](const error_code& error, size_t count) {
-            require(!error && count == response.size(), "A complete status message must receive its one-byte acknowledgement.");
-
-            completed = true;
-        });
-        context.restart();
-
-        while (!completed) {
-            require(context.run_one() == 1, "The acknowledgement exchange must make progress.");
-        }
+        m1tmc::test::read_agent_reply(context, client, response, "Input status acknowledgement");
 
         require(response[0] == (sequence == 1 ? byte{1} : byte{0}), "The status acknowledgement must reflect parsing and handler acceptance.");
 
@@ -984,6 +1101,9 @@ int main() {
         m1tmc::test::run_case("test_abnormal_termination_recovery", test_abnormal_termination_recovery);
         m1tmc::test::run_case("test_unrecorded_socket_is_preserved", test_unrecorded_socket_is_preserved);
 #endif
+        m1tmc::test::run_case("test_closed_clients_do_not_stop_acceptance", test_closed_clients_do_not_stop_acceptance);
+        m1tmc::test::run_case("test_half_closed_message_and_truncated_eof", test_half_closed_message_and_truncated_eof);
+        m1tmc::test::run_case("test_reply_completion_diagnostics", test_reply_completion_diagnostics);
         m1tmc::test::run_case("test_fragmented_message_and_repeated_start", test_fragmented_message_and_repeated_start);
         m1tmc::test::run_case("test_invalid_and_truncated_messages", test_invalid_and_truncated_messages);
         m1tmc::test::run_case("test_idle_and_partial_connections_expire", test_idle_and_partial_connections_expire);

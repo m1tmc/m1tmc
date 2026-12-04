@@ -14,9 +14,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
-#include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -28,7 +25,6 @@ using boost::asio::buffer;
 using boost::asio::io_context;
 using boost::asio::write;
 using boost::asio::local::stream_protocol;
-using boost::system::error_code;
 using m1tmc::AesCfb8Cipher;
 using m1tmc::AGENT_REGISTRATION_BYTE_COUNT;
 using m1tmc::AgentKey;
@@ -45,7 +41,6 @@ using std::string;
 using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
-using std::filesystem::path;
 
 struct Registration {
     vector<byte> encrypted_secret;
@@ -82,18 +77,11 @@ void pump(io_context& context) {
     context.run_for(milliseconds(20));
 }
 
-void require_acknowledgement(stream_protocol::socket& client, byte expected) {
-    client.non_blocking(true);
+void require_acknowledgement(io_context& context, stream_protocol::socket& client, byte expected) {
     array<byte, 1> response{};
-    error_code error;
-    const auto count = client.read_some(buffer(response), error);
+    m1tmc::test::read_agent_reply(context, client, response, "Registration acknowledgement");
 
-    require(
-        !error &&
-        count == 1 &&
-        response[0] == expected,
-        "Agent must receive the correct registration acknowledgement."
-    );
+    require(response[0] == expected, "Registration acknowledgement: expected " + std::to_string(std::to_integer<unsigned>(expected)) + ", received " + std::to_string(std::to_integer<unsigned>(response[0])) + '.');
 }
 
 void verify_login_secret(AgentKeyStore& store, const Registration& expected) {
@@ -148,8 +136,7 @@ void test_overlapping_registrations() {
 
     for (const size_t index : {size_t{2}, size_t{0}, size_t{1}}) {
         write(clients[index], buffer(registrations[index].message.data() + 12, 48));
-        pump(context);
-        require_acknowledgement(clients[index], byte{1});
+        require_acknowledgement(context, clients[index], byte{1});
     }
 
     const auto unknown = registration(999, byte{99});
@@ -185,16 +172,14 @@ void test_abandoned_registration_and_capacity_recovery() {
         stream_protocol::socket client(context);
         client.connect(stream_protocol::endpoint(directory.socket_path().string()));
         write(client, buffer(abandoned.message));
-        pump(context);
-        require_acknowledgement(client, byte{1});
+        require_acknowledgement(context, client, byte{1});
     }
 
     const auto next = registration(100, byte{2});
     stream_protocol::socket rejected(context);
     rejected.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(rejected, buffer(next.message));
-    pump(context);
-    require_acknowledgement(rejected, byte{0});
+    require_acknowledgement(context, rejected, byte{0});
 
     require(!store.take(next.key.fingerprint), "Rejected registration must not enter the key store.");
 
@@ -202,8 +187,7 @@ void test_abandoned_registration_and_capacity_recovery() {
     stream_protocol::socket retried(context);
     retried.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(retried, buffer(next.message));
-    pump(context);
-    require_acknowledgement(retried, byte{1});
+    require_acknowledgement(context, retried, byte{1});
 
     require(!store.take(abandoned.key.fingerprint), "An abandoned login must expire before reuse.");
 
@@ -224,8 +208,7 @@ void test_retry_acknowledgements_and_clear() {
         stream_protocol::socket client(context);
         client.connect(stream_protocol::endpoint(directory.socket_path().string()));
         write(client, buffer(item.message));
-        pump(context);
-        require_acknowledgement(client, acknowledgement);
+        require_acknowledgement(context, client, acknowledgement);
     };
     exchange(original, byte{1});
     now += milliseconds(50);
@@ -288,26 +271,19 @@ void test_stop_with_pending_acknowledgement_and_restart() {
     stream_protocol::socket current_client(context);
     current_client.connect(stream_protocol::endpoint(directory.socket_path().string()));
     write(current_client, buffer(current.message));
-    pump(context);
-    require_acknowledgement(current_client, byte{1});
+    require_acknowledgement(context, current_client, byte{1});
     verify_login_secret(fresh_store, current);
 }
 
 }
 
 int main() {
-    const char* scenario = "overlapping registrations";
-    try {
-        test_overlapping_registrations();
-        scenario = "abandoned registration and capacity recovery";
-        test_abandoned_registration_and_capacity_recovery();
-        scenario = "retry acknowledgements and clear";
-        test_retry_acknowledgements_and_clear();
-        scenario = "stop with pending acknowledgement and restart";
-        test_stop_with_pending_acknowledgement_and_restart();
-    } catch (const std::exception& error) {
-        std::cerr << "Agent session tests failed (" << scenario << "): " << error.what() << '\n';
+    return m1tmc::test::run([] {
+        m1tmc::test::run_case("test_overlapping_registrations", test_overlapping_registrations);
+        m1tmc::test::run_case("test_abandoned_registration_and_capacity_recovery", test_abandoned_registration_and_capacity_recovery);
+        m1tmc::test::run_case("test_retry_acknowledgements_and_clear", test_retry_acknowledgements_and_clear);
+        m1tmc::test::run_case("test_stop_with_pending_acknowledgement_and_restart", test_stop_with_pending_acknowledgement_and_restart);
 
-        return 1;
-    }
+        return 0;
+    });
 }

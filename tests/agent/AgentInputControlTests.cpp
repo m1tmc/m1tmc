@@ -10,7 +10,6 @@
 #include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <boost/asio/local/stream_protocol.hpp>
-#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 
 #include <bit>
@@ -112,11 +111,9 @@ m1tmc::AgentInputControl exchange(InputControlService& service, const std::files
     client.connect(boost::asio::local::stream_protocol::endpoint(socket.string()));
     boost::asio::write(client, buffer(bytes));
 
-    service.io_context().restart();
-    service.io_context().run_for(10ms);
-
     std::array<std::byte, 16> response{};
-    boost::asio::read(client, buffer(response));
+    const auto operation = "Input control acknowledgement for request " + std::to_string(input.request) + ", sequence " + std::to_string(input.sequence) + ", revision " + std::to_string(input.control_revision);
+    m1tmc::test::read_agent_reply(service.io_context(), client, response, operation);
     m1tmc::AgentInputControl control;
 
     for (std::size_t index = 0; index < 8; ++index) {
@@ -427,10 +424,15 @@ void check_controls(bool region, bool entity = false) {
 
 int main() {
     try {
+        std::fputs("RUN: input control geometry setup\n", stderr);
+        std::fflush(stderr);
         m1tmc::test::MousePickGeometry geometry;
-        check_controls(false);
-        check_controls(true);
-        check_controls(false, true);
+        std::fputs("PASS: input control geometry setup\n", stderr);
+        std::fflush(stderr);
+
+        m1tmc::test::run_case("single target input controls", [] { check_controls(false); });
+        m1tmc::test::run_case("region input controls", [] { check_controls(true); });
+        m1tmc::test::run_case("entity input controls", [] { check_controls(false, true); });
         std::puts("PASS: authenticated native input controls, acknowledgement, stale state, lease expiry and session replacement");
 
         return 0;

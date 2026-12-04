@@ -205,8 +205,24 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         acceptor.async_accept(connection->socket, [self = shared_from_this(), connection](const error_code& error) {
             self->accepting = false;
 
-            if (self->stopping || error) {
+            if (self->stopping) {
                 return;
+            }
+
+            if (error) {
+                bool disconnected = error == boost::asio::error::connection_aborted || error == boost::asio::error::connection_reset;
+#ifdef __APPLE__
+                disconnected = disconnected || error == boost::asio::error::invalid_argument;
+#endif
+
+                if (disconnected) {
+                    self->accept_connection();
+                    return;
+                }
+
+                self->stop();
+
+                throw system_error(error, "Could not accept an agent connection");
             }
 
             self->connections.insert(connection);
