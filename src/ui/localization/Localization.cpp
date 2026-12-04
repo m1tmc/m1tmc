@@ -124,9 +124,10 @@ Localization::Localization(std::string_view language, const std::filesystem::pat
 
     try {
         const auto document = nlohmann::json::parse(*contents);
+        const auto catalog_language = document.at("language").get<std::string>();
         const auto rule = document.at("plural_rule").get<std::string>();
 
-        if (document.at("language") != language || !document.at("messages").is_object() || (rule != "one-other" && rule != "other")) {
+        if (catalog_language != language || !document.at("messages").is_object() || (rule != "one-other" && rule != "other")) {
             selection_warning = "Invalid language catalog; using English.";
             return;
         }

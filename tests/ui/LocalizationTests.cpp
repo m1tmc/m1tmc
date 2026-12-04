@@ -114,8 +114,19 @@ void test_localization() {
     write_catalog({{"language", "test"}, {"plural_rule", "other"}, {"messages", {{"tui.clients", {{"other", ""}}}}}});
     require(Localization("test", directory).text("tui.clients", {}, 1) == english.text("tui.clients", {}, 1), "An invalid other-only entry must use the complete English singular fallback.");
 
-    write_catalog({{"language", "different"}, {"plural_rule", "other"}, {"messages", nlohmann::json::object()}});
-    require(Localization("test", directory).language() == "en", "A catalog identity must match its selected tag.");
+    for (const nlohmann::json& language : {
+        nlohmann::json("different"),
+        nlohmann::json(42),
+        nlohmann::json(nullptr),
+        nlohmann::json::array({"test"}),
+        nlohmann::json{{"tag", "test"}}
+    }) {
+        write_catalog({{"language", language}, {"plural_rule", "other"}, {"messages", {{"tui.no_client", "translated"}}}});
+        const Localization invalid("test", directory);
+
+        require(invalid.language() == "en" && !invalid.warning().empty(), "Invalid catalog identities must report English fallback.");
+        require(invalid.text("tui.no_client") == english.text("tui.no_client"), "Rejected catalogs must not supply translated messages.");
+    }
 
     {
         std::ofstream output(directory / "test.json", std::ios::binary);

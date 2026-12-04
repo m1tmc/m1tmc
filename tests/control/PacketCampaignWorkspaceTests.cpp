@@ -468,7 +468,7 @@ void test_browser(const path& directory) {
     ui.key('v');
     ui.key('u');
 
-    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "This payload is incomplete"), "Saved prefixes must not open as complete packets in the byte inspector.");
+    require(contains_line(render_test_page(ui.render(24, 120), 120, 24), "Payload incomplete. Inspect its metadata and hex prefix in Details."), "Saved prefixes must not open as complete packets in the byte inspector.");
 
     ui.key('o');
     type_keys(ui, (directory / "settings.json").string());

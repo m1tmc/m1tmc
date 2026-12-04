@@ -94,7 +94,7 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
     if (
         !report.at("format").is_number_integer() ||
         report.at("format") != 3 ||
-        report.at("release") != release ||
+        report.at("release").get<std::string>() != release ||
         !report.at("protocol").is_number_integer() ||
         report.at("protocol") != protocol
     ) {
@@ -104,7 +104,7 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
     const auto& provenance = report.at("provenance");
 
     if (
-        provenance.at("release") != release ||
+        provenance.at("release").get<std::string>() != release ||
         provenance.at("protocol") != protocol ||
         report.at("runtime_sha256") != pin.at("runtime_sha256")
     ) {

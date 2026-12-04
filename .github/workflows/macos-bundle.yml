@@ -59,14 +59,35 @@ jobs:
           ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
           ./vcpkg/vcpkg install boost-asio nlohmann-json openssl zlib --triplet '${{ matrix.triplet }}' --overlay-triplets="$PWD/cmake/triplets" --disable-metrics
 
-      - name: Configure and build Community and tests
+      - name: Configure Community and tests
         run: |
+          mkdir -p build-macos
+          set -o pipefail
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' -DVCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets" \
             -DCMAKE_OSX_ARCHITECTURES='${{ matrix.architecture }}' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
             -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON -DBUILD_TESTING=ON \
-            -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON 2>&1 | tee build-macos/configure.log
+
+      - name: Preserve CMake configuration diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-macos-${{ matrix.architecture }}-configure-logs
+          path: |
+            build-macos/configure.log
+            build-macos/CMakeCache.txt
+            build-macos/CMakeFiles/CMakeConfigureLog.yaml
+            build-macos/CMakeFiles/CMakeError.log
+            build-macos/CMakeFiles/CMakeOutput.log
+            build-macos/CMakeFiles/M1tmcMacOSCxxChecks.log
+            build-macos/CMakeFiles/m1tmc-macos-*.cpp
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Build Community and tests
+        run: |
           cmake --build build-macos --parallel 2
 
       - name: Test native Community

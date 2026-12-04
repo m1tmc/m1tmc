@@ -1147,7 +1147,7 @@ void test_event_identity_and_eviction() {
 
     require(browser.selected_event()->sequence == 79 && contains_line(render_test_page(browser.render(40, 160), 160, 40), "no longer retained"), "Resuming must disclose an evicted displayed event and select the newest retained one.");
 
-    require(contains_line(browser.render(40, 160).secondary.lines, "packet body remains undecoded"), "The event overview must distinguish partial metadata from fully observed state.");
+    require(contains_line(browser.render(40, 160).secondary.lines, "Entity ID validated. Packet body remains undecoded."), "The event overview must distinguish partial metadata from fully observed state.");
 
     browser.key('m');
 
