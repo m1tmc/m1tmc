@@ -23,12 +23,13 @@ It runs locally. You don't need a server plugin or a Minecraft mod. To inspect e
 
 ### 1. Download and run
 
-Check **[GitHub Releases](https://github.com/m1tmc/m1tmc/releases)** for available downloads. The configured bundle targets are below, downloaded binaries require no compilation. The bundle workflows currently run manually and upload internal CI artifacts, publishing a release is a separate step.
+Check **[GitHub Releases](https://github.com/m1tmc/m1tmc/releases)** for available downloads. Downloaded binaries require no compilation.
 
 | Platform | Release archive |
 | --- | --- |
 | Windows x64 | `m1tmc-community-windows-x64.zip` |
 | Linux x86-64 (Ubuntu 24.04 build) | `m1tmc-community-linux-x86_64-ubuntu-24.04.tar.gz` |
+| macOS Apple Silicon / Intel (experimental) | `m1tmc-community-macos-arm64.tar.gz` / `m1tmc-community-macos-x86_64.tar.gz` |
 
 **Windows:** Extract the ZIP, open Windows Terminal in the extracted `m1tmc-community-windows-x64` folder, and run:
 
@@ -44,7 +45,7 @@ cd m1tmc-community-linux-x86_64-ubuntu-24.04
 ./bin/m1tmc
 ```
 
-Use a modern terminal at least 80×24 characters in size. The native CLI and TUI starts without Java. Encrypted inspection uses the Java agent in your Minecraft JVM, optional local entity-reference preparation also uses the agent JAR and Java. See [platform requirements](#platform-requirements) for details.
+Use a modern terminal at least 80×24 characters in size. The native CLI and TUI start without Java. Encrypted inspection uses the Java agent in your Minecraft JVM, optional local entity-reference preparation also uses the agent JAR and Java. See [platform requirements](#platform-requirements) for details.
 
 ### 2. Tell m1tmc where to connect
 
@@ -142,6 +143,7 @@ The default socket locations are:
 
 - Windows: `%LOCALAPPDATA%\m1tmc\run\agent.sock`
 - Linux: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`
+- macOS: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`, or `$HOME/Library/Caches/m1tmc/agent.sock` when `XDG_RUNTIME_DIR` is unset
 
 To configure another location, set **Settings → Connection → Agent socket** and add this *additional* JVM argument:
 
@@ -182,7 +184,9 @@ On Windows, replace `./bin/m1tmc` with `.\bin\m1tmc.exe`. From a source build, t
 <details>
 <summary>Build Community from source</summary>
 
-On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. The Linux bundle workflow uses GCC 14. CMake fetches **FTXUI 7.0.3** unless that exact package is installed, QuickJS-NG is vendored. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation/generation tests.
+On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. CMake fetches **FTXUI 7.0.3** unless that exact package is installed; QuickJS-NG is vendored. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation/generation tests.
+
+On macOS, use **Xcode 26+**, Ninja and the same development dependencies. The minimum deployment target is **macOS 13.3**. Select Xcode with `DEVELOPER_DIR` if needed.
 
 From the `community/` source directory:
 
@@ -198,7 +202,7 @@ To build the Java agent yourself, use **JDK 21** and run from `agent/`:
 ./gradlew build
 ```
 
-The agent is produced at `agent/build/libs/m1tmc-agent.jar`. The CMake install step does not install that JAR automatically. Release bundle workflows add it under `share/m1tmc/`.
+The agent is produced at `agent/build/libs/m1tmc-agent.jar`. The CMake install step does not install that JAR automatically. Prebuilt bundles include it under `share/m1tmc/`.
 
 To stage a local installation on Linux after both builds:
 
@@ -207,7 +211,7 @@ cmake --install build --prefix /absolute/path/to/m1tmc
 install -Dm644 agent/build/libs/m1tmc-agent.jar /absolute/path/to/m1tmc/share/m1tmc/m1tmc-agent.jar
 ```
 
-CMake installs `bin/m1tmc`, the `bin/m1tmc-geometry` helper, three geometry setup resources under `bin/geometry/`, the English reference catalog under `share/m1tmc/translations/`, and Community/vendored dependency notices. Runtime libraries remain system dependencies on Linux. Bundle workflows also add this README, package notices and a `SOURCE.txt` identifying the source commit, then archive and checksum the result. A CMake installation alone is not the complete release bundle.
+CMake installs the native programs, geometry resources, English reference catalog and license notices. Linux runtime libraries remain system dependencies.
 
 For a Windows source build, see the [Windows bundle workflow](https://github.com/m1tmc/m1tmc/blob/HEAD/.github/workflows/windows-bundle.yml) (Visual Studio 2022 with ClangCL).
 
@@ -220,11 +224,11 @@ For a Windows source build, see the [Windows bundle workflow](https://github.com
 
 **Linux:** x86-64 with libraries compatible with the **Ubuntu 24.04** build, including glibc, libstdc++, libgcc, OpenSSL 3, and Zlib. Older distributions, musl/Alpine, and ARM aren't established release targets.
 
-**macOS:** the source contains POSIX/macOS paths, but there is no macOS bundle workflow or established binary release target. Native build, installation, terminal and Java-agent behavior still need verification.
+**macOS (experimental):** macOS 13.3+ on Apple Silicon or Intel, using the matching archive. Extract it and run `./bin/m1tmc` in a modern terminal. Prebuilt native programs need only macOS system libraries; Java is optional. Development builds are ad hoc signed, without Developer ID signing or notarization, and Gatekeeper may block downloaded builds. Verify an archive before extraction with `shasum -a 256 -c ARCHIVE.tar.gz.sha256`.
 
 **Optional Java tools:** entity-reference preparation also needs the packaged agent JAR and local Java. Geometry extraction requires JDK 17+ or the Minecraft release's Java requirement, whichever is newer, preparation may download verified runtime/artifact inputs into the user's cache. These requirements are separate from Java 8+ agent attachment. No JVM, Minecraft runtime or generated geometry cache is bundled.
 
-**Languages:** English is embedded and shipped as a reference catalog. Optional catalogs go in the application's configuration directory under `translations/<tag>.json`; select one with a leading `--language <tag>`, `M1TMC_LANGUAGE`, or Settings (next launch). Test translations are excluded.
+**Languages:** English is embedded and shipped as a reference catalog. Optional catalogs go in the application's configuration directory under `translations/<tag>.json`; select one with a leading `--language <tag>`, `M1TMC_LANGUAGE`, or Settings (next launch).
 
 On Ubuntu 24.04, the runtime dependencies can be installed with:
 

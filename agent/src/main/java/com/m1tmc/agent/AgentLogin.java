@@ -53,11 +53,19 @@ public final class AgentLogin {
             } else {
                 String runtimeDirectory = System.getenv("XDG_RUNTIME_DIR");
 
-                if (runtimeDirectory == null || AgentRuntime.isBlank(runtimeDirectory)) {
+                if (runtimeDirectory != null && !AgentRuntime.isBlank(runtimeDirectory)) {
+                    socketPath = Paths.get(runtimeDirectory, "m1tmc-agent.sock");
+                } else if (System.getProperty("os.name", "").startsWith("Mac")) {
+                    String home = System.getenv("HOME");
+
+                    if (home == null || AgentRuntime.isBlank(home) || !Paths.get(home).isAbsolute()) {
+                        throw new IOException("Set HOME or -Dm1tmc.agent.socket");
+                    }
+
+                    socketPath = Paths.get(home, "Library", "Caches", "m1tmc", "agent.sock");
+                } else {
                     throw new IOException("Set XDG_RUNTIME_DIR or -Dm1tmc.agent.socket");
                 }
-
-                socketPath = Paths.get(runtimeDirectory, "m1tmc-agent.sock");
             }
 
             long processIdentifier = AgentRuntime.processId();

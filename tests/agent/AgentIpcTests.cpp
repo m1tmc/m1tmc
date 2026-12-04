@@ -3,6 +3,7 @@
 #include "TestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
 #include "codec/Hex.hpp"
+#include "platform/Files.hpp"
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
@@ -17,13 +18,14 @@ int main(int count, char** arguments) {
     require(count == 2 || (count == 3 && std::string_view(arguments[2]) == "--selection"), "Native IPC fixture requires a socket path.");
 
     const bool selection = count == 3;
+    const auto socket = std::string_view(arguments[1]) == "--default" ? m1tmc::default_agent_socket() : std::filesystem::path(arguments[1]);
     boost::asio::io_context context;
     unsigned int registrations = 0;
     unsigned int selections = 0;
     bool active = false;
     m1tmc::AgentKeyFingerprint fingerprint{};
     m1tmc::Sha256Digest token{};
-    m1tmc::AgentKeyReceiver receiver(context, arguments[1], [&](m1tmc::AgentKey key) {
+    m1tmc::AgentKeyReceiver receiver(context, socket, [&](m1tmc::AgentKey key) {
         ++registrations;
         const auto expected = selection ? std::byte{0x72} : std::byte{0x5A};
 

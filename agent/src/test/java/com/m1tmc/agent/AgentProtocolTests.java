@@ -17,6 +17,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.Key;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -66,7 +67,10 @@ public final class AgentProtocolTests {
         testInstrumentationAndFailureIsolation(encrypt, keys);
 
         if (arguments.length == 2 && arguments[0].equals("--native-receiver")) {
-            testNativeReceiver(encrypt, keys, arguments[1]);
+            testNativeReceiver(encrypt, keys, arguments[1], false);
+        } else if (arguments.length == 2 && arguments[0].equals("--native-default-receiver")) {
+            require(System.getProperty("os.name", "").startsWith("Mac"), "The default-socket fixture requires macOS and an isolated HOME with no XDG_RUNTIME_DIR.");
+            testNativeReceiver(encrypt, keys, arguments[1], true);
         } else if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)1);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
@@ -347,16 +351,16 @@ public final class AgentProtocolTests {
         }
     }
 
-    private static void testNativeReceiver(Method encrypt, KeyPair keys, String executable) throws Exception {
+    private static void testNativeReceiver(Method encrypt, KeyPair keys, String executable, boolean defaultSocket) throws Exception {
         Path directory = Files.createTempDirectory("m1a-");
-        Path socket = directory.resolve("ipc/agent.sock");
+        Path socket = defaultSocket ? Paths.get(System.getenv("HOME"), "Library", "Caches", "m1tmc", "agent.sock") : directory.resolve("ipc/agent.sock");
 
-        if (!System.getProperty("os.name", "").startsWith("Windows")) {
+        if (!defaultSocket && !System.getProperty("os.name", "").startsWith("Windows")) {
             Files.createDirectory(socket.getParent());
         }
 
         String previous = System.getProperty("m1tmc.agent.socket");
-        Process receiver = new ProcessBuilder(executable, socket.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        Process receiver = new ProcessBuilder(executable, defaultSocket ? "--default" : socket.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         BufferedReader output = new BufferedReader(new InputStreamReader(receiver.getInputStream()));
@@ -364,7 +368,11 @@ public final class AgentProtocolTests {
         try {
             require("READY".equals(executor.submit(output::readLine).get(5, TimeUnit.SECONDS)), "The native receiver must start.");
 
-            System.setProperty("m1tmc.agent.socket", socket.toString());
+            if (defaultSocket) {
+                System.clearProperty("m1tmc.agent.socket");
+            } else {
+                System.setProperty("m1tmc.agent.socket", socket.toString());
+            }
 
             byte[] secret = new byte[SHARED_SECRET_BYTES];
             Arrays.fill(secret, (byte)0x5A);

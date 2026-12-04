@@ -464,8 +464,15 @@ path bootstrap_java(const path& installed, const path& geometry) {
 #endif
 
     std::vector<path> candidates{installed / "geometry/java/bin" / launcher};
+#ifdef __APPLE__
+    candidates.push_back(installed / "geometry/java/Contents/Home/bin" / launcher);
+#endif
+
     if (java_home) {
         candidates.push_back(path(java_home) / "bin" / launcher);
+#ifdef __APPLE__
+        candidates.push_back(path(java_home) / "Contents/Home/bin" / launcher);
+#endif
     }
 
     if (search) {
@@ -526,6 +533,14 @@ path bootstrap_java(const path& installed, const path& geometry) {
         if (std::filesystem::is_regular_file(java)) {
             return java;
         }
+
+#ifdef __APPLE__
+        const auto bundled_java = geometry / ("java-" + std::to_string(major)) / "Contents/Home/bin" / launcher;
+
+        if (std::filesystem::is_regular_file(bundled_java)) {
+            return bundled_java;
+        }
+#endif
     }
 
     for (const auto& root : roots) {
@@ -559,6 +574,9 @@ std::expected<void, std::string> prepare_entity_reference(const GeometryDatasetV
     const std::array agents{
         installed / "m1tmc-agent.jar",
         installed.parent_path() / "share/m1tmc/m1tmc-agent.jar",
+#ifdef __APPLE__
+        installed.parent_path() / "Resources/m1tmc-agent.jar",
+#endif
         installed / "geometry" == path(M1TMC_GEOMETRY_DEV_DIRECTORY) ? path(M1TMC_GEOMETRY_DEV_AGENT) : path{}
     };
     const auto agent = std::ranges::find_if(agents, [](const auto& candidate) {

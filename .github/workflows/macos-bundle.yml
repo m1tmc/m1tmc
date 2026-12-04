@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: MPL-2.0
+
+name: Community macOS development bundles
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+            triplet: arm64-osx
+          - runner: macos-15-intel
+            architecture: x86_64
+            triplet: x64-osx
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: '13.3'
+      TMPDIR: /tmp
+      VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
+      BUNDLE_NAME: m1tmc-community-macos-${{ matrix.architecture }}
+    steps:
+      - name: Check out Community
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_REVISION }}
+          path: vcpkg
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build native static dependencies
+        run: |
+          test "$(uname -m)" = '${{ matrix.architecture }}'
+          xcodebuild -version
+          xcrun clang++ --version
+          ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          ./vcpkg/vcpkg install boost-asio nlohmann-json openssl zlib --triplet '${{ matrix.triplet }}' --overlay-triplets="$PWD/cmake/triplets" --disable-metrics
+
+      - name: Configure and build Community and tests
+        run: |
+          cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' -DVCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets" \
+            -DCMAKE_OSX_ARCHITECTURES='${{ matrix.architecture }}' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
+            -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON -DBUILD_TESTING=ON \
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+          cmake --build build-macos --parallel 2
+
+      - name: Test native Community
+        run: |
+          ctest --test-dir build-macos --output-on-failure --no-tests=error --parallel 2 --output-junit "$PWD/build-macos/test-results.xml"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          skipped = ET.parse('build-macos/test-results.xml').findall('.//testcase/skipped')
+          if skipped:
+              raise SystemExit('Native qualification must not skip tests')
+          PY
+
+      - name: Build and test the Java agent and native IPC
+        run: |
+          (cd agent && ./gradlew --no-daemon --console=plain build)
+          java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests"
+          mkdir -p "$RUNNER_TEMP/agent-home"
+          HOME="$RUNNER_TEMP/agent-home" XDG_RUNTIME_DIR='' java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-default-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests"
+
+      - name: Assemble and ad hoc sign the development archive
+        run: |
+          bundle="$PWD/build-macos/distribution/$BUNDLE_NAME"
+          cmake --install build-macos --prefix "$bundle" --strip
+          cp README.md "$bundle/README.md"
+          mkdir -p "$bundle/share/m1tmc"
+          cp agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
+          notices="$bundle/share/licenses/m1tmc"
+          for copyright in vcpkg/installed/'${{ matrix.triplet }}'/share/*/copyright; do
+              package=$(basename "$(dirname "$copyright")")
+              mkdir -p "$notices/$package"
+              cp "$copyright" "$notices/$package/copyright"
+          done
+          for package in boost-asio nlohmann-json openssl zlib; do
+              test -s "$notices/$package/copyright"
+          done
+          revision=$(git rev-parse HEAD)
+          test "$revision" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          printf '%s\n' 'Ad hoc-signed development build; no Developer ID or notarization.' \
+            "Commit: $revision" "Version: $("$bundle/bin/m1tmc" --version)" \
+            "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$revision" \
+            "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$revision.tar.gz" \
+            "vcpkg: $VCPKG_REVISION" 'Minimum macOS: 13.3' > "$bundle/SOURCE.txt"
+          python3 cmake/MacOSDistribution.py "$bundle" --executable bin/m1tmc --architecture '${{ matrix.architecture }}' --sign
+          tar -czf "build-macos/$BUNDLE_NAME.tar.gz" -C build-macos/distribution "$BUNDLE_NAME"
+          (cd build-macos && shasum -a 256 "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256")
+
+      - name: Verify the relocated archive
+        run: |
+          (cd build-macos && shasum -a 256 -c "$BUNDLE_NAME.tar.gz.sha256")
+          mkdir -p "$RUNNER_TEMP/Community bundle with spaces"
+          tar -xzf "build-macos/$BUNDLE_NAME.tar.gz" -C "$RUNNER_TEMP/Community bundle with spaces"
+          bundle="$RUNNER_TEMP/Community bundle with spaces/$BUNDLE_NAME"
+          python3 cmake/MacOSDistribution.py "$bundle" --executable bin/m1tmc --architecture '${{ matrix.architecture }}'
+          while IFS= read -r -d '' file; do
+              case "${file#"$bundle/"}" in
+                  README.md|\
+                  LICENSE|\
+                  THIRD_PARTY_NOTICES.md|\
+                  SOURCE.txt|\
+                  bin/m1tmc|\
+                  bin/m1tmc-geometry|\
+                  bin/geometry/GeometrySetup.java|\
+                  bin/geometry/ExtractGeometry.java|\
+                  bin/geometry/LegacyGeometryMappings.json|\
+                  share/m1tmc/m1tmc-agent.jar|\
+                  share/m1tmc/translations/en.json|\
+                  share/licenses/m1tmc/*) ;;
+                  *)
+                      printf 'Unexpected bundle file: %s\n' "$file"
+                      exit 1
+                      ;;
+              esac
+          done < <(find "$bundle" \( -type f -o -type l \) -print0)
+          for resource in GeometrySetup.java ExtractGeometry.java LegacyGeometryMappings.json; do
+              cmp "$bundle/bin/geometry/$resource" "data-generation/$resource"
+          done
+          cmp translations/en.json "$bundle/share/m1tmc/translations/en.json"
+          cmp agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
+          unzip -tq "$bundle/share/m1tmc/m1tmc-agent.jar"
+          java -javaagent:"$bundle/share/m1tmc/m1tmc-agent.jar" -version
+          python3 cmake/MacOSTerminalSmoke.py "$bundle"
+
+      - name: Upload development bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-macos-${{ matrix.architecture }}-development
+          path: |
+            build-macos/${{ env.BUNDLE_NAME }}.tar.gz
+            build-macos/${{ env.BUNDLE_NAME }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

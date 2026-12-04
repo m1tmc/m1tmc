@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 cmake_minimum_required(VERSION 3.20)
+
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET AND "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment version" FORCE)
+endif()
+
 project(m1tmc VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
@@ -12,6 +17,10 @@ install(FILES third_party/minecraft-data/LICENSE DESTINATION "${CMAKE_INSTALL_DA
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(APPLE)
+    include(cmake/MacOS.cmake)
+endif()
 
 if(WIN32 AND (NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT MSVC))
     message(FATAL_ERROR "Windows builds require ClangCL with the MSVC standard library (-T ClangCL); cl.exe cannot compile the embedded schema literals.")

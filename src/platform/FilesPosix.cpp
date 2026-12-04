@@ -62,7 +62,17 @@ path data_directory() {
 
 path default_agent_socket() {
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    return runtime && *runtime ? path(runtime) / "m1tmc-agent.sock" : path{};
+
+    if (runtime && *runtime) {
+        return path(runtime) / "m1tmc-agent.sock";
+    }
+
+#ifdef __APPLE__
+    const char* home = std::getenv("HOME");
+    return home && *home && path(home).is_absolute() ? path(home) / "Library/Caches/m1tmc/agent.sock" : path{};
+#else
+    return {};
+#endif
 }
 
 expected<void, string> atomic_save(const path& file, string_view data) {
@@ -171,6 +181,13 @@ AgentSocketFile::~AgentSocketFile() {
 }
 
 void AgentSocketFile::prepare() {
+#ifdef __APPLE__
+    if (state->file == default_agent_socket() && !state->file.empty()) {
+        std::filesystem::create_directories(state->file.parent_path().parent_path());
+        create_private_directory(state->file.parent_path());
+    }
+#endif
+
     const path lock_file = state->file.string() + ".lock";
     state->lock_descriptor = ::open(lock_file.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
 

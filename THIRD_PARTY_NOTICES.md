@@ -63,7 +63,7 @@ against the checksum-identified client artifact, without an obfuscation mapping 
 
 ## Binary bundle dependencies
 
-The existing Windows and Linux bundle jobs preserve dependency notices under
+The Windows, Linux and macOS development bundle jobs preserve dependency notices under
 `share/licenses/m1tmc/`:
 
 | Component | License / packaged notices |
@@ -82,7 +82,11 @@ The existing Windows and Linux bundle jobs preserve dependency notices under
 
 Community's native Linux executables resolve runtime libraries from the
 recipient's system; Community's Windows executables statically link the selected
-dependencies and C++ runtime. The agent JAR bundles junixsocket native libraries
+dependencies and C++ runtime. The macOS development workflows build static native
+dependencies with pinned vcpkg, preserve their installed copyright files and use
+the system Apple C++ runtime. Pro macOS deployment keeps Qt shared frameworks,
+Qt base license texts and third-party attribution notices inside the app bundle.
+The agent JAR bundles junixsocket native libraries
 for multiple platforms, extracted locally when needed. Pro's Windows bundle also
 ships Qt and other runtime DLLs with their package notices under `licenses/`.
 Preserve the notices for the actual versions and components shipped. The agent JAR
