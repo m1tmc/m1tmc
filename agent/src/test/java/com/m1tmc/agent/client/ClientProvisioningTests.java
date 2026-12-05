@@ -5,6 +5,7 @@ package com.m1tmc.agent.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.m1tmc.agent.AgentRuntime;
+import com.m1tmc.agent.artifact.ArtifactCache;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -12,12 +13,20 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -86,9 +95,7 @@ public final class ClientProvisioningTests {
 
             require(rejected && !Files.exists(cache.resolve(sha + ".txt")), "Hash mismatches must never become usable cached mappings.");
 
-            if (cache.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-                require(Files.getPosixFilePermissions(cache).equals(PosixFilePermissions.fromString("rwx------")), "Reusable mapping artifacts must be cached in a private directory.");
-            }
+            verifyCachePermissions(root, cache);
 
             require(ClientMappingProvisioner.detectRelease(ClassLoader.getSystemClassLoader().getParent()) == null, "A JVM without Minecraft identity must retain the existing non-input agent behavior.");
         } finally {
@@ -100,6 +107,66 @@ public final class ClientProvisioningTests {
         }
 
         System.out.println("Automatic client release, initial provisioning, cached provisioning and integrity tests passed.");
+    }
+
+    private static void verifyCachePermissions(Path root, Path cache) throws IOException {
+        if (cache.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            require(Files.getPosixFilePermissions(cache).equals(PosixFilePermissions.fromString("rwx------")), "Reusable mapping artifacts must be cached in a private directory.");
+            Path link = Files.createSymbolicLink(root.resolve("linked-cache"), cache);
+
+            try {
+                ArtifactCache.privateDirectory(link);
+                throw new AssertionError("A symbolic link to an owned cache must be rejected.");
+            } catch (IOException expected) {
+                require(expected.getMessage().contains("symbolic link"), "A linked cache must report the rejected path type.");
+            }
+
+            return;
+        }
+
+        AclFileAttributeView acl = Files.getFileAttributeView(cache, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        UserPrincipal owner = acl.getOwner();
+        List<AclEntry> entries = acl.getAcl();
+
+        require(!(owner instanceof GroupPrincipal), "The Windows cache must be owned by an individual account.");
+        require(
+            entries.size() == 1 &&
+            entries.get(0).principal().equals(owner) &&
+            entries.get(0).type() == AclEntryType.ALLOW &&
+            entries.get(0).flags().contains(AclEntryFlag.FILE_INHERIT) &&
+            entries.get(0).flags().contains(AclEntryFlag.DIRECTORY_INHERIT),
+            "The Windows cache must grant access only to its owner and pass that policy to new files and directories."
+        );
+        Path artifact = Files.createTempFile(cache, "acl-", ".tmp");
+        AclFileAttributeView artifactAcl = Files.getFileAttributeView(artifact, AclFileAttributeView.class);
+        List<AclEntry> inherited = artifactAcl.getAcl();
+
+        require(!inherited.isEmpty() && inherited.stream().allMatch(entry -> entry.principal().equals(owner)), "New cache files must inherit the private Windows ACL.");
+
+        String previous = System.getProperty("user.name");
+
+        try {
+            System.setProperty("user.name", "unresolvable-m1tmc-test-account");
+            ArtifactCache.privateDirectory(cache);
+            require(acl.getOwner().equals(owner), "A JVM account-property override must not change Windows cache identity.");
+        } finally {
+            System.setProperty("user.name", previous);
+        }
+
+        AclFileAttributeView parentAcl = Files.getFileAttributeView(root, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        UserPrincipal parentOwner = parentAcl.getOwner();
+
+        if (!parentOwner.equals(owner)) {
+            List<AclEntry> previousEntries = parentAcl.getAcl();
+
+            try {
+                ArtifactCache.privateDirectory(root);
+                throw new AssertionError("An existing temporary directory with a different owner must be rejected.");
+            } catch (IOException expected) {
+                require(expected.getMessage().contains("is owned by"), "An existing owner mismatch must report the ownership problem.");
+                require(parentAcl.getOwner().equals(parentOwner) && parentAcl.getAcl().equals(previousEntries), "Rejecting an existing cache must leave its owner and ACL intact.");
+            }
+        }
     }
 
     static JsonObject artifact(URI uri, byte[] bytes) throws Exception {

@@ -10,6 +10,7 @@
 #include "protocol/MinecraftPacketEncoder.hpp"
 
 #include <boost/asio/local/stream_protocol.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 
 #include <bit>
@@ -63,7 +64,7 @@ public:
     }
 };
 
-void wait_until(InputControlService& service, const std::function<bool()>& ready) {
+void wait_until(InputControlService& service, const std::function<bool()>& ready, std::string_view operation) {
     const auto deadline = std::chrono::steady_clock::now() + 3s;
 
     while (!ready() && std::chrono::steady_clock::now() < deadline) {
@@ -71,13 +72,55 @@ void wait_until(InputControlService& service, const std::function<bool()>& ready
         service.io_context().run_for(5ms);
     }
 
-    require(ready(), "Native input-control fixture did not reach the expected state.");
+    require(ready(), std::string(operation) + " timed out.");
 }
 
-void send(tcp::socket& socket, std::int32_t id, std::vector<std::byte> payload) {
+template<typename Start>
+void complete_socket_operation(boost::asio::io_context& context, const std::string& operation, Start start) {
+    auto result = std::make_shared<std::optional<boost::system::error_code>>();
+    start([result](const boost::system::error_code& error) { *result = error; });
+
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    context.restart();
+
+    while (!result->has_value()) {
+        require(std::chrono::steady_clock::now() < deadline && context.run_one_until(deadline) != 0, operation + " timed out.");
+    }
+
+    const auto& error = result->value();
+    require(!error, operation + " failed, error=" + error.category().name() + ':' + std::to_string(error.value()) + " (" + error.message() + ").");
+}
+
+template<typename Socket>
+void connect(boost::asio::io_context& context, Socket& socket, const typename Socket::endpoint_type& endpoint, const std::string& operation) {
+    complete_socket_operation(context, operation, [&](auto done) {
+        socket.async_connect(endpoint, done);
+    });
+}
+
+template<typename Socket>
+void write_bytes(boost::asio::io_context& context, Socket& socket, const std::shared_ptr<std::vector<std::byte>>& bytes, const std::string& operation) {
+    complete_socket_operation(context, operation, [&](auto done) {
+        boost::asio::async_write(socket, buffer(*bytes), [bytes, done](const auto& error, std::size_t) { done(error); });
+    });
+}
+
+void forward_frame(boost::asio::io_context& context, tcp::socket& sender, tcp::socket& receiver, std::vector<std::byte> frame, std::string_view packet) {
+    auto sent = std::make_shared<std::vector<std::byte>>(std::move(frame));
+    auto received = std::make_shared<std::vector<std::byte>>(sent->size());
+    const std::string name(packet);
+
+    write_bytes(context, sender, sent, "Sending " + name);
+    complete_socket_operation(context, "Receiving forwarded " + name, [&](auto done) {
+        boost::asio::async_read(receiver, buffer(*received), [received, done](const auto& error, std::size_t) { done(error); });
+    });
+
+    require(*sent == *received, "The proxy changed the forwarded " + name + " frame.");
+}
+
+void forward_packet(boost::asio::io_context& context, tcp::socket& sender, tcp::socket& receiver, std::int32_t id, std::vector<std::byte> payload, std::string_view name) {
     const auto packet = m1tmc::encode_minecraft_packet({id, std::move(payload)}).value();
-    const auto frame = m1tmc::encode_minecraft_frame(packet).value();
-    boost::asio::write(socket, buffer(frame));
+    forward_frame(context, sender, receiver, m1tmc::encode_minecraft_frame(packet).value(), name);
 }
 
 m1tmc::AgentInputControl exchange(InputControlService& service, const std::filesystem::path& socket, const m1tmc::AgentInput& input) {
@@ -107,13 +150,15 @@ m1tmc::AgentInputControl exchange(InputControlService& service, const std::files
 
     require(bytes.size() == m1tmc::AGENT_INPUT_BYTE_COUNT, "The Java input-control wire layout must match the native receiver.");
 
-    boost::asio::local::stream_protocol::socket client(service.io_context());
-    client.connect(boost::asio::local::stream_protocol::endpoint(socket.string()));
-    boost::asio::write(client, buffer(bytes));
+    auto& context = service.io_context();
+    boost::asio::local::stream_protocol::socket client(context);
+    const auto operation = "input control for request " + std::to_string(input.request) + ", sequence " + std::to_string(input.sequence) + ", revision " + std::to_string(input.control_revision) + ", active request " + std::to_string(input.active_request);
+
+    connect(context, client, boost::asio::local::stream_protocol::endpoint(socket.string()), "Connecting for " + operation);
+    write_bytes(context, client, std::make_shared<std::vector<std::byte>>(std::move(bytes)), "Sending " + operation);
 
     std::array<std::byte, 16> response{};
-    const auto operation = "Input control acknowledgement for request " + std::to_string(input.request) + ", sequence " + std::to_string(input.sequence) + ", revision " + std::to_string(input.control_revision);
-    m1tmc::test::read_agent_reply(service.io_context(), client, response, operation);
+    m1tmc::test::read_agent_reply(context, client, response, "Reading acknowledgement for " + operation);
     m1tmc::AgentInputControl control;
 
     for (std::size_t index = 0; index < 8; ++index) {
@@ -127,27 +172,29 @@ m1tmc::AgentInputControl exchange(InputControlService& service, const std::files
 void check_controls(bool region, bool entity = false) {
     m1tmc::test::AgentSocketDirectory directory("m1ic-");
     InputControlService service;
-    tcp::acceptor upstream(service.io_context(), {address_v4::loopback(), 0});
+    auto& context = service.io_context();
+    tcp::acceptor upstream(context, {address_v4::loopback(), 0});
     const auto socket = directory.socket_path();
     service.prepare(upstream.local_endpoint(), socket);
-    tcp::socket client(service.io_context()), peer(service.io_context());
-    bool connected = false;
-    upstream.async_accept(peer, [&](const auto& error) {
-        require(!error, "The local upstream must accept.");
-
-        connected = true;
+    tcp::socket client(context), peer(context);
+    connect(context, client, service.endpoint(), "Connecting to the local listener");
+    complete_socket_operation(context, "Accepting the local upstream connection", [&](auto done) {
+        upstream.async_accept(peer, done);
     });
-    client.connect(service.endpoint());
-    wait_until(service, [&] { return connected; });
 
     const auto* protocol = m1tmc::get_protocol_definition(772);
-    const auto handshake = m1tmc::encode_handshake_packet({772, "local.invalid", 25565, m1tmc::HandshakeIntent::Login}).value();
-    const auto frame = m1tmc::encode_minecraft_frame(handshake).value();
-    boost::asio::write(client, buffer(frame));
+    const auto target = upstream.local_endpoint();
+    const auto handshake = m1tmc::encode_handshake_packet({772, target.address().to_string(), target.port(), m1tmc::HandshakeIntent::Login}).value();
+    forward_frame(context, client, peer, m1tmc::encode_minecraft_frame(handshake).value(), "handshake");
     auto login = m1tmc::test::encode_minecraft_string("Tester");
     login.resize(login.size() + 16);
-    send(client, 0, std::move(login));
-    wait_until(service, [&] { return service.session_snapshots().front().state == m1tmc::ProtocolState::Login; });
+    forward_packet(context, client, peer, 0, std::move(login), "login start");
+
+    const auto require_state = [&](m1tmc::ProtocolState expected, std::string_view name) {
+        const auto sessions = service.session_snapshots();
+        require(sessions.size() == 1 && sessions.front().state == expected, "The fixture must enter " + std::string(name) + '.');
+    };
+    require_state(m1tmc::ProtocolState::Login, "Login");
 
     std::vector<std::byte> success(16);
     m1tmc::test::world::text(success, "Tester");
@@ -157,11 +204,9 @@ void check_controls(bool region, bool entity = false) {
         success.push_back(std::byte{0});
     }
 
-    send(peer, protocol->login.success, std::move(success));
-    service.io_context().restart();
-    service.io_context().run_for(10ms);
-    send(client, *protocol->login.acknowledged, {});
-    wait_until(service, [&] { return service.session_snapshots().front().state == m1tmc::ProtocolState::Configuration; });
+    forward_packet(context, peer, client, protocol->login.success, std::move(success), "login success");
+    forward_packet(context, client, peer, *protocol->login.acknowledged, {}, "login acknowledgement");
+    require_state(m1tmc::ProtocolState::Configuration, "Configuration");
 
     std::vector<std::byte> packs;
     m1tmc::test::world::integer(packs, 1);
@@ -170,32 +215,31 @@ void check_controls(bool region, bool entity = false) {
         m1tmc::test::world::text(packs, value);
     }
 
-    send(peer, *protocol->chunks->known_pack_offer, packs);
-    send(client, *protocol->chunks->known_pack_reply, packs);
+    forward_packet(context, peer, client, *protocol->chunks->known_pack_offer, packs, "known pack offer");
+    forward_packet(context, client, peer, *protocol->chunks->known_pack_reply, packs, "known pack reply");
     const auto fixture = m1tmc::test::world::fixture(772);
-    send(peer, protocol->chunks->registry_data, m1tmc::test::world::payload(fixture, "registry"));
-    send(peer, *protocol->finish_configuration, {});
-    service.io_context().restart();
-    service.io_context().run_for(10ms);
-    send(client, *protocol->finish_configuration, {});
-    wait_until(service, [&] { return service.session_snapshots().front().state == m1tmc::ProtocolState::Play; });
+    forward_packet(context, peer, client, protocol->chunks->registry_data, m1tmc::test::world::payload(fixture, "registry"), "registry data");
+    forward_packet(context, peer, client, *protocol->finish_configuration, {}, "finish configuration");
+    forward_packet(context, client, peer, *protocol->finish_configuration, {}, "finish configuration acknowledgement");
+    require_state(m1tmc::ProtocolState::Play, "Play");
     const auto world_login = m1tmc::test::world::event(772, "login", 0, m1tmc::test::world::payload(fixture, "login"));
-    send(peer, world_login.original.identifier, world_login.original.payload);
+    forward_packet(context, peer, client, world_login.original.identifier, world_login.original.payload, "world login");
     wait_until(service, [&] {
         const auto world = service.world_snapshot(1);
 
         return world && world->dimension.available && !world->world_name.empty() && world->release == "1.21.8";
-    });
+    }, "Waiting for the observed world and dimension");
 
     const auto source = service.world_snapshot(1);
-    m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name,
-        source->dimension_sequence, source->loss_epoch};
+    m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name, source->dimension_sequence, source->loss_epoch};
     binding.persistent_input = true;
     binding.region = region;
     binding.entity = entity;
     auto input = service.bind_input(source->session);
 
     if (region || entity) {
+        std::fputs("Sending and draining distant target geometry frames.\n", stderr);
+        std::fflush(stderr);
         const auto chunk = m1tmc::test::world::payload(fixture, "chunk");
 
         for (int x = -3; x <= 16; ++x) {
@@ -204,27 +248,29 @@ void check_controls(bool region, bool entity = false) {
             m1tmc::test::world::fixed(data, 5, 4);
             data.insert(data.end(), chunk.begin() + 8, chunk.end());
             const auto event = m1tmc::test::world::event(772, "map_chunk", 0, std::move(data));
-            send(peer, event.original.identifier, event.original.payload);
+            forward_packet(context, peer, client, event.original.identifier, event.original.payload, "chunk x=" + std::to_string(x) + ", z=5");
         }
 
         std::vector<std::byte> data;
         m1tmc::test::world::fixed(data, (std::uint64_t{253} << 38) | (std::uint64_t{80} << 12) | 131, 8);
         m1tmc::test::world::integer(data, 1);
         const auto event = m1tmc::test::world::event(772, "block_change", 0, std::move(data));
-        send(peer, event.original.identifier, event.original.payload);
+        forward_packet(context, peer, client, event.original.identifier, event.original.payload, "distant block update");
         wait_until(service, [&] {
             const auto world = service.world_snapshot(1);
 
             return world && world->block(253, 131, 80) == 1;
-        });
+        }, "Waiting for the observed distant block");
     }
 
     if (entity) {
         const auto event = m1tmc::test::entity_pick::spawn(43, "zombie", {200, 131, 80.5});
-        send(peer, event.original.identifier, event.original.payload);
-        wait_until(service, [&] { return !service.targeting_snapshot(1).entities.empty(); });
+        forward_packet(context, peer, client, event.original.identifier, event.original.payload, "distant entity spawn");
+        wait_until(service, [&] { return !service.targeting_snapshot(1).entities.empty(); }, "Waiting for the observed distant entity");
     }
 
+    std::fputs("Exchanging input control commands and acknowledgements.\n", stderr);
+    std::fflush(stderr);
     const auto armed = service.arm_world_pick(1, binding);
 
     require(armed.has_value(), "The real service must arm its accepted observed world: " + (armed ? std::string{} : armed.error()));
@@ -410,7 +456,11 @@ void check_controls(bool region, bool entity = false) {
     input.control_revision = control.revision;
     input.active_request = control.request;
     exchange(service, socket, input);
+    std::fputs("Stopping the connection and joining the observation dispatcher.\n", stderr);
+    std::fflush(stderr);
     service.stop_proxy();
+    std::fputs("Connection stopped. Replacing the observation dispatcher.\n", stderr);
+    std::fflush(stderr);
     service.replace_observations();
 
     require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Disarming, "Disconnect and replacement observations must retain unconfirmed capture ownership until safe expiry.");

@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,6 +22,8 @@ import java.nio.file.attribute.AclEntryFlag;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
@@ -214,31 +217,97 @@ public final class ArtifactCache {
 
         if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.createDirectories(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            requireDirectory(path);
 
             UserPrincipal owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
-
-            if (!Files.getOwner(path).equals(owner)) {
-                throw new IOException("Minecraft mapping cache belongs to another user");
-            }
+            requireOwner(Files.getOwner(path, LinkOption.NOFOLLOW_LINKS), owner);
 
             Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"));
         } else {
-            Files.createDirectories(path);
-            AclFileAttributeView acl = Files.getFileAttributeView(path, AclFileAttributeView.class);
+            prepareWindowsDirectory(path.toAbsolutePath());
+        }
+    }
 
-            if (acl == null) {
-                throw new IOException("Private Minecraft mapping cache permissions are unavailable");
+    private static void prepareWindowsDirectory(Path path) throws IOException {
+        AclFileAttributeView acl = Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+
+        if (acl == null) {
+            throw new IOException("Private Minecraft mapping cache permissions are unavailable");
+        }
+
+        UserPrincipal owner = windowsUser(path);
+        Path parent = path.getParent();
+
+        if (parent == null) {
+            throw new IOException("Minecraft mapping cache must be below the filesystem root");
+        }
+
+        Files.createDirectories(parent);
+        boolean created = false;
+
+        try {
+            Files.createDirectory(path);
+            created = true;
+        } catch (FileAlreadyExistsException existing) {
+        }
+
+        requireDirectory(path);
+        UserPrincipal actual = acl.getOwner();
+
+        if (created && actual instanceof GroupPrincipal && !actual.equals(owner)) {
+            try {
+                acl.setOwner(owner);
+            } catch (IOException failure) {
+                throw new IOException("Windows gave the new Minecraft mapping cache a group owner and could not assign it to the agent account. Check the cache directory permissions.", failure);
             }
 
-            UserPrincipal owner = path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(System.getProperty("user.name"));
+            actual = acl.getOwner();
+        }
 
-            if (!acl.getOwner().equals(owner)) {
-                throw new IOException("Minecraft mapping cache belongs to another user");
+        requireOwner(actual, owner);
+        acl.setAcl(Collections.singletonList(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+            .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+            .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
+    }
+
+    private static UserPrincipal windowsUser(Path path) throws IOException {
+        String account;
+
+        try {
+            Class<?> type = Class.forName("com.sun.security.auth.module.NTSystem");
+            Object token = type.getConstructor().newInstance();
+            String name = (String)type.getMethod("getName").invoke(token);
+            String domain = (String)type.getMethod("getDomain").invoke(token);
+
+            if (name == null || name.isEmpty() || domain == null || domain.isEmpty()) {
+                throw new IOException("Could not read the Windows account from the agent's security token");
             }
 
-            acl.setAcl(Collections.singletonList(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
-                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT).build()));
+            account = domain + "\\" + name;
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IOException("Could not read the Windows security token. Use a Java runtime with Windows authentication support.", failure);
+        }
+
+        try {
+            return path.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(account);
+        } catch (IOException failure) {
+            throw new IOException("Could not resolve the Windows account from the agent's security token", failure);
+        }
+    }
+
+    private static void requireDirectory(Path path) throws IOException {
+        BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+
+        if (!attributes.isDirectory() || attributes.isOther()) {
+            throw new IOException("Minecraft mapping cache must be a directory without a symbolic link or reparse point");
+        }
+    }
+
+    private static void requireOwner(UserPrincipal actual, UserPrincipal expected) throws IOException {
+        if (!actual.equals(expected)) {
+            String ownerType = actual instanceof GroupPrincipal ? "a group" : "another account";
+
+            throw new IOException("Minecraft mapping cache is owned by " + ownerType + ". Check ownership of the configured cache directory or use a new directory owned by the agent account.");
         }
     }
 

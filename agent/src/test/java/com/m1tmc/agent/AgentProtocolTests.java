@@ -49,7 +49,8 @@ public final class AgentProtocolTests {
         Method isolated = isolatedEncryptionMethod();
 
         if (arguments.length == 1 && arguments[0].equals("--attach")) {
-            Path cache = Files.createTempDirectory("m1tmc-attach-");
+            Path directory = Files.createTempDirectory("m1tmc-attach-");
+            Path cache = directory.resolve("cache");
             CountDownLatch resolving = new CountDownLatch(1);
             try {
                 M1tmcAgent.install(ClientInputTestAgent.instrumentation, new ClientMappingProvisioner(cache, (uri, limit) -> {
@@ -58,7 +59,8 @@ public final class AgentProtocolTests {
                 }));
                 require(resolving.await(3, TimeUnit.SECONDS), "Attachment must start mapping discovery.");
             } finally {
-                Files.delete(cache);
+                Files.deleteIfExists(cache);
+                Files.delete(directory);
             }
         }
 

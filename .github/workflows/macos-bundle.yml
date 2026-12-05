@@ -4,6 +4,11 @@ name: Community macOS development bundles
 
 on:
   workflow_dispatch:
+    inputs:
+      agent_diagnostics:
+        description: Run the agent IPC and connection service suites again with verbose output
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,8 +96,9 @@ jobs:
           cmake --build build-macos --parallel 2
 
       - name: Test native Community
+        id: native-tests
         run: |
-          ctest --test-dir build-macos --output-on-failure --no-tests=error --parallel 2 --output-junit "$PWD/build-macos/test-results.xml"
+          ctest --test-dir build-macos --output-on-failure --no-tests=error --parallel 2 +            --output-log "$PWD/build-macos/native-tests.log" --output-junit "$PWD/build-macos/test-results.xml"
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           skipped = ET.parse('build-macos/test-results.xml').findall('.//testcase/skipped')
@@ -100,12 +106,32 @@ jobs:
               raise SystemExit('Native qualification must not skip tests')
           PY
 
+      - name: Run focused native agent diagnostics
+        if: ${{ !cancelled() && (steps.native-tests.outcome == 'failure' || (steps.native-tests.outcome == 'success' && inputs.agent_diagnostics)) }}
+        run: |
+          ctest --test-dir build-macos --verbose --no-tests=error --parallel 1 +            -R '^(agent_key_receiver_tests|agent_session_tests|agent_input_control_tests|connection_service_tests)$' +            --output-log "$PWD/build-macos/agent-diagnostics.log" --output-junit "$PWD/build-macos/agent-diagnostics.xml"
+
       - name: Build and test the Java agent and native IPC
         run: |
-          (cd agent && ./gradlew --no-daemon --console=plain build)
+          set -o pipefail
+          (cd agent && ./gradlew --no-daemon --console=plain build) 2>&1 | tee build-macos/agent-gradle.log
           java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests"
           mkdir -p "$RUNNER_TEMP/agent-home"
           HOME="$RUNNER_TEMP/agent-home" XDG_RUNTIME_DIR='' java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-default-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests"
+
+      - name: Preserve native test and Gradle diagnostics
+        if: ${{ !cancelled() && (steps.native-tests.outcome == 'success' || steps.native-tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-macos-${{ matrix.architecture }}-test-logs
+          path: |
+            build-macos/native-tests.log
+            build-macos/test-results.xml
+            build-macos/agent-diagnostics.log
+            build-macos/agent-diagnostics.xml
+            build-macos/agent-gradle.log
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Assemble and ad hoc sign the development archive
         run: |

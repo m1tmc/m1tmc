@@ -253,6 +253,10 @@ void test_closed_clients_do_not_stop_acceptance() {
             abandoned.close();
 
             const auto operation = string(accepted_before_close ? "Accepted" : "Queued") + " client closed after " + std::to_string(bytes) + " bytes; next acknowledgement";
+            context.restart();
+            const auto dispatched = context.poll();
+            require(is_agent_socket(directory.socket_path()), operation + ": listener socket path disappeared or changed type after the client closed.");
+
             stream_protocol::socket next(context);
             auto connected = std::make_shared<std::optional<error_code>>();
             next.async_connect(stream_protocol::endpoint(directory.socket_path().string()), [connected](const error_code& error) {
@@ -260,7 +264,8 @@ void test_closed_clients_do_not_stop_acceptance() {
             });
             m1tmc::test::run_until(context, [&] { return connected->has_value(); }, operation + ": connection must complete.");
 
-            require(!connected->value(), operation + ": connection failed: " + connected->value().message());
+            const auto& error = connected->value();
+            require(!error, operation + ": connection failed after dispatching " + std::to_string(dispatched) + " handlers after close; socket path " + (is_agent_socket(directory.socket_path()) ? "is a socket" : "is absent or is not a socket") + ", error=" + error.category().name() + ':' + std::to_string(error.value()) + " (" + error.message() + ").");
 
             write(next, buffer(message_for(2)));
             array<byte, 1> acknowledgement{};

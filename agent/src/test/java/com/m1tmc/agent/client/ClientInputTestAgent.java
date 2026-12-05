@@ -51,7 +51,7 @@ public final class ClientInputTestAgent {
 
         ClientInputTestAgent.instrumentation = instrumentation;
 
-        resolver = new ClientMappingProvisioner(cache, (uri, limit) -> {
+        resolver = new ClientMappingProvisioner(cache.resolve("cache"), (uri, limit) -> {
             try {
                 if (!releaseDownload.await(10, TimeUnit.SECONDS)) {
                     throw new IOException("Fixture did not release initial mapping provisioning");

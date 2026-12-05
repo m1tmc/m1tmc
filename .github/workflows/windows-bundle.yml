@@ -75,8 +75,9 @@ jobs:
           cmake --build build-windows --config Release --parallel 2
 
       - name: Test native Community
+        id: native-tests
         run: |
-          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 120 --parallel 2 --output-junit "$PWD/build-windows/test-results.xml"
+          ctest --test-dir build-windows -C Release --output-on-failure --no-tests=error --timeout 120 --parallel 2 --output-log "$PWD/build-windows/native-tests.log" --output-junit "$PWD/build-windows/test-results.xml"
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
@@ -89,7 +90,23 @@ jobs:
 
       - name: Build and test the Java agent on Windows
         working-directory: agent
-        run: ./gradlew.bat --no-daemon --console=plain build
+        run: |
+          ./gradlew.bat --no-daemon --console=plain build 2>&1 | Tee-Object -FilePath ../build-windows/agent-gradle.log
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
+
+      - name: Preserve native test and Gradle diagnostics
+        if: ${{ !cancelled() && (steps.native-tests.outcome == 'success' || steps.native-tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1tmc-community-windows-x64-test-logs
+          path: |
+            build-windows/native-tests.log
+            build-windows/test-results.xml
+            build-windows/agent-gradle.log
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify Java agent to native Windows IPC
         run: |
