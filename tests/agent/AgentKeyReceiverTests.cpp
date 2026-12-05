@@ -744,6 +744,29 @@ void test_invalid_configuration_and_existing_path() {
     require(rejected && is_agent_socket(directory.socket_path()), "A failed second receiver must not remove the first receiver's socket.");
 }
 
+void test_oversized_socket_path() {
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
+    const auto parent = directory.socket_path().parent_path() / string(110, 'a');
+    const auto socket = parent / "agent.sock";
+    io_context context;
+    string diagnostic;
+
+    try {
+        AgentKeyReceiver receiver(context, socket, [](AgentKey) {
+            return true;
+        });
+    } catch (const invalid_argument& error) {
+        diagnostic = error.what();
+    }
+
+    const stream_protocol::endpoint endpoint;
+    const auto limit = endpoint.capacity() - endpoint.size() - 1;
+
+    require(diagnostic.contains(std::to_string(socket.u8string().size()) + " bytes"), "An oversized path must report its encoded byte length.");
+    require(diagnostic.contains("supports up to " + std::to_string(limit) + " bytes") && diagnostic.contains("-Dm1tmc.agent.socket"), "The receiver must explain the limit and matching JVM setting.");
+    require(!std::filesystem::exists(parent), "Rejecting an oversized path must not create endpoint directories.");
+}
+
 #ifndef _WIN32
 void test_abnormal_termination_recovery() {
     m1tmc::test::AgentSocketDirectory directory("m1r-");
@@ -1120,6 +1143,7 @@ int main() {
         m1tmc::test::run_case("test_shutdown_preserves_replaced_path", test_shutdown_preserves_replaced_path);
         m1tmc::test::run_case("test_rejected_registration_acknowledgement", test_rejected_registration_acknowledgement);
         m1tmc::test::run_case("test_invalid_configuration_and_existing_path", test_invalid_configuration_and_existing_path);
+        m1tmc::test::run_case("test_oversized_socket_path", test_oversized_socket_path);
 #ifdef _WIN32
         m1tmc::test::run_case("test_privileged_inherited_socket_acl", test_privileged_inherited_socket_acl);
         m1tmc::test::run_case("test_insecure_inherited_socket_acl", test_insecure_inherited_socket_acl);

@@ -18,17 +18,20 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.Key;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.crypto.Cipher;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.description.method.MethodDescription;
@@ -74,6 +77,7 @@ public final class AgentProtocolTests {
             require(System.getProperty("os.name", "").startsWith("Mac"), "The default-socket fixture requires macOS and an isolated HOME with no XDG_RUNTIME_DIR.");
             testNativeReceiver(encrypt, keys, arguments[1], true);
         } else if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
+            testSocketPathBudget();
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)1);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)0);
             testWireProtocolAndAcknowledgement(encrypt, keys, (byte)-1);
@@ -111,7 +115,7 @@ public final class AgentProtocolTests {
 
     private static void testInstrumentationAndFailureIsolation(Method encrypt, KeyPair keys) throws Exception {
         String previous = System.getProperty("m1tmc.agent.socket");
-        Path missingDirectory = Files.createTempDirectory("m1tmc-agent-missing-");
+        Path missingDirectory = TestSockets.createDirectory("missing.sock");
         Path missingSocket = missingDirectory.resolve("missing.sock");
 
         System.setProperty("m1tmc.agent.socket", missingSocket.toString());
@@ -185,8 +189,68 @@ public final class AgentProtocolTests {
         }
     }
 
+    private static void testSocketPathBudget() throws IOException {
+        String socketName = "agent.sock";
+        Path multibyte = Paths.get(String.join("", Collections.nCopies(40, "\u754c")) + ".sock");
+        require(multibyte.toString().length() < TestSockets.PORTABLE_PATH_BYTES &&
+            LocalSocket.pathnameBytes(multibyte) > TestSockets.PORTABLE_PATH_BYTES,
+            "The pathname budget must count encoded bytes, including multibyte characters.");
+
+        Path root = TestSockets.createDirectory(socketName);
+        Path preferred = root.resolve(String.join("", Collections.nCopies(112, "x")));
+
+        try {
+            Files.createDirectory(preferred);
+            Path oversized = preferred.resolve(socketName);
+
+            try {
+                LocalSocket.exchange(oversized, ByteBuffer.allocate(0), 1, 2000);
+                throw new AssertionError("An oversized agent socket path must fail.");
+            } catch (IOException failure) {
+                require(failure.getMessage().contains("-Dm1tmc.agent.socket") &&
+                    failure.getMessage().contains(LocalSocket.pathnameBytes(oversized) + " bytes"),
+                    "The oversized agent endpoint must report its byte length and how to set a shorter path. Got " + failure);
+            }
+
+            Path first = TestSockets.createDirectory(preferred, socketName);
+            Path firstSocket = first.resolve(socketName);
+
+            try (ServerSocketChannel firstServer = TestSockets.open()) {
+                TestSockets.bind(firstServer, firstSocket);
+                Path second = TestSockets.createDirectory(preferred, socketName);
+                Path secondSocket = second.resolve(socketName);
+
+                try (ServerSocketChannel secondServer = TestSockets.open()) {
+                    TestSockets.bind(secondServer, secondSocket);
+                    require(!first.equals(second), "Repeated fixture creation must isolate active sockets.");
+
+                    for (Path socket : Arrays.asList(firstSocket, secondSocket)) {
+                        require(LocalSocket.pathnameBytes(socket) <= TestSockets.PORTABLE_PATH_BYTES, "The bound endpoint must fit the Darwin pathname budget.");
+                        if (Files.getFileStore(socket.getParent()).supportsFileAttributeView("posix")) {
+                            require(Files.getPosixFilePermissions(socket.getParent()).equals(PosixFilePermissions.fromString("rwx------")),
+                                "POSIX socket fixture directories must be accessible only to their owner.");
+                        }
+                    }
+                } finally {
+                    Files.deleteIfExists(secondSocket);
+                    Files.delete(second);
+                }
+            } finally {
+                Files.deleteIfExists(firstSocket);
+                Files.delete(first);
+            }
+
+            try (Stream<Path> entries = Files.list(preferred)) {
+                require(!entries.findAny().isPresent(), "Rejected temporary socket directories must be removed.");
+            }
+        } finally {
+            Files.deleteIfExists(preferred);
+            Files.delete(root);
+        }
+    }
+
     private static void testWireProtocolAndAcknowledgement(Method encrypt, KeyPair keys, byte acknowledgement) throws Exception {
-        Path directory = Files.createTempDirectory("m1tmc-agent-protocol-");
+        Path directory = TestSockets.createDirectory("agent.sock");
         Path socketPath = directory.resolve("agent.sock");
         String previous = System.getProperty("m1tmc.agent.socket");
 
@@ -197,7 +261,7 @@ public final class AgentProtocolTests {
         CompletableFuture<Void> releaseAcknowledgement = new CompletableFuture<>();
 
         try (ServerSocketChannel server = TestSockets.open()) {
-            server.bind(LocalSocket.address(socketPath));
+            TestSockets.bind(server, socketPath);
 
             Future<?> serverTask = executor.submit(() -> {
                 try (SocketChannel connection = server.accept()) {
@@ -258,7 +322,7 @@ public final class AgentProtocolTests {
     }
 
     private static void testConcurrentRegistrations(Method encrypt, KeyPair keys) throws Exception {
-        Path directory = Files.createTempDirectory("m1tmc-agent-concurrent-");
+        Path directory = TestSockets.createDirectory("agent.sock");
         Path socketPath = directory.resolve("agent.sock");
         String previous = System.getProperty("m1tmc.agent.socket");
 
@@ -269,7 +333,7 @@ public final class AgentProtocolTests {
         CompletableFuture<Void> releaseAcknowledgements = new CompletableFuture<>();
 
         try (ServerSocketChannel server = TestSockets.open()) {
-            server.bind(LocalSocket.address(socketPath));
+            TestSockets.bind(server, socketPath);
 
             Future<?> serverTask = executor.submit(() -> {
                 SocketChannel[] connections = new SocketChannel[2];
@@ -354,7 +418,7 @@ public final class AgentProtocolTests {
     }
 
     private static void testNativeReceiver(Method encrypt, KeyPair keys, String executable, boolean defaultSocket) throws Exception {
-        Path directory = Files.createTempDirectory("m1a-");
+        Path directory = defaultSocket ? null : TestSockets.createDirectory("ipc/agent.sock");
         Path socket = defaultSocket ? Paths.get(System.getenv("HOME"), "Library", "Caches", "m1tmc", "agent.sock") : directory.resolve("ipc/agent.sock");
 
         if (!defaultSocket && !System.getProperty("os.name", "").startsWith("Windows")) {
@@ -418,7 +482,9 @@ public final class AgentProtocolTests {
             Files.deleteIfExists(socket);
             Files.deleteIfExists(socket.resolveSibling(socket.getFileName() + ".lock"));
             Files.deleteIfExists(socket.getParent());
-            Files.delete(directory);
+            if (directory != null) {
+                Files.delete(directory);
+            }
             restoreSocketProperty(previous);
         }
     }

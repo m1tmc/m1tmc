@@ -8,13 +8,17 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.ProtocolFamily;
 import java.net.SocketAddress;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.StandardProtocolFamily;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.concurrent.TimeUnit;
 import org.newsclub.net.unix.AFUNIXSocketAddress;
 import org.newsclub.net.unix.AFUNIXSocketChannel;
@@ -56,6 +60,25 @@ public final class LocalSocket {
         }
 
         return (SocketAddress)invoke(JDK_ADDRESS, path);
+    }
+
+    static int pathnameBytes(Path path) {
+        if (System.getProperty("os.name", "").startsWith("Windows")) {
+            return path.toString().getBytes(StandardCharsets.UTF_8).length;
+        }
+
+        Path absolute = Paths.get("/").resolve(path);
+        String encoded = absolute.toUri().getRawPath();
+        int bytes = path.isAbsolute() ? 0 : -1;
+
+        for (int index = 0; index < encoded.length(); ++index) {
+            if (encoded.charAt(index) == '%') {
+                index += 2;
+            }
+            ++bytes;
+        }
+
+        return bytes;
     }
 
     public static ByteBuffer exchange(Path socket, ByteBuffer message, int responseBytes, long timeoutMillis) throws IOException {
@@ -110,6 +133,16 @@ public final class LocalSocket {
                 selector.select(Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
                 selector.selectedKeys().clear();
             }
+        } catch (SocketException failure) {
+            boolean mac = System.getProperty("os.name", "").startsWith("Mac");
+            int limit = mac ? 103 : 107;
+            int bytes = JDK_ADDRESS == null ? socket.toString().getBytes(Charset.defaultCharset()).length : pathnameBytes(socket);
+
+            if (bytes > limit) {
+                throw new IOException("Agent socket path is " + bytes + " bytes. The platform supports up to " + limit + " bytes. Choose a shorter Agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + socket, failure);
+            }
+
+            throw failure;
         }
 
         response.flip();

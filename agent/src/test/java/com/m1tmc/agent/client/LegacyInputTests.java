@@ -80,7 +80,7 @@ public final class LegacyInputTests {
             return;
         }
 
-        Path root = Files.createTempDirectory("m1tmc-legacy-input-");
+        Path root = TestSockets.createDirectory("agent.sock");
         Path socket = root.resolve("agent.sock");
 
         byte[] fingerprint = new byte[32];
@@ -112,7 +112,7 @@ public final class LegacyInputTests {
         CopyOnWriteArrayList<ByteBuffer> events = new CopyOnWriteArrayList<>();
 
         try (ServerSocketChannel server = TestSockets.open()) {
-            server.bind(TestSockets.address(socket));
+            TestSockets.bind(server, socket);
 
             Thread worker = new Thread(() -> {
                 while (running.get()) {
@@ -567,7 +567,7 @@ public final class LegacyInputTests {
     }
 
     private static void nativeReceiver(Client client, Renderer renderer, String executable) throws Exception {
-        Path root = Files.createTempDirectory("m1tmc-legacy-native-");
+        Path root = TestSockets.createDirectory("ipc/agent.sock");
         Path socket = root.resolve("ipc/agent.sock");
 
         if (!System.getProperty("os.name", "").startsWith("Windows")) {

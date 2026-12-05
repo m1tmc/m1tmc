@@ -3,6 +3,7 @@
 package com.m1tmc.agent.client;
 
 import com.m1tmc.agent.AgentLogin;
+import com.m1tmc.agent.TestSockets;
 import java.awt.Robot;
 import java.awt.event.InputEvent;
 import java.io.BufferedReader;
@@ -42,7 +43,7 @@ public final class NativeMouseInputTests {
 
         LegacyInputTests.Client client = new LegacyInputTests.Client();
 
-        Path directory = Files.createTempDirectory("m1tmc-native-mouse-");
+        Path directory = TestSockets.createDirectory("agent.sock");
         Path socket = directory.resolve("agent.sock");
 
         Process server = new ProcessBuilder(args[0], socket.toString(), "--selection").redirectError(ProcessBuilder.Redirect.INHERIT).start();

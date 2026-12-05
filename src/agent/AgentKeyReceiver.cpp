@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -156,9 +157,24 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
             throw invalid_argument("Agent receiver connection limit exceeds the supported listen backlog");
         }
 
+        stream_protocol::endpoint endpoint;
+        const auto maximum_path_bytes = endpoint.capacity() - endpoint.size() - 1;
+#ifdef _WIN32
+        const auto utf8_path = socket_path.u8string();
+        const std::string endpoint_path(utf8_path.begin(), utf8_path.end());
+#else
+        const auto& endpoint_path = socket_path.native();
+#endif
+
+        if (endpoint_path.size() > maximum_path_bytes) {
+            throw invalid_argument("Agent socket path is " + std::to_string(endpoint_path.size()) + " bytes. The platform supports up to " +
+                std::to_string(maximum_path_bytes) + " bytes. Choose a shorter Agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + endpoint_path);
+        }
+
+        endpoint.path(endpoint_path);
         socket_file.prepare();
         acceptor.open();
-        acceptor.bind(stream_protocol::endpoint(socket_path.string()));
+        acceptor.bind(endpoint);
         socket_file.claim();
         acceptor.listen(static_cast<int>(maximum_connections));
     }

@@ -24,7 +24,7 @@ public final class ClientInputTests {
     static boolean modernInput;
 
     public static void main(String[] arguments) throws Exception {
-        Path directory = Files.createTempDirectory("m1tmc-input-");
+        Path directory = TestSockets.createDirectory("missing.sock");
         Path socket = directory.resolve("agent.sock");
 
         byte[] fingerprint = new byte[32];
@@ -50,7 +50,7 @@ public final class ClientInputTests {
         CopyOnWriteArrayList<Long> responses = new CopyOnWriteArrayList<Long>();
 
         try (ServerSocketChannel server = TestSockets.open()) {
-            server.bind(TestSockets.address(socket));
+            TestSockets.bind(server, socket);
 
             Thread worker = new Thread(() -> {
                 while (running.get()) {
