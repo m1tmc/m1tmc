@@ -74,7 +74,8 @@ public final class AgentProtocolTests {
         if (arguments.length == 2 && arguments[0].equals("--native-receiver")) {
             testNativeReceiver(encrypt, keys, arguments[1], false);
         } else if (arguments.length == 2 && arguments[0].equals("--native-default-receiver")) {
-            require(System.getProperty("os.name", "").startsWith("Mac"), "The default-socket fixture requires macOS and an isolated HOME with no XDG_RUNTIME_DIR.");
+            String os = System.getProperty("os.name", "");
+            require(os.startsWith("Mac") || os.startsWith("Linux"), "The default-socket fixture requires macOS or Linux and an isolated HOME.");
             testNativeReceiver(encrypt, keys, arguments[1], true);
         } else if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
             testSocketPathBudget();
@@ -419,9 +420,17 @@ public final class AgentProtocolTests {
 
     private static void testNativeReceiver(Method encrypt, KeyPair keys, String executable, boolean defaultSocket) throws Exception {
         Path directory = defaultSocket ? null : TestSockets.createDirectory("ipc/agent.sock");
-        Path socket = defaultSocket ? Paths.get(System.getenv("HOME"), "Library", "Caches", "m1tmc", "agent.sock") : directory.resolve("ipc/agent.sock");
+        String os = System.getProperty("os.name", "");
+        Path socket;
+        if (defaultSocket) {
+            require(System.getenv("XDG_RUNTIME_DIR") == null, "Run the native fallback fixture with XDG_RUNTIME_DIR unset.");
+            String subdirectory = os.startsWith("Mac") ? "Library/Caches/m1tmc" : ".m1tmc-run";
+            socket = Paths.get(System.getenv("HOME"), subdirectory, "agent.sock");
+        } else {
+            socket = directory.resolve("ipc/agent.sock");
+        }
 
-        if (!defaultSocket && !System.getProperty("os.name", "").startsWith("Windows")) {
+        if (!defaultSocket && !os.startsWith("Windows")) {
             Files.createDirectory(socket.getParent());
         }
 
@@ -444,6 +453,22 @@ public final class AgentProtocolTests {
             Arrays.fill(secret, (byte)0x5A);
 
             PrintStream originalError = System.err;
+            if (defaultSocket && os.startsWith("Linux")) {
+                ByteArrayOutputStream rejected = new ByteArrayOutputStream();
+                Path parent = socket.getParent();
+                Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx--x---"));
+
+                try (PrintStream capture = new PrintStream(rejected)) {
+                    System.setErr(capture);
+                    encrypt.invoke(null, keys.getPublic(), secret);
+                } finally {
+                    System.setErr(originalError);
+                    Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"));
+                }
+
+                require(rejected.toString().contains("socket directory must be private"), "The agent must refuse to send a secret through an unsafe fallback directory.");
+            }
+
             ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
             byte[] ciphertext;
 

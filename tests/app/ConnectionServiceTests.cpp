@@ -534,6 +534,44 @@ void test_errors_and_cancelled_startup() {
     require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("already in use"), "Listener failures must leave the service stopped with an actionable error.");
 }
 
+void test_automatic_loopback_port() {
+    ConnectionService service;
+    auto& context = service.io_context();
+    const auto loopback = address_v4::loopback();
+    tcp::acceptor upstream(context, {loopback, 0});
+    auto settings = relay_settings(context, upstream.local_endpoint().port());
+    settings.server_address += ':' + settings.server_port;
+    settings.listen_port.clear();
+
+    tcp::acceptor occupied(context, {loopback, 25565});
+    require(service.begin_start(settings).has_value(), "An automatic port must allow startup with a busy default port.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+
+    const auto automatic = service.snapshot();
+    require(
+        automatic.state == ProxyConnectionState::Listening &&
+        automatic.server == settings.server_address &&
+        automatic.listen.starts_with("127.0.0.1:") &&
+        automatic.listen != "127.0.0.1:25565",
+        "The listener must publish the actual alternate loopback endpoint."
+    );
+
+    const auto port = static_cast<unsigned short>(std::stoul(automatic.listen.substr(10)));
+    tcp::socket client(context);
+    client.connect({loopback, port});
+    wait_until(service, [&] { return service.session_snapshots().size() == 1; });
+    service.stop_proxy();
+
+    settings.listen_port = "25565";
+    require(service.begin_start(settings).has_value(), "An explicit port must proceed to binding.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(
+        service.snapshot().state == ProxyConnectionState::Stopped &&
+        service.snapshot().message.contains("25565 is already in use"),
+        "An explicitly selected default-numbered port must fail instead of silently changing."
+    );
+}
+
 void test_restart_before_cancelled_startup_completes() {
     ConnectionService service;
     auto& context = service.io_context();
@@ -835,6 +873,7 @@ int main(int argc, char** argv) {
 
         m1tmc::test::run_case("test_start_stop_and_sessions", test_start_stop_and_sessions);
         m1tmc::test::run_case("test_errors_and_cancelled_startup", test_errors_and_cancelled_startup);
+        m1tmc::test::run_case("test_automatic_loopback_port", test_automatic_loopback_port);
         m1tmc::test::run_case("test_restart_before_cancelled_startup_completes", test_restart_before_cancelled_startup_completes);
         m1tmc::test::run_case("test_capture_cannot_be_overwritten", test_capture_cannot_be_overwritten);
         m1tmc::test::run_case("test_live_observer", [] { test_live_observer(false); });

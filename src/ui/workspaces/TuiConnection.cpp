@@ -63,10 +63,6 @@ bool TuiConnection::active_settings_match(const ProxySettings& left, const Proxy
         left.capture_maximum_bytes == right.capture_maximum_bytes;
 }
 
-string TuiConnection::endpoint(const string& host, const string& port) {
-    return (host.find(':') == string::npos ? host : '[' + host + ']') + ':' + port;
-}
-
 TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access)
     : access(std::move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(std::move(preferences_access)), notice(this->access.message) {
     captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
@@ -163,11 +159,26 @@ string TuiConnection::server_endpoint() const {
         }
 
         if (applied_settings) {
-            return endpoint(applied_settings->server_address, applied_settings->server_port);
+            return applied_settings->server_address;
         }
     }
 
-    return settings.server_address.empty() ? community_messages().text("tui.connection.not_configured") : endpoint(settings.server_address, settings.server_port);
+    return settings.server_address.empty() ? community_messages().text("tui.connection.not_configured") : settings.server_address;
+}
+
+string TuiConnection::join_address() const {
+    if (current.state != ProxyConnectionState::Listening || current.listen.empty()) {
+        return community_messages().text("tui.connection.start_for_join_address");
+    }
+
+    if (current.listen.starts_with("0.0.0.0:")) {
+        return "127.0.0.1" + current.listen.substr(7);
+    }
+    if (current.listen.starts_with("[::]:")) {
+        return "[::1]" + current.listen.substr(4);
+    }
+
+    return current.listen;
 }
 
 string TuiConnection::settings_status() const {
@@ -315,11 +326,13 @@ bool TuiConnection::category_pending(int selected) const {
     const auto& baseline = saved_settings ? *saved_settings : initial_settings;
 
     if (selected == Connection) {
-        return settings.server_address != baseline.server_address ||
-            settings.server_port != baseline.server_port ||
+        return settings.server_address != baseline.server_address || settings.mode != baseline.mode;
+    }
+
+    if (selected == Advanced) {
+        return settings.server_port != baseline.server_port ||
             settings.listen_address != baseline.listen_address ||
             settings.listen_port != baseline.listen_port ||
-            settings.mode != baseline.mode ||
             settings.agent_socket != baseline.agent_socket;
     }
 
@@ -346,8 +359,7 @@ bool TuiConnection::can_discard() const {
         }
     }
 
-    return category_pending(Connection) ||
-        category_pending(Capture) || category_pending(Logging);
+    return category_pending(Connection) || category_pending(Advanced) || category_pending(Capture) || category_pending(Logging);
 }
 
 string TuiConnection::preferences_status() const {
@@ -396,10 +408,11 @@ void TuiConnection::reset_category() {
 
     if (category == Connection) {
         settings.server_address = defaults.server_address;
+        settings.mode = defaults.mode;
+    } else if (category == Advanced) {
         settings.server_port = defaults.server_port;
         settings.listen_address = defaults.listen_address;
         settings.listen_port = defaults.listen_port;
-        settings.mode = defaults.mode;
         settings.agent_socket = defaults.agent_socket;
     } else if (category == Capture) {
         settings.capture_enabled = defaults.capture_enabled;
@@ -430,7 +443,11 @@ void TuiConnection::reset_category() {
 
 vector<Component> TuiConnection::category_controls() const {
     if (category == Connection) {
-        vector<Component> controls{server_input, server_port_input, listen_port_input, listen_input, mode_input};
+        return {server_input, mode_input};
+    }
+
+    if (category == Advanced) {
+        vector<Component> controls{server_port_input, listen_port_input, listen_input};
 
         if (mode == AgentIntercept) {
             controls.push_back(agent_input);

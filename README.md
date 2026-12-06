@@ -51,9 +51,7 @@ Use a modern terminal at least 80×24 characters in size. The native CLI and TUI
 
 Open **Settings** with **F11**, then select **Connection**.
 
-- **Server address:** the Minecraft server's hostname or IP, such as `mc.example.net` (no port here).
-- **Server port:** usually `25565`. If the address you were given is `mc.example.net:25570`, enter `25570` here.
-- **Local port:** the port Minecraft will use to connect to m1tmc, usually `25565`.
+- **Server address:** enter the address as supplied, such as `mc.example.net`, `mc.example.net:25570` or `[2001:db8::1]:25570`. The usual server port is `25565` when omitted.
 - **Mode:** choose **Inspect (Java agent)** for encrypted online-mode servers, **Inspect (offline server)** for servers without online-mode encryption or **Forward only (no agent)** if you only need a relay.
 
 If you chose **Inspect (Java agent)**, follow [the agent setup](#inspecting-encrypted-traffic) **before launching Minecraft**.
@@ -68,7 +66,7 @@ In Minecraft Java Edition, open **Multiplayer → Direct Connection** and enter,
 127.0.0.1:25565
 ```
 
-Use your configured local port if it's different. m1tmc forwards the connection to your chosen server. If the server is running on the same computer, make sure it and m1tmc use different listening ports.
+Use the address shown after Start. m1tmc tries local port `25565` first and chooses a free loopback port if it is in use. To require a particular local port, set it in **Settings → Advanced**.
 
 When the session reaches **Play**, open **F1 Packets** to see the live stream. You can select a packet with the arrow keys, inspect its fields and bytes and use **?** for help relevant to the current view.
 
@@ -142,16 +140,16 @@ If your launcher uses a different Java installation from your system default, co
 The default socket locations are:
 
 - Windows: `%LOCALAPPDATA%\m1tmc\run\agent.sock`
-- Linux: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`
+- Linux: `$XDG_RUNTIME_DIR/m1tmc-agent.sock` when that runtime directory is available, otherwise `$HOME/.m1tmc-run/agent.sock`
 - macOS: `$XDG_RUNTIME_DIR/m1tmc-agent.sock`, or `$HOME/Library/Caches/m1tmc/agent.sock` when `XDG_RUNTIME_DIR` is unset
 
-To configure another location, set **Settings → Connection → Agent socket** and add this *additional* JVM argument:
+To configure another location, set **Settings → Advanced → Agent socket** and add this *additional* JVM argument:
 
 ```text
 "-Dm1tmc.agent.socket=ABSOLUTE_SOCKET_PATH"
 ```
 
-Use the same absolute path in both places. JVM arguments don't expand environment variables in these paths. On Linux without `XDG_RUNTIME_DIR`, create a private directory owned by your user and place the socket there before starting the listener.
+Use the same absolute path in both places. JVM arguments don't expand environment variables in these paths. On Linux, m1tmc creates the fallback directory privately inside your home directory.
 
 </details>
 
@@ -160,8 +158,8 @@ Use the same absolute path in both places. JVM arguments don't expand environmen
 | What you're seeing | What to check |
 | --- | --- |
 | **Listening**, but no packets | Minecraft hasn't connected yet. Join the local address shown on Home. For encrypted online-mode inspection, configure the Java agent. |
-| **Address already in use** | Change **Local port** and connect Minecraft to that new port. |
-| **Server not found or connection refused** | Check **Server address** and **Server port** separately. Do not paste `host:port` into the hostname field. |
+| **Address already in use** | Clear the explicit **Local port** under **Advanced** to allow automatic selection on loopback or choose another port. Join the address shown on Home. |
+| **Server not found or connection refused** | Check **Server address**, including any port the server requires. |
 | **No matching agent key or unreadable encrypted traffic** | Verify the `-javaagent` path, restart the correct Minecraft profile and run both programs as the same user. Check custom socket paths if applicable. |
 | **Minecraft won't start with the agent** | Check the JAR path, quotation marks and Java runtime selected by your launcher. |
 | **An unsupported Minecraft protocol** | Run `./bin/m1tmc protocol-coverage --list-protocols` (or `bin\m1tmc.exe` on Windows) to see supported releases. Forward-only mode can still relay traffic without encrypted packet inspection. |
@@ -177,7 +175,10 @@ Community includes a command-line interface alongside the TUI. Try:
 ```bash
 ./bin/m1tmc --help
 ./bin/m1tmc protocol-coverage --list-protocols
+./bin/m1tmc --mode agent-intercept 127.0.0.1 auto mc.example.net:25570
 ```
+
+The CLI uses the same default agent socket as the interactive app. Pass `--agent-socket` before the addresses to override it. The optional final server port overrides an embedded port and remains supported for existing commands.
 
 On Windows, replace `./bin/m1tmc` with `.\bin\m1tmc.exe`. From a source build, the executable is typically `./build/m1tmc`.
 

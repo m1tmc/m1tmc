@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "platform/Files.hpp"
 #include "app/ProxyOptions.hpp"
 #include "transport/ProxyServer.hpp"
 #include "transport/ProxySession.hpp"
@@ -115,7 +116,22 @@ void test_options() {
     }
 
     require(!options({}), "Missing arguments must return usage.");
-    require(!options({"--mode", "agent-intercept", "127.0.0.1", "25565", "server", "25565"}), "Agent mode must require a socket path.");
+    const auto default_socket = m1tmc::default_agent_socket();
+    const auto automatic = options({"--mode", "agent-intercept", "127.0.0.1", "auto", "[::1]:25570"});
+    require(
+        default_socket.empty() ? !automatic : (
+            automatic &&
+            automatic->agent_socket == default_socket &&
+            automatic->automatic_listen_port &&
+            automatic->listen.port() == 25565 &&
+            automatic->target_host == "::1" &&
+            automatic->target_port == 25570
+        ),
+        "CLI online inspection must use the shared socket default and accept a complete destination."
+    );
+    const auto override_port = options({"--mode", "relay", "127.0.0.1", "25565", "server:25570", "25571"});
+    require(override_port && override_port->target_port == 25571 && !override_port->automatic_listen_port, "Legacy positional ports must remain explicit overrides.");
+    require(!options({"--mode", "agent-intercept", "--agent-socket", "", "127.0.0.1", "25565", "server"}), "An empty explicit socket override must be rejected.");
     require(!options({"--mode", "relay", "--capture-payload", "metadata", "127.0.0.1", "25565", "server", "25565"}), "Capture policy must require a file target.");
 
     const auto relay_ui = options({"--mode", "relay", "--tui", "on", "127.0.0.1", "25565", "server", "25565"});

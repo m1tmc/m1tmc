@@ -64,16 +64,13 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
         return unexpected("Settings must contain at most 4096 characters per field and no control characters.");
     }
 
-    if (settings.mode == "agent-intercept" && settings.agent_socket.empty()) {
-        return unexpected("Set an Agent socket path in a private directory and use the same -Dm1tmc.agent.socket JVM argument in Minecraft. Restart Minecraft after changing JVM arguments.");
-    }
     if (settings.capture_enabled && settings.capture_path.empty()) {
         return unexpected("Choose a capture file path in Settings.");
     }
 
     vector<string_view> arguments{"--mode", settings.mode, "--play-log", settings.play_log};
 
-    if (settings.mode == "agent-intercept") {
+    if (settings.mode == "agent-intercept" && !settings.agent_socket.empty()) {
         arguments.insert(arguments.end(), {"--agent-socket", settings.agent_socket});
     }
     if (settings.capture_enabled) {
@@ -85,9 +82,10 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
             "--capture-max-bytes", settings.capture_maximum_bytes
         });
     }
-    arguments.insert(arguments.end(), {settings.listen_address, settings.listen_port, settings.server_address, settings.server_port});
+    const string_view listen_port = settings.listen_port.empty() ? string_view{"auto"} : settings.listen_port;
+    arguments.insert(arguments.end(), {settings.listen_address, listen_port, settings.server_address});
 
-    auto parsed = parse_proxy_options(arguments);
+    auto parsed = parse_proxy_options(arguments, settings.server_port);
 
     if (parsed) {
         parsed->tui = true;

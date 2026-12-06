@@ -282,11 +282,11 @@ Component TuiConnection::input(string& contents, string placeholder, SettingsCat
 }
 
 void TuiConnection::build_settings() {
-    server_input = input(settings.server_address, community_messages().text("tui.connection.mc_example_net_no_port"));
-    server_port_input = input(settings.server_port, community_messages().text("tui.connection.server_port"));
-    listen_input = input(settings.listen_address, community_messages().text("tui.connection.local_ip_address"));
-    listen_port_input = input(settings.listen_port, community_messages().text("tui.connection.local_port"));
-    agent_input = input(settings.agent_socket, community_messages().text("tui.connection.java_agent_socket_path"));
+    server_input = input(settings.server_address, "mc.example.net:25570");
+    server_port_input = input(settings.server_port, community_messages().text("tui.connection.server_port"), Advanced);
+    listen_input = input(settings.listen_address, community_messages().text("tui.connection.local_ip_address"), Advanced);
+    listen_port_input = input(settings.listen_port, community_messages().text("tui.connection.automatic"), Advanced);
+    agent_input = input(settings.agent_socket, community_messages().text("tui.connection.automatic"), Advanced);
     capture_path_input = input(settings.capture_path, community_messages().text("tui.connection.new_jsonl_file_path"), Capture);
     packets_input = input(settings.capture_packets, community_messages().text("tui.connection.all_or_comma_separated_packet_ids"), Capture);
     limit_input = input(settings.capture_maximum_bytes, community_messages().text("tui.connection.maximum_bytes_0_is_unlimited"), Capture);
@@ -434,14 +434,20 @@ void TuiConnection::build_settings() {
         return tui_button_rows(buttons, labels, mouse_columns);
     });
 
-    auto connection_fields = Vertical({server_input, server_port_input, listen_port_input, listen_input, mode_input,
-                                       Maybe(agent_input, [this] { return mode == AgentIntercept; })});
+    auto connection_fields = Vertical({server_input, mode_input});
+    auto advanced_fields = Vertical({
+        server_port_input,
+        listen_port_input,
+        listen_input,
+        Maybe(agent_input, [this] { return mode == AgentIntercept; })
+    });
     auto capture_fields = Vertical({
         capture_input,
         Maybe(Vertical({capture_path_input, payload_input, direction_input, packets_input, limit_input}), &settings.capture_enabled)
     });
     auto appearance_fields = Vertical({colors_input, pane_input, width_input, height_input, language_input});
     settings_controls = Vertical({category_menu, Maybe(connection_fields, [this] { return category == Connection; }),
+                                  Maybe(advanced_fields, [this] { return category == Advanced; }),
                                   Maybe(capture_fields, [this] { return category == Capture; }),
                                   Maybe(appearance_fields, [this] { return category == Appearance && static_cast<bool>(preferences_access.save); }),
                                   Maybe(log_input, [this] { return category == Logging; }), settings_actions});
@@ -563,17 +569,10 @@ Element TuiConnection::navigation_view() {
 Element TuiConnection::home_view() {
     const bool running = current.state != ProxyConnectionState::Stopped;
     const string server = server_endpoint();
-    string listen = endpoint(settings.listen_address, settings.listen_port);
     string active_mode = settings.mode;
 
-    if (running) {
-        if (!current.listen.empty()) {
-            listen = current.listen;
-        }
-
-        if (!current.mode.empty()) {
-            active_mode = current.mode;
-        }
+    if (running && !current.mode.empty()) {
+        active_mode = current.mode;
     }
 
     string capture = settings.capture_enabled ? community_messages().text("tui.connection.configured", {{"settings_capture_path", settings.capture_path}}) : community_messages().text("tui.connection.off");
@@ -604,7 +603,7 @@ Element TuiConnection::home_view() {
     Elements connection_lines{
         group(community_messages().text("tui.connection.connection")),
         value(community_messages().text("tui.connection.minecraft_server"), server, TuiTone::Field),
-        value(community_messages().text("tui.connection.join_from_minecraft"), listen, TuiTone::Accent),
+        value(community_messages().text("tui.connection.join_from_minecraft"), join_address(), TuiTone::Accent),
         value(community_messages().text("tui.connection.mode"), mode_label(active_mode), TuiTone::Type)
     };
     Elements lines{group(community_messages().text("tui.connection.session")), value(community_messages().text("tui.connection.listener"), listener, listener_tone)};
@@ -660,7 +659,6 @@ Element TuiConnection::home_view() {
 
 Element TuiConnection::help_view() {
     const bool running = current.state != ProxyConnectionState::Stopped;
-    const auto listen = running && !current.listen.empty() ? current.listen : endpoint(settings.listen_address, settings.listen_port);
     const auto active_mode = running && !current.mode.empty() ? current.mode : settings.mode;
     const auto server = server_endpoint();
     Elements lines{
@@ -678,10 +676,11 @@ Element TuiConnection::help_view() {
         lines.push_back(text("\"-javaagent:ABSOLUTE_PATH_TO/m1tmc-agent.jar\"") | color(tui_tone_color(TuiTone::Accent)));
         lines.push_back(text(community_messages().text("tui.connection.restart_minecraft_use_the_same_os_user_as_m1tmc")) | color(tui_tone_color(TuiTone::Muted)));
         const auto socket = running && !current.agent_socket.empty() ? current.agent_socket : settings.agent_socket;
+        const auto default_socket = default_agent_socket().u8string();
 
-        if (socket.empty()) {
+        if (socket.empty() && default_socket.empty()) {
             lines.push_back(text(community_messages().text("tui.connection.set_agent_socket_in_settings_connection")) | color(tui_tone_color(TuiTone::Error)));
-        } else if (socket != default_agent_socket().string()) {
+        } else if (!socket.empty() && socket != string(default_socket.begin(), default_socket.end())) {
             lines.push_back(paragraph("\"-Dm1tmc.agent.socket=" + terminal_text(socket, MAXIMUM_INPUT_CHARACTERS) + "\"") | color(tui_tone_color(TuiTone::Field)));
         }
     } else {
@@ -689,7 +688,7 @@ Element TuiConnection::help_view() {
     }
 
     lines.push_back(group(community_messages().text("tui.connection.3_start_then_join_minecraft")));
-    lines.push_back(value(community_messages().text("tui.connection.direct_connection"), listen, TuiTone::Accent));
+    lines.push_back(value(community_messages().text("tui.connection.direct_connection"), join_address(), TuiTone::Accent));
     lines.push_back(value(community_messages().text("tui.connection.connection_status"), current.state == ProxyConnectionState::Listening ? community_messages().text("tui.connection.listening_2") : running ? community_messages().text("tui.connection.starting_3") : community_messages().text("tui.connection.stopped_2")));
     lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && session ? session->connection_label() : community_messages().text("tui.connection.no_selected_client_session")));
     lines.push_back(setup_controls->Render());
@@ -770,13 +769,16 @@ Element TuiConnection::settings_view() {
         if (category == Connection) {
             lines.push_back(group(community_messages().text("tui.connection.minecraft_server")));
             lines.push_back(field(community_messages().text("tui.connection.server_address"), server_input));
+            lines.push_back(text(""));
+            lines.push_back(field(community_messages().text("tui.connection.mode"), mode_input));
+        } else if (category == Advanced) {
             lines.push_back(field(community_messages().text("tui.connection.server_port"), server_port_input));
             lines.push_back(text(""));
             lines.push_back(group(community_messages().text("tui.connection.local_minecraft_connection")));
             lines.push_back(field(community_messages().text("tui.connection.local_port"), listen_port_input));
             lines.push_back(field(community_messages().text("tui.connection.listen_address"), listen_input));
+            lines.push_back(paragraph(community_messages().text("tui.connection.automatic_port_help")) | color(tui_tone_color(TuiTone::Muted)));
             lines.push_back(text(""));
-            lines.push_back(field(community_messages().text("tui.connection.mode"), mode_input));
 
             if (mode == AgentIntercept) {
                 lines.push_back(field(community_messages().text("tui.connection.agent_socket"), agent_input));

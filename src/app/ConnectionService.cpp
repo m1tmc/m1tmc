@@ -113,13 +113,14 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
     }
 
     options = std::move(*parsed);
+    const auto agent_socket = options.agent_socket ? options.agent_socket->u8string() : std::u8string{};
     connection_status = {
         .state = ProxyConnectionState::Starting,
         .server = connection_address(options.target_host, options.target_port),
         .listen = connection_address(options.listen.address().to_string(), options.listen.port()),
         .message = "Resolving server address...",
         .mode = settings.mode,
-        .agent_socket = settings.agent_socket,
+        .agent_socket = string(agent_socket.begin(), agent_socket.end()),
         .capture = settings.capture_enabled ? settings.capture_path : "Off",
     };
 
@@ -167,7 +168,7 @@ void ConnectionService::start_interactive_listener(const UpstreamTarget& target)
             throw;
         }
 
-        throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Choose another Local port in Settings.");
+        throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Change the local port in Advanced settings.");
     }
 
     proxy->enable_history();
@@ -185,7 +186,17 @@ void ConnectionService::prepare_listener(const UpstreamTarget& target, bool excl
     start_capture(exclusive_capture);
     start_agent();
     start_events();
-    proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
+
+    try {
+        proxy = make_unique<ProxyServer>(context, options.listen, target, options.mode, observations->dispatcher(), keys);
+    } catch (const system_error& failure) {
+        if (failure.code() != address_in_use || !options.automatic_listen_port || !options.listen.address().is_loopback()) {
+            throw;
+        }
+
+        const tcp::endpoint available_port{options.listen.address(), 0};
+        proxy = make_unique<ProxyServer>(context, available_port, target, options.mode, observations->dispatcher(), keys);
+    }
 }
 
 void ConnectionService::start_capture(bool exclusive) {

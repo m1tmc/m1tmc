@@ -36,6 +36,18 @@ struct TemporaryFile {
     }
 };
 
+path agent_home_directory() {
+    const char* home = std::getenv("HOME");
+    return home && *home && path(home).is_absolute() ? path(home) : path{};
+}
+
+#ifdef __linux__
+path fallback_agent_socket() {
+    const auto home = agent_home_directory();
+    return home.empty() ? path{} : home / ".m1tmc-run/agent.sock";
+}
+#endif
+
 }
 
 path configuration_directory() {
@@ -63,13 +75,22 @@ path data_directory() {
 path default_agent_socket() {
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
 
-    if (runtime && *runtime) {
+    if (runtime && *runtime && path(runtime).is_absolute()) {
+#ifdef __linux__
+        std::error_code error;
+        if (std::filesystem::is_directory(runtime, error)) {
+            return path(runtime) / "m1tmc-agent.sock";
+        }
+#else
         return path(runtime) / "m1tmc-agent.sock";
+#endif
     }
 
 #ifdef __APPLE__
-    const char* home = std::getenv("HOME");
-    return home && *home && path(home).is_absolute() ? path(home) / "Library/Caches/m1tmc/agent.sock" : path{};
+    const auto home = agent_home_directory();
+    return home.empty() ? path{} : home / "Library/Caches/m1tmc/agent.sock";
+#elif defined(__linux__)
+    return fallback_agent_socket();
 #else
     return {};
 #endif
@@ -185,6 +206,18 @@ void AgentSocketFile::prepare() {
     if (state->file == default_agent_socket() && !state->file.empty()) {
         std::filesystem::create_directories(state->file.parent_path().parent_path());
         create_private_directory(state->file.parent_path());
+    }
+#elif defined(__linux__)
+    if (!state->file.empty() && state->file == fallback_agent_socket()) {
+        const auto directory = state->file.parent_path();
+        const auto home = directory.parent_path();
+        struct stat status{};
+
+        if (::lstat(home.c_str(), &status) != 0 || !S_ISDIR(status.st_mode) || status.st_uid != getuid() || (status.st_mode & 0022) != 0) {
+            throw std::runtime_error("The default agent socket needs a home directory owned by you and writable only by you. Use a private runtime directory or set an Agent socket override.");
+        }
+
+        create_private_directory(directory);
     }
 #endif
 

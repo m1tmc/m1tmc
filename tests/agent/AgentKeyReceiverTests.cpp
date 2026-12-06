@@ -3,6 +3,7 @@
 #include "TestSupport.hpp"
 #include "agent/AgentSocketTestSupport.hpp"
 #include "agent/AgentKeyReceiver.hpp"
+#include "platform/Files.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,6 +71,71 @@ using std::filesystem::perms;
 using std::this_thread::sleep_for;
 
 using Message = array<byte, AGENT_REGISTRATION_BYTE_COUNT>;
+
+#ifdef __linux__
+void test_private_linux_default_socket() {
+    struct RestoreEnvironment {
+        const char* name;
+        std::optional<string> previous;
+
+        explicit RestoreEnvironment(const char* name) : name(name) {
+            if (const auto* value = std::getenv(name)) {
+                previous = value;
+            }
+        }
+
+        ~RestoreEnvironment() {
+            if (previous) {
+                setenv(name, previous->c_str(), 1);
+            } else {
+                unsetenv(name);
+            }
+        }
+    };
+
+    m1tmc::test::AgentSocketDirectory fixture("m1f-");
+    const auto home = fixture.socket_path().parent_path();
+    const auto directory = home / ".m1tmc-run";
+    const auto socket = directory / "agent.sock";
+
+    RestoreEnvironment restore_home("HOME");
+    RestoreEnvironment restore_runtime("XDG_RUNTIME_DIR");
+
+    require(setenv("HOME", home.c_str(), 1) == 0 && unsetenv("XDG_RUNTIME_DIR") == 0, "Isolate the default socket environment.");
+    require(m1tmc::default_agent_socket() == socket, "A session without a runtime directory must use the private home fallback.");
+    require(setenv("XDG_RUNTIME_DIR", home.c_str(), 1) == 0, "Set an available runtime directory.");
+    require(m1tmc::default_agent_socket() == home / "m1tmc-agent.sock", "An available runtime directory takes precedence.");
+    require(setenv("XDG_RUNTIME_DIR", (home / "missing").c_str(), 1) == 0, "Set an unavailable runtime directory.");
+    require(m1tmc::default_agent_socket() == socket, "An unavailable runtime directory must use the same fallback.");
+
+    io_context context;
+    const auto accept = [](AgentKey) { return true; };
+    {
+        AgentKeyReceiver receiver(context, socket, accept);
+        require(is_agent_socket(socket), "Starting the receiver must create the default socket.");
+        require(std::filesystem::status(directory).permissions() == perms::owner_all, "The fallback directory must be private.");
+        require(std::filesystem::status(socket).permissions() == (perms::owner_read | perms::owner_write), "The fallback socket must remain owner-only.");
+    }
+
+    const auto reject_fallback = [&] {
+        try {
+            AgentKeyReceiver receiver(context, socket, accept);
+        } catch (const std::runtime_error&) {
+            return;
+        }
+
+        require(false, "The receiver must reject an unsafe fallback directory.");
+    };
+    std::filesystem::permissions(directory, perms::others_exec, std::filesystem::perm_options::add);
+    reject_fallback();
+    std::filesystem::remove_all(directory);
+    const auto other = home / "other";
+    m1tmc::create_private_directory(other);
+    std::filesystem::create_directory_symlink(other, directory);
+    reject_fallback();
+    require(std::filesystem::is_empty(other), "A symlink must never redirect socket creation into another directory.");
+}
+#endif
 
 #ifdef _WIN32
 struct WindowsHandle {
@@ -1123,6 +1190,9 @@ void test_input_status_acknowledgements() {
 
 int main() {
     return m1tmc::test::run([&] {
+#ifdef __linux__
+        m1tmc::test::run_case("test_private_linux_default_socket", test_private_linux_default_socket);
+#endif
         m1tmc::test::run_case("test_input_protocol_on_existing_endpoint", test_input_protocol_on_existing_endpoint);
         m1tmc::test::run_case("test_input_status_acknowledgements", test_input_status_acknowledgements);
 #ifndef _WIN32

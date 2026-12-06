@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
+#include "platform/Files.hpp"
 #include "app/ProxySettings.hpp"
 #include "app/ConnectionService.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
@@ -74,7 +75,7 @@ public:
 void test_settings_validation() {
     const auto defaults = default_proxy_settings();
 
-    require(defaults.listen_address == "127.0.0.1" && defaults.listen_port == "25565", "A new setup must use Minecraft's default port on loopback.");
+    require(defaults.listen_address == "127.0.0.1" && defaults.listen_port.empty(), "A new setup must choose the local port automatically on loopback.");
     require(!parse_proxy_settings(default_proxy_settings()), "A new user must choose a server before starting.");
 
     auto settings = relay_settings();
@@ -84,6 +85,8 @@ void test_settings_validation() {
         relay &&
         relay->tui &&
         relay->mode == ProxyMode::Relay &&
+        relay->automatic_listen_port &&
+        relay->listen.port() == 25565 &&
         !relay->agent_socket,
         "Relay settings must use the shared CLI parser and ignore an unused agent socket."
     );
@@ -99,17 +102,10 @@ void test_settings_validation() {
 
     settings.listen_address = "127.0.0.1";
 
-    for (const auto* host : {"mc.example.net:25570", "https://mc.example.net", "mc.example.net/path", "mc.example.net ", "[::1]", "[::1]:25565",
-             "[2001:db8::1]", "[fe80::1%3]:25565"}) {
+    for (const auto* host : {"https://mc.example.net", "mc.example.net/path", "mc.example.net ", "[::1", "[::1]junk", "[localhost]",
+             "mc.example.net:", "mc.example.net:0", "[::1]:65536"}) {
         settings.server_address = host;
-        const auto invalid = parse_proxy_settings(settings);
-
-        require(!invalid && invalid.error().contains("separately"), "Settings must explain separate host and port fields before DNS lookup: " + string(host));
-
-        const std::array<string_view, 6> cli{"--mode", "relay", "127.0.0.1", "25565", host, "25565"};
-        const auto invalid_cli = m1tmc::parse_proxy_options(cli);
-
-        require(!invalid_cli && invalid_cli.error().contains("separately"), "CLI must explain separate host and port fields before DNS lookup: " + string(host));
+        require(!parse_proxy_settings(settings), "Settings must reject malformed destinations before DNS lookup: " + string(host));
     }
 
     for (const auto* host : {"localhost", "mc.example.net", "127.0.0.1", "::1", "2001:db8::1", "::ffff:192.0.2.1", "fe80::1%3"}) {
@@ -124,13 +120,28 @@ void test_settings_validation() {
         );
     }
 
+    settings.server_port = "25571";
+    for (const auto& [address, host] : {std::pair{"mc.example.net:25570", "mc.example.net"}, {"127.0.0.1:25570", "127.0.0.1"}, {"[fe80::1%3]:25570", "fe80::1%3"}}) {
+        settings.server_address = address;
+        const auto parsed = parse_proxy_settings(settings);
+
+        require(parsed && parsed->target_host == host && parsed->target_port == 25570, "An inline port must take precedence over the saved fallback.");
+    }
+
+    settings.server_address = "[::1]";
+    const auto bracketed = parse_proxy_settings(settings);
+    require(bracketed && bracketed->target_host == "::1" && bracketed->target_port == 25571, "Bracketed IPv6 without a port must keep the saved fallback.");
+
     settings.server_address = "localhost";
     settings.mode = "agent-intercept";
     settings.agent_socket.clear();
 
-    const auto missing_agent = parse_proxy_settings(settings);
-
-    require(!missing_agent && missing_agent.error().contains("-Dm1tmc.agent.socket"), "A missing agent socket must explain the matching Minecraft JVM argument.");
+    const auto socket = m1tmc::default_agent_socket();
+    const auto automatic_socket = parse_proxy_settings(settings);
+    require(
+        socket.empty() ? (!automatic_socket && automatic_socket.error().contains("-Dm1tmc.agent.socket")) : (automatic_socket && automatic_socket->agent_socket == socket),
+        "Interactive setup must use the platform socket default when no override is saved."
+    );
 
     settings.mode = "relay";
     settings.capture_enabled = true;
@@ -220,9 +231,20 @@ void test_settings_files() {
 
     auto legacy = nlohmann::json::parse(std::ifstream(file));
     legacy.erase("play_log");
+    legacy["server_port"] = "25570";
+    legacy["listen_port"] = "25565";
     std::ofstream(file) << legacy.dump();
 
-    require(load_proxy_settings(file)->play_log == "important", "Settings without an explicit logging preference must use the operational default.");
+    const auto migrated = load_proxy_settings(file);
+    require(migrated && migrated->play_log == "important", "Settings without an explicit logging preference must use the operational default.");
+    const auto legacy_options = parse_proxy_settings(*migrated);
+    require(
+        legacy_options &&
+        legacy_options->target_port == 25570 &&
+        legacy_options->listen.port() == 25565 &&
+        !legacy_options->automatic_listen_port,
+        "Legacy settings must preserve separate destination ports and explicit local ports even at the default number."
+    );
 
     legacy["play_log"] = "all";
     std::ofstream(file) << legacy.dump();
@@ -379,7 +401,7 @@ void test_connection_keyboard_and_paste() {
     connection.configure();
     const auto compact = connection.render(59, 18);
 
-    require(compact.contains("Settings") && compact.contains("Local port"), "The local Minecraft port must be visible in basic settings even in a 60-column terminal.");
+    require(compact.contains("Settings") && compact.contains("Advanced") && !compact.contains("Local port"), "A compact setup must keep local port controls under Advanced.");
     require(connection.render(40, 10).contains("Resize"), "Undersized terminals must show an actionable size message.");
 }
 
@@ -414,8 +436,8 @@ void test_first_connection_help() {
     require(
         help.contains("-javaagent:") &&
         help.contains("Direct Connection") &&
-        help.contains("127.0.0.1:25565"),
-        "Setup help must show the agent argument and the actual Minecraft connection address."
+        help.contains("Shown after Start"),
+        "Setup help must show the agent argument and say when a join address is available."
     );
     require(
         help.contains("README.md") &&
@@ -617,7 +639,7 @@ void test_settings_controls_and_lifecycle() {
 
     require(
         frame.contains("Invalid") &&
-        frame.contains("without a URL") &&
+        frame.contains("hostname or IP address") &&
         starts == 0 &&
         saves == 0,
         "Check must reuse the parser without starting or saving, and display its host diagnostic."
@@ -627,21 +649,12 @@ void test_settings_controls_and_lifecycle() {
 
     require(saves == 0 && !std::filesystem::exists(file), "Invalid settings must not reach persistence.");
 
-    replace_host(connection, "mc.example.net");
-    connection.key('\t');
-    connection.key(21);
-    connection.key('0');
+    replace_host(connection, "mc.example.net:0");
     click(connection, "Check");
 
     require(connection.render(119, 28).contains("Server port must be an integer"), "Port validation must retain the shared diagnostic.");
 
-    connection.configure();
-    connection.key('\t');
-    connection.key(21);
-
-    for (const unsigned char character : string("25565")) {
-        connection.key(character);
-    }
+    replace_host(connection, "mc.example.net");
 
     click(connection, "Check");
 
@@ -766,9 +779,6 @@ void test_compact_mode_selection() {
     require(load_proxy_settings(file)->mode == "offline-intercept", "Mouse mode selection must persist the existing configuration value.");
 
     connection.configure();
-    connection.key('\t');
-    connection.key('\t');
-    connection.key('\t');
     connection.key('\t');
     connection.escape("\x1b[H");
     connection.escape("\x1b[B");
@@ -910,7 +920,20 @@ void test_home_session_states_and_layouts() {
         frame.contains("Save settings"),
         "Settings must expose meaningful categories with pinned actions."
     );
-    require(frame.contains("Listen address") && frame.contains("Agent socket"), "Connection fields must be discoverable without an advanced switch.");
+    require(
+        frame.contains("Advanced") &&
+        frame.contains("Server address") &&
+        !frame.contains("Listen address") &&
+        !frame.contains("Agent socket"),
+        "Routine connection settings must keep the overrides in the Advanced category."
+    );
+
+    click(connection, "Advanced", 79, 24);
+    frame = connection.render(79, 28);
+    require(
+        frame.contains("Listen address") && frame.contains("Local port") && frame.contains("Agent socket"),
+        "Advanced must expose the listener and agent overrides."
+    );
 
     click(connection, "Capture", 79, 24);
     click(connection, "Record Play packets", 79, 24);
@@ -1296,7 +1319,7 @@ void test_settings_finishing_feedback() {
     connection.configure();
     auto frame = connection.render(119, 28);
 
-    require(frame.contains("[Discard]") && frame.contains("Defaults: current category"), "An unchanged configuration must retain the Discard control and explain the reset scope.");
+    require(frame.contains("[Discard]") && frame.contains("Defaults apply to the current category"), "An unchanged configuration must retain the Discard control and explain the reset scope.");
 
     replace_focused_input(connection, "pending.example.net");
     frame = connection.render(119, 28);

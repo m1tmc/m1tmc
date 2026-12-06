@@ -21,6 +21,7 @@ namespace m1tmc {
 struct ProxyOptions {
     ProxyMode mode = ProxyMode::Relay;
     boost::asio::ip::tcp::endpoint listen;
+    bool automatic_listen_port = false;
     std::string target_host;
     std::uint16_t target_port = 0;
     PlayLogMode play_log = PlayLogMode::Important;
@@ -31,7 +32,7 @@ struct ProxyOptions {
     bool tui = false;
 };
 
-std::expected<ProxyOptions, std::string> parse_proxy_options(std::span<const std::string_view> arguments);
+std::expected<ProxyOptions, std::string> parse_proxy_options(std::span<const std::string_view> arguments, std::string_view default_target_port = {});
 std::string proxy_usage();
 
 }

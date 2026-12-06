@@ -44,7 +44,7 @@ public:
 
 private:
     enum class Page { Home, Settings, Workbench, Capture, Help };
-    enum SettingsCategory { Connection, Capture, Appearance, Logging };
+    enum SettingsCategory { Connection, Capture, Appearance, Logging, Advanced };
     enum Mode { AgentIntercept, Relay, OfflineIntercept };
     enum Payload { FullPayload, MetadataOnly };
     enum Direction { BothDirections, ClientToServer, ServerToClient };
@@ -52,7 +52,6 @@ private:
     static constexpr std::size_t MAXIMUM_INPUT_CHARACTERS = 4096;
 
     static bool active_settings_match(const ProxySettings& left, const ProxySettings& right);
-    static std::string endpoint(const std::string& host, const std::string& port);
 
     bool input_event(const ftxui::Component& component, std::string& contents, TuiTextInput& state, ftxui::Event event);
     bool inputs_ready(bool appearance = false);
@@ -65,6 +64,7 @@ private:
     ftxui::Component input(std::string& value, std::string placeholder, SettingsCategory category = Connection);
 
     std::string server_endpoint() const;
+    std::string join_address() const;
     ftxui::Element navigation_view();
     ftxui::Element home_view();
     ftxui::Element help_view();
@@ -114,7 +114,13 @@ private:
     int log_mode = 0;
     int language_index = 0;
     std::vector<std::string> languages;
-    std::vector<std::string> categories{community_messages().text("tui.connection.connection"), community_messages().text("tui.connection.capture"), community_messages().text("tui.connection.appearance"), community_messages().text("tui.connection.logging")};
+    std::vector<std::string> categories{
+        community_messages().text("tui.connection.connection"),
+        community_messages().text("tui.connection.capture"),
+        community_messages().text("tui.connection.appearance"),
+        community_messages().text("tui.connection.logging"),
+        community_messages().text("tui.connection.advanced")
+    };
     std::vector<std::string> log_modes{community_messages().text("tui.connection.all_packets"), community_messages().text("tui.connection.important_packets"), community_messages().text("tui.connection.no_packet_logs")};
     std::vector<std::string> pane_labels;
     std::vector<TuiPaneView> pane_views;

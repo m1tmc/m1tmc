@@ -12,7 +12,7 @@ struct ProxySettings {
     std::string server_address;
     std::string server_port = "25565";
     std::string listen_address = "127.0.0.1";
-    std::string listen_port = "25565";
+    std::string listen_port;
 
     std::string mode = "agent-intercept";
     std::string agent_socket;
