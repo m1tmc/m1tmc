@@ -26,8 +26,9 @@ public:
     explicit AgentSocketFile(std::filesystem::path file);
     ~AgentSocketFile();
 
-    void prepare();
+    std::filesystem::path prepare(std::size_t maximum_path_bytes);
     void claim();
+    void publish();
     void remove();
 
 private:

@@ -722,16 +722,14 @@ void test_shutdown_preserves_replaced_path() {
         m1tmc::test::run_until(context, [&] { return callbacks == 1; }, "The replacement socket must accept before the client closes.");
 
         require(callbacks == 1, "The replacement receiver must remain reachable after the old receiver stops.");
-#ifndef _WIN32
         bool rejected = false;
         try {
             AgentKeyReceiver contender(context, directory.socket_path(), handler);
-        } catch (const boost::system::system_error&) {
+        } catch (const std::system_error&) {
             rejected = true;
         }
 
         require(rejected && is_agent_socket(directory.socket_path()), "An obsolete ownership record must not reclaim a replacement socket.");
-#endif
     }
 
     require(std::filesystem::remove(directory.socket_path()), "The raw replacement fixture must remove its endpoint after closing.");
@@ -791,7 +789,7 @@ void test_invalid_configuration_and_existing_path() {
     bool rejected = false;
     try {
         AgentKeyReceiver receiver(context, directory.socket_path(), handler);
-    } catch (const boost::system::system_error&) {
+    } catch (const std::system_error&) {
         rejected = true;
     }
 
@@ -802,8 +800,6 @@ void test_invalid_configuration_and_existing_path() {
     rejected = false;
     try {
         AgentKeyReceiver second(context, directory.socket_path(), handler);
-    } catch (const boost::system::system_error&) {
-        rejected = true;
     } catch (const std::system_error&) {
         rejected = true;
     }
@@ -922,6 +918,8 @@ void test_abnormal_termination_recovery() {
     require(!agent_socket_path_exists(directory.socket_path()), "The recovered receiver must clean up normally.");
 }
 
+#endif
+
 void test_unrecorded_socket_is_preserved() {
     m1tmc::test::AgentSocketDirectory directory("m1r-");
     io_context context;
@@ -939,7 +937,7 @@ void test_unrecorded_socket_is_preserved() {
             AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
                 return true;
             });
-        } catch (const boost::system::system_error&) {
+        } catch (const std::system_error&) {
             rejected = true;
         }
 
@@ -952,13 +950,12 @@ void test_unrecorded_socket_is_preserved() {
         AgentKeyReceiver receiver(context, directory.socket_path(), [](AgentKey) {
             return true;
         });
-    } catch (const boost::system::system_error&) {
+    } catch (const std::system_error&) {
         rejected = true;
     }
 
     require(rejected && is_agent_socket(directory.socket_path()), "Unrecorded leftovers must remain untouched without proof of ownership.");
 }
-#endif
 
 #ifdef _WIN32
 void test_privileged_inherited_socket_acl() {
@@ -1027,13 +1024,13 @@ void test_insecure_inherited_socket_acl() {
     for (const auto* grant : {"(A;OICI;FA;;;WD)", "(A;OICI;WD;;;BU)", "(A;OICI;FW;;;LS)"}) {
         m1tmc::test::AgentSocketDirectory directory("m1r-");
         m1tmc::AgentSocketFile socket_file(directory.socket_path());
-        socket_file.prepare();
+        const auto stage = socket_file.prepare(107);
         set_directory_acl(directory.socket_path().parent_path(), "D:P(A;OICI;FA;;;" + user + ")" + grant);
 
         io_context context;
         stream_protocol::acceptor acceptor(context);
         acceptor.open();
-        acceptor.bind(stream_protocol::endpoint(directory.socket_path().string()));
+        acceptor.bind(stream_protocol::endpoint(stage.string()));
         string failure;
         try {
             socket_file.claim();
@@ -1053,7 +1050,7 @@ void test_insecure_inherited_socket_acl() {
         acceptor.close();
         socket_file.remove();
 
-        require(!agent_socket_path_exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
+        require(!agent_socket_path_exists(stage) && !agent_socket_path_exists(directory.socket_path()), "A rejected bound endpoint must still be cleaned up.");
     }
 }
 #endif
@@ -1186,9 +1183,107 @@ void test_input_status_acknowledgements() {
     require(received == vector<uint64_t>{1, 2}, "The status handler must see each well-formed report exactly once and skip malformed reports.");
 }
 
+void test_unrecognized_ownership_record_is_preserved() {
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
+    const auto file = directory.socket_path();
+    auto record = file;
+    record += ".owner";
+    ofstream(record) << "another application";
+    std::filesystem::permissions(record, perms::owner_read | perms::owner_write);
+
+    io_context context;
+    bool rejected = false;
+    try {
+        AgentKeyReceiver receiver(context, file, [](AgentKey) { return true; });
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+
+    std::ifstream input(record);
+    string contents;
+    std::getline(input, contents);
+    require(rejected && contents == "another application" && !agent_socket_path_exists(file), "Unknown ownership metadata must survive a failed startup.");
 }
 
-int main() {
+void test_cleanup_failure_can_be_retried() {
+    m1tmc::test::AgentSocketDirectory directory("m1r-");
+    const auto file = directory.socket_path();
+    io_context context;
+    AgentKeyReceiver receiver(context, file, [](AgentKey) { return true; });
+
+#ifdef _WIN32
+    WindowsHandle reader{CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+    require(reader.value != INVALID_HANDLE_VALUE, "The fixture must hold the endpoint without delete sharing.");
+#else
+    if (getuid() == 0) {
+        return;
+    }
+    const auto parent = file.parent_path();
+    std::filesystem::permissions(parent, perms::owner_read | perms::owner_exec);
+#endif
+
+    bool failed = false;
+    try {
+        receiver.stop();
+    } catch (const std::system_error&) {
+        failed = true;
+    }
+
+#ifdef _WIN32
+    CloseHandle(std::exchange(reader.value, nullptr));
+#else
+    std::filesystem::permissions(parent, perms::owner_all);
+#endif
+    require(failed && is_agent_socket(file), "A failed removal must report the error and retain the endpoint.");
+
+    receiver.stop();
+    require(!agent_socket_path_exists(file), "Repeating cleanup must release the endpoint after the conflict ends.");
+}
+
+int endpoint_phase(const path& file, std::string_view phase, const path& ready) {
+    io_context context;
+    m1tmc::create_private_directory(file.parent_path());
+    if (phase == "check") {
+        AgentKeyReceiver receiver(context, file, [](AgentKey) { return true; });
+        receiver.start();
+        receiver.stop();
+        return 0;
+    }
+
+    m1tmc::AgentSocketFile ownership(file);
+    stream_protocol::endpoint endpoint;
+    const auto stage = ownership.prepare(endpoint.capacity() - endpoint.size() - 1);
+    stream_protocol::acceptor acceptor(context);
+
+    if (phase != "prepare") {
+        const auto encoded = stage.u8string();
+        acceptor.open();
+        acceptor.bind(stream_protocol::endpoint(string(encoded.begin(), encoded.end())));
+    }
+
+    if (phase == "claim" || phase == "listen" || phase == "publish") {
+        ownership.claim();
+    }
+    if (phase == "listen" || phase == "publish") {
+        acceptor.listen();
+    }
+    if (phase == "publish") {
+        ownership.publish();
+    }
+
+    ofstream(ready) << stage.filename().string() << '\n';
+    std::cin.get();
+    return 0;
+}
+
+}
+
+int main(int argc, char** argv) {
+    if (argc == 5 && std::string_view(argv[1]) == "--endpoint-phase") {
+        return m1tmc::test::run([&] { return endpoint_phase(argv[2], argv[3], argv[4]); });
+    }
+
     return m1tmc::test::run([&] {
 #ifdef __linux__
         m1tmc::test::run_case("test_private_linux_default_socket", test_private_linux_default_socket);
@@ -1197,8 +1292,10 @@ int main() {
         m1tmc::test::run_case("test_input_status_acknowledgements", test_input_status_acknowledgements);
 #ifndef _WIN32
         m1tmc::test::run_case("test_abnormal_termination_recovery", test_abnormal_termination_recovery);
-        m1tmc::test::run_case("test_unrecorded_socket_is_preserved", test_unrecorded_socket_is_preserved);
 #endif
+        m1tmc::test::run_case("test_unrecorded_socket_is_preserved", test_unrecorded_socket_is_preserved);
+        m1tmc::test::run_case("test_unrecognized_ownership_record_is_preserved", test_unrecognized_ownership_record_is_preserved);
+        m1tmc::test::run_case("test_cleanup_failure_can_be_retried", test_cleanup_failure_can_be_retried);
         m1tmc::test::run_case("test_closed_clients_do_not_stop_acceptance", test_closed_clients_do_not_stop_acceptance);
         m1tmc::test::run_case("test_half_closed_message_and_truncated_eof", test_half_closed_message_and_truncated_eof);
         m1tmc::test::run_case("test_reply_completion_diagnostics", test_reply_completion_diagnostics);

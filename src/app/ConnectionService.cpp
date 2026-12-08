@@ -245,13 +245,8 @@ void ConnectionService::start_agent() {
         agent->set_input_handler([this](const AgentInput& input) { return handle_agent_input(input); });
         agent->set_input_status_handler([this](const AgentInputStatus& status) { return handle_agent_input_status(status); });
         agent->start();
-    } catch (const system_error& failure) {
-        string message = "Java-agent socket '" + options.agent_socket->string() + "': " + failure.code().message() + '.';
-        if (failure.code() == address_in_use) {
-            message += " Another proxy may be using this path, or a socket file remains from an earlier run. Stop other proxies and check that the path is unused before removing a leftover socket.";
-        }
-
-        throw runtime_error(message);
+    } catch (const std::exception& failure) {
+        throw runtime_error("Java-agent socket '" + options.agent_socket->string() + "': " + failure.what());
     }
 }
 
@@ -327,7 +322,16 @@ void ConnectionService::stop_proxy() {
         proxy->stop();
     }
 
-    agent.reset();
+    string summary;
+    if (agent) {
+        try {
+            agent->stop();
+        } catch (const std::exception& failure) {
+            summary = "Agent socket cleanup failed: " + string(failure.what());
+            SynchronizedOutput(cout) << "[ERROR] [Agent] " << summary << '\n';
+        }
+        agent.reset();
+    }
 
     if (agent_key_deadline) {
         cancel_deadline(*agent_key_deadline);
@@ -343,11 +347,12 @@ void ConnectionService::stop_proxy() {
     javascript_reporter = {};
     javascript.reset();
 
-    string summary;
-
     if (capture && !capture->flush()) {
         SynchronizedOutput(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
-        summary = "Capture flush failed; the capture may be incomplete.";
+        if (!summary.empty()) {
+            summary += ' ';
+        }
+        summary += "Capture flush failed; the capture may be incomplete.";
     }
 
     const auto drops = ending_observations ? observations->dropped_events() : 0;

@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <thread>
 
 namespace {
 
@@ -406,6 +407,49 @@ void verify_independent_references(const std::filesystem::path& directory) {
     require(!publish_local_entity_reference(file, extractor), "A smaller historical subset must be rejected.");
 }
 
+void verify_publication_race(const std::filesystem::path& directory) {
+    using namespace std::chrono_literals;
+
+    const auto root = m1tmc::local_geometry_directory();
+    const auto previous = m1tmc::geometry_data::read_file(root / "current", 80);
+    const auto retained = m1tmc::local_geometry();
+    const m1tmc::GeometryDatasetVersion expected{772, "1.21.8"};
+    std::stop_source cancellation;
+    auto importing = std::async(std::launch::async, [&] {
+        return m1tmc::import_local_geometry(directory, expected, cancellation.get_token());
+    });
+
+    std::filesystem::path candidate;
+    bool stopped_before_files_ready = false;
+
+    while (candidate.empty() && importing.wait_for(0s) != std::future_status::ready) {
+        for (const auto& entry : std::filesystem::directory_iterator(root)) {
+            const auto name = entry.path().filename().string();
+
+            if (name.starts_with("1.21.8-") && name != previous) {
+                candidate = entry.path();
+                cancellation.request_stop();
+                stopped_before_files_ready = !std::filesystem::exists(candidate / "EntityGeometry772.json");
+                break;
+            }
+        }
+
+        std::this_thread::yield();
+    }
+
+    const auto result = importing.get();
+    const auto current = m1tmc::geometry_data::read_file(root / "current", 80);
+
+    if (result) {
+        require(!stopped_before_files_ready, "Stopping before the staged files are complete must prevent publication.");
+        require(current != previous && m1tmc::read_local_geometry(root / current).has_value(), "If publication wins the race, the pointer must name a complete validated generation.");
+    } else {
+        require(result.error().find("cancelled") != std::string::npos, "A stop request during valid publication must report cancellation.");
+        require(!candidate.empty() && !std::filesystem::exists(candidate), "A cancelled import must clean the observed in-progress generation.");
+        require(current == previous && m1tmc::local_geometry() == retained, "Cancellation during staging must preserve the previous pointer and snapshot.");
+    }
+}
+
 void verify_geometry_import(const std::filesystem::path& directory) {
     require(!m1tmc::local_geometry(), "No geometry must be loaded for a new user.");
     require(!m1tmc::read_local_geometry(directory), "Absent files must fail explicitly.");
@@ -421,7 +465,22 @@ void verify_geometry_import(const std::filesystem::path& directory) {
     require(m1tmc::read_local_geometry(directory).has_value(), "Complete bounded synthetic data must validate.");
     require(m1tmc::import_local_geometry(directory).has_value(), "Valid data must publish as a complete pair.");
 
+    verify_publication_race(directory);
+
     const auto retained = m1tmc::local_geometry();
+    const auto root = m1tmc::local_geometry_directory();
+    const auto generation = m1tmc::geometry_data::read_file(root / "current", 80);
+    const auto count = std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{});
+
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    const m1tmc::GeometryDatasetVersion expected{772, "1.21.8"};
+
+    require(!m1tmc::import_local_geometry(directory, expected, cancelled.get_token()), "Cancellation before pointer publication must discard the staged generation.");
+    require(!m1tmc::import_local_geometry(directory, m1tmc::GeometryDatasetVersion{772, "1.21.7"}), "A prepared dataset for a different requested release must be rejected.");
+    require(m1tmc::geometry_data::read_file(root / "current", 80) == generation, "A cancelled import must preserve the previous generation on disk.");
+    require(std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}) == count, "Cancelled publication must clean its candidate generation.");
+    require(m1tmc::local_geometry() == retained, "A cancelled import must preserve the valid in-memory dataset.");
 
     require(m1tmc::get_entity_type_dimensions(772, "player", "1.21.8") == std::array{1.0, 1.0}, "Matching detailed geometry must take priority over the standalone cache.");
     require(

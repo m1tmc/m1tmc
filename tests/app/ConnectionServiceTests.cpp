@@ -211,13 +211,10 @@ void test_late_input_readiness() {
     success.insert(success.end(), name.begin(), name.end());
     send(peer, {2, success});
     wait_until(service, [&] { return service.session_snapshots().front().state == ProtocolState::Play; });
-    send(peer, {m1tmc::test::play_packet_identifier(47, m1tmc::PacketDirection::ServerToClient, "login"),
-        m1tmc::test::world::payload(m1tmc::test::world::fixture(47), "login")});
+    send(peer, {m1tmc::test::play_packet_identifier(47, m1tmc::PacketDirection::ServerToClient, "login"), m1tmc::test::world::payload(m1tmc::test::world::fixture(47), "login")});
     wait_until(service, [&] { return service.world_snapshot(1) && service.world_snapshot(1)->dimension.available; });
-    const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-input-readiness-" + settings.listen_port);
-    std::filesystem::create_directories(directory);
-    std::filesystem::permissions(directory, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
-    const auto socket_path = directory / "agent.sock";
+    m1tmc::test::AgentSocketDirectory directory("m1-input-");
+    const auto socket_path = directory.socket_path();
     service.input_socket(socket_path);
     m1tmc::AgentKeyFingerprint fingerprint{};
     fingerprint.fill(std::byte{0x37});
@@ -344,7 +341,6 @@ void test_late_input_readiness() {
     require(preparation_requests == 1, "Agent heartbeat and capability changes must not repeat extraction.");
 
     service.stop_proxy();
-    std::filesystem::remove_all(directory);
 }
 
 void test_chunk_loading_does_not_overflow_workflow_events() {

@@ -75,7 +75,7 @@ public final class AgentProtocolTests {
             testNativeReceiver(encrypt, keys, arguments[1], false);
         } else if (arguments.length == 2 && arguments[0].equals("--native-default-receiver")) {
             String os = System.getProperty("os.name", "");
-            require(os.startsWith("Mac") || os.startsWith("Linux"), "The default-socket fixture requires macOS or Linux and an isolated HOME.");
+            require(os.startsWith("Windows") || os.startsWith("Mac") || os.startsWith("Linux"), "The default endpoint fixture requires Windows, macOS or Linux.");
             testNativeReceiver(encrypt, keys, arguments[1], true);
         } else if (arguments.length == 0 || !arguments[0].equals("--without-sockets")) {
             testSocketPathBudget();
@@ -422,7 +422,12 @@ public final class AgentProtocolTests {
         Path directory = defaultSocket ? null : TestSockets.createDirectory("ipc/agent.sock");
         String os = System.getProperty("os.name", "");
         Path socket;
-        if (defaultSocket) {
+        if (defaultSocket && os.startsWith("Windows")) {
+            Path local = Paths.get(System.getenv("LOCALAPPDATA")).toAbsolutePath().normalize();
+            Path temporary = Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize();
+            require(temporary.equals(local.getParent()) && !Files.exists(local.resolve("m1tmc")), "Use a fresh LOCALAPPDATA under java.io.tmpdir for the Windows default endpoint test.");
+            socket = local.resolve("m1tmc/run/agent.sock");
+        } else if (defaultSocket) {
             require(System.getenv("XDG_RUNTIME_DIR") == null, "Run the native fallback fixture with XDG_RUNTIME_DIR unset.");
             String subdirectory = os.startsWith("Mac") ? "Library/Caches/m1tmc" : ".m1tmc-run";
             socket = Paths.get(System.getenv("HOME"), subdirectory, "agent.sock");
@@ -431,7 +436,7 @@ public final class AgentProtocolTests {
         }
 
         if (!defaultSocket && !os.startsWith("Windows")) {
-            Files.createDirectory(socket.getParent());
+            Files.createDirectory(socket.getParent(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         }
 
         String previous = System.getProperty("m1tmc.agent.socket");
@@ -506,6 +511,7 @@ public final class AgentProtocolTests {
 
             Files.deleteIfExists(socket);
             Files.deleteIfExists(socket.resolveSibling(socket.getFileName() + ".lock"));
+            Files.deleteIfExists(socket.resolveSibling(socket.getFileName() + ".owner"));
             Files.deleteIfExists(socket.getParent());
             if (directory != null) {
                 Files.delete(directory);

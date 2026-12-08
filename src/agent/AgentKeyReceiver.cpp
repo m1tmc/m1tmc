@@ -121,7 +121,7 @@ struct AgentConnection {
 }
 
 struct AgentKeyReceiver::State : enable_shared_from_this<State> {
-    AgentSocketFile socket_file;
+    optional<AgentSocketFile> socket_file;
     stream_protocol::acceptor acceptor;
 
     KeyHandler key_handler;
@@ -137,7 +137,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     bool accepting = false;
 
     State(io_context& input_output_context, path socket_path, KeyHandler key_handler, milliseconds registration_timeout, size_t maximum_connections)
-        : socket_file(std::move(socket_path)),
+        : socket_file(std::in_place, std::move(socket_path)),
           acceptor(input_output_context),
           key_handler(std::move(key_handler)),
           registration_timeout(registration_timeout),
@@ -145,7 +145,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     }
 
     ~State() {
-        stop();
+        close();
     }
 
     void open(const path& socket_path) {
@@ -171,12 +171,13 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
                 std::to_string(maximum_path_bytes) + " bytes. Choose a shorter Agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + endpoint_path);
         }
 
-        endpoint.path(endpoint_path);
-        socket_file.prepare();
+        const auto stage = socket_file->prepare(maximum_path_bytes).u8string();
+        endpoint.path(std::string(stage.begin(), stage.end()));
         acceptor.open();
         acceptor.bind(endpoint);
-        socket_file.claim();
+        socket_file->claim();
         acceptor.listen(static_cast<int>(maximum_connections));
+        socket_file->publish();
     }
 
     void start() {
@@ -189,6 +190,14 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
     }
 
     void stop() {
+        close();
+        if (socket_file) {
+            socket_file->remove();
+            socket_file.reset();
+        }
+    }
+
+    void close() {
         if (stopping) {
             return;
         }
@@ -206,8 +215,6 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
         key_handler = {};
         input_handler = {};
         input_status_handler = {};
-
-        socket_file.remove();
     }
 
     void accept_connection() {
@@ -401,7 +408,8 @@ AgentKeyReceiver::AgentKeyReceiver(io_context& input_output_context, path socket
 }
 
 AgentKeyReceiver::~AgentKeyReceiver() {
-    stop();
+    state->close();
+    state->socket_file.reset();
 }
 
 void AgentKeyReceiver::set_input_handler(InputHandler handler) {

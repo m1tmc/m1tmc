@@ -344,6 +344,7 @@ add_library(m1tmc_connection STATIC
     src/app/ConnectionService.cpp
     src/app/ConnectionWorld.cpp
     src/app/EntityReferencePreparation.cpp
+    src/platform/ProcessTree.cpp
     src/app/PacketLogging.cpp
     src/app/ProxyOptions.cpp
     src/app/ProxySettings.cpp

@@ -17,6 +17,14 @@ public:
 #else
         setenv("XDG_DATA_HOME", directory.c_str(), 1);
 #endif
+        write_dataset(directory);
+
+        const auto imported = import_local_geometry(directory);
+
+        require(imported.has_value(), "The existing release-aware geometry loader must accept the bounded air/stone fixture.");
+    }
+
+    static void write_dataset(const std::filesystem::path& directory) {
         using nlohmann::json;
         json blocks{
             {"format", 2},
@@ -67,10 +75,6 @@ public:
 
         require(written == static_cast<int>(text.size()) && closed == Z_OK, "Synthetic air and stone geometry must compress completely.");
         require(atomic_save(directory / "EntityGeometry772.json", entities.dump()).has_value(), "Synthetic entity identities must save.");
-
-        const auto imported = import_local_geometry(directory);
-
-        require(imported.has_value(), "The existing release-aware geometry loader must accept the bounded air/stone fixture.");
     }
 
     ~MousePickGeometry() {

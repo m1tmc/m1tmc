@@ -3,9 +3,11 @@
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
@@ -16,8 +18,14 @@ public class GeometrySetup {
     public static void main(String[] args) {
         Path temporary = null;
         int exitCode = 0;
+        boolean staged = args.length >= 2 && args[0].equals("--stage");
 
         try {
+            if (staged) {
+                temporary = Path.of(args[1]).toAbsolutePath();
+                args = Arrays.copyOfRange(args, 2, args.length);
+            }
+
             if (args.length != 9 && args.length != 11) {
                 throw new IllegalArgumentException("Usage: java GeometrySetup.java <server.jar> <m1tmc-geometry> <ExtractGeometry.java> <mappings-or-adapter> <release> <protocol> <server-sha1> <mappings-sha1> <metadata-sha1> [<client.jar> <client-sha1>]. Asset hashes must come from official metadata; a historical adapter must match the bundled checksum. Requires JDK 17+ or the release Java requirement, whichever is newer.");
             }
@@ -45,26 +53,19 @@ public class GeometrySetup {
                 throw new IllegalArgumentException("Server or official mappings checksum mismatch, or incompatible Java runtime.");
             }
 
-            Process location = new ProcessBuilder(validator.toString(), "directory").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            if (staged) {
+                if (!Files.isDirectory(temporary, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalArgumentException("The geometry workspace is unavailable.");
+                }
 
-            if (!location.waitFor(10, TimeUnit.SECONDS)) {
-                location.destroyForcibly().waitFor();
-                throw new IllegalStateException("Could not determine the per-user geometry directory.");
+                try (var entries = Files.list(temporary)) {
+                    if (entries.findAny().isPresent()) {
+                        throw new IllegalArgumentException("The geometry workspace must be empty.");
+                    }
+                }
+            } else {
+                temporary = Files.createTempDirectory(geometryDirectory(validator), "setup-");
             }
-
-            String output = new String(location.getInputStream().readNBytes(16384), StandardCharsets.UTF_8).strip();
-
-            if (location.exitValue() != 0 || output.isEmpty()) {
-                throw new IllegalStateException("No per-user geometry directory is available.");
-            }
-
-            Path root = Path.of(output);
-
-            if (!root.isAbsolute()) {
-                throw new IllegalStateException("Geometry requires an absolute per-user directory.");
-            }
-
-            temporary = Files.createTempDirectory(root, "setup-");
 
             boolean historical = args.length == 11;
             Path bundleCopy = temporary.resolve("server.jar");
@@ -178,14 +179,15 @@ public class GeometrySetup {
             }
 
             run(extraction, temporary, null);
-            run(List.of(validator.toString(), "import", temporary.toString()), temporary, null);
-
-            System.out.println("Generation succeeded. Validated geometry is installed for this user. Restart running applications or refresh geometry in Pro.");
+            if (!staged) {
+                run(List.of(validator.toString(), "import", temporary.toString()), temporary, null);
+                System.out.println("Generation succeeded. Validated geometry is installed for this user. Restart running applications or refresh geometry in Pro.");
+            }
         } catch (Exception error) {
             System.err.println(error.getMessage());
             exitCode = 1;
         } finally {
-            if (temporary != null) {
+            if (!staged && temporary != null) {
                 try (var files = Files.walk(temporary)) {
                     for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
                         Files.deleteIfExists(file);
@@ -197,6 +199,29 @@ public class GeometrySetup {
         }
 
         System.exit(exitCode);
+    }
+
+    private static Path geometryDirectory(Path validator) throws Exception {
+        Process location = new ProcessBuilder(validator.toString(), "directory").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+
+        if (!location.waitFor(10, TimeUnit.SECONDS)) {
+            location.destroyForcibly().waitFor();
+            throw new IllegalStateException("Could not determine the per-user geometry directory.");
+        }
+
+        String output = new String(location.getInputStream().readNBytes(16384), StandardCharsets.UTF_8).strip();
+
+        if (location.exitValue() != 0 || output.isEmpty()) {
+            throw new IllegalStateException("No per-user geometry directory is available.");
+        }
+
+        Path root = Path.of(output);
+
+        if (!root.isAbsolute()) {
+            throw new IllegalStateException("Geometry requires an absolute per-user directory.");
+        }
+
+        return root;
     }
 
     private static String digest(Path file, String algorithm) throws Exception {

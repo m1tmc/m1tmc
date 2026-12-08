@@ -7,6 +7,8 @@
 
 #include <expected>
 #include <filesystem>
+#include <optional>
+#include <stop_token>
 
 namespace m1tmc {
 
@@ -25,6 +27,6 @@ std::shared_ptr<const LocalGeometry> local_geometry(std::int32_t protocol, std::
 std::string local_geometry_status();
 std::expected<void, std::string> reload_local_geometry();
 std::expected<void, std::string> reload_local_geometry(std::int32_t protocol, std::string_view release);
-std::expected<void, std::string> import_local_geometry(const std::filesystem::path& directory);
+std::expected<void, std::string> import_local_geometry(const std::filesystem::path& directory, const std::optional<GeometryDatasetVersion>& expected_version = {}, std::stop_token cancellation = {});
 
 }

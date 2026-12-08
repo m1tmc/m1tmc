@@ -78,8 +78,7 @@ GeometrySnapshot decode_geometry(const GeometryFiles& files) {
         document.at("protocol") != version.protocol ||
         document.at("runtime_sha256") != blocks->runtime_sha256
     ) {
-        throw std::runtime_error("Entity geometry must match the format and runtime provenance of Minecraft " + version.release + " / protocol " +
-            std::to_string(version.protocol) + " server runtime.");
+        throw std::runtime_error("Entity geometry must match the format and runtime provenance of Minecraft " + version.release + " / protocol " + std::to_string(version.protocol) + " server runtime.");
     }
 
     const bool partial = !blocks->client_sha1.empty();
@@ -255,13 +254,17 @@ std::expected<void, std::string> reload_local_geometry(std::int32_t protocol, st
     return {};
 }
 
-std::expected<void, std::string> import_local_geometry(const path& directory) {
+std::expected<void, std::string> import_local_geometry(const path& directory, const std::optional<GeometryDatasetVersion>& expected_version, std::stop_token cancellation) {
     path destination;
 
     try {
         const auto files = read_geometry_files(directory);
         auto validated = decode_geometry(files);
         const auto& version = validated->blocks->version;
+        if (expected_version && !version.matches(expected_version->protocol, expected_version->release)) {
+            throw std::runtime_error("Prepared geometry does not match the requested release.");
+        }
+
         const auto base = local_geometry_directory();
 
         if (base.empty()) {
@@ -304,6 +307,10 @@ std::expected<void, std::string> import_local_geometry(const path& directory) {
 
         auto& value = store();
         const std::lock_guard loading(value.loading);
+        if (cancellation.stop_requested()) {
+            throw std::runtime_error("Geometry publication was cancelled.");
+        }
+
         const auto published = atomic_save(root / "current", generation);
 
         if (!published) {

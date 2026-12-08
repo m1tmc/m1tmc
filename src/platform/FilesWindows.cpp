@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "platform/Files.hpp"
+#include "platform/AgentSocketRecord.hpp"
 
 #include <windows.h>
 #include <aclapi.h>
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iostream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -304,9 +306,135 @@ void create_private_directory(const path& directory) {
     security.verify_private_access(folder.value, "Agent socket directory", true);
 }
 
+namespace {
+
+constexpr DWORD socket_open_flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+constexpr DWORD socket_share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+string file_identity(HANDLE socket) {
+    FILE_ID_INFO id{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    check_windows(GetFileInformationByHandleEx(socket, FileIdInfo, &id, sizeof(id)), "Could not inspect the agent socket file ID");
+    check_windows(GetFileInformationByHandle(socket, &info), "Could not inspect the agent socket timestamps");
+
+    string result = std::to_string(id.VolumeSerialNumber) + " " + std::to_string(info.ftLastWriteTime.dwHighDateTime) + " " +
+        std::to_string(info.ftLastWriteTime.dwLowDateTime) + " ";
+
+    for (const auto value : id.FileId.Identifier) {
+        result += "0123456789abcdef"[value >> 4];
+        result += "0123456789abcdef"[value & 15];
+    }
+    return result;
+}
+
+string socket_identity(HANDLE socket) {
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    check_windows(GetFileInformationByHandleEx(socket, FileAttributeTagInfo, &tag, sizeof(tag)), "Could not inspect the agent socket type");
+
+    if (tag.ReparseTag != IO_REPARSE_TAG_AF_UNIX || (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return {};
+    }
+
+    return file_identity(socket);
+}
+
+string read_receipt(const path& file) {
+    const auto receipt = AgentSocketRecord::record_path(file);
+    Handle input;
+    input.value = CreateFileW(receipt.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (input.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND) {
+            return {};
+        }
+        throw std::system_error(error, std::system_category(), "Could not read agent socket ownership");
+    }
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    check_windows(GetFileInformationByHandle(input.value, &info), "Could not inspect the agent socket ownership record");
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || info.nNumberOfLinks != 1) {
+        throw std::runtime_error("Agent socket ownership record must be a private regular file");
+    }
+    PrivateSecurity{}.verify_private_access(input.value, "Agent socket ownership record", false);
+
+    std::array<char, AgentSocketRecord::maximum_size + 1> bytes{};
+    DWORD count = 0;
+    check_windows(ReadFile(input.value, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr), "Could not read the agent socket ownership record");
+    if (!count || count > AgentSocketRecord::maximum_size) {
+        throw std::runtime_error("Unrecognized agent socket ownership file: " + receipt.string());
+    }
+    return string(bytes.data(), count);
+}
+
+void remove_socket(const path& file, const string& identity, bool verify_access) {
+    Handle socket;
+    socket.value = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, socket_share, nullptr, OPEN_EXISTING, socket_open_flags, nullptr);
+    if (socket.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return;
+        }
+        throw std::system_error(error, std::system_category(), "Could not inspect agent socket " + file.string());
+    }
+    if (socket_identity(socket.value) != identity) {
+        return;
+    }
+
+    Handle deletion;
+    deletion.value = CreateFileW(file.c_str(), DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, socket_open_flags, nullptr);
+    check_windows(deletion.value != INVALID_HANDLE_VALUE, "Could not open the recorded agent socket for deletion");
+    if (socket_identity(deletion.value) != identity) {
+        return;
+    }
+    if (verify_access) {
+        PrivateSecurity{}.verify_private_access(deletion.value, "Agent socket endpoint", false);
+    }
+
+    FILE_DISPOSITION_INFO_EX disposition{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS};
+    if (!SetFileInformationByHandle(deletion.value, FileDispositionInfoEx, &disposition, sizeof(disposition))) {
+        const auto error = GetLastError();
+        if (error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_PARAMETER && error != ERROR_INVALID_FUNCTION) {
+            throw std::system_error(error, std::system_category(), "Could not remove the recorded agent socket");
+        }
+
+        FILE_DISPOSITION_INFO legacy{TRUE};
+        check_windows(SetFileInformationByHandle(deletion.value, FileDispositionInfo, &legacy, sizeof(legacy)), "Could not remove the recorded agent socket");
+    }
+
+    CloseHandle(std::exchange(deletion.value, INVALID_HANDLE_VALUE));
+    CloseHandle(std::exchange(socket.value, INVALID_HANDLE_VALUE));
+    Handle remaining;
+    remaining.value = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, socket_share, nullptr, OPEN_EXISTING, socket_open_flags, nullptr);
+    if (remaining.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return;
+        }
+        throw std::system_error(error, std::system_category(), "Could not verify removal of agent socket " + file.string());
+    }
+    if (socket_identity(remaining.value) == identity) {
+        throw std::runtime_error("The agent socket still occupies " + file.string() + " after the deletion request");
+    }
+}
+
+}
+
 struct AgentSocketFile::State {
     path file;
-    HANDLE handle = INVALID_HANDLE_VALUE;
+    path stage;
+    string identity;
+    string lock_id;
+    string receipt;
+    Handle lock;
+    bool published = false;
+
+    void save_receipt(const string& bytes) {
+        if (read_receipt(file) != receipt) {
+            throw std::runtime_error("Agent socket ownership record was replaced");
+        }
+        AgentSocketRecord::save(file, bytes);
+        receipt = bytes;
+    }
 };
 
 AgentSocketFile::AgentSocketFile(path file) : state(std::make_unique<State>()) {
@@ -314,38 +442,97 @@ AgentSocketFile::AgentSocketFile(path file) : state(std::make_unique<State>()) {
 }
 
 AgentSocketFile::~AgentSocketFile() {
-    remove();
+    try {
+        remove();
+    } catch (const std::exception& error) {
+        std::cerr << "Agent socket cleanup failed: " << error.what() << '\n';
+    }
 }
 
-void AgentSocketFile::prepare() {
+path AgentSocketFile::prepare(std::size_t maximum_path_bytes) {
     create_private_directory(state->file.parent_path());
+    const path lock_file = state->file.native() + L".lock";
+
+    PrivateSecurity security;
+    state->lock.value = CreateFileW(lock_file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, &security.attributes, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (state->lock.value == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        const auto reason = error == ERROR_SHARING_VIOLATION ? "Agent socket ownership lock is in use. Stop the other listener or choose a separate private path" : "Could not open the agent socket ownership lock";
+        throw std::system_error(error, std::system_category(), reason);
+    }
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    check_windows(GetFileInformationByHandle(state->lock.value, &info), "Could not inspect the agent socket ownership lock");
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || info.nNumberOfLinks != 1) {
+        throw std::runtime_error("Agent socket ownership lock must be a private regular file");
+    }
+    security.verify_private_access(state->lock.value, "Agent socket ownership lock", false);
+
+    if (info.nFileSizeHigh || info.nFileSizeLow) {
+        throw std::runtime_error("Unrecognized agent socket ownership lock: " + lock_file.string());
+    }
+
+    state->lock_id = file_identity(state->lock.value);
+    state->receipt = read_receipt(state->file);
+    if (!state->receipt.empty() && state->receipt != AgentSocketRecord::idle) {
+        const auto record = AgentSocketRecord::decode(state->receipt);
+        if (record.lock_id != state->lock_id || record.name.empty() || record.identity.empty()) {
+            throw std::runtime_error("Agent socket ownership record does not match the endpoint lock");
+        }
+
+        const auto stage = state->file.parent_path() / record.name;
+        remove_socket(state->file, record.identity, true);
+        remove_socket(stage, record.identity, true);
+        state->save_receipt(string(AgentSocketRecord::idle));
+    }
+
+    state->stage = AgentSocketRecord::new_stage(state->file, maximum_path_bytes);
+    return state->stage;
 }
 
 void AgentSocketFile::claim() {
     Handle socket;
-    socket.value = CreateFileW(state->file.c_str(), DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    socket.value = CreateFileW(state->stage.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, socket_share, nullptr, OPEN_EXISTING, socket_open_flags, nullptr);
     check_windows(socket.value != INVALID_HANDLE_VALUE, "Could not claim the bound agent socket");
 
-    FILE_ATTRIBUTE_TAG_INFO tag{};
-    check_windows(GetFileInformationByHandleEx(socket.value, FileAttributeTagInfo, &tag, sizeof(tag)), "Could not inspect the bound agent socket");
-
-    if (tag.ReparseTag != IO_REPARSE_TAG_AF_UNIX) {
+    state->identity = socket_identity(socket.value);
+    if (state->identity.empty()) {
         throw std::runtime_error("Agent socket path was replaced during startup");
     }
+    PrivateSecurity{}.verify_private_access(socket.value, "Agent socket endpoint", false);
 
-    state->handle = std::exchange(socket.value, INVALID_HANDLE_VALUE);
-    PrivateSecurity security;
-    security.verify_private_access(state->handle, "Agent socket endpoint", false);
+    state->save_receipt(AgentSocketRecord{state->lock_id, state->stage.filename().string(), state->identity}.encode());
+}
+
+void AgentSocketFile::publish() {
+    Handle socket;
+    socket.value = CreateFileW(state->stage.c_str(), DELETE | FILE_READ_ATTRIBUTES, socket_share, nullptr, OPEN_EXISTING, socket_open_flags, nullptr);
+    check_windows(socket.value != INVALID_HANDLE_VALUE, "Could not open the agent socket for publication");
+    if (socket_identity(socket.value) != state->identity) {
+        throw std::runtime_error("Agent socket changed before publication");
+    }
+
+    const auto bytes = static_cast<DWORD>(state->file.native().size() * sizeof(wchar_t));
+    std::vector<unsigned char> data(sizeof(FILE_RENAME_INFO) + bytes);
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(data.data());
+    rename->ReplaceIfExists = FALSE;
+    rename->FileNameLength = bytes;
+    std::copy(state->file.native().begin(), state->file.native().end(), rename->FileName);
+    check_windows(SetFileInformationByHandle(socket.value, FileRenameInfo, rename, static_cast<DWORD>(data.size())), "Could not publish agent socket. Check the existing entry or choose a separate private path");
+    state->published = true;
 }
 
 void AgentSocketFile::remove() {
-    if (state->handle == INVALID_HANDLE_VALUE) {
-        return;
+    if (!state->identity.empty()) {
+        remove_socket(state->published ? state->file : state->stage, state->identity, false);
+        if (!state->receipt.empty() && state->receipt != AgentSocketRecord::idle) {
+            state->save_receipt(string(AgentSocketRecord::idle));
+        }
+        state->identity.clear();
     }
-
-    FILE_DISPOSITION_INFO disposition{TRUE};
-    SetFileInformationByHandle(state->handle, FileDispositionInfo, &disposition, sizeof(disposition));
-    CloseHandle(std::exchange(state->handle, INVALID_HANDLE_VALUE));
+    if (state->lock.value != INVALID_HANDLE_VALUE) {
+        CloseHandle(std::exchange(state->lock.value, INVALID_HANDLE_VALUE));
+    }
 }
 
 }

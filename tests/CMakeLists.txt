@@ -159,6 +159,10 @@ target_sources(m1tmc_world_tracker_tests PRIVATE
 find_package(Python3 3.8 QUIET COMPONENTS Interpreter)
 
 if(Python3_Interpreter_FOUND)
+    add_test(NAME agent_endpoint_lifecycle_tests COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/agent/AgentEndpointLifecycleTests.py" $<TARGET_FILE:m1tmc_agent_key_receiver_tests>)
+    set_tests_properties(agent_endpoint_lifecycle_tests PROPERTIES LABELS sockets TIMEOUT 30)
+
     add_test(NAME catalog_consistency_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/CatalogConsistencyTests.py"
         --source "${PROJECT_SOURCE_DIR}"

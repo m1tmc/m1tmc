@@ -3,6 +3,7 @@
 #include "app/EntityReferencePreparation.hpp"
 
 #include "platform/Files.hpp"
+#include "platform/ProcessTree.hpp"
 #include "protocol/LocalEntityReference.hpp"
 #include "protocol/LocalGeometry.hpp"
 #include "platform/SynchronizedOutput.hpp"
@@ -14,7 +15,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <deque>
-#include <fstream>
 #include <future>
 #include <iostream>
 #include <map>
@@ -28,16 +28,12 @@
 #include <windows.h>
 #else
 #include <cerrno>
-#include <csignal>
 #include <fcntl.h>
-#include <spawn.h>
 #include <sys/file.h>
-#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
-extern char** environ;
 #endif
 
 namespace m1tmc {
@@ -51,7 +47,7 @@ constexpr auto preparation_timeout = 5min;
 constexpr auto failed_request_delay = 1min;
 constexpr auto preparation_poll_interval = 100ms;
 constexpr auto completion_poll_interval = 200ms;
-constexpr std::streamoff diagnostic_limit = 2048;
+constexpr std::size_t diagnostic_limit = 2048;
 
 std::expected<void, std::string> prepare_entity_reference(const GeometryDatasetVersion& version, std::stop_token stop);
 
@@ -198,181 +194,7 @@ path executable_directory() {
 #endif
 }
 
-#ifdef _WIN32
-std::wstring quote(const path& argument) {
-    const auto& text = argument.native();
-    std::wstring result = L"\"";
-    std::size_t backslashes = 0;
-
-    for (const auto c : text) {
-        if (c == L'\\') {
-            ++backslashes;
-            continue;
-        }
-
-        result.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
-        backslashes = 0;
-        result += c;
-    }
-
-    result.append(backslashes * 2, L'\\');
-    return result + L'"';
-}
-#endif
-
-std::optional<int> run_java(const std::vector<path>& command, const path& log, std::stop_token stop) {
-    const auto deadline = std::chrono::steady_clock::now() + preparation_timeout;
-
-#ifdef _WIN32
-    std::wstring arguments;
-    for (const auto& value : command) {
-        if (!arguments.empty()) {
-            arguments += L' ';
-        }
-        arguments += quote(value);
-    }
-
-    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-    HANDLE output = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-
-    if (output == INVALID_HANDLE_VALUE) {
-        throw std::runtime_error("Could not open entity extraction diagnostics.");
-    }
-
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdOutput = output;
-    startup.hStdError = output;
-    startup.hStdInput = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ, &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-
-    PROCESS_INFORMATION process{};
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-
-    const bool started = job &&
-        startup.hStdInput != INVALID_HANDLE_VALUE &&
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
-        CreateProcessW(nullptr, arguments.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &process);
-
-    CloseHandle(output);
-    if (startup.hStdInput != INVALID_HANDLE_VALUE) {
-        CloseHandle(startup.hStdInput);
-    }
-
-    if (!started ||
-        !AssignProcessToJobObject(job, process.hProcess) ||
-        ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {
-        if (started) {
-            TerminateProcess(process.hProcess, 1);
-            WaitForSingleObject(process.hProcess, INFINITE);
-            CloseHandle(process.hProcess);
-            CloseHandle(process.hThread);
-        }
-        if (job) {
-            CloseHandle(job);
-        }
-        throw std::runtime_error("Could not start local Java for entity extraction.");
-    }
-    CloseHandle(process.hThread);
-
-    std::optional<int> result;
-
-    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-        const auto waited = WaitForSingleObject(process.hProcess, static_cast<DWORD>(preparation_poll_interval.count()));
-
-        if (waited != WAIT_TIMEOUT) {
-            DWORD exit_code = 1;
-            GetExitCodeProcess(process.hProcess, &exit_code);
-            result = static_cast<int>(exit_code);
-            break;
-        }
-    }
-
-    CloseHandle(job);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    CloseHandle(process.hProcess);
-
-    return result;
-#else
-    std::vector<char*> argv;
-    argv.reserve(command.size() + 1);
-
-    for (const auto& word : command) {
-        argv.push_back(const_cast<char*>(word.c_str()));
-    }
-    argv.push_back(nullptr);
-
-    posix_spawn_file_actions_t actions;
-    posix_spawnattr_t attributes;
-
-    if (posix_spawn_file_actions_init(&actions) != 0) {
-        throw std::runtime_error("Could not configure the entity extraction process.");
-    }
-
-    if (posix_spawnattr_init(&attributes) != 0) {
-        posix_spawn_file_actions_destroy(&actions);
-        throw std::runtime_error("Could not configure the entity extraction process.");
-    }
-
-    pid_t process = -1;
-    const bool started = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0 &&
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600) == 0 &&
-        posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) == 0 &&
-        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0 &&
-        posix_spawnattr_setpgroup(&attributes, 0) == 0 &&
-        posix_spawnp(&process, argv.front(), &actions, &attributes, argv.data(), environ) == 0;
-
-    posix_spawnattr_destroy(&attributes);
-    posix_spawn_file_actions_destroy(&actions);
-
-    if (!started) {
-        throw std::runtime_error("Could not start local Java for entity extraction.");
-    }
-
-    int status = 0;
-
-    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-        const auto ended = waitpid(process, &status, WNOHANG);
-
-        if (ended == process) {
-            return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
-        }
-        if (ended < 0 && errno != EINTR) {
-            break;
-        }
-
-        std::this_thread::sleep_for(preparation_poll_interval);
-    }
-
-    kill(-process, SIGKILL);
-
-    while (waitpid(process, &status, 0) < 0 && errno == EINTR) {
-    }
-
-    return {};
-#endif
-}
-
-std::string diagnostics(const path& file) {
-    std::ifstream input(file, std::ios::binary | std::ios::ate);
-
-    if (!input) {
-        return {};
-    }
-
-    const auto length = std::min<std::streamoff>(input.tellg(), diagnostic_limit);
-
-    if (length <= 0) {
-        return {};
-    }
-
-    input.seekg(-length, std::ios::end);
-    std::string result(static_cast<std::size_t>(length), '\0');
-    input.read(result.data(), length);
-    result.resize(static_cast<std::size_t>(input.gcount()));
-
+std::string diagnostics(std::string result) {
     while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) {
         result.pop_back();
     }
@@ -626,18 +448,17 @@ std::expected<void, std::string> prepare_entity_reference(const GeometryDatasetV
         return std::unexpected("Entity reference preparation cancelled.");
     }
 
-    const auto log = workspace / "diagnostics";
     const std::vector<path> command{java, "-Xmx512m", "-cp", *agent, "com.m1tmc.agent.reference.EntityReferenceSetup", workspace, geometry, installed};
-    const auto exit_code = run_java(command, log, stop);
+    auto process = run_process_tree(command, preparation_timeout, stop, diagnostic_limit);
 
     if (stop.stop_requested()) {
         return std::unexpected("Entity reference preparation cancelled.");
     }
-    if (!exit_code) {
+    if (!process.exit_code) {
         return std::unexpected("Entity reference preparation timed out.");
     }
-    if (*exit_code != 0) {
-        const auto detail = diagnostics(log);
+    if (*process.exit_code != 0) {
+        const auto detail = diagnostics(std::move(process.output));
         return std::unexpected(detail.empty() ? "Entity reference extraction failed." : detail);
     }
 
