@@ -525,6 +525,22 @@ expected<vector<byte>, string> encode_packet_field_value(const PacketFieldEncodi
     return encode_integer_value(encoding, value, payload);
 }
 
+expected<void, string> validate_packet_field_literal(PacketFieldEncoding encoding, string_view value) {
+    if (packet_field_value_type(encoding).empty()) {
+        return unexpected("Field has no supported value encoder.");
+    }
+
+    encoding.offset = 0;
+    encoding.length = std::min(encoding.length, size_t{8});
+    const auto encoded = encode_packet_field_value(encoding, value, vector<byte>(encoding.length));
+
+    if (!encoded) {
+        return unexpected(encoded.error());
+    }
+
+    return {};
+}
+
 expected<vector<byte>, string> edit_packet_fields(const MinecraftPacket& packet, const PacketContext& context, const vector<PacketFieldAssignment>& assignments, size_t payload_limit) {
     if (assignments.empty() || assignments.size() > MAXIMUM_PACKET_FIELD_ASSIGNMENTS) {
         return unexpected("Structured editing requires 1..16 assignments.");

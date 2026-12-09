@@ -189,6 +189,7 @@ add_library(m1tmc_core STATIC
     src/protocol/PacketFieldEditor.cpp
     src/protocol/PacketFieldMap.cpp
     src/protocol/PacketFields.cpp
+    src/protocol/PacketFieldCapabilities.cpp
     src/protocol/PacketJsonEditor.cpp
     src/protocol/PacketValidation.cpp
     src/protocol/ProtocolCoverage.cpp
@@ -296,6 +297,7 @@ add_library(m1tmc_workbench STATIC
     src/control/experiments/ExperimentScript.cpp
     src/control/experiments/ExperimentTrace.cpp
     src/control/experiments/ExperimentValue.cpp
+    src/control/experiments/PacketFieldObservations.cpp
     src/control/fingerprints/FingerprintCommands.cpp
     src/control/fingerprints/FingerprintInspection.cpp
     src/control/inspection/PacketByteInspection.cpp

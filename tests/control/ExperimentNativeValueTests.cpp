@@ -3,6 +3,7 @@
 #include "ExperimentTestSupport.hpp"
 #include "control/ExperimentValue.hpp"
 #include "events/PlayPacketEventSource.hpp"
+#include "protocol/PacketFieldEditor.hpp"
 
 #include <bit>
 #include <cmath>
@@ -448,6 +449,49 @@ void test_packet_input_values() {
         "Incomplete structures must remain explicitly unavailable for field reads."
     );
 
+    const auto spectate = m1tmc::test::play_packet_identifier(772, c2s.direction, "spectate");
+    std::vector<std::byte> uuid_bytes(16);
+    uuid_bytes.back() = std::byte{1};
+    const auto uuid = experiment_packet_value(source.make_received_event({spectate, uuid_bytes}, c2s));
+
+    require(uuid && uuid->at("fields").at("target") == "00000000-0000-0000-0000-000000000001" &&
+        m1tmc::matches_packet_field_condition({spectate, uuid_bytes}, c2s, "target=00000000-0000-0000-0000-000000000001") == true,
+        "UUID reads and literal equality must agree on the exact value.");
+
+    const m1tmc::PacketContext motion{773, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
+    const auto velocity_id = m1tmc::test::play_packet_identifier(773, motion.direction, "entity_velocity");
+    const auto velocity = experiment_packet_value(source.make_received_event(
+        {velocity_id, {std::byte{42}, std::byte{245}, std::byte{255}, std::byte{0}, std::byte{0}, std::byte{255}, std::byte{255}, std::byte{1}}}, motion));
+
+    require(velocity && velocity->at("fields").at("velocity") == json{{"x", 5}, {"y", 0}, {"z", -5}},
+        "Packed velocity must export all three decoded components without parsing their display text.");
+
+    const m1tmc::PacketContext legacy{5, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient};
+    const auto chunk_id = m1tmc::test::play_packet_identifier(5, legacy.direction, "map_chunk");
+    std::vector<std::byte> chunk(13);
+    m1tmc::test::append_big_endian(chunk, 2, 4);
+    chunk.insert(chunk.end(), {std::byte{0x81}, std::byte{0x23}});
+    const auto chunk_value = experiment_packet_value(source.make_received_event({chunk_id, chunk}, legacy));
+
+    require(chunk_value && chunk_value->at("fields").at("compressedChunkData") == json::array({129, 35}) &&
+        chunk_value->at("fields").at("compressedChunkData.length") == 2,
+        "A length-prefixed buffer must expose its exact data bytes independently of its count prefix.");
+
+    const auto tile_id = m1tmc::test::play_packet_identifier(5, legacy.direction, "tile_entity_data");
+    std::vector<std::byte> tile(11);
+    tile.insert(tile.end(), {std::byte{0}, std::byte{2}, std::byte{0xa1}, std::byte{0xb2}});
+    const auto tile_value = experiment_packet_value(source.make_received_event({tile_id, tile}, legacy));
+
+    require(tile_value && tile_value->at("fields").at("nbtData") == json::array({161, 178}),
+        "A bounded compressed NBT range must expose the exact encoded bytes.");
+
+    tile.resize(11);
+    tile.insert(tile.end(), {std::byte{0xff}, std::byte{0xff}});
+    const auto absent_tile = experiment_packet_value(source.make_received_event({tile_id, tile}, legacy));
+
+    require(absent_tile && absent_tile->at("decodeStatus") == "complete" && !absent_tile->at("fields").contains("nbtData"),
+        "Absent compressed NBT must not be evaluated as an empty buffer.");
+
     const m1tmc::PacketContext status{772, m1tmc::ProtocolState::Status, PacketDirection::ServerToClient};
     const auto response = experiment_packet_value(source.make_received_event({0, m1tmc::test::encode_minecraft_string("{\"online\":3}")}, status));
 
@@ -472,9 +516,17 @@ void test_packet_input_values() {
         ping &&
         ping->at("decodeStatus") == "complete" &&
         !ping->at("fields").contains("payload") &&
-        ping->at("unavailableFields").contains("payload"),
+        ping->at("unavailableFields").contains("payload") &&
+        ping->at("exactFields").at("payload") == "9007199254740993",
         "Ping integers outside the exact visual number range must never be rounded into fabricated values."
     );
+
+    const json read_exact{{"get", "/exactFields/payload"}, {"type", "string"}, {"input", {{"input", "packet"}}}};
+    require(evaluate_experiment_input(read_exact, {}, false, {{"packet", *ping}}) == "9007199254740993",
+        "An exact integer property must work through the existing typed property evaluator.");
+    const json adjacent{{"operation", "equal"}, {"inputs", json::array({read_exact, "9007199254740992"})}};
+    require(evaluate_experiment_input(adjacent, {}, false, {{"packet", *ping}}) == false,
+        "Adjacent wide integers must remain distinct in native comparisons.");
 
     const m1tmc::PacketContext login{772, m1tmc::ProtocolState::Login, PacketDirection::ServerToClient};
     const auto threshold = experiment_packet_value(source.make_received_event({3, {std::byte{8}}}, login));

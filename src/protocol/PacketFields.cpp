@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/PacketFieldCapabilities.hpp"
 
 #include "ui/localization/Localization.hpp"
 
+#include <bit>
 #include <sstream>
 
 namespace m1tmc {
@@ -135,6 +136,20 @@ std::expected<const PacketField*, string> find_packet_field(span<const PacketFie
     }
 
     return field;
+}
+
+std::optional<string> packet_exact_integer_text(const PacketField& field) {
+    const auto& encoding = field.read_encoding ? field.read_encoding : field.encoding;
+
+    if (!encoding || !field.integer || !packet_field_has_exact_integer(*encoding)) {
+        return std::nullopt;
+    }
+
+    if (encoding->kind == "u64" || encoding->kind == "packed_u") {
+        return std::to_string(std::bit_cast<std::uint64_t>(*field.integer));
+    }
+
+    return std::to_string(*field.integer);
 }
 
 bool same_packet_field_layout(const vector<PacketField>& before, const vector<PacketField>& after) {

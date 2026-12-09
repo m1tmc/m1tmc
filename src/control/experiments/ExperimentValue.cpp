@@ -6,6 +6,7 @@
 #include "codec/FloatParsing.hpp"
 #include "control/ExperimentScript.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
+#include "protocol/PacketFieldCapabilities.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
 #include <algorithm>
@@ -584,28 +585,54 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
 }
 
 expected<nlohmann::json, string> experiment_packet_field_value(const MinecraftPacket& packet, const PacketField& field) {
-    if (field.type == "buffer" && field.children.empty()) {
-        if (field.offset > packet.payload.size() || field.length > packet.payload.size() - field.offset) {
-            return unexpected("Invalid byte field range.");
+    if (field.vector_value) {
+        const auto& [x, y, z] = *field.vector_value;
+        return nlohmann::json{{"x", x}, {"y", y}, {"z", z}};
+    }
+
+    const auto& readable = field.read_encoding ? field.read_encoding : field.encoding;
+
+    if (!readable) {
+        return unexpected("Field has no supported value representation.");
+    }
+
+    const auto& encoding = *readable;
+    const auto& kind = encoding.kind;
+
+    if (kind == "buffer" || kind == "utf8") {
+        if (encoding.offset > packet.payload.size() || encoding.length > packet.payload.size() - encoding.offset) {
+            return unexpected("Invalid decoded value range.");
+        }
+
+        const auto data = std::span(packet.payload).subspan(encoding.offset, encoding.length);
+
+        if (kind == "utf8") {
+            return nlohmann::json(data.empty() ? string{} : string(reinterpret_cast<const char*>(data.data()), data.size()));
         }
 
         auto value = nlohmann::json::array();
+        auto& bytes = value.get_ref<nlohmann::json::array_t&>();
+        bytes.reserve(data.size());
 
-        for (size_t index = field.offset; index < field.offset + field.length; ++index) {
-            value.push_back(std::to_integer<unsigned>(packet.payload[index]));
+        for (const auto byte : data) {
+            bytes.emplace_back(std::to_integer<unsigned>(byte));
         }
 
         return value;
     }
 
-    if (!field.encoding) {
-        return unexpected("Field has no supported scalar encoding.");
+    if (kind == "UUID") {
+        return nlohmann::json(field.value);
     }
 
-    const string& kind = field.encoding->kind;
-
     if (kind == "string" || kind == "nbt_string") {
-        return read_packet_text_value(field, packet.payload);
+        if (field.encoding) {
+            return read_packet_text_value(field, packet.payload);
+        }
+
+        PacketField text;
+        text.encoding = encoding;
+        return read_packet_text_value(text, packet.payload);
     }
 
     if ((kind == "bool" || kind == "bit") &&
@@ -835,6 +862,7 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
         {"decodeStatus", status},
         {"decodeMessage", decoded.message},
         {"fields", json::object()},
+        {"exactFields", json::object()},
         {"unavailableFields", json::object()}
     };
 
@@ -854,8 +882,13 @@ expected<nlohmann::json, string> experiment_packet_value(const PlayPacketEvent& 
 
                 if (!seen.insert(path).second) {
                     result["fields"].erase(path);
+                    result["exactFields"].erase(path);
                     result["unavailableFields"][path] = "Ambiguous field path.";
                 } else {
+                    if (auto exact = packet_exact_integer_text(field)) {
+                        result["exactFields"][path] = *exact;
+                    }
+
                     const auto value = experiment_packet_field_value(packet, field);
 
                     if (value && !experiment_input_type(*value).empty()) {
@@ -1377,7 +1410,7 @@ expected<double, string> capture_experiment_value(const MinecraftPacket& packet,
 
     const auto found = find_packet_field(decoded.fields, path);
 
-    if (!found || !(*found)->encoding) {
+    if (!found) {
         return unexpected("Capture requires an unambiguous numeric field path.");
     }
 

@@ -4,11 +4,13 @@
 #include "codec/VarInt.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/PacketFieldCapabilities.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/versions/v772/PacketDefinitions.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <iostream>
 #include <stdexcept>
@@ -56,6 +58,36 @@ void ranges(const vector<PacketField>& fields, size_t size) {
 
         ranges(item.children, size);
     }
+}
+
+void test_field_capabilities() {
+    using m1tmc::discover_packet_fields;
+
+    const auto face = m1tmc::test::play_packet_identifier(S2C.protocol_version, S2C.direction, "face_player");
+    const auto face_fields = discover_packet_fields(face, S2C);
+    const auto selected = std::ranges::find_if(face_fields.fields, [](const auto& field) { return field.field_path() == "entityId"; });
+
+    require(selected != face_fields.fields.end() && selected->conditional &&
+        selected->availability == vector<vector<string>>{{"isEntity = true"}} &&
+        selected->property_path() == "/fields/entityId" && selected->editing && selected->editing->kind == "varint",
+        "A switch field must retain the decoder condition, exact paths, and its own encoder.");
+
+    const auto collection = discover_packet_fields(0x46, S2C);
+    const auto length = std::ranges::find_if(collection.fields, [](const auto& field) { return field.field_path() == "entityIds.length"; });
+    const auto member = std::ranges::find_if(collection.fields, [](const auto& field) { return field.field_path() == "entityIds[0]"; });
+
+    require(length != collection.fields.end() && length->type == "number" && !length->editing &&
+        member != collection.fields.end() && member->conditional && member->editing &&
+        member->indices_for("entityIds[7]") == vector<size_t>{7},
+        "Count prefixes must be readable while only present entries have a writable encoder.");
+
+    const PacketContext status{772, ProtocolState::Status, PacketDirection::ServerToClient};
+    const auto ping = discover_packet_fields(1, status);
+    const auto exact = std::ranges::find_if(ping.fields, [](const auto& field) { return field.exact_integer; });
+
+    require(ping.has_layout && exact != ping.fields.end() && exact->property_path() == "/exactFields/payload" &&
+        exact->type == "string" && !exact->editing,
+        "An exact Status integer must be discoverable without a Play schema or sample.");
 }
 
 void test_field_paths() {
@@ -544,6 +576,7 @@ void test_non_play_layouts() {
 }
 
 int main() {
+    test_field_capabilities();
     test_field_paths();
     test_field_lookup_in_anonymous_groups();
     test_movement();

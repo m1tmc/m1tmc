@@ -5,6 +5,7 @@
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 
+#include <array>
 #include <expected>
 #include <map>
 #include <optional>
@@ -50,6 +51,8 @@ struct PacketField {
     std::optional<std::int64_t> integer;
     std::vector<PacketField> children;
     std::optional<PacketFieldEncoding> encoding;
+    std::optional<PacketFieldEncoding> read_encoding;
+    std::optional<std::array<double, 3>> vector_value;
 };
 
 struct StructuredPacket {

@@ -2,6 +2,8 @@
 
 #include "protocol/StructuredPacketDecoder.hpp"
 
+#include "protocol/PacketDecoderLayout.hpp"
+
 #include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/HandshakePacketDecoder.hpp"
 #include "protocol/MinecraftPacketEncoder.hpp"
@@ -54,6 +56,8 @@ using std::vector;
 namespace {
 
 using Symbols = unordered_map<string, string>;
+using namespace packet_decoder_layout;
+
 
 constexpr size_t PREVIEW_LENGTH = 64;
 
@@ -136,36 +140,12 @@ bool valid_utf8(span<const byte> bytes) {
     return true;
 }
 
-size_t fixed_field_width(string_view kind) {
-    if (kind == "bool" || kind == "i8" || kind == "u8") {
-        return 1;
-    }
-
-    if (kind == "i16" || kind == "u16") {
-        return 2;
-    }
-
-    if (kind == "i32" || kind == "u32" || kind == "f32") {
-        return 4;
-    }
-
-    if (kind == "i64" || kind == "u64" || kind == "f64") {
-        return 8;
-    }
-
-    return 0;
-}
-
 uint64_t sign_extend(uint64_t value, size_t bits) {
     if (bits < 64 && (value & (uint64_t{1} << (bits - 1)))) {
         value |= ~uint64_t{0} << bits;
     }
 
     return value;
-}
-
-bool has_scalar_encoding(string_view kind) {
-    return kind == "varint" || kind == "varlong" || kind == "UUID" || fixed_field_width(kind) != 0;
 }
 
 class PacketStructureDecoder {
@@ -189,22 +169,17 @@ public:
             return field;
         }
 
-        string kind;
-        const json* parameters = nullptr;
+        const auto [type_name, parameters] = decoder_type(definition);
 
-        if (definition.is_string()) {
-            kind = definition.get<string>();
-        } else if (definition.is_array() && definition.size() == 2 && definition[0].is_string()) {
-            kind = definition[0].get<string>();
-            parameters = &definition[1];
-        } else {
+        if (!type_name) {
             fail(StructuredDecodeStatus::Partial, "Unsupported schema shape");
             return field;
         }
 
+        const auto& kind = *type_name;
         field.type = kind;
 
-        const json* alias = find_alias(kind);
+        const json* alias = decoder_alias(kind, direction_types, common_types);
 
         if (alias && *alias != "native") {
             json instantiated;
@@ -261,6 +236,7 @@ public:
                     const auto count = static_cast<size_t>(*length.integer);
 
                     if (available(count)) {
+                        field.read_encoding = PacketFieldEncoding{"buffer", position, count, 0, 0, {}};
                         field.value = to_string(count) + " compressed NBT bytes (uninterpreted): " + byte_text(bytes.subspan(position, count), false);
                         position += count;
                     }
@@ -311,25 +287,16 @@ public:
             definition = find_custom_payload_schema(context, name);
         }
 
+        channel.read_encoding = std::move(channel.encoding);
         channel.encoding.reset();
         root.children.push_back(std::move(channel));
 
-        const json* layout = packet_definition.is_string() ? find_alias(packet_definition.get<string>()) : &packet_definition;
-
-        if (
-            !stopped &&
-            layout &&
-            layout->is_array() &&
-            (*layout)[0] == "container" &&
-            (*layout)[1].size() == 2
-        ) {
-            const auto& data = (*layout)[1][1].at("type");
-
-            if (data.is_array() && data[0] == "buffer") {
+        if (!stopped) {
+            if (const auto* parameters = custom_payload_length_parameters(packet_definition, direction_types, common_types)) {
                 PacketField length;
                 length.name = "data_length";
                 length.offset = position;
-                const auto count = read_count(length, data[1], symbols, 1);
+                const auto count = read_count(length, *parameters, symbols, 1);
                 length.length = position - length.offset;
                 root.children.push_back(std::move(length));
 
@@ -362,32 +329,6 @@ public:
     string message;
 
 private:
-    void substitute_parameters(json& definition, const json& parameters) {
-        if (definition.is_string()) {
-            const auto& value = definition.get_ref<const string&>();
-
-            if (value.starts_with('$') && parameters.is_object() && parameters.contains(value.substr(1))) {
-                definition = parameters.at(value.substr(1));
-            }
-        } else if (definition.is_array() || definition.is_object()) {
-            for (auto& child : definition) {
-                substitute_parameters(child, parameters);
-            }
-        }
-    }
-
-    const json* find_alias(const string& name) const {
-        if (direction_types.contains(name)) {
-            return &direction_types.at(name);
-        }
-
-        if (common_types.contains(name)) {
-            return &common_types.at(name);
-        }
-
-        return nullptr;
-    }
-
     void read_container(PacketField& field, const json& parameters, const Symbols& parent_symbols, size_t depth) {
         Symbols symbols;
 
@@ -466,6 +407,7 @@ private:
     void read_option(PacketField& field, const json& definition, Symbols& symbols, size_t depth) {
         auto present = read("bool", "present", symbols, depth + 1);
         const bool enabled = present.integer.value_or(0) != 0;
+        present.read_encoding = std::move(present.encoding);
         present.encoding.reset();
         field.children.push_back(std::move(present));
         field.value = enabled ? "present" : "absent";
@@ -565,6 +507,7 @@ private:
                 count = static_cast<size_t>(*length.integer);
             }
 
+            length.read_encoding = std::move(length.encoding);
             length.encoding.reset();
             field.children.push_back(std::move(length));
 
@@ -648,8 +591,12 @@ private:
         field.value = byte_text(data, kind == "pstring");
         position += *count;
 
-        if (kind == "pstring" && parameters.value("countType", string{}) == "varint") {
+        if (kind == "buffer") {
+            field.read_encoding = PacketFieldEncoding{"buffer", position - *count, *count, 0, 0, {}};
+        } else if (parameters.contains("countType") && parameters.at("countType") == "varint") {
             field.encoding = PacketFieldEncoding{"string", field.offset, position - field.offset, 0, 0, {}};
+        } else {
+            field.read_encoding = PacketFieldEncoding{"utf8", position - *count, *count, 0, 0, {}};
         }
     }
 
@@ -846,24 +793,7 @@ private:
 
         const auto steps = static_cast<uint32_t>(*properties.integer) >> 1;
         field.children.push_back(std::move(properties));
-        const json coordinates = json::array({
-            {{"name", "dX"}, {"type", "i16"}},
-            {{"name", "dY"}, {"type", "i16"}},
-            {{"name", "dZ"}, {"type", "i16"}}
-        });
-
-        if (steps == 0) {
-            auto linear = read(json::array({"container", coordinates}), "linear", symbols, depth + 1);
-            field.children.push_back(std::move(linear));
-        } else {
-            auto entries = coordinates;
-            const json ticks{{"name", "ticks"}, {"type", "varint"}};
-            entries.insert(entries.begin(), ticks);
-            const json path_type = json::array({"array", {{"count", steps}, {"type", json::array({"container", entries})}}});
-            auto path = read(path_type, "steps", symbols, depth + 1);
-            field.children.push_back(std::move(path));
-        }
-
+        field.children.push_back(read(entity_delta_branch(steps), steps == 0 ? "linear" : "steps", symbols, depth + 1));
         field.value = steps == 0 ? "Linear delta" : to_string(steps) + " delta steps";
     }
 
@@ -876,6 +806,7 @@ private:
 
         if (first == 0) {
             field.value = "0 / 0 / 0";
+            field.vector_value = std::array{0.0, 0.0, 0.0};
             return;
         }
 
@@ -901,13 +832,16 @@ private:
         ostringstream text;
         text << setprecision(numeric_limits<double>::max_digits10);
 
-        for (unsigned axis = 0; axis < 3; ++axis) {
+        auto& vector = field.vector_value.emplace();
+
+        for (unsigned axis = 0; axis < vector.size(); ++axis) {
             if (axis != 0) {
                 text << " / ";
             }
 
             const auto quantized = min((packed >> (3 + 15 * axis)) & 32767, uint64_t{32766});
-            text << (static_cast<double>(quantized) * 2 / 32766 - 1) * static_cast<double>(scale);
+            vector[axis] = (static_cast<double>(quantized) * 2 / 32766 - 1) * static_cast<double>(scale);
+            text << vector[axis];
         }
 
         field.value = text.str();
@@ -1285,6 +1219,33 @@ private:
     unordered_map<size_t, string> enum_values;
 };
 
+bool valid_early_packet(const DecoderLayout& layout, const MinecraftPacket& packet, const PacketContext& context) {
+    if (layout.early == EarlyPacket::None) {
+        return true;
+    }
+
+    const auto data = encode_minecraft_packet(packet);
+
+    if (!data) {
+        return false;
+    }
+
+    switch (layout.early) {
+        case EarlyPacket::Handshake:
+            return decode_handshake_packet(*data).has_value();
+        case EarlyPacket::Ping:
+            return decode_status_ping_packet(*data).has_value();
+        case EarlyPacket::Request:
+            return decode_status_request_packet(*data).has_value();
+        case EarlyPacket::Response:
+            return decode_status_response_packet(*data).has_value();
+        case EarlyPacket::Compression:
+            return decode_set_compression_packet(*data, context).has_value();
+        default:
+            return false;
+    }
+}
+
 }
 
 StructuredPacket decode_nbt_structure(span<const byte> bytes, StructuredDecodeLimits limits, bool named) {
@@ -1310,100 +1271,29 @@ StructuredPacket decode_packet_structure(const MinecraftPacket& packet, const Pa
         return result;
     }
 
-    static const json empty = json::object();
-    const json* types = &empty;
-    const json* common_types = &empty;
-    const json* layout = nullptr;
-    string name;
+    const auto layout = find_packet_decoder_layout(packet.identifier, context);
 
-    if (context.state == ProtocolState::Play) {
-        const auto schema = get_play_packet_schema(context.protocol_version);
-
-        if (supports_play_context(context) && schema) {
-            const char* direction = context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient";
-            const auto names = get_play_packet_names(context);
-
-            if (packet.identifier >= 0 && static_cast<size_t>(packet.identifier) < names.size()) {
-                name = names[packet.identifier];
-                const auto& packets = schema->at("packets").at(direction);
-                const auto found = packets.find(name);
-
-                if (found != packets.end()) {
-                    layout = &*found;
-                    types = &schema->at("directions").at(direction);
-                    common_types = &schema->at("types");
-                }
-            }
-        }
-    } else if (get_configuration_custom_payload_identifier(context) == packet.identifier) {
-        static const auto custom_payload = json::parse(R"(["container",[
-            {"name":"channel","type":["pstring",{"countType":"varint"}]},
-            {"name":"data","type":["buffer",{"rest":true}]}]])");
-        layout = &custom_payload;
-    } else if (get_protocol_definition(context.protocol_version) &&
-        (context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient)) {
-        static const auto handshake = json::parse(R"(["container",[
-            {"name":"protocol_version","type":"varint"},
-            {"name":"server_address","type":["pstring",{"countType":"varint"}]},
-            {"name":"server_port","type":"u16"},
-            {"name":"next_state","type":"varint"}]])");
-        static const auto response = json::parse(R"(["container",[
-            {"name":"response_json","type":["pstring",{"countType":"varint"}]}]])");
-        static const auto ping = json::parse(R"(["container",[{"name":"payload","type":"i64"}]])");
-        static const auto compression = json::parse(R"(["container",[{"name":"threshold","type":"varint"}]])");
-        static const auto request = json::parse(R"(["container",[]])");
-        const auto data = encode_minecraft_packet(packet);
-        bool valid = false;
-
-        if (
-            context.state == ProtocolState::Handshake &&
-            context.direction == PacketDirection::ClientToServer &&
-            packet.identifier == HANDSHAKE_PACKET_IDENTIFIER
-        ) {
-            layout = &handshake;
-            valid = data && decode_handshake_packet(*data).has_value();
-        } else if (context.state == ProtocolState::Status && packet.identifier == STATUS_PING_PACKET_IDENTIFIER) {
-            layout = &ping;
-            valid = data && decode_status_ping_packet(*data).has_value();
-        } else if (context.state == ProtocolState::Status && packet.identifier == STATUS_INFORMATION_PACKET_IDENTIFIER) {
-            if (context.direction == PacketDirection::ClientToServer) {
-                layout = &request;
-                valid = data && decode_status_request_packet(*data).has_value();
-            } else {
-                layout = &response;
-                valid = data && decode_status_response_packet(*data).has_value();
-            }
-        } else if (context.state == ProtocolState::Login && context.direction == PacketDirection::ServerToClient) {
-            const auto identifiers = get_login_packet_identifiers(context);
-
-            if (identifiers && identifiers->set_compression == packet.identifier) {
-                layout = &compression;
-                valid = data && decode_set_compression_packet(*data, context).has_value();
-            }
-        }
-
-        if (layout && !valid) {
-            result.status = StructuredDecodeStatus::Malformed;
-            result.message = "Invalid non-Play packet layout";
-
-            return result;
-        }
-    }
-
-    if (!layout) {
+    if (!layout.definition) {
         result.message = "No schema for this protocol/state/direction/packet";
 
         return result;
     }
 
-    PacketStructureDecoder decoder(packet.payload, *types, *common_types, limits);
+    if (!valid_early_packet(layout, packet, context)) {
+        result.status = StructuredDecodeStatus::Malformed;
+        result.message = "Invalid non-Play packet layout";
+
+        return result;
+    }
+
+    PacketStructureDecoder decoder(packet.payload, layout.types, layout.common_types, limits);
     Symbols symbols;
     PacketField root;
 
-    if (name == "custom_payload") {
-        root = decoder.read_custom_payload(context, *layout);
+    if (layout.custom_payload) {
+        root = decoder.read_custom_payload(context, *layout.definition);
     } else {
-        root = decoder.read(*layout, "packet", symbols);
+        root = decoder.read(*layout.definition, "packet", symbols);
     }
 
     result.fields = std::move(root.children);
