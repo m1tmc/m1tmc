@@ -17,6 +17,7 @@ inline constexpr std::string_view geometry_runtime_sha256 = "2bee159e4ce87ae857b
 struct LocalGeometry {
     std::shared_ptr<const BlockGeometryTable> blocks;
     geometry_data::EntityDimensions entities;
+    std::optional<geometry_data::EntityEyeHeights> eye_heights;
 };
 
 std::filesystem::path local_geometry_directory();

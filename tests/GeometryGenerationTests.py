@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ spec.loader.exec_module(generation)
 
 parser = argparse.ArgumentParser(add_help=False)
 parser.add_argument('--java')
+parser.add_argument('--vanilla-artifacts', type=Path, help='Run eye-height regressions using local 1.20.2 and 1.21.8 server bundles and official mappings')
 arguments, test_arguments = parser.parse_known_args()
 java = arguments.java
 
@@ -54,6 +56,62 @@ class GeometryGenerationTests(unittest.TestCase):
         source.write_bytes(self.data)
 
         return source
+
+    def extract_vanilla_eyes(self, release, protocol):
+        artifacts = arguments.vanilla_artifacts.resolve() / release
+        metadata = (artifacts / 'version.json').read_bytes()
+        downloads = json.loads(metadata)['downloads']
+
+        subprocess.run([
+            java,
+            str(sources / 'GeometrySetup.java'),
+            '--stage', str(self.output),
+            str(artifacts / 'server.jar'),
+            str(self.root / 'validator'),
+            str(sources / 'ExtractGeometry.java'),
+            str(artifacts / 'mappings.txt'),
+            release, str(protocol),
+            downloads['server']['sha1'],
+            downloads['server_mappings']['sha1'],
+            hashlib.sha1(metadata).hexdigest()
+        ], check=True, cwd=self.root, timeout=90)
+
+        self.assertTrue((self.output / 'WorldGeometry.json.gz').is_file())
+        report = json.loads((self.output / 'EntityGeometry.json').read_text())
+        self.assertEqual(report['eye_height_version'], 1)
+
+        return report['eye_heights']
+
+    @unittest.skipUnless(java and arguments.vanilla_artifacts, 'Requires local vanilla artifacts and a JDK')
+    def test_vanilla_eye_height_dispatch(self):
+        eyes = self.extract_vanilla_eyes('1.21.8', 772)
+
+        self.assertEqual(eyes['bat']['adult']['0'], [0.45, True])
+        self.assertEqual(eyes['cod']['adult']['3'], [0.195, True])
+        self.assertEqual(eyes['enderman']['adult']['0'], [2.55, True])
+        self.assertEqual(eyes['item_frame']['adult']['0'], [0, False])
+        self.assertEqual(eyes['sheep']['baby']['0'], [0.6175, True])
+        self.assertEqual(eyes['zombie']['baby']['0'], [0.93, True])
+        self.assertNotIn('baby', eyes['frog'])
+        self.assertNotIn('baby', eyes['parrot'])
+
+        player = eyes['player']['adult']
+        self.assertEqual(player['2'], [0.2, False])
+        self.assertEqual(player['3'], [0.4, True])
+        self.assertEqual(player['5'], [1.27, True])
+
+        salmon = eyes['salmon']
+        self.assertNotIn('0', salmon['adult'])
+        self.assertEqual(salmon['variant_serializer'], 'int')
+        self.assertEqual(salmon['variants']['0']['3'], [0.13, True])
+        self.assertEqual(salmon['variants']['2']['3'], [0.39, True])
+
+    @unittest.skipUnless(java and arguments.vanilla_artifacts, 'Requires local vanilla artifacts and a JDK')
+    def test_older_vanilla_eye_height_method(self):
+        eyes = self.extract_vanilla_eyes('1.20.2', 764)
+
+        self.assertEqual(eyes['item_frame'], {'reference': [0, False]})
+        self.assertNotIn('player', eyes)
 
     def test_missing_dependency_fails_before_launch(self):
         with self.assertRaisesRegex(ValueError, 'Missing release library: example/library/2/library-2.jar'):

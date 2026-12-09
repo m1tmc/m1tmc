@@ -81,7 +81,9 @@ std::array<double, 3> player_look_direction(double yaw, double pitch) {
     return result;
 }
 
-ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now) {
+namespace {
+
+ObservedViewpoint player_transform(std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now) {
     if (now == std::chrono::steady_clock::time_point{}) {
         now = std::chrono::steady_clock::now();
     }
@@ -115,29 +117,11 @@ ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::op
         return result;
     }
 
-    estimate_eye(protocol, result, player->pose, orientation.crouch_intent, orientation.pose_intent_changed);
-
-    if (!result.issue.empty()) {
-        return result;
-    }
-
-    if (
-        player->scale &&
-        std::isfinite(*player->scale) &&
-        *player->scale >= 0.0625 &&
-        *player->scale <= 16
-    ) {
-        result.eye_height *= *player->scale;
-        result.eye_evidence += " Observed scale attribute applied.";
-    } else {
-        result.eye_evidence += " Scale unobserved; reference scale used.";
-    }
-
     result.entity = player->id;
     result.lifetime = player->lifetime;
     result.world = player->world;
 
-    result.origin = {player->position->x, player->position->y + result.eye_height, player->position->z};
+    result.origin = {player->position->x, player->position->y, player->position->z};
     result.yaw = *orientation.yaw;
     result.pitch = *orientation.pitch;
     result.direction = player_look_direction(result.yaw, result.pitch);
@@ -149,13 +133,13 @@ ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::op
     result.received_at = orientation.received_at;
     result.discontinuity = orientation.correction_sequence;
 
-    result.description = "Local player with observed client position and look. Estimated eye origin. Server acceptance unconfirmed.";
+    result.description = "Local player with observed client position and look. Server acceptance unconfirmed.";
     result.available = true;
 
     return result;
 }
 
-ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chrono::steady_clock::time_point now) {
+ObservedViewpoint remote_transform(const EntityRecord& entity, std::chrono::steady_clock::time_point now) {
     if (now == std::chrono::steady_clock::time_point{}) {
         now = std::chrono::steady_clock::now();
     }
@@ -198,26 +182,7 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
         return result;
     }
 
-    if (entity.type_name == "player") {
-        estimate_eye(entity.protocol, result, entity.pose, false, false);
-
-        if (const auto scale = observed_entity_scale(entity)) {
-            result.eye_height *= *scale;
-            result.eye_evidence += " Observed scale attribute applied.";
-        } else {
-            result.eye_evidence += " Scale unobserved; reference scale used.";
-        }
-
-        result.eye_evidence += " Remote mounted offsets are unavailable.";
-    } else {
-        result.eye_evidence = "Observed entity base position; eye height, scale and mounted offsets unavailable. This is an approximate base-position POV.";
-    }
-
-    if (!result.issue.empty()) {
-        return result;
-    }
-
-    result.origin = {entity.position->x, entity.position->y + result.eye_height, entity.position->z};
+    result.origin = {entity.position->x, entity.position->y, entity.position->z};
     result.yaw = *yaw;
     result.pitch = *rotation.pitch;
     result.body_yaw = rotation.body_yaw;
@@ -244,6 +209,99 @@ ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chr
 
     result.available = true;
 
+    return result;
+}
+
+void estimate_player_eye(ObservedViewpoint& result, int protocol, const std::optional<EntityPose>& pose, const std::optional<double>& scale, bool crouch_intent, bool intent_changed) {
+    estimate_eye(protocol, result, pose, crouch_intent, intent_changed);
+    if (!result.issue.empty()) {
+        result.available = false;
+        return;
+    }
+
+    if (
+        scale &&
+        std::isfinite(*scale) &&
+        *scale >= 0.0625 &&
+        *scale <= 16
+    ) {
+        result.eye_height *= *scale;
+        result.eye_evidence += " Observed scale attribute applied.";
+    } else {
+        result.eye_evidence += " Scale unobserved; reference scale used.";
+    }
+
+    result.origin[1] += result.eye_height;
+}
+
+}
+
+ObservedViewpoint observed_player_viewpoint(std::int32_t protocol, const std::optional<TargetEntity>& player, const PlayerOrientation& orientation, std::chrono::steady_clock::time_point now) {
+    auto result = player_transform(protocol, player, orientation, now);
+    if (result.available) {
+        estimate_player_eye(result, protocol, player->pose, player->scale, orientation.crouch_intent, orientation.pose_intent_changed);
+    }
+
+    return result;
+}
+
+ObservedViewpoint observed_entity_viewpoint(const EntityRecord& entity, std::chrono::steady_clock::time_point now) {
+    auto result = remote_transform(entity, now);
+    if (!result.available) {
+        return result;
+    }
+
+    if (entity.type_name == "player") {
+        estimate_player_eye(result, entity.protocol, entity.pose, observed_entity_scale(entity), false, false);
+        result.eye_evidence += " Remote mounted offsets are unavailable.";
+    } else {
+        result.eye_evidence = "Observed entity base position; eye height, scale and mounted offsets unavailable. This is an approximate base-position POV.";
+    }
+
+    return result;
+}
+
+ObservedViewpoint observed_entity_pov(const EntityRecord& entity, const PlayerOrientation& orientation, std::string_view release) {
+    ObservedViewpoint result;
+    if (entity.local_player) {
+        const bool current = entity.state == EntityState::Spawned && !entity.observation_gaps.contains("lifetime") && entity.position_issue.empty();
+        TargetEntity target{entity.id, entity.generation, entity.world, entity.type_name.value_or(""), current ? entity.position : std::nullopt, entity.pose};
+        result = player_transform(entity.protocol, target, orientation, {});
+    } else {
+        result = remote_transform(entity, {});
+    }
+
+    if (!result.available) {
+        return result;
+    }
+
+    const bool intent_changed = entity.local_player && orientation.pose_intent_changed;
+    const bool crouch_intent = entity.local_player && orientation.crouch_intent;
+    if (!intent_changed && (entity.pose || !crouch_intent)) {
+        if (const auto eye = observed_eye_height(entity, release)) {
+            result.eye_height = eye->height;
+            result.eye_evidence = eye->evidence;
+            result.origin[1] += eye->height;
+            return result;
+        }
+    }
+
+    if (entity.local_player || entity.type_name == "player") {
+        estimate_player_eye(result, entity.protocol, entity.pose, observed_entity_scale(entity), crouch_intent, intent_changed);
+        return result;
+    }
+
+    const auto geometry = observed_entity_geometry(entity, release);
+    if (!geometry || !geometry->targetable || geometry->height <= 0) {
+        result.available = false;
+        result.issue = "Eye position unavailable for this entity. Use Follow.";
+        return result;
+    }
+
+    constexpr double estimated_eye_fraction = 0.85;
+    result.eye_height = geometry->height * estimated_eye_fraction;
+    result.eye_evidence = "Eye height estimated from entity dimensions. " + geometry->evidence;
+    result.origin[1] += result.eye_height;
     return result;
 }
 

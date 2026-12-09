@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -15,7 +16,12 @@
 
 namespace m1tmc {
 
+namespace geometry_data {
+struct EntityEyes;
+}
+
 std::optional<std::array<double, 2>> get_entity_type_dimensions(std::int32_t protocol, std::string_view type, std::string_view release = {});
+std::shared_ptr<const geometry_data::EntityEyes> get_entity_type_eyes(std::int32_t protocol, std::string_view type, std::string_view release);
 std::optional<std::string_view> get_entity_type_name(std::int32_t protocol, std::int32_t identifier, bool object_spawn = false, std::optional<std::int32_t> object_data = {});
 std::vector<std::string_view> get_entity_type_names(std::int32_t protocol);
 std::map<std::int32_t, std::string_view> get_entity_type_registry(std::int32_t protocol);

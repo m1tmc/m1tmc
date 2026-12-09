@@ -4,6 +4,7 @@
 
 #include "protocol/EntityType.hpp"
 
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -102,6 +103,90 @@ EntityDimensions decode_dimensions(const json& dimensions, std::int32_t protocol
         }
 
         result.emplace(name, measurement);
+    }
+
+    return result;
+}
+
+std::optional<EntityEyeHeights> decode_eye_heights(const json& document, const EntityDimensions& dimensions) {
+    const auto version = document.find("eye_height_version");
+    const auto rows = document.find("eye_heights");
+    if (version == document.end() || !version->is_number_integer() || *version != 1 || rows == document.end() || !rows->is_object()) {
+        return {};
+    }
+
+    const auto measurement = [](const json& value) -> std::optional<EyeHeight> {
+        if (!value.is_array() || value.size() != 2 || !value[0].is_number() || !value[1].is_boolean()) {
+            return {};
+        }
+
+        const auto height = value[0].get<double>();
+        if (!std::isfinite(height) || std::abs(height) > 128) {
+            return {};
+        }
+
+        return EyeHeight{height, value[1].get<bool>()};
+    };
+
+    const auto decode_poses = [&](const json& values, EntityEyes::Poses& poses) {
+        if (!values.is_object()) {
+            return false;
+        }
+
+        for (const auto& [key, value] : values.items()) {
+            int pose = 0;
+            const auto parsed = std::from_chars(key.data(), key.data() + key.size(), pose);
+            const auto eye = measurement(value);
+            if (parsed.ec != std::errc{} || pose < 0 || pose > 255 || key != std::to_string(pose) || !eye) {
+                return false;
+            }
+
+            poses.emplace(pose, *eye);
+        }
+
+        return true;
+    };
+
+    EntityEyeHeights result;
+    for (const auto& [type, row] : rows->items()) {
+        if (!dimensions.contains(type) || !row.is_object()) {
+            return {};
+        }
+
+        EntityEyes eyes;
+        for (const auto& [state, values] : row.items()) {
+            if (state == "reference" || state == "baby_reference") {
+                auto& reference = state == "reference" ? eyes.reference : eyes.baby_reference;
+                reference = measurement(values);
+                if (!reference) {
+                    return {};
+                }
+            } else if (state == "variant_serializer") {
+                if (values != "int") {
+                    return {};
+                }
+                eyes.variant_serializer = values.get<std::string>();
+            } else if (state == "variants" && values.is_object()) {
+                for (const auto& [key, poses] : values.items()) {
+                    int variant = 0;
+                    const auto parsed = std::from_chars(key.data(), key.data() + key.size(), variant);
+                    if (parsed.ec != std::errc{} || variant < 0 || key != std::to_string(variant) || !decode_poses(poses, eyes.variants[key])) {
+                        return {};
+                    }
+                }
+            } else if (state == "baby" || state == "adult") {
+                if (!decode_poses(values, state == "baby" ? eyes.baby : eyes.adult)) {
+                    return {};
+                }
+            } else {
+                return {};
+            }
+        }
+
+        if (eyes.variant_serializer.empty() != eyes.variants.empty()) {
+            return {};
+        }
+        result.emplace(type, std::move(eyes));
     }
 
     return result;

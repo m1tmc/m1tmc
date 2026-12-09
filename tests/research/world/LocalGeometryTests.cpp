@@ -269,6 +269,16 @@ void verify_independent_references(const std::filesystem::path& directory) {
 
     const std::optional<std::array<double, 2>> measurement = std::array{1.125, 1.75};
     auto report = synthetic_reference(772, release);
+    report["eye_height_version"] = 1;
+    auto& eyes = report["eye_heights"];
+    eyes["player"]["adult"]["2"] = {0.2, false};
+    eyes["sheep"]["adult"]["0"] = {1.235, true};
+    eyes["sheep"]["baby"]["0"] = {0.6175, true};
+    eyes["item_frame"]["adult"]["0"] = {0, false};
+    eyes["salmon"]["reference"] = {0.26, true};
+    eyes["salmon"]["variant_serializer"] = "int";
+    eyes["salmon"]["variants"]["0"]["0"] = {0.13, true};
+
     const auto text = report.dump();
     save(file, text);
 
@@ -300,6 +310,46 @@ void verify_independent_references(const std::filesystem::path& directory) {
     );
 
     verify_reference_targeting();
+
+    EntityRecord record;
+    record.protocol = 772;
+    record.type_name = "player";
+    record.pose = EntityPose{2, 1};
+    record.observations["Scale"].value = "3";
+    const auto sleeping = observed_eye_height(record, release);
+    require(sleeping && sleeping->height == 0.2f, "A fixed sleeping eye must retain the runtime height at nondefault scale.");
+
+    record.type_name = "item_frame";
+    record.pose.reset();
+    const auto hanging = observed_eye_height(record, release);
+    require(hanging && hanging->height == 0, "A measured zero offset is a valid hanging viewpoint.");
+
+    record.type_name = "sheep";
+    record.observations["Metadata: baby"].value = "true";
+    const auto young = observed_eye_height(record, release);
+    require(young && young->height == 0.6175f * 3 && !observed_eye_height(record, "1.21.7"), "Use the measured baby offset and observed scale only for the matching release.");
+
+    record.observations["Metadata: baby"].stale = true;
+    require(!observed_eye_height(record, release), "A stale age must withhold the runtime eye.");
+
+    record.type_name = "salmon";
+    record.observations.clear();
+    auto& variant = record.observations["Metadata: type"];
+    variant.value = "0";
+    variant.serializer = "int";
+    const auto small = observed_eye_height(record, release);
+    require(small && small->height == 0.13f, "Use the eye for the observed salmon variant.");
+
+    variant.serializer = "string";
+    const auto reference = observed_eye_height(record, release);
+    require(reference && reference->height == 0.26f && reference->evidence.contains("estimate"), "A mismatched variant serializer must select the reference estimate.");
+
+    record.observation_gaps["attributes"] = 2;
+    require(!observed_eye_height(record, release), "A lost scale update must withhold a scalable eye.");
+    record.observations["Scale"].sequence = 3;
+    record.observations["Scale"].value = "2";
+    const auto restored = observed_eye_height(record, release);
+    require(restored && restored->height == 0.26f * 2, "A later scale update restores the reference estimate.");
 
     const auto reject = [&](std::string_view invalid, std::string_view producer) {
         save(file, invalid);
@@ -462,7 +512,20 @@ void verify_geometry_import(const std::filesystem::path& directory) {
     save(block_path, compressed);
     save(entity_path, entities.dump());
 
-    require(m1tmc::read_local_geometry(directory).has_value(), "Complete bounded synthetic data must validate.");
+    const auto older = m1tmc::read_local_geometry(directory);
+    require(older && !(*older)->eye_heights, "A dimension-only generation must remain readable and eligible for an upgrade.");
+    auto extended = entities;
+    extended["eye_height_version"] = 1;
+    extended["eye_heights"]["player"]["adult"]["0"] = {129, true};
+    save(entity_path, extended.dump());
+    const auto malformed = m1tmc::read_local_geometry(directory);
+    require(malformed && !(*malformed)->eye_heights && (*malformed)->entities == (*older)->entities, "An invalid optional eye measurement must preserve validated dimensions and terrain.");
+    extended["eye_height_version"] = 2;
+    extended["eye_heights"]["player"]["adult"]["0"] = {1.62, true};
+    save(entity_path, extended.dump());
+    const auto unknown = m1tmc::read_local_geometry(directory);
+    require(unknown && !(*unknown)->eye_heights && (*unknown)->blocks->version.matches(772, "1.21.8"), "An unknown eye schema must leave the terrain available without admitting its eye values.");
+    save(entity_path, entities.dump());
     require(m1tmc::import_local_geometry(directory).has_value(), "Valid data must publish as a complete pair.");
 
     verify_publication_race(directory);

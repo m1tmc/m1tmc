@@ -9,6 +9,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,12 +23,24 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntFunction;
 import java.util.zip.GZIPOutputStream;
 
 public class ExtractGeometry {
     private static final String POSITION = "net.minecraft.core.BlockPos";
     private static final String GETTER = "net.minecraft.world.level.BlockGetter";
     private static final String FLUID = "net.minecraft.world.level.material.FluidState";
+    private static final String ENTITY = "net.minecraft.world.entity.Entity";
+    private static final String ENTITY_TYPE = "net.minecraft.world.entity.EntityType";
+    private static final String DIMENSIONS = "net.minecraft.world.entity.EntityDimensions";
+    private static final String LIVING = "net.minecraft.world.entity.LivingEntity";
+    private static final String PLAYER = "net.minecraft.world.entity.player.Player";
+    private static final String POSE = "net.minecraft.world.entity.Pose";
+    private static final String SALMON = "net.minecraft.world.entity.animal.Salmon";
+    private static final String ZOMBIE = "net.minecraft.world.entity.monster.Zombie";
+    private static final String AGEABLE = "net.minecraft.world.entity.AgeableMob";
+    private static final String ZOGLIN = "net.minecraft.world.entity.monster.Zoglin";
+    private static final int MAXIMUM_ENTITY_REPORT_BYTES = 128 * 1024;
     private static final String[] BOX_AXES = {"min_x", "min_y", "min_z", "max_x", "max_y", "max_z"};
 
     private static final List<Object> shapes = new ArrayList<>();
@@ -36,6 +50,7 @@ public class ExtractGeometry {
     private static String stateOwner = "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase";
     private static final Map<String, String> classes = new LinkedHashMap<>();
     private static final Map<String, String> members = new LinkedHashMap<>();
+    private static final Map<String, Object> eyeHeights = new LinkedHashMap<>();
     private static JsonObject legacy;
 
     public static void main(String[] args) throws Exception {
@@ -628,15 +643,12 @@ public class ExtractGeometry {
         Map<String, Object> entities = new LinkedHashMap<>();
         Iterable<?> entityTypes;
         boolean ownedRegistry = legacy != null && legacy.getAsJsonObject("fields").has("entity_registry");
+        Map<Object, Class<?>> entityClasses = legacy == null ? registeredEntityClasses() : Map.of();
 
         if (ownedRegistry) {
             entityTypes = (Iterable<?>) legacyField("entity_registry").get(null);
         } else {
-            try {
-                entityTypes = (Iterable<?>) field("net.minecraft.core.registries.BuiltInRegistries", "ENTITY_TYPE").get(null);
-            } catch (ClassNotFoundException | NoSuchFieldException error) {
-                entityTypes = (Iterable<?>) field("net.minecraft.core.Registry", "ENTITY_TYPE").get(null);
-            }
+            entityTypes = registry("ENTITY_TYPE");
         }
 
         for (Object type : entityTypes) {
@@ -666,13 +678,282 @@ public class ExtractGeometry {
                 } catch (InvocationTargetException error) {
                 }
             } else {
-                Object dimensions = method("net.minecraft.world.entity.EntityType", "getDimensions").invoke(type);
-
+                Object dimensions = method(ENTITY_TYPE, "getDimensions").invoke(type);
                 entities.put(name, Arrays.asList(dimension(dimensions, "width"), dimension(dimensions, "height")));
+
+                Map<String, Object> eyes = new LinkedHashMap<>();
+
+                try {
+                    extractEyes(type, entityClasses.get(type), dimensions, eyes);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                }
+
+                if (!eyes.isEmpty()) {
+                    eyeHeights.put(name, eyes);
+                }
             }
         }
 
         return entities;
+    }
+
+    private static Iterable<?> registry(String name) throws Exception {
+        try {
+            return (Iterable<?>) field("net.minecraft.core.registries.BuiltInRegistries", name).get(null);
+        } catch (ClassNotFoundException | NoSuchFieldException error) {
+            return (Iterable<?>) field("net.minecraft.core.Registry", name).get(null);
+        }
+    }
+
+    private static Map<Object, Class<?>> registeredEntityClasses() throws Exception {
+        Map<Object, Class<?>> implementations = new IdentityHashMap<>();
+        Class<?> entityType = type(ENTITY_TYPE);
+
+        try {
+            for (Field entry : entityType.getFields()) {
+                if (entry.getType() != entityType || !Modifier.isStatic(entry.getModifiers())) {
+                    continue;
+                }
+
+                try {
+                    if (entry.getGenericType() instanceof ParameterizedType declaration &&
+                        declaration.getActualTypeArguments()[0] instanceof Class<?> implementation) {
+                        implementations.put(entry.get(null), implementation);
+                    }
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                }
+            }
+        } catch (LinkageError error) {
+        }
+
+        return implementations;
+    }
+
+    private static void factoryEyeReference(Object entityType, Map<String, Object> eyes) throws Exception {
+        Iterable<?> attributes = registry("ATTRIBUTE");
+        Method getKey = method("net.minecraft.core.Registry", "getKey", "java.lang.Object");
+
+        for (Object attribute : attributes) {
+            String name = getKey.invoke(attributes, attribute).toString();
+
+            if (name.equals("minecraft:scale") || name.equals("minecraft:generic.scale")) {
+                return;
+            }
+        }
+
+        Object factory = field(ENTITY_TYPE, "factory").get(entityType);
+        Object entity = method(ENTITY_TYPE + "$EntityFactory", "create", ENTITY_TYPE, "net.minecraft.world.level.Level").invoke(factory, entityType, null);
+        Object standing = field(POSE, "STANDING").get(null);
+
+        if (entity != null && method(ENTITY, "getPose").invoke(entity) == standing) {
+            float height = (float) method(ENTITY, "getEyeHeight", POSE).invoke(entity, standing);
+
+            if (Float.isFinite(height) && Math.abs(height) <= 128) {
+                eyes.put("reference", List.of(height, false));
+            }
+        }
+    }
+
+    private static void extractEyes(Object entityType, Class<?> implementation, Object dimensions, Map<String, Object> eyes) throws Exception {
+        Method eye;
+
+        try {
+            eye = method(DIMENSIONS, "eyeHeight");
+        } catch (NoSuchMethodException error) {
+            factoryEyeReference(entityType, eyes);
+            return;
+        }
+
+        if (implementation == null) {
+            return;
+        }
+
+        boolean living = type(LIVING).isAssignableFrom(implementation);
+        Method scale = method(DIMENSIONS, "scale", "float");
+        Method poseDimensions = method(living ? LIVING : ENTITY, "getDimensions", POSE);
+
+        if (!inherits(implementation, method(ENTITY, "getEyeHeight", POSE)) ||
+            !inherits(implementation, method(ENTITY, "getEyeY")) ||
+            (living && !inherits(implementation, method(LIVING, "getScale")))) {
+            return;
+        }
+
+        if (living) {
+            try {
+                if (!inherits(implementation, method(LIVING, "sanitizeScale", "float"))) {
+                    return;
+                }
+            } catch (NoSuchMethodException error) {
+            }
+        }
+
+        eyes.put("reference", eyeMeasurement(eye, scale, dimensions, living));
+
+        if (!inherits(implementation, poseDimensions)) {
+            return;
+        }
+
+        boolean player = implementation == type(PLAYER);
+        Method defaultDimensions = living ? method(LIVING, "getDefaultDimensions", POSE) : null;
+        Method implementationDimensions = living ? implementationMethod(implementation, defaultDimensions) : null;
+        boolean standardAge = living && inherits(implementation, method(LIVING, "getAgeScale"));
+        boolean standard = !living || (standardAge && defaultDimensions.equals(implementationDimensions));
+        Object sleeping = living ? field(POSE, "SLEEPING").get(null) : null;
+        Map<?, ?> playerPoses = player ? (Map<?, ?>) field(PLAYER, "POSES").get(null) : Map.of();
+        List<Object> babyEye = null;
+
+        if (standard && living && supportsBabyState(implementation)) {
+            float babyScale = field(LIVING, "DEFAULT_BABY_SCALE").getFloat(null);
+            Object babyDimensions = scale.invoke(dimensions, babyScale);
+            babyEye = eyeMeasurement(eye, scale, babyDimensions, true);
+        } else if (living && implementationDimensions != null && !implementationDimensions.equals(defaultDimensions)) {
+            Class<?> owner = implementationDimensions.getDeclaringClass();
+            String mappedOwner = owner.getName();
+
+            for (var entry : classes.entrySet()) {
+                if (entry.getValue().equals(owner.getName())) {
+                    mappedOwner = entry.getKey();
+                    break;
+                }
+            }
+
+            try {
+                Field reference = field(mappedOwner, "BABY_DIMENSIONS");
+
+                if (Modifier.isStatic(reference.getModifiers()) && reference.getType() == type(DIMENSIONS)) {
+                    List<Object> sample = eyeMeasurement(eye, scale, reference.get(null), true);
+
+                    if (mappedOwner.equals(ZOMBIE) && standardAge && inherits(owner.getSuperclass(), defaultDimensions)) {
+                        standard = true;
+                        babyEye = sample;
+                    } else {
+                        eyes.put("baby_reference", sample);
+                    }
+                }
+            } catch (NoSuchFieldException error) {
+            }
+        }
+
+        Map<String, Object> adult = new LinkedHashMap<>();
+        Map<String, Object> baby = new LinkedHashMap<>();
+        Method poseId = method(POSE, "id");
+
+        for (Object pose : type(POSE).getEnumConstants()) {
+            String id = String.valueOf(poseId.invoke(pose));
+
+            if (pose == sleeping) {
+                Object sample = eyeMeasurement(eye, scale, field(LIVING, "SLEEPING_DIMENSIONS").get(null), false);
+                adult.put(id, sample);
+
+                if (babyEye != null) {
+                    baby.put(id, sample);
+                }
+            } else if (playerPoses.containsKey(pose)) {
+                adult.put(id, eyeMeasurement(eye, scale, playerPoses.get(pose), true));
+            } else if (standard) {
+                adult.put(id, eyes.get("reference"));
+
+                if (babyEye != null) {
+                    baby.put(id, babyEye);
+                }
+            }
+        }
+
+        if (!adult.isEmpty()) {
+            eyes.put("adult", adult);
+        }
+
+        if (!baby.isEmpty()) {
+            eyes.put("baby", baby);
+        }
+
+        if (implementation.getName().equals(classes.getOrDefault(SALMON, SALMON)) &&
+            inherits(implementation.getSuperclass(), method(LIVING, "getDefaultDimensions", POSE)) &&
+            inherits(implementation, method(LIVING, "getAgeScale")) &&
+            inherits(implementation, method(LIVING, "isBaby"))) {
+            Map<String, Object> variants = salmonEyes(eye, scale, dimensions, sleeping, poseId);
+
+            if (!variants.isEmpty()) {
+                eyes.put("variant_serializer", "int");
+                eyes.put("variants", variants);
+            }
+        }
+    }
+
+    private static boolean supportsBabyState(Class<?> implementation) throws Exception {
+        if (inherits(implementation, method(AGEABLE, "isBaby")) && inherits(implementation, method(AGEABLE, "getAge"))) {
+            return true;
+        }
+
+        return implementation.getName().equals(classes.getOrDefault(ZOGLIN, ZOGLIN));
+    }
+
+    private static Map<String, Object> salmonEyes(Method eye, Method scale, Object dimensions, Object sleeping, Method poseId) throws Exception {
+        String variantType = SALMON + "$Variant";
+        Object data = field(SALMON, "DATA_TYPE").get(null);
+        Object serializer = method("net.minecraft.network.syncher.EntityDataAccessor", "serializer").invoke(data);
+        Object integers = field("net.minecraft.network.syncher.EntityDataSerializers", "INT").get(null);
+
+        if (serializer != integers) {
+            return Map.of();
+        }
+
+        IntFunction<?> byId = (IntFunction<?>) field(variantType, "BY_ID").get(null);
+        Method id = method(variantType, "id");
+        Field boundingBoxScale = field(variantType, "boundingBoxScale");
+        Map<String, Object> variants = new LinkedHashMap<>();
+
+        for (Object variant : type(variantType).getEnumConstants()) {
+            int key = (int) id.invoke(variant);
+
+            if (byId.apply(key) != variant) {
+                return Map.of();
+            }
+
+            Object scaled = scale.invoke(dimensions, boundingBoxScale.getFloat(variant));
+            Object sample = eyeMeasurement(eye, scale, scaled, true);
+            Map<String, Object> poses = new LinkedHashMap<>();
+
+            for (Object pose : type(POSE).getEnumConstants()) {
+                if (pose != sleeping) {
+                    poses.put(String.valueOf(poseId.invoke(pose)), sample);
+                }
+            }
+
+            variants.put(Integer.toString(key), poses);
+        }
+
+        return variants;
+    }
+
+    private static boolean inherits(Class<?> implementation, Method definition) {
+        return definition.equals(implementationMethod(implementation, definition));
+    }
+
+    private static Method implementationMethod(Class<?> implementation, Method definition) {
+        if (!definition.getDeclaringClass().isAssignableFrom(implementation)) {
+            return null;
+        }
+
+        for (Class<?> current = implementation; current != definition.getDeclaringClass(); current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredMethod(definition.getName(), definition.getParameterTypes());
+            } catch (NoSuchMethodException error) {
+            }
+        }
+
+        return definition;
+    }
+
+    private static List<Object> eyeMeasurement(Method eye, Method scale, Object dimensions, boolean appliesScale) throws Exception {
+        float height = (float) eye.invoke(dimensions);
+        float doubled = appliesScale ? (float) eye.invoke(scale.invoke(dimensions, 2.0f)) : height;
+
+        if (!Float.isFinite(height) || Math.abs(height) > 128 || (doubled != height && doubled != height * 2)) {
+            throw new IllegalArgumentException("Unusable entity eye measurement");
+        }
+
+        return List.of(height, doubled != height);
     }
 
     private static JsonObject historicalAdapter(String[] args, Map<?, ?> provenance) throws Exception {
@@ -1011,6 +1292,9 @@ public class ExtractGeometry {
     }
 
     private static Class<?> type(String name) throws Exception {
+        if (name.equals("float")) {
+            return float.class;
+        }
         return Class.forName(classes.getOrDefault(name, name));
     }
 
@@ -1028,7 +1312,17 @@ public class ExtractGeometry {
             parameters[i] = type(arguments[i]);
         }
 
-        return type(owner).getMethod(runtime == null ? name : runtime, parameters);
+        Class<?> declaring = type(owner);
+        String member = runtime == null ? name : runtime;
+
+        try {
+            return declaring.getMethod(member, parameters);
+        } catch (NoSuchMethodException error) {
+            Method declared = declaring.getDeclaredMethod(member, parameters);
+            declared.setAccessible(true);
+
+            return declared;
+        }
     }
 
     private static Field field(String owner, String name) throws Exception {
@@ -1113,6 +1407,21 @@ public class ExtractGeometry {
         entityReport.put("runtime_sha256", verifiedRuntime(provenance, runtimeClass));
         entityReport.put("provenance", provenance);
         entityReport.put("dimensions", entities);
+        entityReport.put("eye_height_version", 1);
+        Map<String, Object> boundedEyes = new LinkedHashMap<>();
+        entityReport.put("eye_heights", boundedEyes);
+
+        int remaining = MAXIMUM_ENTITY_REPORT_BYTES - json.toJson(entityReport).getBytes(StandardCharsets.UTF_8).length;
+
+        for (var entry : eyeHeights.entrySet()) {
+            int withBraces = json.toJson(Map.of(entry.getKey(), entry.getValue())).getBytes(StandardCharsets.UTF_8).length;
+            int size = withBraces - 2 + (boundedEyes.isEmpty() ? 0 : 1);
+
+            if (size <= remaining) {
+                boundedEyes.put(entry.getKey(), entry.getValue());
+                remaining -= size;
+            }
+        }
 
         Files.writeString(destination, json.toJson(entityReport));
     }

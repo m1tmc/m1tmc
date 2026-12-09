@@ -115,6 +115,25 @@ optional<std::array<double, 2>> get_entity_type_dimensions(int32_t protocol, str
     return result;
 }
 
+std::shared_ptr<const geometry_data::EntityEyes> get_entity_type_eyes(int32_t protocol, string_view type, string_view release) {
+    const auto find = [&](auto snapshot) -> std::shared_ptr<const geometry_data::EntityEyes> {
+        if (snapshot && snapshot->eye_heights) {
+            const auto eye = snapshot->eye_heights->find(type);
+            if (eye != snapshot->eye_heights->end()) {
+                return {snapshot, &eye->second};
+            }
+        }
+
+        return {};
+    };
+
+    if (auto eyes = find(available_local_geometry(protocol, release))) {
+        return eyes;
+    }
+
+    return find(local_entity_reference(protocol, release));
+}
+
 optional<string_view> get_entity_type_name(int32_t protocol, int32_t identifier, bool object_spawn, optional<int32_t> object_data) {
     if (identifier < 0 || !get_protocol_definition(protocol)) {
         return {};

@@ -299,7 +299,7 @@ public:
     EntitySnapshot snapshot(std::string_view filter = {}, bool include_removed = false, std::size_t maximum_entries = 50, std::span<const std::string> named_uuids = {}) const;
     EntityHistorySnapshot history(std::int32_t id, std::uint64_t generation = 0) const;
     EntityTargetSnapshot targeting_snapshot(std::string_view release = {}) const;
-    EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const;
+    EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime, std::string_view release = {}) const;
 
     std::uint64_t world_boundary_sequence() const {
         return world_sequence;

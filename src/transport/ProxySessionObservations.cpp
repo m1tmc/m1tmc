@@ -79,7 +79,7 @@ EntityTargetSnapshot ProxySession::targeting_snapshot(std::string_view release) 
     return entity_tracker ? entity_tracker->targeting_snapshot(release) : EntityTargetSnapshot{};
 }
 
-EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const {
+EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime, std::string_view release) const {
     if (!entity_tracker ||
         connection_closed ||
         connection_closing ||
@@ -92,7 +92,7 @@ EntityViewpoint ProxySession::viewpoint_snapshot(std::int32_t id, std::uint64_t 
         return unavailable;
     }
 
-    auto result = entity_tracker->viewpoint_snapshot(id, lifetime);
+    auto result = entity_tracker->viewpoint_snapshot(id, lifetime, release);
 
     if (result.session != play_event_source.identity() ||
         result.protocol_generation != protocol_generation ||

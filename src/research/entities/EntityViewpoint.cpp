@@ -41,7 +41,7 @@ ViewpointEvidence evidence(const PlayPacketEvent& event, std::string_view name) 
     return {event.sequence, event.timestamp_unix_us, event.original.identifier, event.original.context.direction, std::string(name)};
 }
 
-TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, std::string_view release = {}) {
+TargetEntity target_entity(const EntityRecord& entity, std::string_view release) {
     TargetEntity result{
         entity.id,
         entity.generation,
@@ -53,12 +53,10 @@ TargetEntity target_entity(const EntityRecord& entity, bool dimensions = false, 
     result.scale = observed_entity_scale(entity);
     result.reliable_lifetime = entity.state == EntityState::Spawned && !entity.observation_gaps.contains("lifetime");
 
-    if (dimensions) {
-        if (const auto geometry = observed_entity_geometry(entity, release)) {
-            result.dimensions = std::array<double, 2>{geometry->width, geometry->height};
-            result.geometry = geometry->evidence;
-            result.geometry_supported = geometry->targetable && !entity.observation_gaps.contains("lifetime");
-        }
+    if (const auto geometry = observed_entity_geometry(entity, release)) {
+        result.dimensions = std::array<double, 2>{geometry->width, geometry->height};
+        result.geometry = geometry->evidence;
+        result.geometry_supported = geometry->targetable && result.reliable_lifetime;
     }
 
     return result;
@@ -86,16 +84,16 @@ EntityTargetSnapshot EntityTracker::targeting_snapshot(std::string_view release)
         }
 
         if (entity.local_player) {
-            result.player = target_entity(entity, true, release);
+            result.player = target_entity(entity, release);
         } else {
-            result.entities.push_back(target_entity(entity, true, release));
+            result.entities.push_back(target_entity(entity, release));
         }
     }
 
     return result;
 }
 
-EntityViewpoint EntityTracker::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime) const {
+EntityViewpoint EntityTracker::viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime, std::string_view release) const {
     EntityViewpoint result;
     result.session = viewpoint_session;
     result.protocol = viewpoint_protocol;
@@ -127,10 +125,9 @@ EntityViewpoint EntityTracker::viewpoint_snapshot(std::int32_t id, std::uint64_t
 
     if (entity.local_player) {
         result.sequence = std::max(result.sequence, orientation.continuity.sequence);
-        result.sample = observed_player_viewpoint(entity.protocol, target_entity(entity), orientation);
-    } else {
-        result.sample = observed_entity_viewpoint(entity);
     }
+
+    result.sample = observed_entity_pov(entity, orientation, release);
 
     return result;
 }

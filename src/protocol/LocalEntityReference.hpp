@@ -19,6 +19,7 @@ struct LocalEntityReference {
     std::string mappings_sha1;
     std::string extractor_sha256;
     geometry_data::EntityDimensions entities;
+    std::optional<geometry_data::EntityEyeHeights> eye_heights;
 };
 
 std::expected<void, std::string> write_entity_reference_request(const std::filesystem::path& file, std::int32_t protocol, std::string_view release);

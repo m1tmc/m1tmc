@@ -117,6 +117,7 @@ private:
 
     void configure_block_observer();
     void prepare_entity_references(const WorldBlockObservation& observed);
+    std::string entity_reference_release(const WorldSnapshot& source) const;
     void advance_world_pick(WorldActivity& activity, const WorldPickSnapshot& current, std::chrono::steady_clock::time_point now);
     void finish_world_pick_disarm(WorldActivity& activity, const WorldPickSnapshot& current);
 

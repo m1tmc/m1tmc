@@ -90,11 +90,11 @@ void ConnectionService::enable_entity_reference_preparation(EntityReferencePrepa
 std::string ConnectionService::entity_reference_release(uint64_t number) const {
     const auto source = world_snapshot(number);
 
-    if (!source) {
-        return {};
-    }
+    return source ? entity_reference_release(*source) : std::string{};
+}
 
-    const auto* definition = get_protocol_definition(source->protocol);
+std::string ConnectionService::entity_reference_release(const WorldSnapshot& source) const {
+    const auto* definition = get_protocol_definition(source.protocol);
 
     if (!definition) {
         return {};
@@ -104,14 +104,14 @@ std::string ConnectionService::entity_reference_release(uint64_t number) const {
         return std::ranges::find(definition->minecraft_releases, release) != definition->minecraft_releases.end();
     };
 
-    if (!source->release.empty()) {
-        return supports(source->release) ? source->release : std::string{};
+    if (!source.release.empty()) {
+        return supports(source.release) ? source.release : std::string{};
     }
 
-    const auto agent_release = input_status.find(source->session);
+    const auto agent_release = input_status.find(source.session);
 
     if (agent_release != input_status.end() &&
-        agent_release->second.release_generation == source->protocol_generation &&
+        agent_release->second.release_generation == source.protocol_generation &&
         (agent_release->second.report.flags & AgentInputConfigured) &&
         supports(agent_release->second.report.release)) {
         return agent_release->second.report.release;
@@ -153,15 +153,16 @@ EntityViewpoint ConnectionService::viewpoint_snapshot(uint64_t number, std::int3
         return unavailable;
     }
 
-    auto result = proxy->viewpoint_snapshot(number, id, lifetime);
+    const auto terrain = world_snapshot(number);
+    const auto release = terrain ? entity_reference_release(*terrain) : std::string{};
+    auto result = proxy->viewpoint_snapshot(number, id, lifetime, release);
 
     if (!result.sample.available) {
         return result;
     }
 
-    const auto terrain = observations ? observations->world_snapshot(result.session) : nullptr;
-
     if (!terrain ||
+        terrain->session != result.session ||
         !terrain->dimension.available ||
         terrain->protocol != result.protocol ||
         terrain->protocol_generation != result.protocol_generation ||

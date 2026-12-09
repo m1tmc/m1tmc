@@ -2,8 +2,10 @@
 
 #include "codec/FloatParsing.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/GeometryData.hpp"
 #include "research/EntityGeometry.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace m1tmc {
@@ -36,6 +38,96 @@ std::optional<double> observed_entity_scale(const EntityRecord& entity) {
     }
 
     return scale;
+}
+
+std::optional<ObservedEyeHeight> observed_eye_height(const EntityRecord& entity, std::string_view release) {
+    if (release.empty() || !entity.type_name || entity.observation_gaps.contains("metadata") || (entity.pose && entity.pose->stale)) {
+        return {};
+    }
+
+    const auto eyes = get_entity_type_eyes(entity.protocol, *entity.type_name, release);
+    if (!eyes) {
+        return {};
+    }
+
+    bool baby = false;
+    const auto age = entity.observations.find("Metadata: baby");
+    if (age != entity.observations.end()) {
+        const auto& value = age->second.value;
+        if (age->second.stale || (value != "true" && value != "false" && value != "1" && value != "0")) {
+            return {};
+        }
+        baby = value == "true" || value == "1";
+    }
+
+    const auto& pose_names = get_protocol_definition(entity.protocol)->entity_metadata.poses;
+    const auto standing = std::ranges::find(pose_names, "Standing");
+    const auto standing_id = static_cast<int>(standing - pose_names.begin());
+    const auto pose = entity.pose ? entity.pose->value : standing_id;
+    auto poses = baby ? &eyes->baby : &eyes->adult;
+    const auto variant = entity.observations.find("Metadata: type");
+    bool variant_matched = false;
+    if (!baby && variant != entity.observations.end() && !variant->second.stale && variant->second.serializer == eyes->variant_serializer) {
+        const auto row = eyes->variants.find(variant->second.value);
+        if (row != eyes->variants.end() && row->second.contains(pose)) {
+            poses = &row->second;
+            variant_matched = true;
+        }
+    }
+
+    const auto found = poses->find(pose);
+    const geometry_data::EyeHeight* measurement = nullptr;
+    std::string evidence = "Minecraft " + std::string(release) + " " + *entity.type_name;
+    if (found != poses->end()) {
+        measurement = &found->second;
+        evidence += baby ? " runtime baby eye height" : " runtime eye height";
+        if (entity.pose) {
+            const bool named = pose >= 0 && static_cast<std::size_t>(pose) < pose_names.size();
+            evidence += ", observed pose " + (named ? std::string(pose_names[pose]) : std::to_string(pose));
+        } else {
+            evidence += ", default standing pose";
+        }
+        if (variant_matched) {
+            evidence += ", observed variant " + variant->second.value;
+        }
+        if (age == entity.observations.end() && !eyes->baby.empty()) {
+            evidence += ", reference age";
+        }
+    } else if (baby && eyes->baby_reference && pose == standing_id) {
+        measurement = &*eyes->baby_reference;
+        evidence += " baby eye height (estimate from the vanilla reference state)";
+    } else if (!baby && eyes->reference && pose == standing_id) {
+        const auto geometry = observed_entity_geometry(entity, release);
+        const auto base = get_entity_type_dimensions(entity.protocol, *entity.type_name, release);
+        if (!geometry || !base || geometry->height != (*base)[1] * geometry->scale.value_or(1)) {
+            return {};
+        }
+
+        measurement = &*eyes->reference;
+        evidence += " type eye height (estimate for the observed entity)";
+    } else {
+        return {};
+    }
+
+    float height = static_cast<float>(measurement->height);
+    if (measurement->scales) {
+        const auto scale = observed_entity_scale(entity);
+        const auto gap = entity.observation_gaps.find("attributes");
+        const auto attribute = entity.observations.find("Scale");
+        if ((attribute != entity.observations.end() && !scale) ||
+            (gap != entity.observation_gaps.end() && (!scale || attribute->second.sequence <= gap->second))) {
+            return {};
+        }
+
+        if (scale) {
+            height *= static_cast<float>(*scale);
+            evidence += ", observed scale applied";
+        } else {
+            evidence += ", reference scale";
+        }
+    }
+
+    return ObservedEyeHeight{height, std::move(evidence)};
 }
 
 std::optional<ObservedEntityGeometry> observed_entity_geometry(const EntityRecord& entity, std::string_view release) {

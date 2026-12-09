@@ -139,6 +139,7 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
         }
     }
 
+    auto eyes = geometry_data::decode_eye_heights(report, entities);
     return std::make_shared<const LocalEntityReference>(LocalEntityReference{
         {protocol, std::string(release)},
         provenance.at("client_sha1"),
@@ -147,7 +148,8 @@ Snapshot decode_report(const json& report, std::int32_t protocol, std::string_vi
         provenance.at("metadata_sha1"),
         provenance.at("mappings_sha1"),
         std::string(extractor),
-        std::move(entities)
+        std::move(entities),
+        std::move(eyes)
     });
 }
 

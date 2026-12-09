@@ -90,8 +90,9 @@ GeometrySnapshot decode_geometry(const GeometryFiles& files) {
     }
 
     auto entities = geometry_data::decode_dimensions(document.at("dimensions"), version.protocol, partial);
+    auto eyes = geometry_data::decode_eye_heights(document, entities);
 
-    return std::make_shared<const LocalGeometry>(LocalGeometry{std::move(blocks), std::move(entities)});
+    return std::make_shared<const LocalGeometry>(LocalGeometry{std::move(blocks), std::move(entities), std::move(eyes)});
 }
 
 GeometryStore& store() {

@@ -66,11 +66,11 @@ EntityTargetSnapshot ProxyServer::targeting_snapshot(uint64_t number, std::strin
     return session ? session->targeting_snapshot(release) : EntityTargetSnapshot{};
 }
 
-EntityViewpoint ProxyServer::viewpoint_snapshot(uint64_t number, int32_t id, uint64_t lifetime) const {
+EntityViewpoint ProxyServer::viewpoint_snapshot(uint64_t number, int32_t id, uint64_t lifetime, std::string_view release) const {
     const auto session = active_session(number);
 
     if (session) {
-        return session->viewpoint_snapshot(id, lifetime);
+        return session->viewpoint_snapshot(id, lifetime, release);
     }
 
     EntityViewpoint unavailable;
