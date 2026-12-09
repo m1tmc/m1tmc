@@ -19,6 +19,7 @@ struct WorldTargetInput {
     std::optional<ClientCamera> client_camera = {};
     bool entities_only = false;
     std::optional<ClientTarget> client_target = {};
+    bool require_client_hit = false;
 };
 
 struct WorldRayHit {
@@ -59,6 +60,7 @@ struct WorldTargetResult {
 };
 
 bool client_target_dimension_matches(const ClientTarget& target, const WorldSnapshot& source);
+bool same_client_target_terrain(const WorldTargetResult& result, const WorldSnapshot& current);
 WorldTargetResult target_observed_world(const WorldTargetInput& input, double maximum_distance = 1024, std::stop_token stop = {}, std::chrono::steady_clock::time_point now = {});
 std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current, std::chrono::steady_clock::time_point now = {});
 

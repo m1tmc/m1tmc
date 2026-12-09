@@ -124,7 +124,7 @@ void forward_packet(boost::asio::io_context& context, tcp::socket& sender, tcp::
 }
 
 m1tmc::AgentInputControl exchange(InputControlService& service, const std::filesystem::path& socket, const m1tmc::AgentInput& input) {
-    std::vector<std::byte> bytes{std::byte{'M'}, std::byte{'1'}, std::byte{'I'}, std::byte{'2'}};
+    std::vector<std::byte> bytes{std::byte{'M'}, std::byte{'1'}, std::byte{'I'}, input.target ? std::byte{'3'} : std::byte{'2'}};
     bytes.insert(bytes.end(), input.fingerprint.begin(), input.fingerprint.end());
     bytes.insert(bytes.end(), input.token.begin(), input.token.end());
 
@@ -150,6 +150,23 @@ m1tmc::AgentInputControl exchange(InputControlService& service, const std::files
 
     require(bytes.size() == m1tmc::AGENT_INPUT_BYTE_COUNT, "The Java input-control wire layout must match the native receiver.");
 
+    if (input.target) {
+        const auto& hit = *input.target;
+        m1tmc::test::world::fixed(bytes, hit.world_sequence, 8);
+        m1tmc::test::world::fixed(bytes, static_cast<std::uint32_t>(hit.dimension), 4);
+        m1tmc::test::world::fixed(bytes, static_cast<std::uint32_t>(hit.player_id), 4);
+        m1tmc::test::world::fixed(bytes, static_cast<std::uint32_t>(hit.kind), 4);
+        const auto coordinates = hit.kind == m1tmc::ClientTargetKind::Entity ? m1tmc::WorldBlockPosition{hit.entity_id, 0, 0} : hit.block;
+        for (const auto coordinate : coordinates) {
+            m1tmc::test::world::fixed(bytes, static_cast<std::uint32_t>(coordinate), 4);
+        }
+        for (const auto component : hit.point) {
+            m1tmc::test::world::fixed(bytes, std::bit_cast<std::uint64_t>(component), 8);
+        }
+        m1tmc::test::world::fixed(bytes, hit.entity_lifetime, 8);
+        require(bytes.size() == m1tmc::AGENT_TARGET_INPUT_BYTE_COUNT, "The target frame must use the existing M1I3 wire layout.");
+    }
+
     auto& context = service.io_context();
     boost::asio::local::stream_protocol::socket client(context);
     const auto operation = "input control for request " + std::to_string(input.request) + ", sequence " + std::to_string(input.sequence) + ", revision " + std::to_string(input.control_revision) + ", active request " + std::to_string(input.active_request);
@@ -157,16 +174,85 @@ m1tmc::AgentInputControl exchange(InputControlService& service, const std::files
     connect(context, client, boost::asio::local::stream_protocol::endpoint(socket.string()), "Connecting for " + operation);
     write_bytes(context, client, std::make_shared<std::vector<std::byte>>(std::move(bytes)), "Sending " + operation);
 
-    std::array<std::byte, 16> response{};
+    std::vector<std::byte> response(input.target ? 32 : 16);
     m1tmc::test::read_agent_reply(context, client, response, "Reading acknowledgement for " + operation);
     m1tmc::AgentInputControl control;
 
     for (std::size_t index = 0; index < 8; ++index) {
         control.revision = (control.revision << 8) | std::to_integer<std::uint64_t>(response[index]);
         control.request = (control.request << 8) | std::to_integer<std::uint64_t>(response[8 + index]);
+        if (input.target) {
+            control.world_sequence = (control.world_sequence << 8) | std::to_integer<std::uint64_t>(response[16 + index]);
+            control.entity_lifetime = (control.entity_lifetime << 8) | std::to_integer<std::uint64_t>(response[24 + index]);
+        }
     }
 
     return control;
+}
+
+void check_mixed_clicks(InputControlService& service, const std::filesystem::path& socket, m1tmc::AgentInput input) {
+    const auto request = input.active_request;
+    const auto scene = service.targeting_snapshot(1);
+    require(scene.player && scene.entities.size() == 1, "The crosshair fixture needs its observed player and remote entity.");
+    m1tmc::ClientTarget block;
+    block.kind = m1tmc::ClientTargetKind::Block;
+    block.player_id = scene.player->id;
+    block.block = {253, 131, 80};
+    block.point = {253, 131.5, 80.5};
+
+    input.target = block;
+    const auto context = exchange(service, socket, input);
+    require(context.world_sequence == scene.world_sequence && context.world_sequence != 0, "The authenticated client must receive the observed world identity.");
+    block.world_sequence = context.world_sequence;
+
+    auto entity = block;
+    entity.kind = m1tmc::ClientTargetKind::Entity;
+    entity.entity_id = scene.entities.front().id;
+    entity.point = {200, 131.5, 80.5};
+    input.target = entity;
+    entity.entity_lifetime = exchange(service, socket, input).entity_lifetime;
+    require(entity.entity_lifetime == scene.entities.front().lifetime && entity.entity_lifetime != 0, "The crosshair must acknowledge the observed entity lifetime before selection.");
+
+    input.request = request;
+    input.origin = {-47.5, 131.5, 80.5};
+    input.direction = {1, 0, 0};
+    const auto click = [&](std::optional<m1tmc::ClientTarget> target) {
+        input.target = target;
+        ++input.sequence;
+        input.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto reply = exchange(service, socket, input);
+        require(reply.request == request && reply.revision == input.control_revision, "Successive mixed clicks must retain one authenticated capture lease.");
+    };
+
+    auto miss = block;
+    miss.kind = m1tmc::ClientTargetKind::Missing;
+    auto old_world = block;
+    --old_world.world_sequence;
+    auto old_entity = entity;
+    ++old_entity.entity_lifetime;
+    click(block);
+    click(entity);
+    click(miss);
+    click({});
+    click(old_world);
+    click(old_entity);
+    click(block);
+
+    const auto captured = service.world_pick_snapshot();
+    const auto& queue = captured.client_inputs;
+    require(captured.phase == m1tmc::WorldPickPhase::Waiting && queue.size() == 7, "Mixed capture must retain all attempts in click order and stay armed.");
+    for (const int index : {0, 6}) {
+        require(queue[index].target->client_confirmed && queue[index].target->selectable && queue[index].target->intersections.front().block == block.block, "The reported block must win even with a closer entity on the camera ray.");
+    }
+    require(queue[1].target->client_confirmed && queue[1].target->selectable && queue[1].target->intersections.front().entity->lifetime == entity.entity_lifetime, "The same request must select the report's exact entity lifetime.");
+    for (const int index : {2, 3, 4, 5}) {
+        require(!queue[index].target->selectable && queue[index].target->intersections.empty(), "Misses, ray-only clicks and stale world or lifetime evidence must never produce a substitute target.");
+    }
+
+    service.acknowledge_world_selections(request + 1, queue.back().sequence);
+    require(service.world_pick_snapshot().client_inputs.size() == 7, "A foreign acknowledgement must leave the mixed queue intact.");
+    service.acknowledge_world_selections(request, queue[1].sequence);
+    require(service.world_pick_snapshot().client_inputs.front().sequence == queue[2].sequence, "Only acknowledged mixed attempts may leave the queue.");
 }
 
 void check_controls(bool region, bool entity = false) {
@@ -449,6 +535,10 @@ void check_controls(bool region, bool entity = false) {
     }
 
     binding.request = region || entity ? 5 : 3;
+    if (entity) {
+        binding.entity = false;
+        binding.block_or_entity = true;
+    }
 
     require(service.arm_world_pick(1, binding).has_value(), "The fixture must rearm before testing session shutdown.");
 
@@ -456,6 +546,9 @@ void check_controls(bool region, bool entity = false) {
     input.control_revision = control.revision;
     input.active_request = control.request;
     exchange(service, socket, input);
+    if (binding.block_or_entity) {
+        check_mixed_clicks(service, socket, input);
+    }
     std::fputs("Stopping the connection and joining the observation dispatcher.\n", stderr);
     std::fflush(stderr);
     service.stop_proxy();

@@ -253,6 +253,98 @@ void check_backpressure() {
     );
 }
 
+void check_mixed_selection() {
+    Service service;
+    service.prepare_scene();
+    const m1tmc::WorldBlockPosition position = {250, 131, 80};
+    m1tmc::test::target::change_block(service, position, 1);
+    auto binding = service.binding();
+    binding.block_or_entity = true;
+    binding.persistent_input = true;
+    const auto request = service.arm(binding);
+
+    service.send(m1tmc::test::pick::entity_action(772, 1));
+    service.wait_activity();
+    require(service.pick().phase == m1tmc::WorldPickPhase::Waiting && !service.pick().target, "Packet interactions before capture acknowledgement must leave mixed selection waiting.");
+
+    auto current = input(service);
+    current.require_client_hit = true;
+    current.entities_only = false;
+    current.client_camera->origin = {249, 131.5, 80.5};
+    const auto selected = std::ranges::find(current.observed.entities, 43, &m1tmc::TargetEntity::id);
+    require(current.observed.player && selected != current.observed.entities.end() && selected->position, "The fixture must retain the local player and the selected entity lifetime.");
+
+    m1tmc::ClientTarget hit;
+    hit.kind = m1tmc::ClientTargetKind::Entity;
+    hit.player_id = current.observed.player->id;
+    hit.entity_id = selected->id;
+    hit.entity_lifetime = selected->lifetime;
+    hit.world_sequence = current.observed.world_sequence;
+    hit.point = {253, 131.5, 80.5};
+    current.client_target = hit;
+    const auto entity = m1tmc::target_observed_world(current);
+
+    hit.kind = m1tmc::ClientTargetKind::Block;
+    hit.block = position;
+    hit.point = {250, 131.5, 80.5};
+    current.client_target = hit;
+    const auto block = m1tmc::target_observed_world(current);
+    require(entity.client_confirmed && block.client_confirmed && service.client_click(1, entity) && service.client_click(2, block), "Both exact hit types must share one request.");
+
+    ++selected->position->sequence;
+    require(m1tmc::world_target_unavailable(entity, current).empty(), "A moving entity keeps its authenticated hit while its lifetime is current.");
+    ++current.observed.player->lifetime;
+    require(!m1tmc::world_target_unavailable(entity, current).empty(), "A player respawn invalidates the previous click context.");
+
+    service.send(remove(hit.entity_id));
+    service.send(spawn(hit.entity_id, "zombie", {253, 131, 80.5}));
+    service.wait_activity();
+    const auto queued = service.pick().client_inputs;
+    require(
+        queued.size() == 2 &&
+        !queued.front().target->selectable &&
+        queued.front().target->intersections.front().entity->lifetime == hit.entity_lifetime &&
+        queued.back().target->selectable &&
+        queued.back().target->intersections.front().block == position,
+        "Reusing an entity ID must invalidate only the queued hit on the old lifetime."
+    );
+
+    m1tmc::test::target::change_block(service, {251, 131, 80}, 1);
+    require(m1tmc::same_client_target_terrain(block, *service.terrain()), "An unrelated block change in the same chunk must preserve the exact hit.");
+    m1tmc::test::target::change_block(service, position, 0);
+    require(!m1tmc::same_client_target_terrain(block, *service.terrain()), "Changing the selected block must invalidate its original state.");
+
+    m1tmc::WorldActivity activity({.client_inputs = 2});
+    binding.request = request;
+    binding.region = true;
+    require(!activity.arm_pick(binding), "Region capture cannot share a mixed target request.");
+    binding.region = false;
+    require(activity.arm_pick(binding).has_value(), "The bounded mixed selection request must arm.");
+    activity.set_client_input(request, true);
+    require(activity.capture_client_target(request, 1, block) && activity.capture_client_target(request, 2, block), "Both mixed attempts must fit the queue.");
+    require(
+        !activity.capture_client_target(request, 3, block) &&
+        activity.pick_snapshot().client_inputs.size() == 2 &&
+        activity.pick_snapshot().phase == m1tmc::WorldPickPhase::Unavailable,
+        "A full mixed queue preserves earlier attempts and stops capture."
+    );
+
+    ++binding.request;
+    require(activity.arm_pick(binding).has_value(), "A fresh request must recover from backpressure.");
+    activity.set_client_input(binding.request, true);
+    require(
+        activity.capture_client_target(binding.request, 4, block) &&
+        !activity.capture_client_target(binding.request, 6, block) &&
+        activity.pick_snapshot().phase == m1tmc::WorldPickPhase::Unavailable,
+        "A missing click between mixed targets must stop the request."
+    );
+
+    ++binding.request;
+    require(activity.arm_pick(binding).has_value(), "A fresh request must recover from a sequence gap.");
+    activity.set_client_input(binding.request, true, false, 1);
+    require(activity.pick_snapshot().phase == m1tmc::WorldPickPhase::Unavailable, "An agent-reported dropped click must stop mixed capture.");
+}
+
 }
 
 int main() {
@@ -262,6 +354,7 @@ int main() {
         check_nearest_and_occlusion();
         check_adjusted_geometry();
         check_backpressure();
+        check_mixed_selection();
         std::puts("PASS: persistent captured-camera entity selection, adjusted hitboxes, occlusion, ordered delivery and lifetime isolation");
 
         return 0;

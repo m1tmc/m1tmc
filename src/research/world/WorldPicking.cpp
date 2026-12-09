@@ -46,6 +46,7 @@ std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
 
     if (
         (binding.entity && binding.region) ||
+        (binding.block_or_entity && (!binding.persistent_input || binding.region || binding.entity)) ||
         !binding.request ||
         binding.request <= pick.binding.request ||
         binding.session.empty() ||
@@ -69,6 +70,8 @@ std::expected<void, string> WorldActivity::arm_pick(WorldPickBinding binding) {
 
     if (pick.binding.region) {
         pick.message = "Select first corner: interact with a block, start digging or use Look target";
+    } else if (pick.binding.block_or_entity) {
+        pick.message = "Select a block or entity in Minecraft";
     }
 
     return {};
@@ -116,7 +119,7 @@ void WorldActivity::set_client_input(uint64_t request, bool available, bool pend
         }
 
         if (
-            (pick.binding.region || pick.binding.entity) &&
+            (pick.binding.region || pick.binding.queues_targets()) &&
             available &&
             dropped > pick.dropped_input
         ) {
@@ -176,7 +179,7 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
     }
 
     if (
-        (binding.region || binding.entity) &&
+        (binding.region || binding.queues_targets()) &&
         pick.input_sequence &&
         sequence != pick.input_sequence + 1
     ) {
@@ -224,16 +227,23 @@ bool WorldActivity::capture_client_target(uint64_t request, uint64_t sequence, W
             pick.message = "Corner A selected. Select corner B.";
         }
     } else {
-        if (binding.entity && pick.client_inputs.size() >= limits.client_inputs) {
+        if (binding.queues_targets() && pick.client_inputs.size() >= limits.client_inputs) {
             pick.phase = WorldPickPhase::Unavailable;
-            pick.message = "Entity selection stopped: input queue is full; enable Entity mode again";
+            pick.message = "Minecraft selection stopped: input queue is full, enable selection again";
 
             return false;
         }
 
+        if (binding.block_or_entity && result.selectable && !result.client_confirmed) {
+            result.selectable = false;
+            result.intersections.clear();
+            result.message = "Minecraft did not report a crosshair target";
+            pick.message = result.message;
+        }
+
         pick.client_target = make_shared<const WorldTargetResult>(std::move(result));
 
-        if (binding.entity) {
+        if (binding.queues_targets()) {
             pick.client_inputs.push_back({sequence, pick.client_target});
         }
     }
@@ -256,7 +266,7 @@ std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request,
     }
 
     if (expected_corners != (pick.corners[0] ? 1u : 0u)) {
-        pick.message = "Corner stage changed while Look target was calculating; captured corners retained. Try Look target again.";
+        pick.message = "Corner stage changed while Look target was calculating, captured corners retained. Try Look target again.";
 
         return std::unexpected(pick.message);
     }
@@ -268,7 +278,7 @@ std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request,
         !source ||
         !matches_pick_source(*source, binding)
     ) {
-        pick.message = "Look target belongs to a different connection or world; captured corners retained";
+        pick.message = "Look target belongs to a different connection or world, captured corners retained";
 
         return std::unexpected(pick.message);
     }
@@ -323,7 +333,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     }
 
     if (
-        pick.binding.entity &&
+        pick.binding.queues_targets() &&
         entry.session == pick.binding.session &&
         entry.protocol_generation == pick.binding.protocol_generation &&
         (entry.kind == "remove" || entry.kind == "superseded" || entry.kind == "tracking_gap" || entry.kind == "tracking_evicted")
@@ -369,7 +379,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
         return;
     }
 
-    if (pick.client_input || pick.capture_pending || pick.binding.entity) {
+    if (pick.client_input || pick.capture_pending || pick.binding.queues_targets()) {
         return;
     }
 
@@ -406,7 +416,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
     }
 
     pick.phase = WorldPickPhase::Observed;
-    pick.message = "Client target attempt observed; forwarding and server acceptance are unconfirmed";
+    pick.message = "Client target attempt observed, forwarding and server acceptance are unconfirmed";
 }
 
 std::expected<void, string> WorldActivity::capture_corner(WorldPickCorner corner, uint64_t after_sequence) {

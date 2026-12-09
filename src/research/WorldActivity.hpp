@@ -89,6 +89,9 @@ struct WorldPickBinding {
     bool region = false;
     bool persistent_input = false;
     bool entity = false;
+    bool block_or_entity = false;
+
+    bool queues_targets() const { return entity || block_or_entity; }
 };
 
 struct WorldPickCorner {

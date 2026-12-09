@@ -206,6 +206,7 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
             !client_target_dimension_matches(target, *input.source) ||
             !input.observed.player ||
             !input.observed.player->reliable_lifetime ||
+            (input.require_client_hit && input.observed.player->world != input.observed.world) ||
             input.observed.player->id != target.player_id
         ) {
             result.message = "Client target belongs to an unconfirmed world or player lifetime";
@@ -216,7 +217,7 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
         const bool block = target.kind == ClientTargetKind::Block;
         const bool entity = target.kind == ClientTargetKind::Entity;
 
-        if (block || (entity && input.entities_only)) {
+        if (block || (entity && (input.entities_only || input.require_client_hit))) {
             if (block && input.entities_only) {
                 result.message = "The client crosshair targets a block, not an entity";
 
@@ -288,6 +289,12 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
 
             return finish();
         }
+    }
+
+    if (input.require_client_hit) {
+        result.message = input.client_target ? "No block or entity under the crosshair" : "Minecraft did not report a crosshair target";
+
+        return finish();
     }
 
     std::unordered_map<std::uint64_t, const WorldChunk*> chunks;
@@ -592,6 +599,27 @@ WorldTargetResult target_observed_world(const WorldTargetInput& input, double ma
     return finish();
 }
 
+bool same_client_target_terrain(const WorldTargetResult& result, const WorldSnapshot& current) {
+    if (!result.client_confirmed || !result.source || !same_world_source(*result.source, current) || result.intersections.size() != 1) {
+        return false;
+    }
+
+    const auto& hit = result.intersections.front();
+
+    if (!hit.block) {
+        return hit.entity.has_value();
+    }
+
+    if (!hit.state) {
+        return true;
+    }
+
+    const auto& position = *hit.block;
+    const auto* chunk = current.chunk(world_detail::chunk_coordinate(position[0]), world_detail::chunk_coordinate(position[2]));
+
+    return chunk && chunk->loaded_sequence == hit.chunk_lifetime && current.block(position[0], position[1], position[2]) == hit.state;
+}
+
 std::string world_target_unavailable(const WorldTargetResult& result, const WorldTargetInput& current, std::chrono::steady_clock::time_point now) {
     if (now == std::chrono::steady_clock::time_point{}) {
         now = std::chrono::steady_clock::now();
@@ -603,22 +631,30 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
         return issue;
     }
 
+    const bool direct_hit = current.require_client_hit && result.client_confirmed;
+
     if (
         !result.source ||
         !current.source ||
         result.reference_release != current.observed.reference_release ||
         !same_world_source(*result.source, *current.source) ||
-        (!result.client_camera && (
+        ((!result.client_camera || direct_hit) && (
             !result.player ||
             !current.observed.player ||
+            result.player->id != current.observed.player->id ||
             result.player->lifetime != current.observed.player->lifetime ||
-            result.player->world != current.observed.player->world
+            result.player->world != current.observed.player->world ||
+            (direct_hit && !current.observed.player->reliable_lifetime)
         ))
     ) {
         return "Target calculation belongs to an earlier connection, world or player lifetime";
     }
 
-    if (!same_world_blocks(*result.source, *current.source)) {
+    if (direct_hit) {
+        if (!same_client_target_terrain(result, *current.source)) {
+            return "The selected block changed or its chunk was unloaded";
+        }
+    } else if (!same_world_blocks(*result.source, *current.source)) {
         return "Observed terrain changed during targeting; select looked-at target again";
     }
 
@@ -646,12 +682,14 @@ std::string world_target_unavailable(const WorldTargetResult& result, const Worl
             found == current.observed.entities.end() ||
             !found->position ||
             !target.position ||
-            found->position->sequence != target.position->sequence ||
-            found->pose != target.pose ||
-            found->dimensions != target.dimensions ||
-            found->geometry != target.geometry ||
-            found->scale != target.scale ||
-            found->geometry_supported != target.geometry_supported ||
+            (!direct_hit && (
+                found->position->sequence != target.position->sequence ||
+                found->pose != target.pose ||
+                found->dimensions != target.dimensions ||
+                found->geometry != target.geometry ||
+                found->scale != target.scale ||
+                found->geometry_supported != target.geometry_supported
+            )) ||
             found->reliable_lifetime != target.reliable_lifetime
         ) {
             return "Entity target moved, despawned or changed lifetime during targeting; try again";

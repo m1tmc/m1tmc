@@ -621,7 +621,7 @@ void ConnectionService::record_agent_input_presence(const AgentInput& input, con
 
 void ConnectionService::advance_agent_pick(const AgentInput& input, const WorldPickSnapshot& pending, const shared_ptr<const WorldSnapshot>& source) {
     const auto& binding = pending.binding;
-    const bool queued_selection = binding.region || binding.entity;
+    const bool queued_selection = binding.region || binding.queues_targets();
     const bool acknowledged = input.control_revision == input_control.revision && input.active_request == binding.request;
 
     if (queued_selection && pending.client_input && !acknowledged) {
@@ -651,10 +651,10 @@ void ConnectionService::advance_agent_pick(const AgentInput& input, const WorldP
         return;
     }
 
-    WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}, binding.entity, input.target};
+    WorldTargetInput target{source, targeting_snapshot(pick_session), ClientCamera{input.origin, input.direction}, binding.entity, input.target, binding.block_or_entity};
     auto result = target_observed_world(target);
 
-    if (binding.entity && result.selectable) {
+    if (binding.queues_targets() && result.selectable) {
         target.source = world_snapshot(pick_session);
         target.observed = targeting_snapshot(pick_session);
 
