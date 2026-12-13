@@ -163,12 +163,14 @@ install(DIRECTORY translations/ DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/m1tmc/
 add_library(m1tmc_core STATIC
     src/ui/localization/Localization.cpp
     ${M1TMC_FILES_SOURCE}
+    src/codec/Binary.cpp
     src/codec/FloatParsing.cpp
     src/codec/Hex.cpp
     src/codec/MinecraftCompression.cpp
     src/codec/MinecraftFrameDecoder.cpp
     src/codec/MinecraftFrameEncoder.cpp
     src/codec/PacketReader.cpp
+    src/codec/Utf8.cpp
     src/codec/VarInt.cpp
     src/crypto/Crypto.cpp
     src/platform/Files.cpp
@@ -293,6 +295,13 @@ add_library(m1tmc_workbench STATIC
     src/control/drafts/PacketDraftStore.cpp
     src/control/experiments/ExperimentEntityValue.cpp
     src/control/experiments/ExperimentExpression.cpp
+    src/control/experiments/ExperimentLibrary.cpp
+    src/control/experiments/NativeBinary.cpp
+    src/control/experiments/NativeCollections.cpp
+    src/control/experiments/NativeEncoding.cpp
+    src/control/experiments/NativeNumbers.cpp
+    src/control/experiments/NativeText.cpp
+    src/control/experiments/NativeTime.cpp
     src/control/experiments/ExperimentFlow.cpp
     src/control/experiments/ExperimentRegion.cpp
     src/control/experiments/ExperimentEvents.cpp
@@ -321,7 +330,7 @@ add_library(m1tmc_workbench STATIC
     src/control/mutations/PacketMutationArchive.cpp
     src/control/mutations/PacketMutationInspection.cpp
 )
-target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research PRIVATE SQLite::SQLite3 OpenSSL::SSL)
+target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research PRIVATE SQLite::SQLite3 OpenSSL::SSL ZLIB::ZLIB)
 
 if(WIN32)
     target_sources(m1tmc_workbench PRIVATE src/capture/CaptureInputWindows.cpp)

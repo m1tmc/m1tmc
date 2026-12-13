@@ -789,17 +789,6 @@ private:
         return {type, std::move(value)};
     }
 
-    static uint64_t duration(ExperimentExpression& parser) {
-        const auto count = parser.count();
-        const auto unit = parser.take("ms") ? 1u : parser.take("s") ? 1000u : parser.take("m") ? 60000u : 0u;
-
-        if (!unit || !count || count > 86400000 / unit) {
-            parser.error("Use a positive duration up to 24 hours in ms, s or m.");
-        }
-
-        return count * unit;
-    }
-
     void start_handler(const string& action, const string& argument) {
         handler = &script.handlers.emplace_back();
         handler->line = current_line;
@@ -836,7 +825,7 @@ private:
 
         if (action == "every") {
             handler->kind = ExperimentEventKind::Timer;
-            handler->interval_ms = duration(parser);
+            handler->interval_ms = parser.duration();
         } else if (handler->kind == ExperimentEventKind::Packet) {
             if (parser.take("clientbound") || parser.take("s2c")) {
                 handler->direction = PacketDirection::ServerToClient;
@@ -929,7 +918,7 @@ private:
         }
 
         if (parser.take("cooldown")) {
-            handler->cooldown_ms = duration(parser);
+            handler->cooldown_ms = parser.duration();
         }
 
         if (parser.take("when")) {
@@ -1345,7 +1334,7 @@ private:
             } else {
                 if (action == "window") {
                     definition.type = "number";
-                    definition.window_ms = duration(parser);
+                    definition.window_ms = parser.duration();
                 } else {
                     definition.type = parser.type();
                 }
@@ -1369,7 +1358,7 @@ private:
                 }
 
                 if (parser.take("expires")) {
-                    definition.expires_ms = duration(parser);
+                    definition.expires_ms = parser.duration();
                 }
 
                 if (action == "window" && parser.take("samples")) {

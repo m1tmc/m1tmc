@@ -151,6 +151,48 @@ show-any string {"call":"finish","output":"message"}
     require(pending.trace && pending.trace->entries.size() == 1, "Later output must not mutate the accepted argument snapshot.");
 }
 
+void check_native_equivalence() {
+    JavaScriptFixture fixture;
+    const string source = R"script(function analyze(entries: list, raw: bytes) -> object
+    let selected = []
+    for each n: number in entries
+        if n > 0
+            selected = append(selected, n * 2)
+        end
+    end
+    wait 1
+    let ordered = sort(selected)
+    return {
+        label: join(split("slot:value", ":"), "-"),
+        samples: ordered,
+        total: sum(ordered),
+        raw: slice(raw, 1, 2)
+    }
+end
+let items = [3, -1, 2, 3]
+let raw = bytes("ff00fe")
+javascript reference (items: list = items, raw: bytes = raw) -> (report: object) using "async x => { await m1tmc.delay(0); const samples = x.items.filter(n => n > 0).map(n => n * 2).sort((a,b) => a-b); return {report: {label: 'slot:value'.split(':').join('-'), samples, total: samples.reduce((a,b) => a+b, 0), raw: Array.from(x.raw.slice(1))}}; }"
+show reference.report
+show analyze(items, raw)
+)script";
+
+    const auto started = fixture.runner.run(0, 772, source);
+    require(started.contains("started"), started);
+    fixture.finish();
+
+    const auto result = fixture.runner.snapshot();
+    require(result.phase == ExperimentPhase::Completed && result.shown_values && result.shown_values->size() == 2, result.message);
+
+    const auto& reference = result.shown_values->begin()->second->value;
+    const auto& native = result.shown_values->rbegin()->second->value;
+
+    require(
+        native == reference &&
+        native == nlohmann::json{{"label", "slot-value"}, {"samples", {4, 6, 6}}, {"total", 16}, {"raw", {0, 254}}},
+        "The native function and the isolated JavaScript call must agree on structured output."
+    );
+}
+
 void check_readable_calls() {
     JavaScriptFixture fixture;
     const string source = R"script(function twice(x: number) -> number
@@ -351,6 +393,7 @@ int main() {
         check_event_calls();
         check_typed_local_calls();
         check_readable_calls();
+        check_native_equivalence();
         check_typed_call_errors();
         check_sequential_calls_preserve_numeric_results_and_packet_order();
         check_invalid_results_and_rejections_suppress_later_sends();

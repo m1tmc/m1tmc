@@ -2,6 +2,7 @@
 
 #include "protocol/PacketFieldEditor.hpp"
 
+#include "codec/Binary.hpp"
 #include "codec/FloatParsing.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/NbtDocument.hpp"
@@ -43,7 +44,6 @@ namespace {
 constexpr size_t MAXIMUM_PAYLOAD_BYTES = 65536;
 constexpr size_t MAXIMUM_EDIT_CHARACTERS = 8192;
 constexpr size_t MAXIMUM_NBT_STRING_BYTES = 65535;
-constexpr size_t UUID_TEXT_CHARACTERS = 36;
 constexpr size_t MAXIMUM_ASSIGNMENT_PATH_CHARACTERS = 256;
 constexpr size_t LEGACY_PAYLOAD_LENGTH_BYTES = sizeof(int16_t);
 
@@ -88,83 +88,6 @@ string_view trim(string_view text) {
     }
 
     return text;
-}
-
-expected<uint64_t, string> parse_integer_bits(string_view text, size_t bits, bool signed_value) {
-    if (text.empty() || bits == 0 || bits > 64) {
-        return unexpected("Expected an integer.");
-    }
-
-    const bool negative = text.front() == '-';
-
-    if (negative) {
-        text.remove_prefix(1);
-    }
-
-    if (negative && !signed_value) {
-        return unexpected("This field requires an unsigned integer.");
-    }
-
-    int base = 10;
-
-    if (text.starts_with("0x") || text.starts_with("0X")) {
-        base = 16;
-        text.remove_prefix(2);
-    }
-
-    uint64_t magnitude = 0;
-    const auto parsed = from_chars(text.data(), text.data() + text.size(), magnitude, base);
-
-    if (text.empty() || parsed.ec != errc{} || parsed.ptr != text.data() + text.size()) {
-        return unexpected("Expected a decimal or 0x-prefixed integer within the field range.");
-    }
-
-    uint64_t maximum;
-
-    if (signed_value) {
-        maximum = uint64_t{1} << (bits - 1);
-
-        if (!negative) {
-            --maximum;
-        }
-    } else if (bits == 64) {
-        maximum = numeric_limits<uint64_t>::max();
-    } else {
-        maximum = (uint64_t{1} << bits) - 1;
-    }
-
-    if (magnitude > maximum) {
-        return unexpected("Integer is outside the field range.");
-    }
-
-    if (negative) {
-        return uint64_t{0} - magnitude;
-    }
-
-    return magnitude;
-}
-
-void append_fixed_bytes(vector<byte>& bytes, uint64_t value, size_t count) {
-    for (size_t remaining = count; remaining > 0; --remaining) {
-        const size_t shift = (remaining - 1) * 8;
-        bytes.push_back(static_cast<byte>((value >> shift) & 255));
-    }
-}
-
-vector<byte> encode_varlong_bits(uint64_t value) {
-    vector<byte> bytes;
-    do {
-        unsigned int next = static_cast<unsigned int>(value & 127);
-        value >>= 7;
-
-        if (value != 0) {
-            next |= 128;
-        }
-
-        bytes.push_back(static_cast<byte>(next));
-    } while (value != 0);
-
-    return bytes;
 }
 
 void append_modified_utf8_unit(vector<byte>& bytes, uint32_t unit) {
@@ -217,37 +140,6 @@ expected<vector<byte>, string> encode_string_value(string_view kind, string_view
 
     bytes[0] = static_cast<byte>(length >> 8);
     bytes[1] = static_cast<byte>(length & 255);
-
-    return bytes;
-}
-
-expected<vector<byte>, string> encode_uuid_value(string_view value) {
-    if (value.size() != UUID_TEXT_CHARACTERS) {
-        return unexpected("Use a UUID in 8-4-4-4-12 hexadecimal format.");
-    }
-
-    vector<byte> bytes;
-
-    for (size_t position = 0; position < value.size();) {
-        if (position == 8 || position == 13 || position == 18 || position == 23) {
-            if (value[position++] != '-') {
-                return unexpected("Invalid UUID separator.");
-            }
-
-            continue;
-        }
-
-        unsigned int number = 0;
-        const char* start = value.data() + position;
-        const auto parsed = from_chars(start, start + 2, number, 16);
-
-        if (parsed.ec != errc{} || parsed.ptr != start + 2) {
-            return unexpected("Invalid UUID hexadecimal digits.");
-        }
-
-        bytes.push_back(static_cast<byte>(number));
-        position += 2;
-    }
 
     return bytes;
 }
@@ -386,7 +278,7 @@ expected<vector<byte>, string> encode_integer_value(const PacketFieldEncoding& e
     }
 
     if (kind == "varlong") {
-        return encode_varlong_bits(encoded);
+        return encode_varlong(bit_cast<std::int64_t>(encoded));
     }
 
     if (encoding.length > 8) {

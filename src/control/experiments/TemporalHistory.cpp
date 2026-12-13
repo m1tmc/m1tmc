@@ -93,9 +93,11 @@ void TemporalHistory::aggregate(History& history, const TemporalDefinition& defi
     json sum = 0;
 
     for (const auto& entry : entries) {
-        const auto next = evaluate_experiment_input({{"operation", "add"}, {"inputs", {sum, entry.value}}}, {});
+        const auto next = experiment_numeric_operation("add", sum, entry.value);
+        const auto lower = experiment_numeric_operation("less", entry.value, result.value("minimum", entry.value));
+        const auto higher = experiment_numeric_operation("greater", entry.value, result.value("maximum", entry.value));
 
-        if (!next) {
+        if (!next || !lower || !higher) {
             ++stats.invalid;
             result["status"] = "Numeric aggregate exceeds native value range";
             result["complete"] = false;
@@ -104,11 +106,11 @@ void TemporalHistory::aggregate(History& history, const TemporalDefinition& defi
 
         sum = *next;
 
-        if (!result.contains("minimum") || entry.value < result["minimum"]) {
+        if (!result.contains("minimum") || lower->get<bool>()) {
             result["minimum"] = entry.value;
         }
 
-        if (!result.contains("maximum") || entry.value > result["maximum"]) {
+        if (!result.contains("maximum") || higher->get<bool>()) {
             result["maximum"] = entry.value;
         }
     }
@@ -116,7 +118,7 @@ void TemporalHistory::aggregate(History& history, const TemporalDefinition& defi
     result["sum"] = sum;
 
     if (!entries.empty()) {
-        const auto mean = evaluate_experiment_input({{"operation", "divide"}, {"inputs", {sum, entries.size()}}}, {});
+        const auto mean = experiment_numeric_operation("divide", sum, entries.size());
 
         if (mean) {
             result["mean"] = *mean;
@@ -209,10 +211,23 @@ json TemporalHistory::observe(const string& name, const TemporalDefinition& defi
         aggregate(item, definition, value, match.get<bool>(), result);
     } else {
         if (!item.previous.is_null()) {
-            result["previous"] = item.previous;
-            result["known"] = true;
-            result["changed"] = item.previous != value;
-            result["status"] = "Comparable previous observation";
+            std::expected<json, string> changed;
+
+            if (definition.type == "number") {
+                changed = experiment_numeric_operation("not_equal", item.previous, value);
+            } else {
+                changed = item.previous != value;
+            }
+
+            if (changed) {
+                result["previous"] = item.previous;
+                result["known"] = true;
+                result["changed"] = *changed;
+                result["status"] = "Comparable previous observation";
+            } else {
+                ++stats.invalid;
+                result["status"] = changed.error();
+            }
 
             if (definition.type == "boolean") {
                 result["entered"] = item.previous == false && value == true;

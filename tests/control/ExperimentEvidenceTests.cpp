@@ -254,6 +254,27 @@ void test_recorded_inputs() {
 
     require(runner.snapshot().result_values->at("state:first").at("value") == 0, "Unknown raw bytes must come from the actual recorded payload.");
 
+    const std::string analysis = R"m1t(protocol 772
+event-packet packet
+show decode_integer(read_bytes(packet, "/payload"), false, "big")
+)m1t";
+    const auto accepted = runner.run_recorded(analysis, unknown, std::make_shared<ExperimentEventState>());
+    require(accepted.has_value(), accepted ? "" : accepted.error());
+    context.restart();
+    context.run();
+
+    const auto offline = runner.snapshot();
+    require(
+        offline.phase == ExperimentPhase::Completed &&
+        offline.shown_values &&
+        offline.shown_values->at(3)->value == 3 &&
+        !network_actions,
+        "An offline native decoder must use original payload bytes without a live action."
+    );
+
+    const auto live = analysis + "show keys(entity_state({}))\n";
+    require(!runner.run_recorded(live, unknown, std::make_shared<ExperimentEventState>()), "A library call cannot hide a live entity dependency.");
+
     auto status =
         events.make_received_event({1, {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{5}}},
             {772, ProtocolState::Status, PacketDirection::ServerToClient});

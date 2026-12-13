@@ -2,7 +2,9 @@
 
 #include "control/ExperimentValue.hpp"
 
+#include "NativeOperations.hpp"
 #include "capture/CaptureReader.hpp"
+#include "codec/Binary.hpp"
 #include "codec/FloatParsing.hpp"
 #include "control/EntityAliases.hpp"
 #include "control/ExperimentExpression.hpp"
@@ -33,9 +35,6 @@ constexpr size_t MAXIMUM_EXPRESSION_NODES = 128;
 constexpr size_t MAXIMUM_VARIABLE_NAME_CHARACTERS = 32;
 constexpr size_t MAXIMUM_CAPTURE_PAYLOAD_BYTES = 64 * 1024;
 
-constexpr double maximum_value = 9007199254740991.0;
-constexpr std::int64_t maximum_integer = 9007199254740991LL;
-
 bool name_letter(char value) {
     return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_';
 }
@@ -45,7 +44,7 @@ bool name_character(char value) {
 }
 
 expected<double, string> bounded_value(double value) {
-    if (!std::isfinite(value) || std::abs(value) > maximum_value) {
+    if (!std::isfinite(value) || std::abs(value) > MAXIMUM_EXACT_DECIMAL) {
         return unexpected("Numeric value must be finite and within +/-9007199254740991.");
     }
 
@@ -152,7 +151,7 @@ expected<json, string> integer_operation(string_view operation, Integer left, In
         return left.result();
     }
 
-    if (left.magnitude > maximum_integer || right.magnitude > maximum_integer) {
+    if (left.magnitude > MAXIMUM_EXACT_DECIMAL || right.magnitude > MAXIMUM_EXACT_DECIMAL) {
         return unexpected("Division would lose integer precision.");
     }
 
@@ -173,14 +172,10 @@ expected<double, string> capture_fixed_number(const MinecraftPacket& packet, con
         return unexpected("Invalid numeric field range.");
     }
 
-    std::uint64_t bits = 0;
-
-    for (size_t index = 0; index < width; ++index) {
-        bits = (bits << 8) | std::to_integer<unsigned int>(packet.payload[encoding.offset + index]);
-    }
+    const auto bits = fixed_bits(std::span(packet.payload).subspan(encoding.offset, width));
 
     if (encoding.kind == "u64") {
-        if (bits > static_cast<std::uint64_t>(maximum_integer)) {
+        if (bits > static_cast<std::uint64_t>(MAXIMUM_EXACT_DECIMAL)) {
             return unexpected("Integer exceeds the exact script numeric range.");
         }
 
@@ -329,17 +324,7 @@ expected<nlohmann::json, string> evaluate_binary_operation(string_view operation
             return experiment_input_placeholder(*output);
         }
 
-        if (left.is_number_integer() && right.is_number_integer()) {
-            return integer_operation(operation, Integer(left), Integer(right));
-        }
-
-        if (operation == "remainder") {
-            return unexpected("Remainder requires integer operands.");
-        }
-
-        if (!bounded_value(left.get<double>()) || !bounded_value(right.get<double>())) {
-            return unexpected("Mixed decimal arithmetic would lose integer precision.");
-        }
+        return experiment_numeric_operation(operation, left, right);
     }
 
     if (operation == "equal") {
@@ -381,55 +366,14 @@ expected<nlohmann::json, string> evaluate_binary_operation(string_view operation
             return json("");
         }
 
-        if (left_text.size() + right_text.size() > 4096) {
+        if (left_text.size() + right_text.size() > MAXIMUM_NATIVE_STRING_BYTES) {
             return unexpected("String concatenation exceeds the 4096-byte value limit.");
         }
 
         return json(left_text + right_text);
     }
 
-    const double left_number = left.get<double>();
-    const double right_number = right.get<double>();
-
-    if (operation == "less") {
-        return json(left_number < right_number);
-    }
-
-    if (operation == "less_equal") {
-        return json(left_number <= right_number);
-    }
-
-    if (operation == "greater") {
-        return json(left_number > right_number);
-    }
-
-    if (operation == "greater_equal") {
-        return json(left_number >= right_number);
-    }
-
-    if (operation == "divide" && right_number == 0) {
-        return unexpected("Division by zero.");
-    }
-
-    double result = 0;
-
-    if (operation == "add") {
-        result = left_number + right_number;
-    } else if (operation == "subtract") {
-        result = left_number - right_number;
-    } else if (operation == "multiply") {
-        result = left_number * right_number;
-    } else {
-        result = left_number / right_number;
-    }
-
-    const auto checked = bounded_value(result);
-
-    if (!checked) {
-        return unexpected(checked.error());
-    }
-
-    return json(*checked);
+    return unexpected("Unsupported binary operation.");
 }
 
 expected<void, string> validate_native_value(const nlohmann::json& value, bool allow_captured_payloads) {
@@ -457,7 +401,7 @@ expected<void, string> validate_native_value(const nlohmann::json& value, bool a
 
         if (item->is_object()) {
             for (const auto& [key, child] : item->items()) {
-                if (key.size() > 4096) {
+                if (key.size() > MAXIMUM_NATIVE_STRING_BYTES) {
                     return unexpected("Native object keys exceed 4096 bytes.");
                 }
 
@@ -496,6 +440,10 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
 
     if (operation == "slice" || operation == "replace") {
         for (size_t index = 1; index <= 2; ++index) {
+            if (validate_only && values[index].is_null()) {
+                continue;
+            }
+
             if (!values[index].is_number() ||
                 values[index].get<double>() < 0 ||
                 values[index].get<double>() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
@@ -504,8 +452,10 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
             }
         }
 
+        const bool check_replacement = operation == "replace" && !(validate_only && values[3].is_null());
+
         if (values[0].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES ||
-            (operation == "replace" && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
+            (check_replacement && (!experiment_input_matches(values[3], "bytes") || values[3].size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES))) {
             return unexpected("Byte operations require Bytes inputs within 4096 bytes.");
         }
 
@@ -539,9 +489,9 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
         return unexpected("Collection element differs from its port type.");
     }
 
-    if (operation == "put" || operation == "lookup") {
+    if ((operation == "put" || operation == "lookup") && !(validate_only && values[1].is_null())) {
         if (type == "object") {
-            if (!values[1].is_string() || values[1].get_ref<const string&>().size() > 4096) {
+            if (!values[1].is_string() || values[1].get_ref<const string&>().size() > MAXIMUM_NATIVE_STRING_BYTES) {
                 return unexpected("Object keys require a string of at most 4096 bytes.");
             }
         } else if (!values[1].is_number() ||
@@ -615,6 +565,75 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
     return result;
 }
 
+}
+
+expected<json, string> experiment_numeric_operation(string_view operation, const json& left, const json& right) {
+    if (!left.is_number() || !right.is_number() || !experiment_operation_type(operation, "number") || experiment_operation_unary(operation)) {
+        return unexpected("Expected a binary numeric operation.");
+    }
+
+    if (left.is_number_integer() && right.is_number_integer()) {
+        return integer_operation(operation, Integer(left), Integer(right));
+    }
+
+    if (operation == "remainder") {
+        return unexpected("Remainder requires integer operands.");
+    }
+
+    if (!bounded_value(left.get<double>()) || !bounded_value(right.get<double>())) {
+        return unexpected("Mixed decimal arithmetic would lose integer precision.");
+    }
+
+    if (operation == "equal") {
+        return json(left == right);
+    }
+
+    if (operation == "not_equal") {
+        return json(left != right);
+    }
+
+    const double left_number = left.get<double>();
+    const double right_number = right.get<double>();
+
+    if (operation == "less") {
+        return json(left_number < right_number);
+    }
+
+    if (operation == "less_equal") {
+        return json(left_number <= right_number);
+    }
+
+    if (operation == "greater") {
+        return json(left_number > right_number);
+    }
+
+    if (operation == "greater_equal") {
+        return json(left_number >= right_number);
+    }
+
+    if (operation == "divide" && right_number == 0) {
+        return unexpected("Division by zero.");
+    }
+
+    double result = 0;
+
+    if (operation == "add") {
+        result = left_number + right_number;
+    } else if (operation == "subtract") {
+        result = left_number - right_number;
+    } else if (operation == "multiply") {
+        result = left_number * right_number;
+    } else {
+        result = left_number / right_number;
+    }
+
+    const auto checked = bounded_value(result);
+
+    if (!checked) {
+        return unexpected(checked.error());
+    }
+
+    return json(*checked);
 }
 
 expected<nlohmann::json, string> experiment_packet_field_value(const MinecraftPacket& packet, const PacketField& field) {
@@ -695,7 +714,7 @@ expected<nlohmann::json, string> experiment_packet_field_value(const MinecraftPa
         return unexpected("Unsigned integer exceeds the exact script numeric range.");
     }
 
-    if (*field.integer < -maximum_integer || *field.integer > maximum_integer) {
+    if (*field.integer < -MAXIMUM_EXACT_DECIMAL || *field.integer > MAXIMUM_EXACT_DECIMAL) {
         return unexpected("Integer exceeds the exact script numeric range.");
     }
 
@@ -711,7 +730,7 @@ string experiment_input_type(const nlohmann::json& value) {
         return "number";
     }
 
-    if (value.is_string() && value.get_ref<const string&>().size() <= 4096) {
+    if (value.is_string() && value.get_ref<const string&>().size() <= MAXIMUM_NATIVE_STRING_BYTES) {
         return "string";
     }
 
@@ -1060,8 +1079,14 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke, ExperimentEvaluation* progress) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke, ExperimentEvaluation* progress, ExperimentWork* work) {
     using nlohmann::json;
+
+    ExperimentWork local_work;
+
+    if (!work) {
+        work = &local_work;
+    }
 
     size_t nodes = 0;
 
@@ -1090,7 +1115,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return value;
         }
 
-        if (value.is_string() && value.get_ref<const string&>().size() <= 4096) {
+        if (value.is_string() && value.get_ref<const string&>().size() <= MAXIMUM_NATIVE_STRING_BYTES) {
             return value;
         }
 
@@ -1435,6 +1460,12 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 values.push_back(std::move(*result));
             }
 
+            if (!validate_only) {
+                for (const auto& operand : values) {
+                    native::charge_value(*work, operand);
+                }
+            }
+
             if (type == "bytes" && operation == "lookup" && value_type == "auto") {
                 value_type = "number";
             }
@@ -1482,7 +1513,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
 
         if (value.size() == 1 && value.contains("numeric") && value["numeric"].is_string()) {
-            const auto number = evaluate_experiment_value(value["numeric"].get_ref<const string&>(), variables, validate_only);
+            const auto number = evaluate_experiment_value(value["numeric"].get_ref<const string&>(), variables, validate_only, work);
 
             if (!number) {
                 return unexpected(number.error());
@@ -1529,7 +1560,13 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         const auto operation = value["operation"].get<string>();
         const auto& inputs = value["inputs"];
 
-        if (operation == "persistent_entity" && inputs.size() == 3) {
+        const auto* library = experiment_library_operation(operation);
+
+        if (library || (operation == "persistent_entity" && inputs.size() == 3)) {
+            if (library && inputs.size() != library->parameters.size()) {
+                return unexpected("Wrong number of arguments for " + operation + ".");
+            }
+
             json args = json::array();
 
             for (const auto& input : inputs) {
@@ -1540,6 +1577,10 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 }
 
                 args.push_back(std::move(*arg));
+            }
+
+            if (library) {
+                return native::evaluate(*library, std::move(args), validate_only, *work);
             }
 
             if (!args[0].is_string() || !args[1].is_number() || !args[2].is_string()) {
@@ -1614,6 +1655,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return experiment_input_placeholder(*output_type);
         }
 
+        if (!validate_only && (type == "string" || type == "bytes")) {
+            native::charge_value(*work, *left);
+            native::charge_value(*work, *right);
+        }
+
         return evaluate_binary_operation(operation, type, *left, *right, validate_only);
     };
 
@@ -1646,7 +1692,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         return result;
     };
 
-    return evaluate(evaluate, expression, 0, {});
+    try {
+        return evaluate(evaluate, expression, 0, {});
+    } catch (const std::invalid_argument& error) {
+        return unexpected(error.what());
+    }
 }
 
 bool experiment_name(string_view name) {
@@ -1659,8 +1709,8 @@ bool experiment_name(string_view name) {
     return std::all_of(name.begin(), name.end(), name_character);
 }
 
-expected<double, string> evaluate_experiment_value(string_view expression, const ExperimentVariables& variables, bool validate_only) {
-    const auto result = evaluate_experiment_expression(expression, variables, validate_only);
+expected<double, string> evaluate_experiment_value(string_view expression, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work) {
+    const auto result = evaluate_experiment_expression(expression, variables, validate_only, work);
 
     if (!result || !result->is_number()) {
         return unexpected(result ? "Expected a numeric expression." : result.error());

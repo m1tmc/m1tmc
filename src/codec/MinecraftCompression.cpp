@@ -26,9 +26,11 @@ using std::span;
 using std::unexpected;
 using std::vector;
 
-namespace {
+expected<vector<byte>, MinecraftCompressionError> compress_zlib_payload(span<const byte> packet_data) {
+    if (packet_data.size() > MAXIMUM_MINECRAFT_PACKET_BYTES) {
+        return unexpected(MinecraftCompressionError::PacketTooLarge);
+    }
 
-expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byte> packet_data) {
     const uLong source_size = static_cast<uLong>(packet_data.size());
     uLongf compressed_size = compressBound(source_size);
 
@@ -45,8 +47,6 @@ expected<vector<byte>, MinecraftCompressionError> compress_packet(span<const byt
     compressed_data.resize(static_cast<size_t>(compressed_size));
 
     return compressed_data;
-}
-
 }
 
 expected<vector<byte>, MinecraftCompressionError> decompress_zlib_payload(span<const byte> compressed_data, optional<size_t> expected_size, size_t maximum_output_bytes) {
@@ -170,7 +170,7 @@ expected<vector<byte>, MinecraftCompressionError> encode_compressed_packet(span<
         return encoded_data;
     }
 
-    const auto compressed_data = compress_packet(packet_data);
+    const auto compressed_data = compress_zlib_payload(packet_data);
 
     if (!compressed_data) {
         return unexpected(compressed_data.error());

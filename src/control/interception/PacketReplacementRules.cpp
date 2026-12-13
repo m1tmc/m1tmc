@@ -3,6 +3,7 @@
 #include "control/PacketReplacement.hpp"
 
 #include "control/ExperimentExpression.hpp"
+#include "control/ExperimentLibrary.hpp"
 #include "control/ExperimentValue.hpp"
 
 #include <set>
@@ -153,6 +154,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
 
             if (expression.size() == 2 &&
                 expression.contains("operation") &&
+                expression["operation"].is_string() &&
+                !experiment_library_operation(expression["operation"].get_ref<const string&>()) &&
                 expression.contains("inputs") &&
                 expression["inputs"].is_array()) {
                 for (const auto& input : expression["inputs"]) {

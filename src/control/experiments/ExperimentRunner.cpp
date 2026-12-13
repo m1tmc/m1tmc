@@ -4,6 +4,7 @@
 
 #include "control/EntityAliases.hpp"
 #include "control/ExperimentEvents.hpp"
+#include "control/ExperimentLibrary.hpp"
 #include "control/ProgramOperations.hpp"
 
 #include "capture/CaptureReader.hpp"
@@ -191,6 +192,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         frame.next_step = 0;
         executed_steps = 0;
+        work = {};
         failure_line = 0;
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
@@ -743,6 +745,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression, const ExperimentInputObserver& observer = {}) {
+        work.permission = permission;
+
         return evaluate_experiment_input(
             expression, frame.variables, false, frame.inputs, observer ? observer : input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
                 const bool can_observe_entities = binding && ((spatial_binding || block_binding)
@@ -785,7 +789,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
                 return value;
             },
-            {}, script.functions.empty() ? nullptr : &frame.evaluation);
+            {}, script.functions.empty() ? nullptr : &frame.evaluation, &work);
     }
 
     expected<nlohmann::json, string> resolve_entity(const nlohmann::json& selector) {
@@ -1021,6 +1025,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
+
         if (!failure_line) {
             failure_line = operation_failure ? step.line : 0;
         }
@@ -2117,6 +2126,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         const auto& handler = script.handlers[item->index];
         current_line = handler_line = handler.line;
         executed_steps = 0;
+        work = {};
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
         step_visits.assign(script.steps.size(), 0);
@@ -2449,6 +2459,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     ExperimentInputObserver input_observer;
     std::shared_ptr<const ExperimentInputs> result_values;
 
+    ExperimentWork work;
     size_t executed_steps = 0;
     size_t failure_line = 0;
     bool waiting_for_delay = false;

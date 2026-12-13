@@ -1,6 +1,7 @@
 #include "control/ExperimentExpression.hpp"
 
 #include "codec/FloatParsing.hpp"
+#include "control/ExperimentLibrary.hpp"
 #include "control/PacketHex.hpp"
 
 #include <algorithm>
@@ -53,7 +54,8 @@ bool ExperimentExpression::requires_live_state(string_view operation) {
 }
 
 bool ExperimentExpression::native_call(string_view name) {
-    return experiment_operation_unary(name) ||
+    return experiment_library_operation(name) ||
+        experiment_operation_unary(name) ||
         collection_operation(name) ||
         name == "concat" ||
         name == "contains" ||
@@ -146,6 +148,17 @@ std::size_t ExperimentExpression::count() {
 
     offset = parsed.ptr - source.data();
     return value;
+}
+
+std::uint64_t ExperimentExpression::duration() {
+    const auto amount = count();
+    const auto unit = take("ms") ? 1u : take("s") ? 1000u : take("m") ? 60000u : 0u;
+
+    if (!unit || !amount || amount > 86400000 / unit) {
+        error("Use a positive duration up to 24 hours in ms, s or m.");
+    }
+
+    return amount * unit;
 }
 
 string ExperimentExpression::quoted() {
@@ -376,6 +389,14 @@ string ExperimentExpression::known_type(const json& expression) const {
         return "bytes";
     }
 
+    if (expression.contains("operation")) {
+        const auto& operation = expression.at("operation").get_ref<const string&>();
+
+        if (const auto* library = experiment_library_operation(operation)) {
+            return string(library->result);
+        }
+    }
+
     if (expression.contains("invoke")) {
         return functions.at(expression.at("invoke").get<string>()).result;
     }
@@ -485,21 +506,29 @@ json ExperimentExpression::call(const string& id, unsigned depth) {
         require(")");
     }
 
-    if (const auto function = functions.find(id); function != functions.end()) {
-        if (arguments.size() != function->second.parameters.size()) {
+    const auto check_arguments = [&](const auto& parameters) {
+        if (arguments.size() != parameters.size()) {
             error("Wrong number of arguments for " + id + ".");
         }
 
         for (std::size_t index = 0; index < arguments.size(); ++index) {
-            const auto& [parameter, expected] = function->second.parameters[index];
+            const auto& [parameter, expected] = parameters[index];
             const auto actual = known_type(arguments[index]);
 
-            if (!actual.empty() && actual != "auto" && actual != expected) {
-                error(id + " expects " + expected + " for " + parameter + ".");
+            if (expected != "auto" && !actual.empty() && actual != "auto" && actual != expected) {
+                error(id + " expects " + string(expected) + " for " + string(parameter) + ".");
             }
         }
+    };
 
+    if (const auto function = functions.find(id); function != functions.end()) {
+        check_arguments(function->second.parameters);
         return {{"invoke", id}, {"inputs", std::move(arguments)}};
+    }
+
+    if (const auto* library = experiment_library_operation(id)) {
+        check_arguments(library->parameters);
+        return {{"operation", id}, {"inputs", std::move(arguments)}};
     }
 
     if (id.starts_with("read_")) {
@@ -537,7 +566,7 @@ ExperimentFunction ExperimentExpression::signature() {
     ExperimentFunction function;
     function.name = name();
 
-    if (native_call(function.name) || functions.contains(function.name)) {
+    if (functions.contains(function.name) || (native_call(function.name) && !experiment_library_operation(function.name))) {
         error("Function already defined: " + function.name);
     }
 
@@ -660,7 +689,7 @@ json ExperimentExpression::interception() {
     return rule;
 }
 
-std::expected<json, string> evaluate_experiment_expression(string_view text, const ExperimentVariables& variables, bool validate_only) {
+std::expected<json, string> evaluate_experiment_expression(string_view text, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work) {
     if (text.size() > 512) {
         return std::unexpected("Expression exceeds 512 characters.");
     }
@@ -677,7 +706,7 @@ std::expected<json, string> evaluate_experiment_expression(string_view text, con
         const auto expression = parser.expression();
         parser.finish();
 
-        return evaluate_experiment_input(expression, variables, validate_only);
+        return evaluate_experiment_input(expression, variables, validate_only, {}, {}, {}, {}, nullptr, work);
     } catch (const std::invalid_argument& error) {
         return std::unexpected(error.what());
     }

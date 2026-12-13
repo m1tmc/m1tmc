@@ -2,11 +2,13 @@
 
 #include "control/EntityAliases.hpp"
 
+#include "codec/Binary.hpp"
 #include "platform/Files.hpp"
 
 #include <boost/asio/ip/address.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 
 namespace m1tmc {
@@ -21,34 +23,13 @@ using std::unexpected;
 using std::filesystem::path;
 
 optional<string> canonical_entity_uuid(string_view text) {
-    if (text.size() != 36) {
+    const auto bytes = encode_uuid_value(text);
+
+    if (!bytes || std::ranges::all_of(*bytes, [](std::byte value) { return value == std::byte{0}; })) {
         return {};
     }
 
-    string result(text);
-    bool nonzero = false;
-
-    for (size_t index = 0; index < result.size(); ++index) {
-        auto& value = result[index];
-
-        if (index == 8 || index == 13 || index == 18 || index == 23) {
-            if (value != '-') {
-                return {};
-            }
-        } else {
-            if (value >= 'A' && value <= 'F') {
-                value += 'a' - 'A';
-            }
-
-            if (!((value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'))) {
-                return {};
-            }
-
-            nonzero |= value != '0';
-        }
-    }
-
-    return nonzero ? optional<string>{result} : std::nullopt;
+    return uuid_text(std::span(*bytes).first<16>());
 }
 
 namespace {

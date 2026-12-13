@@ -2,6 +2,9 @@
 
 #include "protocol/StructuredPacketDecoder.hpp"
 
+#include "codec/Binary.hpp"
+#include "codec/Utf8.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/PacketDecoderLayout.hpp"
 
 #include "protocol/CustomPayloadSchemas.hpp"
@@ -90,62 +93,6 @@ string byte_text(span<const byte> bytes, bool quoted) {
     }
 
     return text.str();
-}
-
-bool valid_utf8(span<const byte> bytes) {
-    size_t position = 0;
-
-    while (position < bytes.size()) {
-        const unsigned int lead = to_integer<unsigned int>(bytes[position++]);
-
-        if (lead < 128) {
-            continue;
-        }
-
-        size_t continuation_count = 0;
-
-        if (lead >= 0xc2 && lead <= 0xdf) {
-            continuation_count = 1;
-        } else if (lead >= 0xe0 && lead <= 0xef) {
-            continuation_count = 2;
-        } else if (lead >= 0xf0 && lead <= 0xf4) {
-            continuation_count = 3;
-        }
-
-        if (continuation_count == 0 || continuation_count > bytes.size() - position) {
-            return false;
-        }
-
-        uint32_t codepoint = lead & (0x7f >> continuation_count);
-
-        for (size_t index = 0; index < continuation_count; ++index) {
-            const unsigned int next = to_integer<unsigned int>(bytes[position++]);
-
-            if ((next & 0xc0) != 0x80) {
-                return false;
-            }
-
-            codepoint = (codepoint << 6) | (next & 0x3f);
-        }
-
-        if (codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
-            return false;
-        }
-
-        if ((continuation_count == 2 && codepoint < 0x800) || (continuation_count == 3 && codepoint < 0x10000)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-uint64_t sign_extend(uint64_t value, size_t bits) {
-    if (bits < 64 && (value & (uint64_t{1} << (bits - 1)))) {
-        value |= ~uint64_t{0} << bits;
-    }
-
-    return value;
 }
 
 class PacketStructureDecoder {
@@ -752,35 +699,24 @@ private:
     }
 
     void read_variable_integer(PacketField& field, string_view kind) {
-        const size_t maximum_bytes = kind == "varint" ? 5 : 10;
-        const unsigned int final_data_mask = kind == "varint" ? 15 : 1;
-        uint64_t value = 0;
+        if (kind == "varint") {
+            read_variable_result(field, decode_varint(bytes.subspan(position)), 5);
+        } else {
+            read_variable_result(field, decode_varlong(bytes.subspan(position)), 10);
+        }
+    }
 
-        for (size_t index = 0; index < maximum_bytes; ++index) {
-            if (!available(1)) {
-                break;
-            }
-
-            const unsigned int part = to_integer<unsigned int>(bytes[position++]);
-            const bool final_byte = index == maximum_bytes - 1;
-
-            if (final_byte && ((part & 0x80) || (part & 0x7f) > final_data_mask)) {
-                fail(StructuredDecodeStatus::Malformed, "Variable integer overflow");
-                break;
-            }
-
-            value |= static_cast<uint64_t>(part & 0x7f) << (index * 7);
-
-            if ((part & 0x80) == 0) {
-                if (kind == "varint") {
-                    field.integer = static_cast<int64_t>(bit_cast<int32_t>(static_cast<uint32_t>(value)));
-                } else {
-                    field.integer = bit_cast<int64_t>(value);
-                }
-
-                field.value = to_string(*field.integer);
-                break;
-            }
+    void read_variable_result(PacketField& field, const auto& decoded, size_t maximum_bytes) {
+        if (!decoded) {
+            position += maximum_bytes;
+            fail(StructuredDecodeStatus::Malformed, "Variable integer overflow");
+        } else if (!*decoded) {
+            position = bytes.size();
+            fail(StructuredDecodeStatus::Malformed, "Truncated field at payload offset " + to_string(position));
+        } else {
+            position += (*decoded)->encoded_byte_count;
+            field.integer = (*decoded)->value;
+            field.value = to_string(*field.integer);
         }
     }
 
@@ -852,8 +788,7 @@ private:
             return;
         }
 
-        const string raw = byte_text(bytes.subspan(position, 16), false);
-        field.value = raw.substr(0, 8) + "-" + raw.substr(8, 4) + "-" + raw.substr(12, 4) + "-" + raw.substr(16, 4) + "-" + raw.substr(20);
+        field.value = uuid_text(bytes.subspan(position).first<16>());
         position += 16;
     }
 
@@ -1178,11 +1113,8 @@ private:
     }
 
     uint64_t fixed(size_t count) {
-        uint64_t value = 0;
-
-        for (size_t index = 0; index < count; ++index) {
-            value = (value << 8) | to_integer<unsigned int>(bytes[position++]);
-        }
+        const auto value = fixed_bits(bytes.subspan(position, count));
+        position += count;
 
         return value;
     }

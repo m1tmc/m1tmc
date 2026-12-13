@@ -22,6 +22,7 @@ public:
     std::string name();
     std::string type();
     std::size_t count();
+    std::uint64_t duration();
     bool take(std::string_view token);
     void require(std::string_view token);
     void finish();
@@ -39,6 +40,6 @@ private:
     std::size_t nodes = 0;
 };
 
-std::expected<nlohmann::json, std::string> evaluate_experiment_expression(std::string_view text, const ExperimentVariables& variables, bool validate_only);
+std::expected<nlohmann::json, std::string> evaluate_experiment_expression(std::string_view text, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work = nullptr);
 
 }

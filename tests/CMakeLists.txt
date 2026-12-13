@@ -251,6 +251,7 @@ if(TARGET m1tmc_javascript)
     set_tests_properties(experiment_javascript_tests PROPERTIES TIMEOUT 30)
 endif()
 
+m1tmc_add_test(experiment_library_tests control/ExperimentLibraryTests.cpp m1tmc_workbench)
 m1tmc_add_test(experiment_input_tests control/ExperimentInputTests.cpp m1tmc_workbench)
 m1tmc_add_test(experiment_evidence_tests control/ExperimentEvidenceTests.cpp m1tmc_workbench)
 m1tmc_add_test(experiment_trace_tests control/ExperimentTraceTests.cpp m1tmc_workbench)
