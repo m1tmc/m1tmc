@@ -167,7 +167,7 @@ struct WorkspaceFixture {
     TuiWorkspace workspace(std::filesystem::path directory = {}) {
         ScriptWorkspaceAccess scripts;
         scripts.directory = std::move(directory);
-        scripts.run = [this](auto, auto) {
+        scripts.run = [this](auto, auto, const auto&) {
             ++script_runs;
 
             return string("Started.");

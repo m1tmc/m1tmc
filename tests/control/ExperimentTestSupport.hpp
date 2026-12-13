@@ -50,6 +50,8 @@ inline PlayPacketEvent slot_event() {
 
 void test_parser();
 void test_local_execution();
+void test_event_programs();
+void test_entity_programs();
 void test_packet_event_state();
 void test_handshake_packet_handlers();
 void test_owned_login_packet_handlers();

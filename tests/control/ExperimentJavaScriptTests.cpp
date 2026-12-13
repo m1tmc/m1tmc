@@ -87,6 +87,31 @@ struct JavaScriptFixture {
     }
 };
 
+void check_event_calls() {
+    JavaScriptFixture fixture;
+    fixture.start(R"script(state n = 0
+every 20ms limit 2
+    javascript inc (value: number = n) -> (next: number) using "x => ({next: x.value + 1})"
+    n = inc.next
+    packet slot c2s 52 0000
+    set-value slot slotId n
+    send slot
+end
+)script");
+    fixture.finish();
+    const auto result = fixture.runner.snapshot();
+
+    require(
+        result.phase == ExperimentPhase::Completed &&
+        result.queued == 2 &&
+        result.unconfirmed == 2 &&
+        result.session_values->at("state:n").at("value") == 2 &&
+        fixture.sent[0].payload.back() == std::byte{1} &&
+        fixture.sent[1].payload.back() == std::byte{2},
+        "Repeated typed calls must use committed state and queue distinct serialized packets."
+    );
+}
+
 void check_typed_local_calls() {
     const string source = R"script(protocol 772
 javascript split {"function":"x => ({data: x.record, ok: true, items: [2,3], raw: [0,255]})","inputs":{"record":{"type":"object","value":{"object":{"label":"sum","nested":{"n":5}}}}},"outputs":{"data":"object","ok":"boolean","items":"list","raw":"bytes"}}
@@ -323,6 +348,7 @@ void check_await_timeout_releases_prepared_javascript() {
 
 int main() {
     try {
+        check_event_calls();
         check_typed_local_calls();
         check_readable_calls();
         check_typed_call_errors();

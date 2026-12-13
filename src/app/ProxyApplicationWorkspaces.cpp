@@ -32,8 +32,8 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         return string(community_messages().text("tui.proxyapplicationworkspaces.syntax_valid_runtime_values_checked_during_execution_nothing_sent"));
     };
 
-    scripts.run = [this](uint64_t number, string_view source) {
-        const auto started = start_script(number, source);
+    scripts.run = [this](uint64_t number, string_view source, const ExperimentInputs& values) {
+        const auto started = start_script(number, source, nullptr, {}, values);
 
         if (!started) {
             return started.error();

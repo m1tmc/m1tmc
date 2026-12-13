@@ -260,6 +260,24 @@ optional<int> run_command(span<const string_view> arguments) {
         return inspect_mutations(parameters);
     }
 
+    if (command == "script-run") {
+        if (parameters.empty() || parameters.size() > 2) {
+            cerr << "Usage: m1tmc script-run <file.m1t> [inputs.json]\n";
+            return 1;
+        }
+
+        m1tmc::ProxyOptions options;
+        options.program_path = parameters[0];
+
+        if (parameters.size() == 2) {
+            options.inputs_path = parameters[1];
+        }
+
+        ProxyApplication application(std::move(options));
+        application.run_program();
+        return 0;
+    }
+
     if (command == "script-check") {
         return check_script(parameters);
     }

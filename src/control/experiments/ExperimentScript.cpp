@@ -138,6 +138,33 @@ public:
                 action.clear();
             }
 
+            if (action == "on" || action == "every") {
+                if (script.handlers.empty() && (!script.event_input.empty() || script.steps.size() != states || !script.observations.empty())) {
+                    throw std::invalid_argument("Put only declarations before event handlers.");
+                }
+
+                start_handler(action, argument);
+                continue;
+            }
+
+            if (action == "endhandler") {
+                end_handler();
+                continue;
+            }
+
+            if (!handler && !script.handlers.empty()) {
+                throw std::invalid_argument("Put commands inside an event handler.");
+            }
+
+            if (handler && (action == "protocol" || action == "input" || action == "budget" || action == "event-packet" ||
+                    action == "event-region" || action == "show-any" || action == "replace-next" || action == "intercept")) {
+                throw std::invalid_argument("Headers, legacy observations and interception rules cannot occur inside a handler.");
+            }
+
+            if (action == "state" && (handler || function || !scopes.empty() || script.steps.size() != states || !script.event_input.empty())) {
+                throw std::invalid_argument("Declare shared state before event handlers.");
+            }
+
             if (action == "function") {
                 start_function(argument);
                 continue;
@@ -222,7 +249,7 @@ public:
                     inputs.contains(name) ||
                     inputs.size() - calls >= maximum_variables ||
                     (tokens >> extra)) {
-                    return unexpected("input requires a unique name and native type before commands; external inputs cannot be combined with event handlers.");
+                    return unexpected("input requires a unique name and native type before commands; declare inputs before state and handlers.");
                 }
                 script.input_types.emplace(name, type);
 
@@ -273,7 +300,7 @@ public:
                 return unexpected("Line " + to_string(source.number) + ": At most 32 observations are supported.");
             }
 
-            if (action == "show" && source.number > last_command) {
+            if (action == "show" && !handler && source.number > last_command) {
                 script.observations.emplace(source.number, observation(argument));
                 continue;
             }
@@ -342,23 +369,46 @@ public:
                 continue;
             }
 
+            if (handler && handler->state != ProtocolState::Play &&
+                (step.action == ExperimentAction::Send || step.action == ExperimentAction::Await || step.action == ExperimentAction::NetworkDelay)) {
+                throw std::invalid_argument("Only Play handlers can send, await packets or change network delay.");
+            }
+
             executed_steps += step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
             script.sends += (script.sends - sends_before) * (weight - 1);
             script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
 
-            if (script.duration_ms > maximum_duration_ms && !duration_limit_line) {
+            if (script.duration_ms - duration_before_handler > maximum_duration_ms && !duration_limit_line) {
                 duration_limit_line = source.number;
+            }
+
+            if (handler && duration_limit_line) {
+                throw std::invalid_argument("Scheduled waits, calls and send spacing exceed 60 seconds per invocation.");
             }
 
             if (executed_steps > script.execution_budget) {
                 return unexpected("Line " + to_string(source.number) + ": Loop bounds require " + to_string(executed_steps) + " executed steps; configured budget is " + to_string(script.execution_budget) + ".");
             }
 
-            if (script.sends > maximum_sends) {
+            if (script.sends - sends_before_handler > maximum_sends) {
                 return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 64 sends/replacements.");
             }
 
             script.steps.push_back(std::move(step));
+        }
+
+        if (states && script.handlers.empty()) {
+            throw std::invalid_argument("Shared state requires an event handler.");
+        }
+
+        if (!script.handlers.empty()) {
+            script.event_input = script.handlers.front().name;
+
+            if (script.handlers.size() == 1) {
+                script.region = script.handlers.front().region;
+            }
+
+            return std::move(script);
         }
 
         const bool inline_interception = std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
@@ -480,6 +530,175 @@ private:
         return {type, std::move(value)};
     }
 
+    static uint64_t duration(ExperimentExpression& parser) {
+        const auto count = parser.count();
+        const auto unit = parser.take("ms") ? 1u : parser.take("s") ? 1000u : parser.take("m") ? 60000u : 0u;
+
+        if (!unit || !count || count > 86400000 / unit) {
+            parser.error("Use a positive duration up to 24 hours in ms, s or m.");
+        }
+
+        return count * unit;
+    }
+
+    void start_handler(const string& action, const string& argument) {
+        handler = &script.handlers.emplace_back();
+        handler->line = current_line;
+        handler->begin = script.steps.size();
+        string options = argument;
+
+        if (action == "on") {
+            istringstream stream(argument);
+            string kind;
+            stream >> kind;
+
+            if (kind == "region") {
+                json value;
+                stream >> value;
+                const auto region = parse_experiment_region(value);
+
+                if (!region) {
+                    throw std::invalid_argument(region.error());
+                }
+
+                handler->kind = ExperimentEventKind::Region;
+                handler->region = *region;
+            } else if (kind == "entity") {
+                handler->kind = ExperimentEventKind::Entity;
+            } else if (kind != "packet") {
+                throw std::invalid_argument("Expected on packet, on region or on entity.");
+            }
+
+            options.clear();
+            std::getline(stream >> std::ws, options);
+        }
+
+        ExperimentExpression parser(options, bindings, script.functions);
+
+        if (action == "every") {
+            handler->kind = ExperimentEventKind::Timer;
+            handler->interval_ms = duration(parser);
+        } else if (handler->kind == ExperimentEventKind::Packet) {
+            if (parser.take("clientbound") || parser.take("s2c")) {
+                handler->direction = PacketDirection::ServerToClient;
+            } else if (parser.take("serverbound") || parser.take("c2s")) {
+                handler->direction = PacketDirection::ClientToServer;
+            } else {
+                parser.require("any");
+            }
+
+            if (parser.take("id")) {
+                const auto id = parser.count();
+
+                if (id > 2147483647) {
+                    parser.error("Invalid packet ID.");
+                }
+
+                handler->identifier = static_cast<std::int32_t>(id);
+            }
+
+            if (parser.take("in")) {
+                if (parser.take("handshake")) {
+                    handler->state = ProtocolState::Handshake;
+                } else if (parser.take("status")) {
+                    handler->state = ProtocolState::Status;
+                } else if (parser.take("login")) {
+                    handler->state = ProtocolState::Login;
+                } else if (parser.take("configuration")) {
+                    handler->state = ProtocolState::Configuration;
+                } else {
+                    parser.require("play");
+                }
+            }
+
+            if (parser.take("field")) {
+                handler->field = parser.quoted();
+
+                if (!field_assignment(handler->field) || handler->field.size() > 512 || handler->field.find_first_of("\r\n") != string::npos) {
+                    parser.error("Expected a single field condition path=value up to 512 bytes.");
+                }
+            }
+        } else if (handler->kind == ExperimentEventKind::Entity) {
+            parser.require("position");
+        }
+
+        if (handler->state != script.handlers.front().state) {
+            parser.error("A subscription is bound to one protocol state. Use separate programs for different states.");
+        }
+
+        if ((handler->kind == ExperimentEventKind::Entity || (handler->region && !handler->region->block_event())) && parser.take("target")) {
+            handler->target = parser.expression();
+            const auto type = check_expression(*handler->target);
+
+            if (type != "object" && type != "number" && type != "auto") {
+                parser.error("Target an entity ID, reference or selector.");
+            }
+        }
+
+        if (parser.take("as")) {
+            handler->name = parser.name();
+        }
+
+        if (bindings.contains(handler->name) || inputs.size() >= maximum_variables) {
+            parser.error("Give the event a unique name within the 32-binding limit.");
+        }
+
+        saved_inputs = inputs;
+        global_bindings = bindings;
+        bindings[handler->name] = {{"packet", handler->name}};
+        inputs.emplace(handler->name, json::object());
+
+        if (parser.take("policy")) {
+            if (parser.take("skip")) {
+                handler->policy = ExperimentScheduling::Skip;
+            } else if (parser.take("latest")) {
+                handler->policy = ExperimentScheduling::Latest;
+            } else {
+                parser.require("queue");
+            }
+        }
+
+        if (parser.take("limit")) {
+            handler->limit = parser.count();
+
+            if (!handler->limit) {
+                parser.error("The invocation limit must be positive.");
+            }
+        }
+
+        if (parser.take("cooldown")) {
+            handler->cooldown_ms = duration(parser);
+        }
+
+        if (parser.take("when")) {
+            handler->filter = parser.expression();
+            check_expression(*handler->filter, "boolean");
+        }
+
+        parser.finish();
+        executed_steps = 0;
+        duration_before_handler = script.duration_ms;
+        sends_before_handler = script.sends;
+    }
+
+    void end_handler() {
+        handler->end = script.steps.size();
+
+        if (handler->begin == handler->end) {
+            throw std::invalid_argument("An event handler needs a body.");
+        }
+
+        handler = nullptr;
+        bindings = std::move(global_bindings);
+        inputs = std::move(saved_inputs);
+        variables.clear();
+        templates.clear();
+        captured_templates.clear();
+        template_bytes = 0;
+        matched_packet = false;
+        calls = 0;
+    }
+
     void enter_scope(bool modern) {
         scopes.push_back({bindings, {}, modern});
     }
@@ -594,7 +813,7 @@ private:
             type = check_expression(value, type);
             step.name = name;
 
-            if (inferred && type == "number" && scopes.empty() && script.event_input.empty()) {
+            if (inferred && type == "number" && scopes.empty() && script.event_input.empty() && !handler && !declaring_state) {
                 if (variables.size() >= maximum_variables) {
                     parser.error("Script exceeds 32 variables.");
                 }
@@ -729,9 +948,18 @@ private:
             return {};
         }
 
+        if (action == "state") {
+            declaring_state = true;
+            assign(step, argument, true);
+            declaring_state = false;
+            step.initialize = true;
+            ++states;
+            return {};
+        }
+
         if (action == "let" || action == "initialize") {
             if (action == "initialize" && script.event_input.empty()) {
-                return unexpected("initialize requires an event handler.");
+                return unexpected("Use state before the handlers. initialize is only for legacy event declarations.");
             }
 
             assign(step, argument, true);
@@ -785,7 +1013,7 @@ private:
         if (action == "store" || action == "initialize-state") {
             step.initialize = action == "initialize-state";
             if (step.initialize && script.event_input.empty()) {
-                return unexpected("initialize-state requires a packet event invocation.");
+                return unexpected("Use state before the handlers. initialize-state is only for legacy event declarations.");
             }
             return store(step, argument);
         }
@@ -1093,7 +1321,7 @@ private:
 
         const auto key = "call:" + step.name;
 
-        if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || bindings.contains(step.name) || inputs.contains(key) || calls >= maximum_variables) {
+        if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || bindings.contains(step.name) || inputs.contains(key) || total_calls >= maximum_variables) {
             return unexpected("JavaScript requires a unique call name outside conditional and loop blocks. Up to 32 calls are supported.");
         }
 
@@ -1209,6 +1437,7 @@ private:
         bindings[key] = call.outputs;
         bindings[step.name] = call.numeric_result() ? json{{"variable", step.name}} : json{{"input", key}};
         ++calls;
+        ++total_calls;
 
         step.action = ExperimentAction::JavaScript;
         step.javascript = std::move(call);
@@ -1435,7 +1664,7 @@ private:
 
         step.action = ExperimentAction::Replace;
 
-        if (++script.sends > maximum_sends) {
+        if (++script.sends - sends_before_handler > maximum_sends) {
             return unexpected("Script exceeds 64 sends/replacements.");
         }
 
@@ -1530,7 +1759,7 @@ private:
             step.packet = packet->packet;
         }
 
-        if (++script.sends > maximum_sends) {
+        if (++script.sends - sends_before_handler > maximum_sends) {
             return unexpected("Script exceeds 64 sends.");
         }
 
@@ -1540,6 +1769,13 @@ private:
     }
 
     ExperimentScript script;
+    ExperimentHandler* handler = nullptr;
+    ExperimentBindings global_bindings;
+    size_t states = 0;
+    size_t total_calls = 0;
+    size_t sends_before_handler = 0;
+    uint64_t duration_before_handler = 0;
+    bool declaring_state = false;
     ExperimentBindings bindings;
     vector<Scope> scopes;
     optional<ExperimentFunction> function;
@@ -1591,7 +1827,13 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
 }
 
 bool experiment_requires_session(const ExperimentScript& script) {
-    if (!script.event_input.empty()) {
+    if (!script.handlers.empty()) {
+        for (const auto& handler : script.handlers) {
+            if (handler.kind != ExperimentEventKind::Timer || (handler.filter && experiment_input_requires_live_state(*handler.filter))) {
+                return true;
+            }
+        }
+    } else if (!script.event_input.empty()) {
         return true;
     }
 
@@ -1640,6 +1882,29 @@ bool experiment_requires_session(const ExperimentScript& script) {
 
 bool experiment_inputs_require_session(const ExperimentInputs& inputs) {
     return std::any_of(inputs.begin(), inputs.end(), [](const auto& item) { return experiment_entity_reference(item.second); });
+}
+
+expected<ExperimentInputs, string> parse_experiment_inputs(string_view text) {
+    if (text.size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+        return unexpected("Script inputs exceed 1 MiB.");
+    }
+
+    bool invalid = false;
+    std::set<string> names;
+    const auto value = json::parse(text, [&](int depth, json::parse_event_t event, json& item) {
+        if (depth > static_cast<int>(MAXIMUM_NATIVE_VALUE_DEPTH + 1) ||
+            (depth == 1 && event == json::parse_event_t::key && !names.insert(item.get<string>()).second)) {
+            invalid = true;
+        }
+
+        return !invalid;
+    }, false);
+
+    if (invalid || !value.is_object()) {
+        return unexpected("Supply script inputs as a JSON object with unique names.");
+    }
+
+    return value.get<ExperimentInputs>();
 }
 
 std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs) {

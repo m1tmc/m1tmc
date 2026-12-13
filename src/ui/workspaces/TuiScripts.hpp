@@ -19,7 +19,7 @@ namespace m1tmc {
 struct ScriptWorkspaceAccess {
     std::filesystem::path directory;
     std::function<std::string(std::string_view)> check;
-    std::function<std::string(std::uint64_t, std::string_view)> run;
+    std::function<std::string(std::uint64_t, std::string_view, const ExperimentInputs&)> run;
     std::function<std::string()> stop;
     std::function<std::string()> status;
     std::function<std::vector<std::string>()> trace;
@@ -51,7 +51,7 @@ public:
 private:
     const std::expected<ExperimentScript, std::string>& analyze() const;
     bool can_run(bool running) const;
-    void run_buffer(bool save_first);
+    void run_buffer(bool save_first, const ExperimentInputs* supplied = nullptr);
     void remove_selected();
     void jump_to_error();
 
@@ -85,6 +85,7 @@ private:
     std::string removing_contents;
     bool removing = false;
     bool pending_run = false;
+    bool binding_inputs = false;
 
     std::vector<std::string> files;
     std::string preview_name;

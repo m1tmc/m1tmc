@@ -18,6 +18,7 @@ public:
     ExperimentFunction signature();
     nlohmann::json javascript();
     nlohmann::json interception();
+    std::string quoted();
     std::string name();
     std::string type();
     std::size_t count();
@@ -28,7 +29,6 @@ public:
 
 private:
     void spaces();
-    std::string quoted();
     nlohmann::json primary(unsigned depth);
     nlohmann::json call(const std::string& name, unsigned depth);
 

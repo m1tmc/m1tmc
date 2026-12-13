@@ -4,6 +4,7 @@
 
 #include "ui/localization/Localization.hpp"
 
+#include "control/ExperimentEvents.hpp"
 #include "control/ExperimentScript.hpp"
 #include "platform/Files.hpp"
 #include "ui/components/TuiLayout.hpp"
@@ -74,10 +75,11 @@ std::optional<std::int32_t> TuiScripts::execution_protocol() const {
 }
 
 bool TuiScripts::input_active() const {
-    return editing || naming || discarding || removing;
+    return editing || naming || binding_inputs || discarding || removing;
 }
 
 void TuiScripts::cancel_input() {
+    binding_inputs = false;
     pending_run = false;
     removing = false;
     removing_file.clear();
@@ -100,6 +102,24 @@ void TuiScripts::cancel_input() {
 }
 
 void TuiScripts::key(unsigned char value) {
+    if (binding_inputs) {
+        if (value == '\r' || value == '\n') {
+            const auto values = parse_experiment_inputs(input);
+
+            if (!values || name_input.failed()) {
+                message = name_input.failed() ? name_input.error() : values.error();
+                message_error = true;
+                return;
+            }
+
+            run_buffer(false, &*values);
+        } else {
+            name_key(value);
+        }
+
+        return;
+    }
+
     if (removing) {
         if (value == '\r' || value == '\n') {
             const auto current = read_script(access.directory / removing_file);
@@ -273,8 +293,8 @@ void TuiScripts::key(unsigned char value) {
 }
 
 void TuiScripts::paste(unsigned char value) {
-    if (naming) {
-        name_input.insert(input, name_cursor, value, MAXIMUM_SCRIPT_NAME_CHARACTERS);
+    if (naming || binding_inputs) {
+        name_input.insert(input, name_cursor, value, binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_CHARACTERS);
 
         if (name_input.failed()) {
             message = name_input.error();
@@ -285,7 +305,7 @@ void TuiScripts::paste(unsigned char value) {
 }
 
 void TuiScripts::escape(string_view sequence) {
-    if (naming) {
+    if (naming || binding_inputs) {
         tui_edit_text(input, name_cursor, sequence);
         return;
     }
@@ -552,7 +572,7 @@ const expected<ExperimentScript, string>& TuiScripts::analyze() const {
 bool TuiScripts::can_run(bool running) const {
     const auto& script = analyze();
 
-    if (!script || !access.run || !script->input_types.empty() || !script->event_input.empty()) {
+    if (!script || !access.run || (script->handlers.empty() && !script->event_input.empty())) {
         return false;
     }
 
@@ -564,6 +584,15 @@ bool TuiScripts::can_run(bool running) const {
         return true;
     }
 
+    if (!script->handlers.empty() && connection) {
+        const bool spatial = experiment_observes_spatial_events_only(*script);
+
+        return session &&
+            (connection->can_run_packet_handler() || (spatial && connection->can_observe_entities())) &&
+            connection->protocol == script->protocol_version &&
+            connection->state == script->handlers.front().state;
+    }
+
     return session && (!connection || (
         connection->ready &&
         connection->encrypted &&
@@ -573,7 +602,7 @@ bool TuiScripts::can_run(bool running) const {
     ));
 }
 
-void TuiScripts::run_buffer(bool save_first) {
+void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
     message_error = true;
 
     if (file_view || trace_view) {
@@ -593,7 +622,7 @@ void TuiScripts::run_buffer(bool save_first) {
     if (!can_run(running)) {
         if (access.snapshot && access.snapshot().active()) {
             message = community_messages().text("tui.scripts.a_script_is_already_running_stop_it_before_starting");
-        } else if (!script->input_types.empty() || !script->event_input.empty()) {
+        } else if (script->handlers.empty() && !script->event_input.empty()) {
             message = community_messages().text("tui.scripts.this_script_requires_bound_input_or_an_observed_event");
         } else {
             message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
@@ -625,11 +654,44 @@ void TuiScripts::run_buffer(bool save_first) {
         return;
     }
 
+    if (!script->input_types.empty() && !supplied) {
+        editing = false;
+        binding_inputs = true;
+        name_input.reset();
+        input.clear();
+        name_cursor = 0;
+        message_error = false;
+        message.clear();
+
+        for (const auto& [key, type] : script->input_types) {
+            message += key + " (" + type + ") ";
+        }
+
+        return;
+    }
+
+    const ExperimentInputs empty;
+    const auto& values = supplied ? *supplied : empty;
+
+    if (const auto checked = validate_experiment_inputs(*script, values); !checked) {
+        message = checked.error();
+        return;
+    }
+
+    const bool live = experiment_requires_session(*script) || experiment_inputs_require_session(values);
+
+    if (live && !session) {
+        message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
+        return;
+    }
+
     const auto previous = access.snapshot ? access.snapshot().run_id : 0;
-    message = access.run(experiment_requires_session(*script) ? *session : 0, text);
+    message = access.run(live ? *session : 0, text, values);
     message_error = access.snapshot && access.snapshot().run_id == previous;
 
     if (!message_error) {
+        binding_inputs = false;
+        input.clear();
         submitted_text = text;
         submitted_name = name + ".m1t";
         submitted_run = access.snapshot ? access.snapshot().run_id : 0;

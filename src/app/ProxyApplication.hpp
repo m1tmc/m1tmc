@@ -17,6 +17,7 @@ public:
     ProxyApplication& operator=(const ProxyApplication&) = delete;
 
     void run();
+    void run_program();
     void run_interactive(ProxySettings settings, const std::filesystem::path& settings_file, std::string message = {});
 
 private:
@@ -30,6 +31,15 @@ private:
 
     void on_started() override;
     void on_stopped() override;
+    void bind_program(std::uint64_t number, const PlayPacketEvent* first = nullptr);
+    void report_program();
+
+    boost::asio::steady_timer program_timer{context};
+    std::string program;
+    ExperimentInputs arguments;
+    ProtocolState program_state = ProtocolState::Play;
+    bool spatial_program = false;
+    std::uint64_t program_run = 0;
     void shutdown();
 
     std::unique_ptr<TerminalUi> tui;

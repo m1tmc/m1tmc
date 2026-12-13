@@ -294,6 +294,7 @@ add_library(m1tmc_workbench STATIC
     src/control/experiments/ExperimentExpression.cpp
     src/control/experiments/ExperimentFlow.cpp
     src/control/experiments/ExperimentRegion.cpp
+    src/control/experiments/ExperimentEvents.cpp
     src/control/experiments/ExperimentRunner.cpp
     src/control/experiments/ExperimentScript.cpp
     src/control/experiments/ExperimentTrace.cpp

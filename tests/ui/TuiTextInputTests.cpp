@@ -565,7 +565,7 @@ void test_script_unicode_persistence_and_overflow() {
     unsigned runs = 0;
     m1tmc::ScriptWorkspaceAccess access;
     access.directory = directory.root / "scripts-é";
-    access.run = [&runs](auto, auto) {
+    access.run = [&runs](auto, auto, const auto&) {
         ++runs;
 
         return string("started");

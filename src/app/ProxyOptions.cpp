@@ -96,6 +96,16 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
         options.tui = value == "on";
     } else if (option == "--capture") {
         options.capture_path = path(u8string(value.begin(), value.end()));
+    } else if (option == "--program") {
+        options.program_path = path(u8string(value.begin(), value.end()));
+    } else if (option == "--inputs") {
+        options.inputs_path = path(u8string(value.begin(), value.end()));
+    } else if (option == "--session") {
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), options.program_session);
+
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !options.program_session) {
+            return unexpected("Choose a positive session number.");
+        }
     } else if (option == "--script") {
         if (value.empty()) {
             return unexpected(community_messages().text("cli.options.script_path"));
@@ -228,6 +238,10 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
         if (option.starts_with("--capture-")) {
             capture_options_set = true;
         }
+    }
+
+    if (options.program_path.has_value() != (options.program_session != 0) || (options.inputs_path && !options.program_path)) {
+        return unexpected("Use --program with --session and optional --inputs.");
     }
 
     if (options.mode == ProxyMode::AgentIntercept && !options.agent_socket) {

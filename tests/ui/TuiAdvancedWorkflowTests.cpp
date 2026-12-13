@@ -47,7 +47,7 @@ void script_save_run_and_file_lifecycle() {
     ScriptWorkspaceAccess access;
     access.directory = directory.root;
     access.snapshot = [&] { return run; };
-    access.run = [&](std::uint64_t session, string_view source) {
+    access.run = [&](std::uint64_t session, string_view source, const auto&) {
         ++starts;
         accepted_source = source;
         ++run.run_id;
@@ -157,7 +157,7 @@ void script_readiness_and_name_editing() {
     unsigned starts = 0;
     ScriptWorkspaceAccess access;
     access.directory = directory.root;
-    access.run = [&](std::uint64_t session, string_view) {
+    access.run = [&](std::uint64_t session, string_view, const auto&) {
         require(session == 7, "Network scripts must retain the selected connection.");
 
         ++starts;

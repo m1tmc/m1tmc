@@ -92,6 +92,11 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             page.status_tones.push_back(TuiTone::Muted);
         }
 
+        if (!run->handlers.empty() && access.status) {
+            page.status.push_back(terminal_text(access.status(), 512));
+            page.status_tones.push_back(TuiTone::Muted);
+        }
+
         if (run->queued || run->write_failed) {
             page.status.push_back(community_messages().text("tui.scripts.transport_queued_written_failed_acceptance_unknown", {{"run_queued", to_string(run->queued)}, {"run_written", to_string(run->written)}, {"run_write_failed", to_string(run->write_failed)}}));
             page.status_tones.push_back(run->write_failed ? TuiTone::Error : TuiTone::Muted);
@@ -279,6 +284,9 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
     if (removing) {
         page.prompt = community_messages().text("tui.scripts.remove_working_buffer_is_retained", {{"removing_file", removing_file}});
         page.actions = {{community_messages().text("tui.scripts.enter_remove_file"), '\r', true, false, true}, {community_messages().text("tui.scripts.esc_keep_file"), TERMINAL_KEY_ESCAPE}};
+    } else if (binding_inputs) {
+        page.prompt = community_messages().text("tui.scripts.input_json") + input.substr(0, name_cursor) + '_' + input.substr(name_cursor);
+        page.actions = {{community_messages().text("tui.scripts.enter_run"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};
     } else if (naming) {
         page.prompt = string(pending_run ? community_messages().text("tui.scripts.save_and_run_as_without_m1t") : community_messages().text("tui.scripts.save_name_without_m1t")) + input.substr(0, name_cursor) + '_' + input.substr(name_cursor);
         page.actions = {{pending_run ? community_messages().text("tui.scripts.enter_save_and_run") : community_messages().text("tui.scripts.enter_save"), '\r'}, {community_messages().text("tui.workspace.esc_cancel"), TERMINAL_KEY_ESCAPE}};

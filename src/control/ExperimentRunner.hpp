@@ -86,6 +86,16 @@ struct ExperimentEventInvocation {
     bool eligible_session(const SessionSnapshot& session) const;
 };
 
+struct ExperimentEventStats {
+    std::uint64_t invoked = 0;
+    std::uint64_t filtered = 0;
+    std::uint64_t skipped = 0;
+    std::uint64_t dropped = 0;
+    std::uint64_t cooldown = 0;
+    std::size_t pending = 0;
+    std::string target_issue;
+};
+
 struct ExperimentSnapshot {
     std::uint64_t run_id = 0;
     std::uint64_t session = 0;
@@ -109,6 +119,9 @@ struct ExperimentSnapshot {
     std::shared_ptr<const ExperimentShownValues> shown_values;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
+    std::vector<ExperimentEventStats> handlers;
+    std::size_t handler_line = 0;
+
 
     bool active() const {
         return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
@@ -142,6 +155,7 @@ public:
     ExperimentPhase phase() const;
 
     std::function<void(std::uint64_t, const PlayPacketEvent&)> observer();
+    void observe_blocks(std::uint64_t session, const WorldBlockObservation& event);
     std::function<void(std::uint64_t)> closed_observer();
 
 private:

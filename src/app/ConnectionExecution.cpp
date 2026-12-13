@@ -85,6 +85,7 @@ void ConnectionService::start_experiments() {
         return;
     }
 
+    configure_block_observer();
     ProxyServer* server = proxy.get();
     campaign_replay_source = true;
     retained_campaign = {};
@@ -162,7 +163,7 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
     bool eligible = session.protocol.has_value();
 
     if (eligible && session.number) {
-        eligible = event ? event->eligible_session(session) : session.ready && session.encrypted && session.state == ProtocolState::Play;
+        eligible = event ? event->eligible_session(session) : session.can_run_packet_handler() || session.can_observe_entities();
     }
 
     if (!eligible) {

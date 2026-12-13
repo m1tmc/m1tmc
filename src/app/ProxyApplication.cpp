@@ -2,8 +2,10 @@
 
 #include "app/ProxyApplication.hpp"
 
+#include "control/ExperimentEvents.hpp"
 #include "ui/localization/Localization.hpp"
 #include "platform/SynchronizedOutput.hpp"
+#include "platform/Files.hpp"
 
 #include <csignal>
 #include <iostream>
@@ -50,10 +52,144 @@ void ProxyApplication::run() {
         start_ui();
     }
 
+    if (options.program_path) {
+        proxy->enable_history();
+        start_experiments();
+        run_program();
+    }
+
     proxy->start();
     context.run();
 
     shutdown();
+}
+
+void ProxyApplication::run_program() {
+    auto source = read_bounded_file(*options.program_path, MAXIMUM_PROGRAM_BYTES);
+
+    if (!source) {
+        throw runtime_error(source.error());
+    }
+
+    program = std::move(*source);
+    const auto parsed = parse_experiment_script(program);
+
+    if (!parsed) {
+        throw runtime_error(parsed.error());
+    }
+
+    if (options.inputs_path) {
+        const auto input = read_bounded_file(*options.inputs_path, MAXIMUM_SCRIPT_INPUT_BYTES);
+
+        if (!input) {
+            throw runtime_error(input.error());
+        }
+
+        auto values = parse_experiment_inputs(*input);
+
+        if (!values) {
+            throw runtime_error(values.error());
+        }
+
+        arguments = std::move(*values);
+    }
+
+    if (const auto valid = validate_experiment_inputs(*parsed, arguments); !valid) {
+        throw runtime_error(valid.error());
+    }
+
+    if (options.program_session) {
+        if (!parsed->handlers.empty()) {
+            program_state = parsed->handlers.front().state;
+            spatial_program = experiment_observes_spatial_events_only(*parsed);
+        }
+
+        set_packet_observer([this](uint64_t number, const PlayPacketEvent& event) {
+            if (number == options.program_session && !program_run) {
+                bind_program(number, &event);
+            }
+        });
+
+        SynchronizedOutput(cout) << "Waiting for session " << options.program_session << ". Press Ctrl+C to stop.\n";
+        cout.flush();
+        report_program();
+        return;
+    }
+
+    const auto accepted = start_script(0, program, nullptr, {}, arguments);
+
+    if (!accepted) {
+        throw runtime_error(accepted.error());
+    }
+
+    program_run = *accepted;
+    report_program();
+    context.run();
+
+    if (experiment->phase() == ExperimentPhase::Failed || experiment->phase() == ExperimentPhase::TimedOut) {
+        throw runtime_error(experiment->status());
+    }
+}
+
+void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* first) {
+    for (const auto& session : session_snapshots()) {
+        if (session.number != number || session.state != program_state || (!session.can_run_packet_handler() && !(spatial_program && session.can_observe_entities()))) {
+            continue;
+        }
+
+        const auto accepted = start_script(number, program, nullptr, {}, arguments);
+
+        if (!accepted) {
+            throw runtime_error(accepted.error());
+        }
+
+        program_run = *accepted;
+        set_packet_observer({});
+
+        if (first) {
+            experiment->observer()(number, *first);
+        }
+
+        break;
+    }
+}
+
+void ProxyApplication::report_program() {
+    if (!program_run) {
+        bind_program(options.program_session);
+    }
+
+    if (program_run) {
+        const auto view = script_snapshot();
+
+        if (view.run_id != program_run) {
+            return;
+        }
+
+        SynchronizedOutput(cout) << experiment->status() << '\n';
+        cout.flush();
+
+        if (!view.active()) {
+            if (!options.program_session) {
+                if (view.shown_values) {
+                    for (const auto& [line, entry] : *view.shown_values) {
+                        cout << "show [" << line << "] " << (entry->error.empty() ? entry->value.dump() : entry->error) << '\n';
+                    }
+                }
+
+                context.stop();
+            }
+
+            return;
+        }
+    }
+
+    program_timer.expires_after(program_run ? std::chrono::seconds(1) : std::chrono::milliseconds(100));
+    program_timer.async_wait([this](const error_code& error) {
+        if (!error) {
+            report_program();
+        }
+    });
 }
 
 void ProxyApplication::run_interactive(ProxySettings settings, const path& settings_file, string message) {

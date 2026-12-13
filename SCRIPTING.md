@@ -21,7 +21,7 @@ end
 show total
 ```
 
-This shows `115`. Statements occupy one line each. Blank lines and indentation are optional. Close each block with `end`. Names are case sensitive. Use 1 to 32 ASCII letters, digits or underscores and start with a letter or underscore.
+This shows `115`. Write one statement per line. An object in a declaration, assignment or show statement can span lines. Blank lines and indentation are optional. Close each block with `end`. Names are case sensitive. Use 1 to 32 ASCII letters, digits or underscores and start with a letter or underscore.
 
 ## Statements
 
@@ -61,6 +61,90 @@ end
 - Functions take up to 16 typed arguments by value and must return the declared type on every path. They can update their parameters and locals, use control flow and call earlier functions. They cannot capture outer state, recurse, perform packet operations, read live entities or start JavaScript. Pass an observed value as an argument.
 - Conditions require booleans. A `for each` loop takes a copy of the input list and checks the length and any item type before the body runs. `index(item)` starts at zero. `break` exits the innermost loop and `continue` advances it. The default ceiling is 16 iterations. An oversized list or a condition still true at the ceiling fails the run. Use an explicit limit and a sufficient step budget for longer loops.
 - `show` retains a bounded preview per source line. Repeated visits replace that line's preview. Trailing observations are evaluated at completion. An unavailable trailing value carries its own diagnostic. Use a typed assignment before further actions when a value is required.
+
+## Running a program
+
+Use `m1tmc script-check file.m1t` to validate source without enabling it. For local calculations and timers, run `m1tmc script-run file.m1t [inputs.json]`. The optional file contains one JSON object with exactly the declared input names and types. For example, `{"amount":3}` supplies `input amount number`. An input file cannot select a session or authorize an operation.
+
+To start a live program with the connection, add `--program file.m1t --session 1` and optionally `--inputs inputs.json` to the normal connection command. For example, this listens for a local client connecting to an offline-mode server.
+
+```text
+m1tmc --mode offline-intercept --program counter.m1t --session 1 127.0.0.1 auto localhost:25565
+```
+
+The number selects a connection in this process. The program waits for the selected session in its required protocol state. The CLI reports status while active. Ctrl+C stops the process, including the connection. A finished live program leaves the connection running.
+
+In **F6 Scripts**, select a compatible connection for live work, create a script and paste the complete program. Choose **Save and run** or save first and choose **Run**. If prompted, paste the input object and press Enter. Inspect status and the trace in Scripts. **Stop** cancels future work. The Scripts workspace runs one program at a time. Opening, checking or saving a program never subscribes it to events.
+
+## Event programs
+
+Put optional headers, inputs and functions first, followed by shared state and one or more handlers. Put all executable commands inside the handlers. This program counts original Play packets by direction and reports the counts every five seconds.
+
+```text
+state received = 0
+state sent = 0
+
+on packet clientbound
+    received = received + 1
+end
+
+on packet serverbound
+    sent = sent + 1
+end
+
+every 5s
+    show {
+        received: received,
+        sent: sent
+    }
+    received = 0
+    sent = 0
+end
+```
+
+Each event header takes the optional clauses below in the order shown. Use a positive integer followed by `ms`, `s` or `m` for a duration up to 24 hours.
+
+```text
+state name[: type] = expression
+
+on packet direction [id decimal-id] [in protocol-state] [field "path=value"] [options]
+on entity position [target expression] [options]
+on region region-json [target expression] [options]
+every duration [options]
+
+options = [as name] [policy queue|skip|latest] [limit count] [cooldown duration] [when boolean-expression]
+```
+
+Follow each header with a nonempty body and `end`. The read-only event value is named `event` unless renamed with `as`. A target expression can use inputs and shared state. The `when` expression can also use the event. A false filter consumes no invocation or cooldown. Handlers support the same functions, typed JavaScript calls, local variables, branches and bounded loops as ordinary programs.
+
+- Packet directions are `clientbound` or `s2c`, `serverbound` or `c2s` and `any`. Omit the ID to match all IDs in that direction. Only original received observations qualify. Injection, replay and delivery feedback do not trigger handlers. The event exposes packet data including `id`, `name`, `payload`, `decodeStatus` and available `fields`. A field condition requires a matching decoded value. Unknown packets can still be inspected as bytes.
+- The default protocol state is `play`. Packet handlers also accept `handshake`, `status`, `login` and `configuration`. All handlers in one program share one protocol state. Sending, awaiting later packets and setting network delay require an eligible Play connection. The triggering packet continues normal processing. Keep inline interception and replacement rules separate.
+- A timer first fires one interval after enablement. Its value has `event` equal to `"timer"`, a one-based `tick` and `intervalMs`. The monotonic schedule advances independently of invocation duration. Missed periods count as dropped and do not produce a burst of catch-up work. Timers without live dependencies can run locally.
+- Entity position events include `entity` (a live reference), `position` and observation metadata. Region events use a JSON object with the five keys in the example below. Bounds include the minimum and exclude the maximum. For `enter` and `leave`, the first position for a lifetime establishes membership. A crossing includes `previousPosition`. Use `localPlayer` to restrict these to the observed local player. For `block_change`, `block_interact` or `block_dig`, use integer bounds, `localPlayer` set to false and no entity target. Interact and dig report client attempts. They do not prove a block changed.
+
+```text
+on packet serverbound id 52 field "slotId=2" as slot policy queue limit 3 cooldown 500ms
+    show slot.fields
+end
+
+on region {"event":"enter","dimension":"overworld","minimum":[0,0,0],"maximum":[5,5,5],"localPlayer":false} target 42
+    show event.position
+end
+
+on entity position target select_entity("id:42") as move policy latest
+    show entity_state(move.entity)
+end
+```
+
+Omit `target` to accept all qualifying entities. A numeric ID follows that ID, including later reuse. A live reference belongs to one lifetime. A query or `persistent_entity("example.org", 25565, "12345678-1234-1234-1234-123456789abc")` resolves when a candidate is processed. A UUID must match the connected server. Unavailable and ambiguous selectors filter the candidate and report the reason. A stale live reference fails execution. Use `entity_state` to take an immutable snapshot. Snapshots cannot serve as live targets.
+
+### State, order and overload
+
+- State initializes once in declaration order on each enable. A successful invocation commits its changes together. Later invocations see that commit. Local variables, call outputs, loop bindings, matched packets and packet templates belong to one invocation. A final `show` can report a missing value without failing the invocation. Use an assignment when the value is required.
+- Invocations run serially within one instance. Waits and JavaScript calls keep that instance busy. Separate runners have independent schedules. Packet candidates are considered in declaration order, followed by position changes derived from the same observation. Field conditions, target resolution and `when` run at dispatch. A queued candidate can therefore be skipped or dropped before those checks.
+- `queue` is the default. It runs pending candidates in arrival order. The program holds at most 64 pending candidates, with at most 64 KiB of packet payload each. Overflow drops the incoming candidate. `skip` skips candidates when the program is running an invocation or has pending work. `latest` replaces that handler's waiting candidate and appends the replacement at its new arrival time. It never interrupts the running invocation.
+- A positive `limit` counts started invocations per handler. Omit it for continuous listening. Cooldown compares candidate arrival times with the last accepted arrival for that handler. Status distinguishes invoked, pending, skipped, cooldown, filtered and dropped counts. Replaced, oversized and discarded pending events count as dropped. The program completes when every handler reaches its limit.
+- Each invocation has its own execution, wait and send budgets. Live inputs and state share the retained value budget. Region tracking keeps at most 4096 entity positions. Observation loss that invalidates state, a required stale target, a failed command or a timeout ends the run. Stop, disconnection or a change of binding or protocol generation ends the instance and discards pending work. Already received Handshake and Login observations may finish in their immediate successor state on the same connection. No later generation can use them. Unfinished changes do not commit. Queued packets and completed side effects cannot be recalled. Re-enabling starts with fresh state. No state is saved to disk.
 
 ## Values and expressions
 

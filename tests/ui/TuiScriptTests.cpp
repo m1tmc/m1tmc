@@ -26,7 +26,7 @@ void test_script_editing_and_run_feedback() {
         return run;
     };
     string submitted;
-    access.run = [&](auto, std::string_view source) {
+    access.run = [&](auto, std::string_view source, const auto&) {
         submitted = source;
         ++run.run_id;
         run.phase = m1tmc::ExperimentPhase::Running;
@@ -135,6 +135,64 @@ void test_script_editing_and_run_feedback() {
 }
 
 void test_script_workspace() {
+    {
+        const auto directory = m1tmc::test::temporary_directory("m1tmc-script-events-");
+        boost::asio::io_context context;
+        ExperimentRunner runner(context, {}, {});
+        ScriptWorkspaceAccess access;
+        access.directory = directory;
+        access.snapshot = [&] { return runner.snapshot(); };
+        access.run = [&](auto session, string_view source, const ExperimentInputs& values) {
+            return runner.run(session, 772, source, nullptr, {}, values);
+        };
+        access.stop = [&] { return runner.stop(); };
+        access.status = [&] { return runner.status(); };
+
+        TuiScripts scripts(access);
+        scripts.open({});
+        scripts.key('n');
+        const string program = "protocol 772\ninput initial number\nstate count: number = initial\nevery 5ms as a_tick policy queue limit 1\n    count = count + 1\n    show count as number\nend\n";
+
+        for (char ch : program) {
+            scripts.paste(ch);
+        }
+
+        require(!runner.snapshot().run_id, "Pasting generated source cannot enable a listener.");
+        scripts.key(7);
+        scripts.paste('t');
+        scripts.key('\r');
+        require(scripts.input_active() && !runner.snapshot().run_id, "Save and run waits for declared inputs.");
+
+        for (char ch : string(R"({"initial":7})")) {
+            scripts.paste(ch);
+        }
+
+        scripts.key('\r');
+        context.run_for(std::chrono::milliseconds(200));
+        const auto result = runner.snapshot();
+        require(result.phase == ExperimentPhase::Completed && result.shown_values->at(6)->value == 8,
+            "The TUI must run the saved program with the supplied JSON inputs.");
+
+        scripts.key('n');
+        const string exported = "protocol 772\nstate count: number = 1\nevery 20ms as a_tick policy queue limit 2\n    count = (count + 1)\n    show count as number\nend\n";
+        m1tmc::test::paste_text(scripts, exported);
+        scripts.key(7);
+        scripts.paste('v');
+        scripts.key('\r');
+        context.restart();
+        context.run_for(std::chrono::milliseconds(400));
+
+        const auto visual = runner.snapshot();
+        require(
+            visual.run_id != result.run_id &&
+            visual.phase == ExperimentPhase::Completed &&
+            visual.shown_values->at(5)->value == 3,
+            "The TUI must run the complete exported timer counter unchanged."
+        );
+
+        std::filesystem::remove_all(directory);
+    }
+
     const auto directory = std::filesystem::temp_directory_path() / ("m1tmc-script-ui-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(directory);
 
@@ -149,7 +207,7 @@ void test_script_workspace() {
 
         return source.empty() ? "Empty" : "Valid";
     };
-    access.run = [&](auto session, std::string_view source) {
+    access.run = [&](auto session, std::string_view source, const auto&) {
         const auto parsed = m1tmc::parse_experiment_script(source);
 
         require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");

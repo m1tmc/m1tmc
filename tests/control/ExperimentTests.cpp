@@ -386,6 +386,8 @@ int main() {
         test_await_timeout_and_stop();
         test_packet_input_values();
         test_native_inputs();
+        test_event_programs();
+        test_entity_programs();
         test_packet_event_state();
         test_handshake_packet_handlers();
         test_owned_login_packet_handlers();

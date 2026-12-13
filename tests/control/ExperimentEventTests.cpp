@@ -7,6 +7,238 @@
 
 namespace m1tmc::test::experiments {
 
+void test_event_programs() {
+    using namespace std::chrono_literals;
+    const string program = R"(input amount number
+function add(a: number, b: number) -> number
+    return a + b
+end
+state received = 0
+state sent = 0
+
+on packet clientbound
+    let increment = amount
+    received = add(received, increment)
+end
+
+on packet serverbound id 52 as slot when slot.id == 52
+    let increment = amount
+    sent = sent + increment
+end
+
+every 60ms limit 1
+    show {
+        received: received,
+        sent: sent
+    }
+    received = 0
+    sent = 0
+end
+)";
+
+    const auto parsed = parse_experiment_script(program);
+    require(parsed && parsed->handlers.size() == 3, parsed ? "Expected three handlers." : parsed.error());
+    require(!parse_experiment_script("every 1s\nlet local = 1\nend\nevery 2s\nshow local\nend"), "Handler locals must be lexical.");
+    require(!parse_experiment_script("every 0s\nshow 1\nend"), "A timer must advance.");
+    require(!parse_experiment_script("on packet any in login\nsend c2s 52 0001\nend"), "Non-Play handlers cannot send.");
+    require(!parse_experiment_script("on packet any\nintercept c2s 52 500 as p drop\nend"), "Inline interception remains a standalone rule.");
+
+    boost::asio::io_context context;
+    PlayPacketEventSource source;
+    SessionSnapshot session{7, ProtocolState::Play, 772, true, true};
+    session.identity = source.identity();
+    session.protocol_generation = 3;
+    ExperimentRunner runner(context, {}, {}, {}, {}, [&](auto) { return std::optional{session}; });
+    const auto publish = [&](unsigned value, PacketDirection direction = PacketDirection::ClientToServer) {
+        const auto id = direction == PacketDirection::ClientToServer ? 52 : 65535;
+        auto event = source.make_received_event({id, {std::byte{0}, static_cast<std::byte>(value)}}, {772, ProtocolState::Play, direction});
+        event.protocol_generation = session.protocol_generation;
+        runner.observer()(7, event);
+    };
+
+    const auto enabled = runner.run(7, 772, program, nullptr, {}, {{"amount", 2}});
+    require(runner.snapshot().active(), enabled);
+
+    publish(3, PacketDirection::ServerToClient);
+    publish(1);
+    publish(2);
+    context.run_for(150ms);
+
+    const auto result = runner.snapshot();
+    require(result.shown_values && result.shown_values->contains(19), runner.status());
+    require(result.shown_values->at(19)->value == nlohmann::json{{"received", 2}, {"sent", 4}}, "Timer must see committed state from both directions.");
+    require(result.session_values && result.session_values->size() == 2 && result.session_values->at("state:received").at("value") == 0,
+        "Only shared state survives the timer invocation.");
+
+    runner.stop();
+    const string overload = R"(state last = 0
+on packet serverbound policy skip
+    wait 30
+end
+on packet serverbound policy latest
+    last = event.payload[1]
+end
+on packet serverbound policy queue cooldown 1s
+    show event.id
+end
+)";
+
+    runner.run(7, 772, overload);
+    publish(1);
+    publish(2);
+    publish(3);
+    const auto waiting = runner.snapshot();
+    require(waiting.handlers.size() == 3 && waiting.handlers[1].pending == 1 && waiting.handlers[1].dropped == 2, runner.status());
+
+    context.restart();
+    context.run_for(120ms);
+    const auto counts = runner.snapshot();
+
+    require(counts.handlers[0].skipped == 2 && counts.handlers[2].cooldown == 2 && counts.handlers[2].invoked == 1, runner.status());
+    require(counts.session_values && counts.session_values->at("state:last").at("value") == 3, "Latest-only must replace pending events with owned observations.");
+
+    for (unsigned i = 0; i < 80; ++i) {
+        publish(1);
+    }
+
+    runner.stop();
+    require(!runner.snapshot().handlers[1].pending, "Stop clears pending events.");
+
+    runner.run(7, 772, "state n = 0\non packet serverbound\nn = n + 1\nwait 100\nend");
+    for (unsigned i = 0; i < 80; ++i) {
+        publish(1);
+    }
+
+    const auto full = runner.snapshot();
+    require(full.handlers[0].pending == 64 && full.handlers[0].dropped == 16, "The bounded FIFO must count overflow.");
+    context.restart();
+    context.run_for(30ms);
+    runner.stop();
+    require(runner.snapshot().session_values->at("state:n").at("value") == 0, "Cancellation must not commit an unfinished assignment.");
+
+    runner.run(7, 772, "state n = 10\non packet serverbound\nn = n + 1\nlet invalid = 1 / (n - 11)\nend");
+    publish(1);
+    context.restart();
+    context.run_for(100ms);
+    const auto failed = runner.snapshot();
+    require(failed.phase == ExperimentPhase::Failed && failed.failure_source_line == 4 && failed.session_values->at("state:n").at("value") == 10,
+        "Re-enabling starts fresh and failed work preserves the last commit.");
+
+    runner.run(7, 772, "on packet any\nwait 1000\nend");
+    ExperimentRunner independent(context, {}, {});
+    independent.run(0, 772, "every 5ms limit 1\nshow 123\nend");
+    publish(2);
+    context.restart();
+    context.run_for(50ms);
+    require(independent.phase() == ExperimentPhase::Completed && runner.snapshot().active(), "Another program can finish during a wait.");
+
+    ++session.protocol_generation;
+    context.run_for(160ms);
+    require(runner.phase() == ExperimentPhase::Failed, "Changing generation stops a subscription during a wait.");
+
+    const auto packet = *decode_minecraft_packet(*encode_handshake_packet({772, "example", 25565, HandshakeIntent::Status}));
+
+    for (const unsigned advance : {1, 2}) {
+        session.state = ProtocolState::Handshake;
+        session.protocol_generation = 0;
+        session.ready = false;
+        session.encrypted = false;
+        runner.run(7, 772, "on packet serverbound in handshake\nshow event.id\nend");
+        auto input = source.make_received_event(packet, {772, ProtocolState::Handshake, PacketDirection::ClientToServer});
+        input.protocol_generation = 0;
+        runner.observer()(7, input);
+        session.state = ProtocolState::Status;
+        session.protocol_generation = advance;
+        context.restart();
+        context.run_for(150ms);
+
+        if (advance == 1) {
+            require(runner.phase() == ExperimentPhase::Completed && runner.snapshot().handlers.front().invoked == 1, runner.status());
+        } else {
+            require(runner.phase() == ExperimentPhase::Failed && !runner.snapshot().shown_values, "An owned Handshake cannot cross more than one generation.");
+        }
+    }
+}
+
+void test_entity_programs() {
+    using namespace std::chrono_literals;
+    boost::asio::io_context context;
+    PlayPacketEventSource source;
+    SessionSnapshot session{7, ProtocolState::Play, 772, true, true};
+    session.identity = source.identity();
+    session.protocol_generation = 3;
+    EntityRecord entity;
+    entity.id = 42;
+    entity.generation = 1;
+    entity.protocol = 772;
+    entity.world = 2;
+    entity.uuid = "12345678-1234-1234-1234-123456789abc";
+    size_t matches = 0;
+
+    ExperimentRunner runner(context, {}, {}, {}, {}, [&](auto) { return std::optional{session}; }, [&](auto, auto) { return std::optional{entity}; }, {}, {},
+        [&](auto, auto filter, auto scope) {
+            EntitySnapshot view;
+            view.enabled = true;
+            view.session = session.identity;
+            view.protocol_generation = session.protocol_generation;
+            view.matches = matches;
+            view.entries.push_back(entity);
+            require(filter == "id:42" || (filter == "uuid:" + *entity.uuid && !scope.empty()), "Use the server-scoped tracker for persistent targets.");
+            return view;
+        });
+
+    const auto move = [&](double x) {
+        auto event = source.make_received_event({65535, {}}, {772, ProtocolState::Play, PacketDirection::ServerToClient});
+        event.protocol_generation = session.protocol_generation;
+        EntityPosition position;
+        position.x = x;
+        position.sequence = event.sequence;
+        entity.position = position;
+        auto batch = std::make_shared<EntitySpatialBatch>();
+        batch->world = entity.world;
+        batch->dimension = "overworld";
+        batch->changes.push_back({entity.id, entity.generation, false, position, true});
+        event.entities = batch;
+        runner.observer()(7, event);
+        context.restart();
+        context.run_for(25ms);
+    };
+
+    const auto message = runner.run(7, 772, R"script(on entity position target persistent_entity("example.org", 25565, "12345678-1234-1234-1234-123456789abc")
+    show entity_state(event.entity)
+end
+on region {"event":"enter","dimension":"overworld","minimum":[0,0,0],"maximum":[5,5,5],"localPlayer":false} target 42
+    show event.position
+end
+on entity position target select_entity("id:42")
+    show event.entity
+end
+)script");
+    require(runner.snapshot().active(), message);
+    move(-1);
+    require(runner.status().contains("unavailable"), runner.status());
+    matches = 2;
+    move(-2);
+    require(runner.status().contains("Ambiguous"), runner.status());
+    matches = 1;
+    move(1);
+
+    const auto view = runner.snapshot();
+    require(view.handlers[0].invoked == 1 && view.handlers[1].invoked == 1 && view.handlers[2].invoked == 1, runner.status());
+    const auto reference = view.shown_values->at(8)->value;
+    require(view.shown_values->at(2)->value.at("position").at(0) == 1 && reference.at("lifetime") == "1", "Snapshots and references have different identities.");
+
+    ++entity.generation;
+    move(2);
+    require(runner.snapshot().shown_values->at(8)->value.at("lifetime") == "2" && view.shown_values->at(2)->value.at("position").at(0) == 1,
+        "Fresh resolution follows the UUID while earlier observations remain immutable.");
+    runner.stop();
+
+    runner.run(7, 772, "input ref object\non entity position target ref\nshow event\nend", nullptr, {}, {{"ref", reference}});
+    move(3);
+    require(runner.phase() == ExperimentPhase::Failed, "Reusing an ID must not rebind the original live reference.");
+}
+
 void test_packet_event_state() {
     using nlohmann::json;
     boost::asio::io_context context;

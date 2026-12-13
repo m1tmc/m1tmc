@@ -120,7 +120,30 @@ struct ExperimentFunction {
     std::vector<ExperimentStep> steps;
 };
 
+enum class ExperimentEventKind { Packet, Region, Entity, Timer };
+enum class ExperimentScheduling { Queue, Skip, Latest };
+
+struct ExperimentHandler {
+    ExperimentEventKind kind = ExperimentEventKind::Packet;
+    ExperimentScheduling policy = ExperimentScheduling::Queue;
+    std::size_t line = 0;
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::string name = "event";
+    std::optional<PacketDirection> direction;
+    std::optional<std::int32_t> identifier;
+    ProtocolState state = ProtocolState::Play;
+    std::string field;
+    std::optional<ExperimentRegion> region;
+    std::optional<nlohmann::json> target;
+    std::optional<nlohmann::json> filter;
+    std::uint64_t interval_ms = 0;
+    std::uint64_t cooldown_ms = 0;
+    std::size_t limit = 0;
+};
+
 struct ExperimentScript {
+    std::vector<ExperimentHandler> handlers;
     std::map<std::string, ExperimentFunction> functions;
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
@@ -137,6 +160,7 @@ std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohm
 nlohmann::json experiment_region_value(const ExperimentRegion& region);
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
+std::expected<ExperimentInputs, std::string> parse_experiment_inputs(std::string_view text);
 bool experiment_requires_session(const ExperimentScript& script);
 bool experiment_inputs_require_session(const ExperimentInputs& inputs);
 std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs);

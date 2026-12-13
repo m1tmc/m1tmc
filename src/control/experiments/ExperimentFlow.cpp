@@ -43,9 +43,16 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
     std::istringstream input{string(text)};
     string line;
     size_t number = 0;
+    size_t physical_line = 0;
+    string continued;
+    int braces = 0;
 
     while (std::getline(input, line)) {
-        ++number;
+        ++physical_line;
+
+        if (continued.empty()) {
+            number = physical_line;
+        }
 
         const auto error = [number](const string& reason) {
             return unexpected("Line " + std::to_string(number) + ": " + reason);
@@ -63,6 +70,35 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
 
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
 
+        if (braces || line.starts_with("show ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
+            bool quoted = false;
+            bool escaped = false;
+
+            for (const char ch : line) {
+                if (escaped) {
+                    escaped = false;
+                } else if (quoted && ch == '\\') {
+                    escaped = true;
+                } else if (ch == '"') {
+                    quoted = !quoted;
+                } else if (!quoted && ch == '{') {
+                    ++braces;
+                } else if (!quoted && ch == '}' && braces) {
+                    --braces;
+                }
+            }
+
+            if (braces) {
+                continued += line + " ";
+                continue;
+            }
+
+            if (!continued.empty()) {
+                line = continued + line;
+                continued.clear();
+            }
+        }
+
         if (lines.size() == MAXIMUM_SCRIPT_STATEMENTS) {
             return error("Script exceeds 256 source statements.");
         }
@@ -73,7 +109,8 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         string extra;
         tokens >> action;
 
-        const bool large_value = blocks.empty() && (action == "javascript" || action == "store" || action == "let");
+        const bool handler_body = blocks.size() == 1 && blocks.front().kind == "handler";
+        const bool large_value = (blocks.empty() || handler_body) && (action == "javascript" || action == "store" || action == "let");
 
         if (line.size() > MAXIMUM_SOURCE_LINE_BYTES && !large_value) {
             return error("Line exceeds 8192 bytes.");
@@ -93,6 +130,19 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
         }
 
+        if (action == "endhandler") {
+            return error("Close an event handler with end.");
+        }
+
+        if (action == "on" || action == "every") {
+            if (!blocks.empty()) {
+                return error("Declare event handlers at the top level.");
+            }
+
+            blocks.push_back({index, "handler"});
+            continue;
+        }
+
         if (action == "endfunction") {
             return error("Close a function with end.");
         }
@@ -109,7 +159,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             action == "repeat" ||
             action == "foreach" ||
             action == "while-input") {
-            if (blocks.size() == MAXIMUM_CONTROL_DEPTH) {
+            if (blocks.size() == MAXIMUM_CONTROL_DEPTH + (!blocks.empty() && blocks.front().kind == "handler")) {
                 return error("Control blocks exceed 8 levels.");
             }
 
@@ -181,9 +231,13 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
 
             blocks.pop_back();
-        } else if (action == "packet" && !blocks.empty()) {
+        } else if (action == "packet" && !blocks.empty() && !handler_body) {
             return error("Declare packet templates outside control blocks.");
         }
+    }
+
+    if (braces) {
+        return unexpected("Line " + std::to_string(number) + ": unclosed object.");
     }
 
     if (!blocks.empty()) {
