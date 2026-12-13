@@ -76,6 +76,49 @@ show rows
     require(!parse_experiment_script("dataset a table \"t\" (\"x\": number)\nintercept c2s 52 500 as p pass"), "Inline rules must stay isolated.");
 }
 
+void preparation(const std::filesystem::path& file) {
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+    ProgramAccess access;
+    access.datasets["samples"] = file;
+    const string source = R"(input amount number
+dataset samples table "stats" ("value": integer)
+every 20ms limit 1
+    insert samples {value: amount}
+end
+)";
+    auto permission = std::make_shared<std::atomic<bool>>(true);
+    const auto message = runner.run(0, 772, source, nullptr, permission, {{"amount", 7}}, access, ExperimentStart::Prepare);
+    require(runner.snapshot().preparing, message);
+
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (!runner.snapshot().datasets.ready && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+
+    std::this_thread::sleep_for(40ms);
+    context.poll();
+    const auto prepared = runner.snapshot();
+    require(prepared.datasets.ready && !prepared.datasets.accepted && !prepared.handlers.front().invoked, "Preparation must not start timers or insert rows.");
+
+    context.restart();
+    require(runner.activate().value_or(false) && !runner.activate(), "A prepared definition can activate only once.");
+    context.run_for(1s);
+    const auto done = runner.snapshot();
+    require(done.phase == ExperimentPhase::Completed && done.datasets.committed == 1 && !done.outputs_pending(), done.message);
+
+    runner.run(0, 772, "show 1", nullptr, permission, {}, {}, ExperimentStart::Prepare);
+    permission->store(false);
+    require(!runner.activate(), "Revocation must win over deferred activation.");
+    runner.stop();
+
+    require(!parse_experiment_script("on packet any\nwebhook \"out\" http event\nend"), "Whole packets cannot be posted directly.");
+    require(!parse_experiment_script("on packet any\nwebhook \"out\" http {v: event.payload}\nend"), "Packet payloads require protection in textual programs.");
+    require(!parse_experiment_script("on packet any\nlet copy = event\nwebhook \"out\" http copy\nend"), "Aliasing a whole packet must preserve the outbound check.");
+    require(parse_experiment_script("every 1s\nwebhook \"out\" http {n: event.tick}\nend").has_value(), "Timer metadata is available to output programs.");
+    require(parse_experiment_script("on packet any\nwebhook \"out\" http {v: event.payloadSize}\nend").has_value(), "Packet size is selectable metadata.");
+}
+
 void delivery() {
     boost::asio::io_context context;
     ExperimentRunner first(context, {}, {});
@@ -89,11 +132,12 @@ void delivery() {
     require(!validate_destination({WebhookKind::Http, "http://127.0.0.1/", "bad\r\nvalue"}), "Credentials must fit on one header line.");
 
     std::atomic<bool> attempted = false;
+    std::atomic<bool> release = false;
     access.destinations["updates"] = {WebhookKind::Http, 1000, false, [&](const auto&, const auto&, const auto& cancelled) {
         attempted = true;
         const auto deadline = std::chrono::steady_clock::now() + 2s;
 
-        while (!cancelled && std::chrono::steady_clock::now() < deadline) {
+        while (!release && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(1ms);
         }
 
@@ -111,6 +155,12 @@ void delivery() {
     require(limited.phase == ExperimentPhase::Failed && limited.deliveries.throttled == 1 && first.snapshot().active(), "Independent programs share destination rate limits.");
 
     first.stop();
+    const auto stopping = first.snapshot();
+    require(!stopping.active() && stopping.outputs_pending(), "Stopping must retain unresolved delivery evidence.");
+    first.run(0, 772, "show 1");
+    require(first.snapshot().run_id == stopping.run_id, "A pending delivery cannot be overwritten by a new program.");
+
+    release = true;
     const auto deadline = std::chrono::steady_clock::now() + 2s;
 
     while (first.snapshot().deliveries.pending() && std::chrono::steady_clock::now() < deadline) {
@@ -210,6 +260,7 @@ int main() {
     return m1tmc::test::run([] {
         const auto directory = m1tmc::test::temporary_directory("m1tmc-program-");
 
+        preparation(directory / "prepared.sqlite");
         storage(directory / "samples.sqlite");
         handlers(directory / "slots.sqlite");
         delivery();

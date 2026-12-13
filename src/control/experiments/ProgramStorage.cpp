@@ -460,7 +460,7 @@ public:
         change.next();
     }
 
-    void write(const std::vector<DatasetRow>& rows, const std::atomic<bool>& cancelled) {
+    bool write(const std::vector<DatasetRow>& rows, const std::atomic<bool>& cancelled) {
         execute(db, "BEGIN IMMEDIATE");
 
         try {
@@ -469,7 +469,8 @@ public:
 
             for (const auto& row : rows) {
                 if (cancelled) {
-                    throw runtime_error("Dataset batch cancelled.");
+                    execute(db, "ROLLBACK");
+                    return false;
                 }
 
                 int index = 0;
@@ -493,6 +494,7 @@ public:
             update("collecting", committed + rows.size());
             execute(db, "COMMIT");
             committed += rows.size();
+            return true;
         } catch (...) {
             sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
             throw;
@@ -650,7 +652,10 @@ struct ProgramStorage::Worker {
                 }
 
                 lock.unlock();
-                output.write(batch, cancelled);
+                if (!output.write(batch, cancelled)) {
+                    break;
+                }
+
                 lock.lock();
                 status.committed += batch.size();
 
@@ -684,7 +689,17 @@ struct ProgramStorage::Worker {
             }
         }
 
+        outputs.clear();
+        opened.clear();
+
         std::lock_guard lock(mutex);
+        if (cancelled) {
+            status.cancelled = status.accepted - status.committed;
+        } else {
+            status.failed = status.accepted - status.committed;
+        }
+
+        requests.clear();
         status.closed = true;
     }
 };
@@ -695,7 +710,13 @@ ProgramStorage::ProgramStorage(DatasetDefinitions definitions, DatasetLocations 
 
 ProgramStorage::~ProgramStorage() {
     finish(true);
-    worker->thread.join();
+    join();
+}
+
+void ProgramStorage::join() {
+    if (worker->thread.joinable()) {
+        worker->thread.join();
+    }
 }
 
 std::expected<void, string> ProgramStorage::insert(DatasetRow row) {

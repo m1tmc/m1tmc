@@ -6,6 +6,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -52,6 +53,12 @@ struct DatasetStatus {
     std::size_t line = 0;
     bool ready = false;
     bool closed = false;
+    std::uint64_t cancelled = 0;
+    std::uint64_t failed = 0;
+
+    std::uint64_t pending() const {
+        return accepted - committed - cancelled - failed;
+    }
 };
 
 struct DatasetRow {
@@ -70,6 +77,7 @@ public:
     std::optional<nlohmann::json> take_result();
     DatasetStatus status() const;
     void finish(bool cancel, nlohmann::json stats = {});
+    void join();
 
 private:
     struct Worker;
@@ -124,6 +132,7 @@ struct WebhookBinding {
     int interval_ms;
     bool retry_uncertain;
     WebhookAttempt attempt;
+    std::string destination = {};
 };
 
 std::expected<void, std::string> validate_destination(const WebhookDestination& destination);
@@ -145,7 +154,8 @@ public:
     DeliveryQueue();
     ~DeliveryQueue();
     bool begin(const std::string& run, std::map<std::string, WebhookBinding> bindings);
-    void end(const std::string& run);
+    std::shared_future<DeliveryStats> end(const std::string& run);
+    bool authorized(const std::string& run) const;
     void enable(const std::string& connection);
     bool submit(const std::string& run, const std::string& node, const std::string& connection, WebhookKind kind, std::string body);
     DeliveryStats stats(const std::string& run = {}) const;

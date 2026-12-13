@@ -15,7 +15,9 @@ public:
     nlohmann::json observe(const ExperimentStep& step, const Evaluate& evaluate);
     std::expected<std::string, std::string> output(const ExperimentStep& step, const Evaluate& evaluate);
     void stop(bool cancel, const ExperimentEvents* events = nullptr);
+    void wait_for_outputs();
     bool pending() const;
+    bool authorized() const;
     void snapshot(ExperimentSnapshot& snapshot) const;
     std::unique_ptr<ProgramStorage> storage;
 
@@ -26,12 +28,15 @@ private:
 
     DatasetDefinitions datasets;
     WebhookRequirements webhooks;
+    std::map<std::string, std::string> destinations;
     std::map<std::string, TemporalDefinition> definitions;
     bool scheduled = false;
     std::shared_ptr<DeliveryQueue> queue;
     std::string run;
     bool delivery_ended = false;
     DeliveryStats receipts;
+    std::shared_future<DeliveryStats> final_receipts;
+    DeliveryStats delivery_status() const;
     DatasetStatus mapping;
     std::map<std::size_t, std::string> nodes;
     TemporalHistory temporal;

@@ -184,6 +184,7 @@ nlohmann::json experiment_region_value(const ExperimentRegion& region);
 
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
 std::expected<ExperimentInputs, std::string> parse_experiment_inputs(std::string_view text);
+bool webhook_expression_allowed(const nlohmann::json& expression);
 bool experiment_requires_session(const ExperimentScript& script);
 bool experiment_inputs_require_session(const ExperimentInputs& inputs);
 std::expected<void, std::string> validate_experiment_inputs(const ExperimentScript& script, const ExperimentInputs& inputs);

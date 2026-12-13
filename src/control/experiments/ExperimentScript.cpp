@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <set>
@@ -38,7 +39,151 @@ using std::uint64_t;
 using std::unexpected;
 using std::vector;
 
+bool webhook_expression_allowed(const json& expression) {
+    if (expression.contains("fields")) {
+        return std::ranges::all_of(expression.at("fields"), webhook_expression_allowed);
+    }
+
+    if (expression.contains("object") || expression.contains("literal") || expression.contains("bytes")) {
+        return true;
+    }
+
+    const auto* selection = &expression;
+    string path;
+
+    while (selection->contains("input") && (selection->contains("get") || selection->contains("access"))) {
+        if (selection->contains("get")) {
+            const auto type = selection->value("type", "");
+
+            if (selection->at("input").contains("packet") && type != "string" && type != "number" && type != "boolean") {
+                return false;
+            }
+
+            path = selection->at("get").get<string>() + path;
+        } else if (selection->at("access").is_string()) {
+            path = "/" + selection->at("access").get<string>() + path;
+        } else {
+            break;
+        }
+
+        selection = &selection->at("input");
+    }
+
+    if (selection->contains("packet")) {
+        static const std::set<string> metadata{
+            "/decodeStatus",
+            "/direction",
+            "/elapsedUs",
+            "/id",
+            "/intervalMs",
+            "/name",
+            "/payloadSize",
+            "/protocolVersion",
+            "/sequence",
+            "/sessionId",
+            "/state",
+            "/tick",
+            "/timestampUnixUs"
+        };
+
+        if (metadata.contains(path)) {
+            return true;
+        }
+
+        const auto prefix = path.find('/', 1);
+
+        if (prefix == string::npos || prefix + 1 == path.size()) {
+            return false;
+        }
+
+        const auto section = path.substr(0, prefix);
+
+        if (section != "/fields" && section != "/exactFields" && section != "/entity") {
+            return false;
+        }
+
+        std::ranges::transform(path, path.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+        for (const auto* key : {"password", "token", "secret", "signature", "payload", "encrypt", "certificate"}) {
+            if (path.contains(key)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return expression.is_primitive() || std::ranges::all_of(expression, webhook_expression_allowed);
+}
+
 namespace {
+
+void collect_references(const json& expression, std::set<string>& references) {
+    if (expression.is_primitive() || expression.contains("literal") || expression.contains("object") || expression.contains("bytes")) {
+        return;
+    }
+
+    for (const auto* key : {"state", "variable", "iteration"}) {
+        if (expression.contains(key) && expression.at(key).is_string()) {
+            references.insert(expression.at(key).get<string>());
+        }
+    }
+
+    for (const auto& child : expression) {
+        collect_references(child, references);
+    }
+}
+
+expected<void, string> validate_webhook_values(const vector<ExperimentStep>& steps) {
+    std::map<string, std::set<string>> dependents;
+    std::set<string> restricted;
+    vector<string> pending;
+
+    for (const auto& step : steps) {
+        if (!step.input || (step.action != ExperimentAction::Store &&
+            step.action != ExperimentAction::Let &&
+            step.action != ExperimentAction::ForEach &&
+            step.action != ExperimentAction::Temporal)) {
+            continue;
+        }
+
+        if (!webhook_expression_allowed(*step.input)) {
+            pending.push_back(step.name);
+        }
+
+        std::set<string> references;
+        collect_references(*step.input, references);
+
+        for (const auto& name : references) {
+            dependents[name].insert(step.name);
+        }
+    }
+
+    while (!pending.empty()) {
+        auto name = std::move(pending.back());
+        pending.pop_back();
+
+        if (restricted.insert(name).second) {
+            const auto& targets = dependents[name];
+            pending.insert(pending.end(), targets.begin(), targets.end());
+        }
+    }
+
+    for (const auto& step : steps) {
+        if (step.action != ExperimentAction::Webhook) {
+            continue;
+        }
+
+        std::set<string> references;
+        collect_references(*step.input, references);
+
+        if (!webhook_expression_allowed(*step.input) || std::ranges::any_of(references, [&](const auto& name) { return restricted.contains(name); })) {
+            return unexpected("Line " + to_string(step.line) + ": Select individual nonsensitive packet fields for a webhook.");
+        }
+    }
+
+    return {};
+}
 
 constexpr size_t maximum_templates = 32;
 constexpr size_t maximum_variables = 32;
@@ -2013,7 +2158,21 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
 
     ScriptParser parser;
     try {
-        return parser.parse(*expanded);
+        auto script = parser.parse(*expanded);
+
+        if (script && !script->webhooks.empty()) {
+            if (const auto result = validate_webhook_values(script->steps); !result) {
+                return unexpected(result.error());
+            }
+
+            for (const auto& [name, function] : script->functions) {
+                if (const auto result = validate_webhook_values(function.steps); !result) {
+                    return unexpected(result.error());
+                }
+            }
+        }
+
+        return script;
     } catch (const std::invalid_argument& error) {
         return unexpected("Line " + to_string(parser.current_line) + ": " + error.what());
     } catch (const json::exception& error) {

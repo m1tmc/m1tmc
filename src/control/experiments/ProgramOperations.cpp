@@ -27,7 +27,10 @@ std::expected<void, string> ProgramOperations::start(const ExperimentScript& pro
             return unexpected("Authorize a matching named destination for " + name + ".");
         }
 
-        bindings.emplace(name, access.destinations.at(name));
+        const auto& binding = access.destinations.at(name);
+        const auto& destination = binding.destination.empty() ? name : binding.destination;
+        destinations.emplace(name, destination);
+        bindings.emplace(destination, binding);
     }
 
     datasets = program.datasets;
@@ -315,7 +318,7 @@ std::expected<string, string> ProgramOperations::output(const ExperimentStep& st
         return reject(body.error());
     }
 
-    if (!queue->submit(run, node(step.line), step.name, kind, std::move(*body))) {
+    if (!queue->submit(run, node(step.line), destinations.at(step.name), kind, std::move(*body))) {
         return reject("Delivery was throttled, disabled or the queue is full.");
     }
 
@@ -346,7 +349,7 @@ void ProgramOperations::stop(bool cancel, const ExperimentEvents* events) {
 
     if (queue && !delivery_ended && (cancel || !queue->stats(run).pending())) {
         delivery_ended = true;
-        queue->end(run);
+        final_receipts = queue->end(run);
         receipts = queue->stats(run);
 
         if (!receipts.pending()) {
@@ -355,8 +358,30 @@ void ProgramOperations::stop(bool cancel, const ExperimentEvents* events) {
     }
 }
 
+void ProgramOperations::wait_for_outputs() {
+    if (storage) {
+        storage->join();
+    }
+
+    if (final_receipts.valid()) {
+        final_receipts.wait();
+    }
+}
+
+bool ProgramOperations::authorized() const {
+    return !queue || queue->authorized(run);
+}
+
+DeliveryStats ProgramOperations::delivery_status() const {
+    if (final_receipts.valid() && final_receipts.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        return final_receipts.get();
+    }
+
+    return delivery_ended ? receipts : queue ? queue->stats(run) : DeliveryStats{};
+}
+
 bool ProgramOperations::pending() const {
-    return (storage && !storage->status().closed) || (queue && queue->stats(run).pending());
+    return (storage && !storage->status().closed) || delivery_status().pending();
 }
 
 void ProgramOperations::snapshot(ExperimentSnapshot& snapshot) const {
@@ -366,7 +391,8 @@ void ProgramOperations::snapshot(ExperimentSnapshot& snapshot) const {
     datasets.rejected = mapping.rejected;
     datasets.issue = mapping.issue;
     datasets.unavailable = mapping.unavailable;
-    snapshot.deliveries = queue ? queue->stats(run) : receipts;
+    snapshot.deliveries = delivery_status();
+    snapshot.storage_open = storage && !datasets.closed;
     snapshot.histories = temporal.snapshot();
     snapshot.temporal = temporal.stats;
 }

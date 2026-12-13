@@ -33,6 +33,8 @@ enum class ExperimentPhase {
     TimedOut
 };
 
+enum class ExperimentStart { Immediate, Prepare };
+
 enum class ExperimentStepState { Pending, Entered, Skipped };
 
 class ExperimentEventState {
@@ -141,7 +143,13 @@ struct ExperimentSnapshot {
     DeliveryStats deliveries;
     TemporalStats temporal;
     std::vector<TemporalStatus> histories;
+    bool preparing = false;
+    bool listening = false;
+    bool storage_open = false;
 
+    bool outputs_pending() const {
+        return datasets.pending() || deliveries.pending() || (!active() && storage_open);
+    }
 
     bool active() const {
         return phase == ExperimentPhase::Running || phase == ExperimentPhase::AwaitingPacket || phase == ExperimentPhase::AwaitingReplacement;
@@ -165,11 +173,13 @@ public:
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
 
-    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {}, const ProgramAccess& access = {});
+    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {}, const ProgramAccess& access = {}, ExperimentStart start = ExperimentStart::Immediate);
+    std::expected<bool, std::string> activate();
     std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
     static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);
 
     void drain();
+    void wait_for_outputs();
     std::string stop();
     std::string status() const;
     ExperimentSnapshot snapshot() const;

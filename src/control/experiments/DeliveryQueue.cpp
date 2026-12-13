@@ -39,6 +39,8 @@ struct DeliveryQueue::Worker {
         std::map<string, WebhookBinding> bindings;
         std::atomic<bool> cancelled = false;
         DeliveryStats stats;
+        std::promise<DeliveryStats> settled;
+        std::shared_future<DeliveryStats> result = settled.get_future().share();
     };
 
     struct Job {
@@ -63,6 +65,7 @@ struct DeliveryQueue::Worker {
     std::map<string, std::shared_ptr<Run>> runs;
     std::map<string, Limit> limits;
     std::deque<std::pair<string, DeliveryStats>> retired;
+    std::map<string, std::shared_ptr<Run>> cancelling;
     std::vector<WebhookReceipt> recent;
     std::deque<Job> queue;
     std::size_t bytes = 0;
@@ -90,6 +93,11 @@ struct DeliveryQueue::Worker {
         bytes -= job.body.size();
 
         if (job.run->cancelled) {
+            if (!job.run->stats.pending()) {
+                job.run->settled.set_value(job.run->stats);
+                cancelling.erase(job.run->id);
+            }
+
             for (auto& [id, stats] : retired) {
                 if (id == job.run->id) {
                     stats = job.run->stats;
@@ -228,7 +236,7 @@ DeliveryQueue::~DeliveryQueue() {
 bool DeliveryQueue::begin(const string& run, std::map<string, WebhookBinding> bindings) {
     std::lock_guard lock(worker->mutex);
 
-    if (run.empty() || worker->runs.contains(run) || worker->runs.size() >= 32 || bindings.empty() || bindings.size() > 8) {
+    if (run.empty() || worker->runs.contains(run) || worker->cancelling.contains(run) || worker->runs.size() >= 32 || bindings.empty() || bindings.size() > 8) {
         return false;
     }
 
@@ -248,7 +256,11 @@ bool DeliveryQueue::begin(const string& run, std::map<string, WebhookBinding> bi
             }
         }
 
-        worker->limits.try_emplace(id);
+        const auto limit = worker->limits.try_emplace(id).first;
+
+        if (limit->second.disabled) {
+            return false;
+        }
     }
 
     auto state = std::make_shared<Worker::Run>();
@@ -258,14 +270,30 @@ bool DeliveryQueue::begin(const string& run, std::map<string, WebhookBinding> bi
     return true;
 }
 
-void DeliveryQueue::end(const string& run) {
+bool DeliveryQueue::authorized(const string& run) const {
+    std::lock_guard lock(worker->mutex);
+    const auto found = worker->runs.find(run);
+
+    return found != worker->runs.end() && std::ranges::none_of(found->second->bindings, [&](const auto& entry) {
+        return worker->limits.at(entry.first).disabled;
+    });
+}
+
+std::shared_future<DeliveryStats> DeliveryQueue::end(const string& run) {
     std::lock_guard lock(worker->mutex);
 
     if (!worker->runs.contains(run)) {
-        return;
+        const auto pending = worker->cancelling.find(run);
+        return pending == worker->cancelling.end() ? std::shared_future<DeliveryStats>{} : pending->second->result;
     }
 
-    worker->runs.at(run)->cancelled = true;
+    const auto state = worker->runs.at(run);
+    state->cancelled = true;
+
+    if (!state->stats.pending()) {
+        state->settled.set_value(state->stats);
+    }
+
     std::erase_if(worker->queue, [&](auto& job) {
         if (job.run->id != run) {
             return false;
@@ -279,9 +307,14 @@ void DeliveryQueue::end(const string& run) {
         worker->retired.pop_front();
     }
 
-    worker->retired.emplace_back(run, worker->runs.at(run)->stats);
+    if (state->stats.pending()) {
+        worker->cancelling.emplace(run, state);
+    }
+
+    worker->retired.emplace_back(run, state->stats);
     worker->runs.erase(run);
     worker->changed.notify_one();
+    return state->result;
 }
 
 void DeliveryQueue::enable(const string& connection) {

@@ -95,7 +95,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     expected<nlohmann::json, string> prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source, bool metadata = false) const;
 
-    void start_run(uint64_t number, ExperimentScript parsed, std::shared_ptr<ExperimentEventState> retained, nlohmann::json event_input, const ExperimentInputs& supplied = {}) {
+    void start_run(uint64_t number, ExperimentScript parsed, std::shared_ptr<ExperimentEventState> retained, nlohmann::json event_input, const ExperimentInputs& supplied = {}, ExperimentStart start = ExperimentStart::Immediate) {
         variables.clear();
         querying = false;
         draining = false;
@@ -178,9 +178,18 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         ++run_id;
 
         phase = Phase::Running;
-        status = "running";
-
         ++generation;
+        preparing = start == ExperimentStart::Prepare;
+        status = preparing ? "preparing" : "running";
+
+        if (!preparing) {
+            activate();
+        }
+    }
+
+    void activate() {
+        preparing = false;
+        status = "running";
         schedule(0);
 
         if (events) {
@@ -208,6 +217,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             operations->stop(terminal != Phase::Completed, events.get());
         }
 
+        preparing = false;
         phase = terminal;
 
         if (events) {
@@ -1003,7 +1013,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
-        if (events && active() && !draining && !drain_requested && binding && number == session && event.session_id == binding->identity &&
+        if (events && active() && !preparing && !draining && !drain_requested && binding && number == session && event.session_id == binding->identity &&
             event.protocol_generation == binding->protocol_generation && event.original.context.protocol_version == binding->protocol &&
             event.original.context.state == binding->state) {
             events->observe(event);
@@ -2337,6 +2347,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     boost::asio::steady_timer event_timer;
     std::unique_ptr<ProgramOperations> operations;
     bool querying = false;
+    bool preparing = false;
     bool draining = false;
     bool drain_requested = false;
     std::unique_ptr<ExperimentEvents> events;
@@ -2658,13 +2669,17 @@ ExperimentRunner::~ExperimentRunner() {
     state->network_delay = {};
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& bound_inputs, const ProgramAccess& access) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& bound_inputs, const ProgramAccess& access, ExperimentStart start) {
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }
 
     if (state->active()) {
         return "A script is already running. Stop it before starting another.";
+    }
+
+    if (state->operations && state->operations->pending()) {
+        return "Wait for storage and delivery to finish before starting another program.";
     }
 
     if (!is_supported_interception_protocol(protocol_version)) {
@@ -2787,20 +2802,20 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 #endif
     }
 
-    state->operations.reset();
+    std::unique_ptr<ProgramOperations> operations;
 
     if (!script->datasets.empty() || !script->webhooks.empty() || !script->temporal.empty()) {
         if (event) {
             return "Enable the complete program for dataset, temporal or integration operations.";
         }
 
-        auto operations = std::make_unique<ProgramOperations>();
+        operations = std::make_unique<ProgramOperations>();
         if (auto result = operations->start(*script, source, access, session); !result) {
             return result.error();
         }
-
-        state->operations = std::move(operations);
     }
+
+    state->operations = std::move(operations);
 
     if (state->session != session && state->permission) {
         state->permission->store(false);
@@ -2813,7 +2828,11 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     state->recorded = false;
     state->record_values = false;
 
-    state->start_run(session, event ? *script : std::move(*parsed), event ? event->state : nullptr, std::move(event_input), bound_inputs);
+    state->start_run(session, event ? *script : std::move(*parsed), event ? event->state : nullptr, std::move(event_input), bound_inputs, start);
+
+    if (state->preparing) {
+        return "Preparing program resources. No steps have run.";
+    }
 
     return session ? "Script started for session " + to_string(session) + ". Stop cancels future steps."
                    : "Script started locally. No Minecraft connection is used.";
@@ -2858,7 +2877,7 @@ expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScrip
 }
 
 expected<void, string> ExperimentRunner::run_recorded(string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values) {
-    if (state->active()) {
+    if (state->active() || (state->operations && state->operations->pending())) {
         return unexpected("A calculation is already running.");
     }
 
@@ -2958,6 +2977,41 @@ expected<void, string> ExperimentRunner::run_recorded(string_view source, const 
     return {};
 }
 
+std::expected<bool, string> ExperimentRunner::activate() {
+    if (!state->preparing || !state->active()) {
+        return unexpected("There is no prepared program to activate.");
+    }
+
+    if ((state->permission && !state->permission->load()) || !state->current_session()) {
+        return unexpected("Permission, connection or entity lifetime changed before activation.");
+    }
+
+    if (state->operations) {
+        if (!state->operations->authorized()) {
+            return unexpected("Destination authorization changed before activation.");
+        }
+
+        if (state->operations->storage) {
+            const auto storage = state->operations->storage->status();
+
+            if (!storage.failure.empty()) {
+                return unexpected(storage.failure);
+            }
+
+            if (!storage.ready) {
+                return false;
+            }
+        }
+    }
+
+    if (state->events) {
+        state->events->start_timers();
+    }
+
+    state->activate();
+    return true;
+}
+
 string ExperimentRunner::stop() {
     if (!state->active()) {
         if (state->event_state) {
@@ -2975,8 +3029,14 @@ string ExperimentRunner::stop() {
     return state->session ? "Script stopped. Previously queued sends and staged replacements are not undone." : "Local calculation stopped.";
 }
 
+void ExperimentRunner::wait_for_outputs() {
+    if (!state->active() && state->operations) {
+        state->operations->wait_for_outputs();
+    }
+}
+
 void ExperimentRunner::drain() {
-    if (state->events && state->active() && !state->draining) {
+    if (state->events && state->active() && !state->preparing && !state->draining) {
         state->drain_requested = true;
 
         if (state->events->idle) {
@@ -2994,8 +3054,9 @@ string ExperimentRunner::status() const {
         const auto& data = view.datasets;
         const auto& delivery = view.deliveries;
         operations = " | rows accepted=" + to_string(data.accepted) + " committed=" + to_string(data.committed) +
+            " pending=" + to_string(data.pending()) + " failed=" + to_string(data.failed) + " cancelled=" + to_string(data.cancelled) +
             " rejected=" + to_string(data.rejected) + " overflow=" + to_string(data.overflow) + " | HTTP accepted=" + to_string(delivery.accepted) +
-            " acknowledged=" + to_string(delivery.succeeded) + " failed=" + to_string(delivery.failed) +
+            " pending=" + to_string(delivery.pending()) + " acknowledged=" + to_string(delivery.succeeded) + " failed=" + to_string(delivery.failed) +
             " uncertain=" + to_string(delivery.uncertain) + " throttled=" + to_string(delivery.throttled) +
             " cancelled=" + to_string(delivery.cancelled) + " expired=" + to_string(delivery.expired) +
             " rate_limited=" + to_string(delivery.rate_limited) + " overflow=" + to_string(delivery.overflow);
@@ -3048,6 +3109,8 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.trace = state->trace;
     result.shown_values = state->shown_values;
     result.message = state->status;
+    result.preparing = state->preparing;
+    result.listening = state->events && state->active() && state->events->idle && !state->events->pending();
 
     bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket ||
         state->phase == ExperimentPhase::AwaitingReplacement ||
@@ -3111,7 +3174,7 @@ std::function<void(uint64_t, const PlayPacketEvent&)> ExperimentRunner::observer
 }
 
 void ExperimentRunner::observe_blocks(uint64_t session, const WorldBlockObservation& event) {
-    if (state->events && state->active() && state->binding && state->session == session &&
+    if (state->events && state->active() && !state->preparing && state->binding && state->session == session &&
         event.session == state->binding->identity && event.protocol_generation == state->binding->protocol_generation &&
         event.protocol == state->binding->protocol) {
         state->dispatch_callback([&] {

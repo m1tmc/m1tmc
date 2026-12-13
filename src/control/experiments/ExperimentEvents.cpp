@@ -33,6 +33,10 @@ bool experiment_accepts_observation_session(const ExperimentScript& script) {
 
 ExperimentEvents::ExperimentEvents(const ExperimentScript& script)
     : stats(script.handlers.size()), handlers(script.handlers), schedules(handlers.size()), temporal(!script.temporal.empty()) {
+    start_timers();
+}
+
+void ExperimentEvents::start_timers() {
     const auto now = Clock::now();
 
     for (size_t i = 0; i < handlers.size(); ++i) {
