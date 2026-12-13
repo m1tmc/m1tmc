@@ -10,9 +10,6 @@ keeps its existing terms.
   [upstream](https://github.com/fastfloat/fast_float/tree/v8.4.0) with an archive
   SHA-256 pin in `CMakeLists.txt`. Available under Apache-2.0, BSL-1.0 or MIT
   at the recipient's option. All three upstream license texts are installed.
-- `third_party/quickjs-ng/`: vendored QuickJS-NG, including its generated
-  sources. MIT and Unicode-3.0 notices remain in `LICENSE` and
-  `UNICODE-LICENSE`; `UPSTREAM` records the version and commit.
 - `agent/gradlew`, `agent/gradlew.bat` and `agent/gradle/wrapper/`: generated
   Gradle wrapper scripts, binary and configuration. The scripts and JAR retain
   their Apache-2.0 notices; the complete license is in `agent/gradle/LICENSE`
@@ -73,7 +70,6 @@ The Windows, Linux and macOS development bundle jobs preserve dependency notices
 | Component | License / packaged notices |
 | --- | --- |
 | fast_float 8.4.0 | Apache-2.0, BSL-1.0 or MIT; `LICENSE-APACHE`, `LICENSE-BOOST` and `LICENSE-MIT` |
-| QuickJS-NG | MIT and Unicode-3.0; both license files |
 | FTXUI 7.0.3 | MIT; fetched upstream `LICENSE`, or the pinned `third_party/ftxui/LICENSE` for an installed package |
 | PrismarineJS minecraft-data | MIT; license text plus the attribution and caveat below |
 | Boost.Asio / Boost | Boost Software License 1.0; package copyright notices |

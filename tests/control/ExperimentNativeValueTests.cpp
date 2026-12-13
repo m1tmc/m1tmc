@@ -84,7 +84,7 @@ void test_native_inputs() {
     require(!evaluate_experiment_input(convert("to_number", true), {}) && !evaluate_experiment_input(convert("to_string", json::array()), {}), "Unsupported conversions must not silently stringify structured data or coerce booleans to numbers.");
     require(!evaluate_experiment_input(operation("to_number", "5", "6"), {}), "Unary conversion arity must be enforced.");
     require(evaluate_experiment_input(convert("to_number", "not observed yet"), {}, true).value() == 0, "Preflight must validate conversion types without parsing placeholder values.");
-    require(evaluate_experiment_input(operation("concat", "slot: ", convert("to_string", 5)), {}).value() == "slot: 5", "Concatenation must compose native values without JavaScript.");
+    require(evaluate_experiment_input(operation("concat", "slot: ", convert("to_string", 5)), {}).value() == "slot: 5", "Concatenation must compose native values.");
     require(evaluate_experiment_input(operation("contains", "Minecraft café", "café"), {}).value() == true, "Substring matching must preserve UTF-8 bytes.");
     require(
         evaluate_experiment_input(operation("contains", "slot", "Slot"), {}).value() == false &&
@@ -189,7 +189,7 @@ void test_structured_state() {
     const auto list = collection("append", "list", "string", json::array({empty_list, "hello"}));
     const auto object = collection("put", "object", "list", json::array({empty_object, "items", list}));
 
-    require(evaluate_experiment_input(object, {}).value() == json{{"items", json::array({"hello"})}}, "Native collections must preserve nested values without JavaScript or coercion.");
+    require(evaluate_experiment_input(object, {}).value() == json{{"items", json::array({"hello"})}}, "Native collections must preserve nested values without coercion.");
 
     const auto lookup = collection("lookup", "object", "list", json::array({object, "items"}));
 

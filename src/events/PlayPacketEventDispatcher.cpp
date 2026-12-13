@@ -64,11 +64,10 @@ size_t event_storage_size(const PlayPacketEvent& event) {
 
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_events, size_t maximum_bytes, OutputPoll poll, LossSink loss_sink, std::chrono::milliseconds poll_interval)
     : sink(std::move(sink)),
       poll(std::move(poll)),
       poll_interval(poll_interval),
-      session_sink(std::move(session_sink)),
       loss_sink(std::move(loss_sink)),
       maximum_events(maximum_events),
       maximum_bytes(maximum_bytes) {
@@ -79,8 +78,8 @@ PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, size_t maximum_e
     worker = thread([this] { run(); });
 }
 
-PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink, LossSink loss_sink, std::chrono::milliseconds poll_interval)
-    : PlayPacketEventDispatcher(std::move(sink), DEFAULT_MAXIMUM_EVENTS, DEFAULT_MAXIMUM_BYTES, std::move(poll), std::move(session_sink), std::move(loss_sink), poll_interval) {
+PlayPacketEventDispatcher::PlayPacketEventDispatcher(Sink sink, OutputPoll poll, LossSink loss_sink, std::chrono::milliseconds poll_interval)
+    : PlayPacketEventDispatcher(std::move(sink), DEFAULT_MAXIMUM_EVENTS, DEFAULT_MAXIMUM_BYTES, std::move(poll), std::move(loss_sink), poll_interval) {
 }
 
 PlayPacketEventDispatcher::~PlayPacketEventDispatcher() {
@@ -100,7 +99,7 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
             lock.unlock();
 
             if (active) {
-                report_loss(false);
+                report_loss();
             }
 
             return false;
@@ -122,31 +121,6 @@ bool PlayPacketEventDispatcher::publish(PlayPacketEvent event) {
     ready.notify_one();
 
     return true;
-}
-
-bool PlayPacketEventDispatcher::publish_session(PlayPacketSessionEvent event) {
-    {
-        lock_guard lock(queue_mutex);
-
-        if (stopping) {
-            return false;
-        }
-    }
-
-    if (!session_sink) {
-        return true;
-    }
-
-    try {
-        if (session_sink(event)) {
-            return true;
-        }
-    } catch (...) {
-        ++failure_count;
-    }
-
-    report_loss(true);
-    return false;
 }
 
 void PlayPacketEventDispatcher::close() {
@@ -216,7 +190,7 @@ void PlayPacketEventDispatcher::run() {
             }
         } catch (...) {
             ++failure_count;
-            report_loss(false);
+            report_loss();
         }
 
         if (item) {
@@ -240,13 +214,13 @@ void PlayPacketEventDispatcher::run() {
     }
 }
 
-void PlayPacketEventDispatcher::report_loss(bool lifecycle) {
+void PlayPacketEventDispatcher::report_loss() {
     if (!loss_sink) {
         return;
     }
 
     try {
-        loss_sink(lifecycle);
+        loss_sink();
     } catch (...) {
         ++failure_count;
     }

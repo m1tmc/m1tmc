@@ -360,10 +360,6 @@ json ExperimentExpression::primary(unsigned depth) {
     }
 
     if (const auto found = bindings.find(id); found != bindings.end()) {
-        if (bindings.contains("call:" + id) && take(".")) {
-            return {{"call", id}, {"output", name()}};
-        }
-
         return found->second;
     }
 
@@ -397,15 +393,6 @@ string ExperimentExpression::known_type(const json& expression) const {
 
     if (expression.contains("invoke")) {
         return functions.at(expression.at("invoke").get<string>()).result;
-    }
-
-    if (expression.contains("call")) {
-        const auto key = "call:" + expression.at("call").get<string>();
-        const auto port = expression.at("output").get<string>();
-
-        if (bindings.contains(key) && bindings.at(key).contains(port)) {
-            return bindings.at(key).at(port).get<string>();
-        }
     }
 
     if (expression.contains("collection")) {
@@ -592,57 +579,6 @@ ExperimentFunction ExperimentExpression::signature() {
     function.result = type();
     finish();
     return function;
-}
-
-json ExperimentExpression::javascript() {
-    auto inputs = json::object();
-    auto outputs = json::object();
-    require("(");
-
-    if (!take(")")) {
-        do {
-            const auto port = name();
-
-            if (inputs.contains(port)) {
-                error("Duplicate JavaScript input " + port + ".");
-            }
-
-            require(":");
-            const auto kind = type();
-            require("=");
-            auto value = expression();
-            const auto actual = known_type(value);
-
-            if (!actual.empty() && actual != "auto" && actual != kind) {
-                error("JavaScript input " + port + " expects " + kind + ".");
-            }
-
-            inputs[port] = {{"type", kind}, {"value", std::move(value)}};
-        } while (take(","));
-
-        require(")");
-    }
-
-    require("->");
-    require("(");
-
-    do {
-        const auto port = name();
-
-        if (outputs.contains(port)) {
-            error("Duplicate JavaScript output " + port + ".");
-        }
-
-        require(":");
-        outputs[port] = type();
-    } while (take(","));
-
-    require(")");
-    require("using");
-    auto function = quoted();
-    finish();
-
-    return {{"function", std::move(function)}, {"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}};
 }
 
 json ExperimentExpression::interception() {

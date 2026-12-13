@@ -1,0 +1,13 @@
+protocol 772
+state observations = 0
+
+on packet serverbound id 52 policy skip when event.decodeStatus == "complete" and has(event.fields, "slotId")
+    let slot = event.fields.slotId
+    await-result next c2s 52 5000 when candidate.decodeStatus == "complete" and has(candidate.fields, "slotId") and candidate.fields.slotId != slot
+    observations = observations + 1 + next.candidates
+    if next.status == "matched"
+        show {session: event.sessionId, previous: slot, current: next.packet.fields.slotId, count: observations}
+    else
+        show {session: event.sessionId, status: next.status, lost: next.lost, count: observations}
+    end
+end

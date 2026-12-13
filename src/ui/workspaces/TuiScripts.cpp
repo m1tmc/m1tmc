@@ -442,6 +442,12 @@ void TuiScripts::load(const string& filename) {
         return;
     }
 
+    if (const auto format = check_script_format(*contents); !format) {
+        message = format.error();
+        message_error = true;
+        return;
+    }
+
     saved = std::move(*contents);
     text = saved;
 

@@ -9,10 +9,11 @@
 #include "capture/PlayPacketCaptureWriter.hpp"
 #include "control/ExperimentRunner.hpp"
 #include "control/PacketCampaign.hpp"
-#include "scripting/JavaScriptRuntime.hpp"
 #include "transport/ProxyServer.hpp"
 
 #include <boost/asio/steady_timer.hpp>
+
+#include <map>
 
 namespace m1tmc {
 
@@ -99,8 +100,8 @@ protected:
     std::vector<std::string> script_trace;
     ProgramAccess program_access;
     std::unique_ptr<ExperimentRunner> experiment;
+    std::map<std::uint64_t, std::unique_ptr<ExperimentRunner>> observers;
     std::unique_ptr<PacketCampaignRunner> campaign;
-    std::shared_ptr<JavaScriptRuntime> javascript;
     ProxyConnectionSnapshot connection_status;
 
 private:
@@ -111,9 +112,6 @@ private:
     void start_capture(bool exclusive);
     void cancel_startup();
 
-    void start_javascript();
-    void stop_javascript();
-    void report_javascript();
     void record_script_trace(const std::string& line);
 
     void configure_block_observer();
@@ -133,8 +131,6 @@ private:
     PacketCampaignSnapshot retained_campaign;
     bool campaign_replay_source = true;
 
-    std::function<void()> javascript_reporter;
-    std::uint64_t javascript_generation = 0;
 
     std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;
     std::unique_ptr<boost::asio::steady_timer> startup_deadline;

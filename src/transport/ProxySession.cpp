@@ -151,7 +151,6 @@ void ProxySession::close_connection() {
     clear_network_delay();
     cancel_timer(delay_rule_timer);
     connection_closing = true;
-    publish_session_state(true);
 
     cancel_protocol_timeout();
     cancel_timer(inactivity_timer);
@@ -290,7 +289,6 @@ void ProxySession::set_protocol_state(ProtocolState state) {
 
     protocol_state = state;
     update_protocol_timeout();
-    publish_session_state();
 }
 
 void ProxySession::schedule_inactivity_timeout() {

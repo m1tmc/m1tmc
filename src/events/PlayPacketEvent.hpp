@@ -18,13 +18,6 @@ struct EntitySpatialBatch;
 
 enum class PlayPacketOrigin { Synthetic, Received, Injected };
 
-struct PlayPacketSessionEvent {
-    std::string session_id;
-    PacketContext context;
-    std::uint64_t protocol_generation = 0;
-    bool closed = false;
-};
-
 struct PlayPacketObservation {
     PacketContext context;
     std::int32_t identifier;

@@ -12,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,11 +28,10 @@ struct ProxyOptions {
     PlayLogMode play_log = PlayLogMode::Important;
     std::optional<std::filesystem::path> agent_socket;
     std::optional<std::filesystem::path> capture_path;
-    std::optional<std::filesystem::path> script_path;
     std::optional<std::filesystem::path> program_path;
     std::optional<std::filesystem::path> access_path;
     std::optional<std::filesystem::path> inputs_path;
-    std::uint64_t program_session = 0;
+    std::set<std::uint64_t> program_sessions;
     PlayPacketCaptureOptions capture;
     bool tui = false;
 };

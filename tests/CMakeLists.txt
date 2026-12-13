@@ -244,12 +244,10 @@ if(TARGET m1tmc_experiment_tests)
     )
 endif()
 
+m1tmc_add_test(experiment_wait_tests control/ExperimentWaitTests.cpp m1tmc_workbench)
+target_compile_definitions(m1tmc_experiment_wait_tests PRIVATE M1TMC_SESSION_MONITOR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/session-monitor.m1t")
+
 m1tmc_add_test(experiment_dispatch_tests control/ExperimentDispatchTests.cpp m1tmc_workbench)
-if(TARGET m1tmc_javascript)
-    target_compile_definitions(m1tmc_program_operation_tests PRIVATE M1TMC_HAS_JAVASCRIPT)
-    m1tmc_add_test(experiment_javascript_tests control/ExperimentJavaScriptTests.cpp m1tmc_workbench)
-    set_tests_properties(experiment_javascript_tests PROPERTIES TIMEOUT 30)
-endif()
 
 m1tmc_add_test(experiment_library_tests control/ExperimentLibraryTests.cpp m1tmc_workbench)
 m1tmc_add_test(experiment_input_tests control/ExperimentInputTests.cpp m1tmc_workbench)
@@ -265,29 +263,6 @@ m1tmc_add_test(application_tests app/ApplicationTests.cpp m1tmc_connection)
 add_test(NAME application_options_tests COMMAND m1tmc_application_tests --options-only)
 
 m1tmc_add_test(script_input_tests control/ScriptInputTests.cpp m1tmc_connection)
-
-m1tmc_add_test(javascript_tests scripting/JavaScriptRuntimeTests.cpp m1tmc_javascript)
-
-if(TARGET m1tmc_javascript)
-    m1tmc_add_test(javascript_call_tests scripting/JavaScriptCallTests.cpp m1tmc_javascript)
-
-    m1tmc_add_test(javascript_module_tests scripting/JavaScriptModuleTests.cpp m1tmc_javascript)
-    target_compile_definitions(m1tmc_javascript_module_tests PRIVATE M1TMC_JAVASCRIPT_FIXTURE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/javascript/session-monitor")
-
-    m1tmc_add_test(javascript_async_tests scripting/JavaScriptAsyncTests.cpp m1tmc_javascript)
-    m1tmc_add_test(javascript_connection_tests scripting/JavaScriptConnectionTests.cpp m1tmc_connection)
-    set_tests_properties(
-        javascript_tests
-        javascript_call_tests
-        javascript_module_tests
-        javascript_async_tests
-        javascript_connection_tests
-        PROPERTIES TIMEOUT 30
-    )
-
-    add_test(NAME javascript_proxy_tests COMMAND m1tmc_javascript_connection_tests --sockets)
-    set_tests_properties(javascript_proxy_tests PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
-endif()
 
 m1tmc_add_test(tui_presentation_tests ui/TuiPresentationTests.cpp m1tmc_ui)
 
@@ -356,7 +331,6 @@ foreach(name IN ITEMS
     proxy_lifecycle_tests
     concurrent_session_tests
     version_session_tests
-    javascript_proxy_tests
 )
     if(TEST ${name})
         set_tests_properties(${name} PROPERTIES LABELS sockets)

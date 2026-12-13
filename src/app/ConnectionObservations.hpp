@@ -18,9 +18,6 @@ public:
         PlayLogMode log = PlayLogMode::None;
         std::shared_ptr<PlayPacketCaptureWriter> capture;
         PlayPacketEventDispatcher::Sink packets;
-        PlayPacketEventDispatcher::SessionSink sessions;
-        PlayPacketEventDispatcher::LossSink loss;
-        std::function<void()> poll;
         std::function<void(const WorldBlockObservation&)> entity_release = {};
     };
 

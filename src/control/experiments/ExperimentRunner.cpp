@@ -13,9 +13,6 @@
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/PacketValidation.hpp"
 #include "protocol/ProtocolVersion.hpp"
-#ifdef M1TMC_HAS_JAVASCRIPT
-#include "scripting/JavaScriptRuntime.hpp"
-#endif
 
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
@@ -38,14 +35,6 @@ using std::string_view;
 using std::to_string;
 using std::uint64_t;
 using std::unexpected;
-
-#ifdef M1TMC_HAS_JAVASCRIPT
-namespace {
-
-constexpr uint64_t JAVASCRIPT_POLL_INTERVAL_MS = 5;
-
-}
-#endif
 
 bool ExperimentEventInvocation::eligible_session(const SessionSnapshot& session) const {
     if (block) {
@@ -189,6 +178,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         session = number;
+        lost_observations = 0;
+        last_received_sequence = 0;
 
         frame.next_step = 0;
         executed_steps = 0;
@@ -233,10 +224,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         callers.clear();
         pending_event.reset();
         bound_inputs.clear();
-
-        pending_packet_input.reset();
-        pending_packet_name.reset();
-        pending_input_name.clear();
     }
 
     void finish_execution(Phase terminal, const string* failure = nullptr) {
@@ -272,7 +259,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         waiting_for_delay = false;
         clear_inputs();
-        cancel_javascript();
     }
 
     void stop() {
@@ -527,9 +513,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             case ExperimentAction::Store:
                 store_variable(step);
                 return;
-            case ExperimentAction::JavaScript:
-                call_javascript(step);
-                return;
             case ExperimentAction::Send:
                 send_packet(step);
                 return;
@@ -626,16 +609,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        if (!retain_matched_input()) {
-            return;
-        }
-#ifdef M1TMC_HAS_JAVASCRIPT
-        if (pending_javascript.valid()) {
-            resume_javascript();
-            return;
-        }
-#endif
-
         if (!frame.function && pending_event) {
             accept_event();
             return;
@@ -655,22 +628,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             complete_execution();
             return;
         }
-#ifdef M1TMC_HAS_JAVASCRIPT
-        if (!frame.call && steps()[frame.next_step].action == ExperimentAction::JavaScript && javascript_used) {
-            const auto& next = steps()[frame.next_step];
-            if (!javascript->snapshot().stopped) {
-                schedule(JAVASCRIPT_POLL_INTERVAL_MS);
-                return;
-            }
-
-            const auto started = prepare_javascript();
-
-            if (!started) {
-                fail(next, "JavaScript startup failed: " + started.error());
-                return;
-            }
-        }
-#endif
 
         execute_next_step();
     }
@@ -1047,20 +1004,90 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
     }
 
-    void timeout() {
-        failure_line = current_line;
-        finish_execution(Phase::TimedOut);
-        status = "timed out at line " + to_string(current_line);
+    void finish_wait(string outcome, nlohmann::json packet = {}, uint64_t lost = 0) {
+        const auto& step = steps()[frame.next_step - 1];
 
-        emit("Script " + status + ". No later steps will run.");
+        if (permission && !permission->load()) {
+            stop();
+            return;
+        }
+
+        if (!current_session() || (event_state && !event_state->available())) {
+            fail(step, "The session, protocol generation or observed target changed during the wait.");
+            return;
+        }
+
+        if (!step.recover_wait && lost) {
+            fail(step, to_string(lost) + " packet observations were lost during the wait.");
+            return;
+        }
+
+        if (!step.recover_wait && outcome == "timeout") {
+            failure_line = current_line;
+            finish_execution(Phase::TimedOut);
+            status = "timed out at line " + to_string(current_line);
+            emit("Script " + status + ". No later steps will run.");
+            return;
+        }
+
+        if (step.recover_wait) {
+            nlohmann::json result{{"status", outcome}, {"lost", lost}, {"candidates", wait_candidates}};
+
+            if (outcome == "matched") {
+                result["packet"] = std::move(packet);
+            }
+
+            packet = std::move(result);
+        }
+
+        if (!step.name.empty()) {
+            if (auto retained = retain_input(step.name, std::move(packet)); !retained) {
+                fail(step, retained.error());
+                return;
+            }
+
+            if (step.scope_end) {
+                frame.locals.push_back(frame.next_step - 1);
+            }
+        }
+
+        phase = Phase::Running;
+        cancel_timer();
+        status = "running";
+
+        if (outcome == "matched") {
+            outcome += " original packet sequence " + to_string(frame.matched_sequence);
+        } else if (lost) {
+            outcome += " " + to_string(lost) + " packet observations";
+        }
+
+        if (emit("Script line " + to_string(step.line) + ": " + outcome + ".")) {
+            schedule(0);
+        }
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
-        if (events && active() && !preparing && !draining && !drain_requested && binding && number == session && event.session_id == binding->identity &&
-            event.protocol_generation == binding->protocol_generation && event.original.context.protocol_version == binding->protocol &&
-            event.original.context.state == binding->state) {
-            events->observe(event);
-            wake_events();
+        const bool same_binding = binding &&
+            number == session &&
+            event.session_id == binding->identity &&
+            event.protocol_generation == binding->protocol_generation &&
+            event.original.context.protocol_version == binding->protocol &&
+            event.original.context.state == binding->state;
+        bool stale = false;
+
+        if (same_binding && active()) {
+            lost_observations += event.dropped_events_before;
+
+            if (event.origin == PlayPacketOrigin::Received && event.sequence) {
+                stale = event.sequence <= last_received_sequence;
+                last_received_sequence = std::max(last_received_sequence, event.sequence);
+            }
+
+            if (events && !preparing && !draining && !drain_requested) {
+                const bool recovering = phase == Phase::AwaitingPacket && steps()[frame.next_step - 1].recover_wait;
+                events->observe(event, recovering);
+                wake_events();
+            }
         }
 
         if (number == session && event.delivery) {
@@ -1090,30 +1117,35 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
-        if (phase != Phase::AwaitingPacket ||
-            number != session ||
-            event.injected ||
-            event.delivery ||
-            event.interception ||
-            event.decode_error) {
+        if (phase != Phase::AwaitingPacket || number != session || (binding && !same_binding)) {
+            return;
+        }
+
+        if (event.dropped_events_before) {
+            finish_wait("lost", {}, event.dropped_events_before);
             return;
         }
 
         if (std::chrono::steady_clock::now() >= deadline) {
-            cancel_timer();
-            timeout();
+            finish_wait("timeout");
+            return;
+        }
+
+        if (
+            stale ||
+            event.injected ||
+            event.delivery ||
+            event.interception ||
+            event.decode_error ||
+            event.replay_of ||
+            event.draft_id ||
+            (binding && event.origin != PlayPacketOrigin::Received)
+        ) {
             return;
         }
 
         const auto& step = steps()[frame.next_step - 1];
-
         const auto& original = event.original;
-
-        if ((!step.name.empty() || (frame.function && binding)) &&
-            (event.origin != PlayPacketOrigin::Received || !binding || event.session_id != binding->identity ||
-                event.protocol_generation != binding->protocol_generation)) {
-            return;
-        }
 
         if (original.context.protocol_version != script.protocol_version ||
             original.context.state != ProtocolState::Play ||
@@ -1129,48 +1161,55 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
-        frame.matched_packet.reset();
+        nlohmann::json packet;
 
-        if (original.payload.size() <= MAXIMUM_SCRIPT_BYTES) {
-            frame.matched_packet = MinecraftPacket{original.identifier, original.payload};
-        }
-
-        if (!step.name.empty()) {
-            if (!frame.matched_packet ||
-                event.session_id.size() > 512 ||
-                (original.name && original.name->size() > 256)) {
-                fail(step, "Packet input exceeds its bounded payload or identity limits.");
+        if (!step.name.empty() || step.filter) {
+            if (original.name && original.name->size() > 256) {
+                fail(step, "Packet name exceeds 256 bytes.");
                 return;
             }
 
-            pending_packet_input.emplace();
-            pending_packet_input->session_id = event.session_id;
-            pending_packet_input->original.context = original.context;
-            pending_packet_input->original.identifier = original.identifier;
-            pending_packet_input->sequence = event.sequence;
-            pending_packet_input->timestamp_unix_us = event.timestamp_unix_us;
-            pending_packet_input->elapsed_us = event.elapsed_us;
-            pending_packet_input->dropped_events_before = event.dropped_events_before;
-            pending_packet_input->origin = event.origin;
-            pending_packet_input->protocol_generation = event.protocol_generation;
-            pending_packet_name = original.name ? std::optional<string>{*original.name} : std::nullopt;
-            pending_input_name = step.name;
+            auto value = experiment_packet_value(event);
+
+            if (!value) {
+                fail(step, value.error());
+                return;
+            }
+
+            packet = std::move(*value);
+        }
+
+        ++wait_candidates;
+
+        if (step.filter) {
+            work.permission = permission;
+            work.charge(32 + original.payload.size());
+            frame.inputs.emplace("@candidate", std::move(packet));
+            const auto result = evaluate_experiment_input(*step.filter, frame.variables, false, frame.inputs, {}, {}, {}, nullptr, &work);
+            packet = std::move(frame.inputs.extract("@candidate").mapped());
+
+            if (!result || !result->is_boolean()) {
+                fail(step, result ? "The packet predicate must return a boolean." : result.error());
+                return;
+            }
+
+            if (!result->get<bool>()) {
+                return;
+            }
+        }
+
+        if (!step.recover_wait && original.payload.size() <= MAXIMUM_SCRIPT_BYTES) {
+            frame.matched_packet = MinecraftPacket{original.identifier, original.payload};
         }
 
         frame.matched_context = original.context;
         frame.matched_sequence = event.sequence;
-
-        phase = Phase::Running;
-        cancel_timer();
-        status = "running";
-
-        if (emit("Script line " + to_string(step.line) + ": matched original packet sequence " + to_string(event.sequence) + ".")) {
-            schedule(0);
-        }
+        finish_wait("matched", std::move(packet));
     }
 
     void await_packet(const ExperimentStep& step) {
         frame.matched_packet.reset();
+        wait_candidates = 0;
         phase = Phase::AwaitingPacket;
         status = "waiting at line " + to_string(step.line);
         deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(*step.await_ms);
@@ -1185,7 +1224,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
 
-            self->dispatch_callback([&] { self->timeout(); });
+            self->dispatch_callback([&] { self->finish_wait("timeout"); });
         });
 
         emit("Script " + status + ": awaiting a future original packet for up to " + to_string(*step.await_ms) + " ms.");
@@ -1725,200 +1764,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    void cancel_javascript() {
-#ifdef M1TMC_HAS_JAVASCRIPT
-        pending_javascript = {};
-
-        if (javascript) {
-            javascript->cancel();
-        }
-#endif
-    }
-
-#ifdef M1TMC_HAS_JAVASCRIPT
-    expected<void, string> prepare_javascript() {
-        if (javascript && !javascript->snapshot().stopped) {
-            return unexpected("Previous JavaScript worker is stopping. Try again after cleanup.");
-        }
-
-        JavaScriptLimits limits;
-        limits.call_timeout = std::chrono::milliseconds(SCRIPT_JAVASCRIPT_TIMEOUT_MS);
-        javascript = std::make_unique<JavaScriptRuntime>(limits);
-        javascript_used = false;
-
-        const auto started = javascript->start();
-
-        if (!started) {
-            javascript.reset();
-        }
-
-        return started;
-    }
-#endif
-
-    void call_javascript(const ExperimentStep& step) {
-#ifdef M1TMC_HAS_JAVASCRIPT
-        nlohmann::json input = nlohmann::json::object();
-
-        if (!trace) {
-            trace = std::make_shared<ExperimentTrace>();
-        }
-
-        for (const auto& [name, port] : step.javascript->inputs) {
-            const auto observe = [&](const string& path, const auto& expression, const auto& value) {
-                if (record_values || !value || expression.contains("operation") || expression.contains("collection") || expression.contains("get")) {
-                    record_expression("/inputs/" + name + "/value" + path, expression, value);
-                }
-            };
-            auto value = evaluate_input(port.expression, observe);
-
-            if (!value || !experiment_input_matches(*value, port.type)) {
-                fail(step, "JavaScript input " + name + ": " + (value ? "expected " + port.type : value.error()));
-                return;
-            }
-
-            if (!experiment_javascript_safe(*value)) {
-                fail(step, "JavaScript input " + name + " exceeds the exact numeric range. Convert the integer to text first.");
-                return;
-            }
-
-            input[name] = std::move(*value);
-        }
-
-        for (const auto& [name, port] : step.javascript->inputs) {
-            record_value("javascript_input", input.at(name), port.type, name);
-        }
-
-        javascript_used = true;
-        pending_javascript = javascript->invoke(step.javascript->function, std::move(input), step.name + ".js");
-        status = "waiting for JavaScript at line " + to_string(step.line);
-        schedule(JAVASCRIPT_POLL_INTERVAL_MS);
-#else
-        fail(step, "This build has no JavaScript runtime.");
-#endif
-    }
-
-    bool retain_matched_input() {
-        if (!pending_packet_input) {
-            return true;
-        }
-
-        pending_packet_input->original.payload = frame.matched_packet->payload;
-        if (pending_packet_name) {
-            pending_packet_input->original.name = *pending_packet_name;
-        }
-
-        auto value = experiment_packet_value(*pending_packet_input);
-
-        if (!value) {
-            fail(steps()[frame.next_step - 1], value.error());
-            return false;
-        }
-
-        const auto retained = retain_input(pending_input_name, std::move(*value));
-
-        if (!retained) {
-            fail(steps()[frame.next_step - 1], retained.error());
-            return false;
-        }
-
-        if (steps()[frame.next_step - 1].scope_end) {
-            frame.locals.push_back(frame.next_step - 1);
-        }
-
-        pending_packet_input.reset();
-        pending_packet_name.reset();
-
-        return true;
-    }
-
-#ifdef M1TMC_HAS_JAVASCRIPT
-    void resume_javascript() {
-        if (pending_javascript.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            schedule(JAVASCRIPT_POLL_INTERVAL_MS);
-            return;
-        }
-
-        const auto& step = steps()[frame.next_step - 1];
-
-        JavaScriptRuntime::CallResult result;
-
-        try {
-            result = pending_javascript.get();
-        } catch (const std::exception& error) {
-            result = unexpected(error.what());
-        }
-
-        if (!result) {
-            if (result.error() == JAVASCRIPT_CALL_TIMEOUT) {
-                timeout();
-            } else {
-                fail(step, result.error());
-            }
-
-            return;
-        }
-
-        const auto& call = *step.javascript;
-        const auto mismatch = [&](const string& reason) {
-            fail(step, call.legacy_numeric ? "JavaScript must return exactly its declared numeric output." : reason);
-        };
-
-        if (!experiment_javascript_safe(*result)) {
-            mismatch("JavaScript returned a number outside the exact numeric range.");
-            return;
-        }
-
-        if (!result->is_object() || result->size() != call.outputs.size()) {
-            mismatch("JavaScript must return exactly its named outputs.");
-            return;
-        }
-
-        for (const auto& [name, type] : call.outputs) {
-            if (!result->contains(name) || !experiment_input_matches(result->at(name), type)) {
-                mismatch("Invalid JavaScript output " + name + ". Expected " + type + ".");
-                return;
-            }
-        }
-
-        if (const auto valid = validate_experiment_native_value(*result); !valid) {
-            fail(step, valid.error());
-            return;
-        }
-
-        const auto key = "call:" + step.name;
-
-        if (const auto stored = retain_input(key, std::move(*result)); !stored) {
-            fail(step, stored.error());
-            return;
-        }
-
-        cancel_javascript();
-
-        const auto& outputs = frame.inputs.at(key);
-
-        for (const auto& [name, type] : call.outputs) {
-            record_value("javascript_output", outputs.at(name), type, name);
-        }
-
-        string message = step.name + " completed.";
-
-        if (call.numeric_result()) {
-            const auto value = outputs.at(call.outputs.begin()->first).get<double>();
-            frame.variables[step.name] = value;
-            if (call.legacy_numeric) {
-                message = step.name + "=" + format_experiment_value(value);
-            }
-        }
-
-        status = "running";
-
-        if (emit("Script line " + to_string(step.line) + ": " + message)) {
-            schedule(0);
-        }
-    }
-#endif
-
     void wake_events() {
         if (!events->loss.empty()) {
             ExperimentStep step;
@@ -2265,12 +2110,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             if (recorded || !session) {
                 auto values = retained;
 
-                for (auto& [key, value] : frame.inputs) {
-                    if (key.starts_with("call:")) {
-                        values.emplace(key, std::move(value));
-                    }
-                }
-
                 for (const auto& [key, value] : frame.variables) {
                     values.emplace("value:" + key, value);
                 }
@@ -2472,9 +2311,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     size_t failure_line = 0;
     bool waiting_for_delay = false;
 
-    std::optional<PlayPacketEvent> pending_packet_input;
-    std::optional<string> pending_packet_name;
-    string pending_input_name;
+    uint64_t wait_candidates = 0;
+    uint64_t lost_observations = 0;
+    uint64_t last_received_sequence = 0;
 
     uint64_t session = 0;
     uint64_t generation = 0;
@@ -2493,11 +2332,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     Phase phase = Phase::Idle;
     std::chrono::steady_clock::time_point deadline;
     string status = "idle";
-#ifdef M1TMC_HAS_JAVASCRIPT
-    std::unique_ptr<JavaScriptRuntime> javascript;
-    std::future<JavaScriptRuntime::CallResult> pending_javascript;
-    bool javascript_used = false;
-#endif
 };
 
 expected<nlohmann::json, string> ExperimentRunner::State::prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source, bool metadata) const {
@@ -2809,20 +2643,16 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
         return "Event handlers require their observed input and an explicit event-state lifetime.";
     }
 
-    const bool uses_javascript = std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) {
-        return step.action == ExperimentAction::JavaScript;
-    });
-
     std::optional<SessionSnapshot> binding;
 
-    const bool requires_binding = !script->handlers.empty() || state->read_session || event || uses_javascript ||
+    const bool requires_binding = !script->handlers.empty() || state->read_session || event ||
         !bound_inputs.empty() || !script->observations.empty() || (!script->functions.empty() && experiment_requires_session(*script)) ||
         find_experiment_step(*script, [](const ExperimentStep& step) {
             const bool legacy_numeric = step.action == ExperimentAction::Let || step.action == ExperimentAction::If ||
                 step.action == ExperimentAction::SetValue || step.action == ExperimentAction::Return;
 
             return experiment_step_reads_live_state(step) || (step.input && !legacy_numeric) ||
-                (step.action == ExperimentAction::Await && !step.name.empty());
+                (step.action == ExperimentAction::Await && (!step.name.empty() || step.filter));
         });
 
     if (session && requires_binding) {
@@ -2867,18 +2697,6 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             retained.program = std::move(*parsed);
             script = &*retained.program;
         }
-    }
-
-    if (uses_javascript) {
-#ifdef M1TMC_HAS_JAVASCRIPT
-        const auto started = state->prepare_javascript();
-
-        if (!started) {
-            return "JavaScript startup failed: " + started.error();
-        }
-#else
-        return "This build has no JavaScript runtime; nothing executed.";
-#endif
     }
 
     std::unique_ptr<ProgramOperations> operations;
@@ -3134,6 +2952,10 @@ string ExperimentRunner::status() const {
             " rate_limited=" + to_string(delivery.rate_limited) + " overflow=" + to_string(delivery.overflow);
     }
 
+    if (state->lost_observations) {
+        operations += " | lost observations=" + to_string(state->lost_observations);
+    }
+
     if (state->events) {
         ExperimentEventStats total;
 
@@ -3166,6 +2988,7 @@ ExperimentPhase ExperimentRunner::phase() const {
 
 ExperimentSnapshot ExperimentRunner::snapshot() const {
     ExperimentSnapshot result;
+    result.lost_observations = state->lost_observations;
     result.run_id = state->run_id;
     result.session = state->session;
     result.protocol = state->script.protocol_version;
@@ -3185,12 +3008,9 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.preparing = state->preparing;
     result.listening = state->events && state->active() && state->events->idle && !state->events->pending();
 
-    bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket ||
+    const bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket ||
         state->phase == ExperimentPhase::AwaitingReplacement ||
         state->waiting_for_delay || state->querying;
-#ifdef M1TMC_HAS_JAVASCRIPT
-    pending_operation = pending_operation || state->pending_javascript.valid();
-#endif
 
     if (state->active() &&
         pending_operation &&

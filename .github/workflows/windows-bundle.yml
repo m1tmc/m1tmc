@@ -62,7 +62,6 @@ jobs:
               '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
               '-DOPENSSL_USE_STATIC_LIBS=ON',
               '-DM1TMC_BUILD_TUI=ON',
-              '-DM1TMC_BUILD_JAVASCRIPT=ON',
               '-DBUILD_TESTING=ON',
               '-DBUILD_SHARED_LIBS=OFF',
               '-DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON'
@@ -305,8 +304,6 @@ jobs:
 
           foreach ($notice in @(
               'ftxui/LICENSE'
-              'quickjs-ng/LICENSE'
-              'quickjs-ng/UNICODE-LICENSE'
               'minecraft-data/LICENSE'
               'byte-buddy/META-INF/LICENSE'
               'byte-buddy/META-INF/NOTICE'

@@ -154,17 +154,6 @@ void ProxySession::observe_fingerprint(const MinecraftFrame& frame) {
     fingerprint_collector->record_frame(frame.packet_data, source);
 }
 
-void ProxySession::publish_session_state(bool closed) {
-    if (play_event_dispatcher) {
-        play_event_dispatcher->publish_session({
-            play_event_source.identity(),
-            {client_protocol_version.value_or(-1), protocol_state, PacketDirection::ClientToServer},
-            protocol_generation,
-            closed
-        });
-    }
-}
-
 void ProxySession::publish_event(PlayPacketEvent event) {
     if (event.origin == PlayPacketOrigin::Received) {
         const auto received_at = event.original.context.direction == PacketDirection::ClientToServer ? client_received_at : server_received_at;

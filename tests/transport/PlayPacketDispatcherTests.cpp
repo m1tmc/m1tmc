@@ -172,7 +172,7 @@ void test_chunk_backlog_and_polling() {
                 polled.set_value();
             }
         },
-        {}, {}, std::chrono::milliseconds{16});
+        {}, std::chrono::milliseconds{16});
 
     require(completed.wait_for(seconds(3)) == future_status::ready, "Configured background polling must progress without packet traffic.");
 
@@ -197,7 +197,7 @@ void test_byte_limit_and_sink_failure_isolation() {
                 throw runtime_error("Sink failure fixture");
             }
         },
-        PlayPacketEventDispatcher::OutputPoll{}, {}, [&](bool) { ++losses; });
+        PlayPacketEventDispatcher::OutputPoll{}, [&] { ++losses; });
 
     require(failing.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "First event should enqueue.");
     require(failing.publish(source.make_event(MinecraftPacket{0x7FFF, {}}, CLIENTBOUND)), "Later event should enqueue.");

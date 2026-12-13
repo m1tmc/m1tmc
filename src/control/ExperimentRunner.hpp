@@ -138,6 +138,7 @@ struct ExperimentSnapshot {
     std::shared_ptr<const ExperimentShownValues> shown_values;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
+    std::uint64_t lost_observations = 0;
     std::vector<ExperimentEventStats> handlers;
     std::size_t handler_line = 0;
     DatasetStatus datasets;

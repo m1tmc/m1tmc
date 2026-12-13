@@ -1,8 +1,0 @@
-QuickJS-NG v0.17.0
-https://github.com/quickjs-ng/quickjs
-Commit: 6d46d07d04041b40f4f49eaa7fdebe44c314c699
-Unmodified retained root C/header files, upstream CMake, and generated sources.
-Examples, documentation, the tests directory, regeneration scripts, and the
-unreferenced fuzz.c and ctest.c drivers are omitted.
-MIT: LICENSE
-Unicode-3.0: UNICODE-LICENSE, extracted from libunicode-table.h.

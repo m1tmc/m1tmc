@@ -103,17 +103,17 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
     } else if (option == "--inputs") {
         options.inputs_path = path(u8string(value.begin(), value.end()));
     } else if (option == "--session") {
-        const auto result = std::from_chars(value.data(), value.data() + value.size(), options.program_session);
+        constexpr size_t maximum_sessions = 16;
+        std::uint64_t number = 0;
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
 
-        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !options.program_session) {
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !number) {
             return unexpected("Choose a positive session number.");
         }
-    } else if (option == "--script") {
-        if (value.empty()) {
-            return unexpected(community_messages().text("cli.options.script_path"));
-        }
 
-        options.script_path = path(u8string(value.begin(), value.end()));
+        if (options.program_sessions.size() >= maximum_sessions || !options.program_sessions.insert(number).second) {
+            return unexpected("Choose up to 16 distinct session numbers.");
+        }
     } else if (option.starts_with("--capture-")) {
         return apply_capture_option(options.capture, option, value);
     } else if (option == "--agent-socket") {
@@ -242,7 +242,7 @@ expected<ProxyOptions, string> parse_proxy_options(span<const string_view> argum
         }
     }
 
-    if (options.program_path.has_value() != (options.program_session != 0) || (options.inputs_path && !options.program_path)) {
+    if (options.program_path.has_value() != !options.program_sessions.empty() || (options.inputs_path && !options.program_path)) {
         return unexpected("Use --program with --session and optional --inputs.");
     }
 

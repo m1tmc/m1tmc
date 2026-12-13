@@ -184,7 +184,6 @@ private:
     void inspect_set_compression(const MinecraftFrame& frame);
 
     void observe_fingerprint(const MinecraftFrame& frame);
-    void publish_session_state(bool closed = false);
     void publish_event(PlayPacketEvent event);
 
     bool process_play_frame(const MinecraftFrame& wire_frame, const MinecraftFrame& packet_frame, const PacketContext& context, std::vector<std::byte>& output);

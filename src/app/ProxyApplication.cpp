@@ -3,10 +3,12 @@
 #include "app/ProxyApplication.hpp"
 
 #include "control/ExperimentEvents.hpp"
+#include "control/ExperimentFlow.hpp"
 #include "ui/localization/Localization.hpp"
 #include "platform/SynchronizedOutput.hpp"
 #include "platform/Files.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <iostream>
 #include <stdexcept>
@@ -65,6 +67,10 @@ void ProxyApplication::run() {
 }
 
 void ProxyApplication::run_program() {
+    if (const auto format = check_script_format({}, options.program_path->extension().string()); !format) {
+        throw runtime_error(format.error());
+    }
+
     auto source = read_bounded_file(*options.program_path, MAXIMUM_PROGRAM_BYTES);
 
     if (!source) {
@@ -98,19 +104,44 @@ void ProxyApplication::run_program() {
         throw runtime_error(valid.error());
     }
 
-    if (options.program_session) {
+    if (!options.program_sessions.empty()) {
+        if (options.program_sessions.size() > 1) {
+            const bool packet_handlers = std::ranges::all_of(parsed->handlers, [](const auto& handler) {
+                return handler.kind == ExperimentEventKind::Packet || handler.kind == ExperimentEventKind::Timer;
+            });
+
+            const auto requires_host = find_experiment_step(*parsed, [](const auto& step) {
+                return step.action == ExperimentAction::Send ||
+                    step.action == ExperimentAction::Replace ||
+                    step.action == ExperimentAction::NetworkDelay ||
+                    experiment_step_reads_live_state(step);
+            });
+
+            if (
+                !packet_handlers ||
+                !parsed->datasets.empty() ||
+                !parsed->webhooks.empty() ||
+                experiment_inputs_require_session(arguments) ||
+                requires_host
+            ) {
+                throw runtime_error("Multiple sessions support independent packet observation only. Use one explicit session for live targets, packet changes or external outputs.");
+            }
+        }
+
         if (!parsed->handlers.empty()) {
             program_state = parsed->handlers.front().state;
             observation_program = experiment_accepts_observation_session(*parsed);
         }
 
         set_packet_observer([this](uint64_t number, const PlayPacketEvent& event) {
-            if (number == options.program_session && !program_run) {
+            if (options.program_sessions.contains(number)) {
                 bind_program(number, &event);
             }
         });
 
-        SynchronizedOutput(cout) << "Waiting for session " << options.program_session << ". Press Ctrl+C to stop.\n";
+        for (const auto number : options.program_sessions) {
+            SynchronizedOutput(cout) << "Waiting for session " << number << ". Press Ctrl+C to stop.\n";
+        }
         cout.flush();
         report_program();
         return;
@@ -138,9 +169,36 @@ void ProxyApplication::run_program() {
 }
 
 void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* first) {
+    const auto observer = observers.find(number);
+    if (options.program_sessions.size() > 1 && observer == observers.end()) {
+        return;
+    }
+
+    if (observer != observers.end() && observer->second->phase() != ExperimentPhase::Idle) {
+        if (first) {
+            observer->second->observer()(number, *first);
+        }
+
+        return;
+    }
+
     for (const auto& session : session_snapshots()) {
         if (session.number != number || session.state != program_state || (!session.can_run_packet_handler() && !(observation_program && session.can_observe_entities()))) {
             continue;
+        }
+
+        if (observer != observers.end()) {
+            auto& runner = *observer->second;
+            const auto message = runner.run(number, *session.protocol, program, nullptr, {}, arguments);
+            SynchronizedOutput(cout) << "[Session " << number << "] " << message << '\n';
+
+            if (runner.phase() == ExperimentPhase::Idle) {
+                observers.erase(observer);
+            } else if (first) {
+                runner.observer()(number, *first);
+            }
+
+            return;
         }
 
         const auto accepted = start_script(number, program, nullptr, {}, arguments);
@@ -161,8 +219,30 @@ void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* firs
 }
 
 void ProxyApplication::report_program() {
-    if (!program_run) {
-        bind_program(options.program_session);
+    if (options.program_sessions.size() > 1) {
+        bool waiting = false;
+        bool active = false;
+
+        for (const auto number : options.program_sessions) {
+            bind_program(number);
+        }
+
+        for (const auto& [number, runner] : observers) {
+            if (runner->phase() == ExperimentPhase::Idle) {
+                waiting = true;
+            } else {
+                SynchronizedOutput(cout) << "[Session " << number << "] " << runner->status() << '\n';
+                active |= runner->snapshot().active();
+            }
+        }
+
+        cout.flush();
+
+        if (!waiting && !active) {
+            return;
+        }
+    } else if (!program_run && !options.program_sessions.empty()) {
+        bind_program(*options.program_sessions.begin());
     }
 
     if (program_run) {
@@ -176,7 +256,7 @@ void ProxyApplication::report_program() {
         cout.flush();
 
         if (!view.active()) {
-            if (!options.program_session) {
+            if (options.program_sessions.empty()) {
                 if (view.shown_values) {
                     for (const auto& [line, entry] : *view.shown_values) {
                         cout << "show [" << line << "] " << (entry->error.empty() ? entry->value.dump() : entry->error) << '\n';
@@ -190,7 +270,7 @@ void ProxyApplication::report_program() {
         }
     }
 
-    program_timer.expires_after(program_run ? std::chrono::seconds(1) : std::chrono::milliseconds(100));
+    program_timer.expires_after(program_run || !observers.empty() ? std::chrono::seconds(1) : std::chrono::milliseconds(100));
     program_timer.async_wait([this](const error_code& error) {
         if (!error) {
             report_program();
@@ -314,6 +394,9 @@ void ProxyApplication::on_started() {
 }
 
 void ProxyApplication::on_stopped() {
+    program_timer.cancel();
+    set_packet_observer({});
+
     if (tui) {
         tui->reset_workspaces();
     }

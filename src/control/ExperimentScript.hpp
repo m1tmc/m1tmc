@@ -35,7 +35,6 @@ inline constexpr unsigned DEFAULT_SCRIPT_LOOP_ITEMS = 16;
 inline constexpr unsigned MAXIMUM_SCRIPT_LOOP_ITEMS = 1024;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
 inline constexpr std::uint64_t MAXIMUM_SCRIPT_WAIT_MS = 10000;
-inline constexpr std::uint64_t SCRIPT_JAVASCRIPT_TIMEOUT_MS = 5000;
 
 enum class ExperimentAction {
     Send,
@@ -50,7 +49,6 @@ enum class ExperimentAction {
     CapturePacket,
     Wait,
     Await,
-    JavaScript,
     Store,
     Repeat,
     ForEach,
@@ -66,22 +64,6 @@ enum class ExperimentAction {
     Webhook,
     Return,
     Show
-};
-
-struct ExperimentArgument {
-    std::string type;
-    nlohmann::json expression;
-};
-
-struct ExperimentJavaScript {
-    std::string function;
-    std::map<std::string, ExperimentArgument> inputs;
-    std::map<std::string, std::string> outputs;
-    bool legacy_numeric = false;
-
-    bool numeric_result() const {
-        return outputs.size() == 1 && outputs.begin()->second == "number";
-    }
 };
 
 struct TemporalDefinition {
@@ -108,7 +90,7 @@ struct ExperimentStep {
     MinecraftPacket packet{};
     std::optional<std::uint64_t> await_ms;
     std::string condition;
-    std::optional<ExperimentJavaScript> javascript = {};
+    bool recover_wait = false;
     std::optional<nlohmann::json> input = {};
     std::size_t maximum_items = 0;
     bool initialize = false;
@@ -185,6 +167,7 @@ struct ExperimentScript {
 std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value);
 nlohmann::json experiment_region_value(const ExperimentRegion& region);
 
+std::expected<void, std::string> check_script_format(std::string_view source, std::string_view extension = {});
 std::expected<ExperimentScript, std::string> parse_experiment_script(std::string_view text);
 std::expected<ExperimentInputs, std::string> parse_experiment_inputs(std::string_view text);
 bool webhook_expression_allowed(const nlohmann::json& expression);

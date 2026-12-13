@@ -74,7 +74,6 @@ std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohm
 
 std::expected<nlohmann::json, std::string> experiment_numeric_operation(std::string_view operation, const nlohmann::json& left, const nlohmann::json& right);
 std::string experiment_number_text(const nlohmann::json& number);
-bool experiment_javascript_safe(const nlohmann::json& value);
 bool experiment_name(std::string_view name);
 std::expected<double, std::string> evaluate_experiment_value(std::string_view expression, const ExperimentVariables& variables, bool validate_only = false, ExperimentWork* work = nullptr);
 std::expected<double, std::string> capture_experiment_value(const MinecraftPacket& packet, const PacketContext& context, std::string_view path);

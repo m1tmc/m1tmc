@@ -37,7 +37,7 @@ jobs:
 
       - name: Configure Community with the TUI
         run: |
-          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
 
       - name: Build Community and tests
         run: |
@@ -161,8 +161,6 @@ jobs:
               test -s "share/licenses/m1tmc/fast_float/$license"
               cmp "share/licenses/m1tmc/fast_float/$license" "$GITHUB_WORKSPACE/build-linux/_deps/fast_float-src/$license"
           done
-          test -s share/licenses/m1tmc/quickjs-ng/LICENSE
-          test -s share/licenses/m1tmc/quickjs-ng/UNICODE-LICENSE
           test -s share/licenses/m1tmc/minecraft-data/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/NOTICE

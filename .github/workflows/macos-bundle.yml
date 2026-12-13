@@ -72,7 +72,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' -DVCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets" \
             -DCMAKE_OSX_ARCHITECTURES='${{ matrix.architecture }}' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
-            -DM1TMC_BUILD_TUI=ON -DM1TMC_BUILD_JAVASCRIPT=ON -DBUILD_TESTING=ON \
+            -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=ON \
             -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON 2>&1 | tee build-macos/configure.log
 
       - name: Preserve CMake configuration diagnostics

@@ -99,12 +99,16 @@ void test_options() {
         "Capture options must retain full payloads, filters, paths and unlimited size."
     );
 
+    const auto multiple = options({"--mode", "agent-intercept", "--program", "watch.m1t", "--session", "2", "--session", "7", "127.0.0.1", "auto", "localhost:25565"});
+    require(multiple && multiple->program_sessions.size() == 2 && multiple->program_sessions.contains(7), "Repeated session selections must remain independent.");
+    require(!options({"--mode", "agent-intercept", "--program", "watch.m1t", "--session", "2", "--session", "2", "127.0.0.1", "auto", "localhost:25565"}), "Duplicate session numbers must be rejected.");
+
     const auto unicode = options({"--mode", "agent-intercept", "--agent-socket", "agent \xc3\xa9.sock", "--capture", "live capture \xc3\xa9.jsonl",
-        "--script", "script \xe4\xb8\xad.js", "127.0.0.1", "25565", "server", "25565"});
+        "--session", "1", "--program", "script \xe4\xb8\xad.m1t", "127.0.0.1", "25565", "server", "25565"});
 
     require(unicode && unicode->capture_path == path(u"live capture \u00e9.jsonl"), "Capture paths must decode UTF-8 independently of the native code page.");
     require(unicode->agent_socket == path(u"agent \u00e9.sock"), "Agent socket paths must decode UTF-8 independently of the native code page.");
-    require(unicode->script_path == path(u"script \u4e2d.js"), "Script paths must decode UTF-8 independently of the native code page.");
+    require(unicode->program_path == path(u"script \u4e2d.m1t"), "Script paths must decode UTF-8 independently of the native code page.");
 
     for (const auto* mode : {"online-intercept", "invalid"}) {
         require(!options({"--mode", mode, "127.0.0.1", "25565", "server", "25565"}), "Removed and unknown modes must remain rejected.");

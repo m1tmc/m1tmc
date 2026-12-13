@@ -6,6 +6,7 @@
 #include <boost/asio/ssl.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -125,7 +126,7 @@ std::int64_t retry_delay(const string& text) {
     return std::clamp<std::int64_t>(ceil<milliseconds>(time - system_clock::now()).count(), 0, 604800000);
 }
 
-WebhookResponse decode_response(const string& response) {
+WebhookResponse decode_response(const string& response, std::size_t discarded) {
     auto split = response.find("\r\n\r\n");
     std::istringstream input(response.substr(0, split));
     string version;
@@ -166,9 +167,17 @@ WebhookResponse decode_response(const string& response) {
         std::size_t count = 0;
         const auto parsed = std::from_chars(length.data(), end, count);
 
-        if (parsed.ec != std::errc{} || parsed.ptr != end || count != body.size()) {
+        if (parsed.ec != std::errc{} || parsed.ptr != end || count < body.size() || count - body.size() != discarded) {
             return {0, true};
         }
+    }
+
+    if (discarded) {
+        if (!headers.contains("content-length") || headers.contains("transfer-encoding")) {
+            return {0, true};
+        }
+
+        return parse_webhook_response(status, headers, {});
     }
 
     if (dataset_identifier_key(headers["transfer-encoding"]) == "chunked") {
@@ -346,11 +355,29 @@ WebhookResponse post_webhook(const WebhookDestination& destination, const string
 
         asio::async_read(channel, asio::dynamic_buffer(response, 32768), [&](auto code, auto) { error = code; });
 
-        if (!wait() || (error && error != asio::error::eof && error != asio::ssl::error::stream_truncated)) {
+        if (!wait()) {
             return failure();
         }
 
-        return decode_response(response);
+        std::size_t discarded = 0;
+        std::array<char, 8192> overflow;
+
+        while (!error) {
+            asio::async_read(channel, asio::buffer(overflow), [&](auto code, std::size_t count) {
+                error = code;
+                discarded += count;
+            });
+
+            if (!wait()) {
+                return failure();
+            }
+        }
+
+        if (error != asio::error::eof && error != asio::ssl::error::stream_truncated) {
+            return failure();
+        }
+
+        return decode_response(response, discarded);
     };
 
     if (!endpoint.tls) {

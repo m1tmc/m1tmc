@@ -168,6 +168,11 @@ end
     runner.stop();
 
     require(!parse_experiment_script("on packet any\nwebhook \"out\" http event\nend"), "Whole packets cannot be posted directly.");
+    const std::string result = "await-result r c2s 52 100\nwebhook \"out\" http ";
+    require(parse_experiment_script(result + "{outcome: r.status, count: r.candidates, missing: r.lost}").has_value(), "Wait outcomes can be reported separately from the packet.");
+    require(!parse_experiment_script(result + "{value: r.packet}"), "A wait result cannot expose a whole packet to a webhook.");
+    require(!parse_experiment_script(result + "{value: r.packet.payload}"), "A wait result cannot expose raw packet bytes to a webhook.");
+
     require(!parse_experiment_script("on packet any\nwebhook \"out\" http {v: event.payload}\nend"), "Packet payloads require protection in textual programs.");
     require(!parse_experiment_script("on packet any\nlet copy = event\nwebhook \"out\" http copy\nend"), "Aliasing a whole packet must preserve the outbound check.");
     require(parse_experiment_script("every 1s\nwebhook \"out\" http {n: event.tick}\nend").has_value(), "Timer metadata is available to output programs.");
@@ -249,13 +254,8 @@ end
 
 on packet clientbound
     history sizes number value event.payloadSize
-)m1t"
-#ifdef M1TMC_HAS_JAVASCRIPT
-        "    javascript scale (n: number = count) -> (answer: number) using \"x => ({answer: x.n * 2})\"\n"
-#else
-        "    let scale = {answer: count * 2}\n"
-#endif
-        R"m1t(    if sizes.changed
+    let scale = {answer: count * 2}
+    if sizes.changed
         webhook "alerts" http {previous: sizes.previous, doubled: scale.answer}
     end
 end

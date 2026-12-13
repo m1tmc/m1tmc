@@ -24,7 +24,6 @@ public:
     nlohmann::json expression(unsigned depth = 0, unsigned precedence = 1);
     std::string known_type(const nlohmann::json& expression) const;
     ExperimentFunction signature();
-    nlohmann::json javascript();
     nlohmann::json interception();
     std::string quoted();
     std::string name();

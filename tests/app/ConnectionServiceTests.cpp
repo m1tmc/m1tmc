@@ -91,7 +91,7 @@ public:
     using ConnectionService::prepare_listener;
 
     bool resources_stopped() const {
-        return !proxy && !agent && !agent_key_deadline && !keys && !capture && !javascript &&
+        return !proxy && !agent && !agent_key_deadline && !keys && !capture &&
             (!observations || !observations->running());
     }
 

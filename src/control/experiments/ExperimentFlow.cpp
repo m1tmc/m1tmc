@@ -111,7 +111,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
 
         const bool handler_body = blocks.size() == 1 && blocks.front().kind == "handler";
         const bool function_body = blocks.size() == 1 && blocks.front().kind == "function";
-        const bool large_value = (blocks.empty() || handler_body) && (action == "javascript" || action == "store" || action == "let");
+        const bool large_value = (blocks.empty() || handler_body) && (action == "store" || action == "let");
 
         if (line.size() > MAXIMUM_SOURCE_LINE_BYTES && !large_value) {
             return error("Line exceeds 8192 bytes.");

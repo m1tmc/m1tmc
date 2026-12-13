@@ -27,7 +27,7 @@ public:
 
     explicit ExperimentEvents(const ExperimentScript& script);
     void start_timers();
-    void observe(const PlayPacketEvent& event);
+    void observe(const PlayPacketEvent& event, bool recovering_wait = false);
     void observe(const WorldBlockObservation& event);
     Clock::time_point poll(Clock::time_point now);
     std::optional<Pending> next();

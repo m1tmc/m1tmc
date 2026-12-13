@@ -85,6 +85,17 @@ void ConnectionService::start_experiments() {
         return;
     }
 
+    if (options.program_sessions.size() > 1 && observers.empty()) {
+        for (const auto number : options.program_sessions) {
+            const auto report = [number](const string& line) {
+                SynchronizedOutput(cout) << "[Session " << number << "] " << line << '\n';
+            };
+
+            observers.emplace(number, make_unique<ExperimentRunner>(context, ExperimentRunner::Send{}, report,
+                ExperimentRunner::Replace{}, ExperimentRunner::CancelReplacement{}, read_session));
+        }
+    }
+
     configure_block_observer();
     ProxyServer* server = proxy.get();
     campaign_replay_source = true;
@@ -117,6 +128,10 @@ void ConnectionService::start_experiments() {
         if (generation == startup_generation) {
             script(number);
             cases(number);
+
+            if (const auto found = observers.find(number); found != observers.end()) {
+                found->second->closed_observer()(number);
+            }
         }
     });
 }

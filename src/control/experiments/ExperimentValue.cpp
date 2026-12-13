@@ -1291,7 +1291,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
 
             const auto found = inputs.find(name);
 
-            if ((!experiment_name(name) && !name.starts_with("call:")) || found == inputs.end()) {
+            if (!experiment_name(name) || found == inputs.end()) {
                 return unexpected("Named Script input is not bound: " + name);
             }
 
@@ -1522,22 +1522,6 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return json(*number);
         }
 
-        if (value.size() == 2 &&
-            value.contains("call") &&
-            value["call"].is_string() &&
-            value.contains("output") &&
-            value["output"].is_string()) {
-            const auto& name = value["call"].get_ref<const string&>();
-            const auto& port = value["output"].get_ref<const string&>();
-            const auto call = inputs.find("call:" + name);
-
-            if (!experiment_name(name) || call == inputs.end() || !call->second.contains(port)) {
-                return unexpected("Unknown JavaScript output: " + name + "." + port);
-            }
-
-            return call->second.at(port);
-        }
-
         if (value.size() == 1 &&
             value.contains("variable") &&
             value["variable"].is_string()) {
@@ -1719,14 +1703,6 @@ expected<double, string> evaluate_experiment_value(string_view expression, const
 
 string experiment_number_text(const json& number) {
     return number.is_number_integer() ? number.dump() : format_experiment_value(number.get<double>());
-}
-
-bool experiment_javascript_safe(const json& value) {
-    if (value.is_number()) {
-        return bounded_value(value.get<double>()).has_value();
-    }
-
-    return !value.is_structured() || std::ranges::all_of(value, experiment_javascript_safe);
 }
 
 expected<double, string> capture_experiment_value(const MinecraftPacket& packet, const PacketContext& context, string_view path) {

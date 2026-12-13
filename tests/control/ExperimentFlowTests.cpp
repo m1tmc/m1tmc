@@ -320,7 +320,8 @@ void test_collection_iteration() {
 
             require(runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == runner.snapshot().source_line, "Each iteration must await a distinct future observation without blocking the dispatcher.");
 
-            const auto event = events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+            auto event = events.make_received_event({52, {std::byte{0}, std::byte{1}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
+            event.protocol_generation = session.protocol_generation;
             runner.observer()(7, event);
 
             if (scenario == 1) {

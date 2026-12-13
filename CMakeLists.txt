@@ -55,7 +55,6 @@ find_package(SQLite3 3.38 REQUIRED)
 find_package(ZLIB REQUIRED)
 
 option(M1TMC_BUILD_TUI "Build the Community CLI and terminal interface" ON)
-option(M1TMC_BUILD_JAVASCRIPT "Build the experimental embedded JavaScript runtime" ON)
 
 if(M1TMC_BUILD_TUI)
     find_package(ftxui 7.0.3 EXACT CONFIG QUIET)
@@ -227,11 +226,6 @@ add_library(m1tmc_events STATIC
 )
 target_link_libraries(m1tmc_events PUBLIC m1tmc_core Threads::Threads)
 
-if(M1TMC_BUILD_JAVASCRIPT)
-    enable_language(C)
-    include(cmake/JavaScript.cmake)
-endif()
-
 add_executable(m1tmc-geometry data-generation/GeometryTool.cpp)
 target_link_libraries(m1tmc-geometry PRIVATE m1tmc_core)
 set_target_properties(m1tmc-geometry PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -336,11 +330,6 @@ if(WIN32)
     target_sources(m1tmc_workbench PRIVATE src/capture/CaptureInputWindows.cpp)
 endif()
 
-if(TARGET m1tmc_javascript)
-    target_link_libraries(m1tmc_workbench PUBLIC m1tmc_javascript)
-    target_compile_definitions(m1tmc_workbench PRIVATE M1TMC_HAS_JAVASCRIPT)
-endif()
-
 add_library(m1tmc_transport STATIC
     src/transport/ProxyServer.cpp
     src/transport/ProxyServerSessions.cpp
@@ -358,7 +347,6 @@ target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 
 add_library(m1tmc_connection STATIC
     src/app/ConnectionExecution.cpp
-    src/app/ConnectionJavaScript.cpp
     src/app/ConnectionObservations.cpp
     src/app/ConnectionService.cpp
     src/app/ConnectionWorld.cpp
@@ -374,11 +362,6 @@ target_compile_definitions(m1tmc_connection PRIVATE
     M1TMC_GEOMETRY_DEV_AGENT="${CMAKE_CURRENT_SOURCE_DIR}/agent/build/libs/m1tmc-agent.jar"
 )
 set_property(TARGET m1tmc_connection PROPERTY M1TMC_ENGINE_API_VERSION "${M1TMC_ENGINE_API_VERSION}")
-
-if(TARGET m1tmc_javascript)
-    target_link_libraries(m1tmc_connection PUBLIC m1tmc_javascript)
-    target_compile_definitions(m1tmc_connection PRIVATE M1TMC_HAS_JAVASCRIPT)
-endif()
 
 if(M1TMC_BUILD_TUI)
     add_library(m1tmc_ui STATIC

@@ -81,10 +81,14 @@ ExperimentEvents::Pending* ExperimentEvents::reserve(size_t index, Clock::time_p
     return &queue.emplace_back(Pending{index, arrival, {}, {}, 0, epoch, arrival, {}, 0});
 }
 
-void ExperimentEvents::observe(const PlayPacketEvent& event) {
-    if (event.dropped_events_before && temporal) {
+void ExperimentEvents::observe(const PlayPacketEvent& event, bool recovering_wait) {
+    if (event.dropped_events_before && (temporal || recovering_wait)) {
         ++epoch;
         positions.clear();
+
+        if (recovering_wait) {
+            return;
+        }
     } else if (event.dropped_events_before) {
         loss = std::to_string(event.dropped_events_before) + " packet observations were lost.";
         return;

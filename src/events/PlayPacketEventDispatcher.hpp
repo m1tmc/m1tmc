@@ -28,15 +28,13 @@ class PlayPacketEventDispatcher {
 public:
     using Sink = std::function<void(const PlayPacketEvent&)>;
     using OutputPoll = std::function<void(std::size_t)>;
-    using SessionSink = std::function<bool(const PlayPacketSessionEvent&)>;
-    using LossSink = std::function<void(bool)>;
+    using LossSink = std::function<void()>;
 
-    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = DEFAULT_MAXIMUM_EVENTS, std::size_t maximum_bytes = DEFAULT_MAXIMUM_BYTES, OutputPoll poll = {}, SessionSink session_sink = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
-    PlayPacketEventDispatcher(Sink sink, OutputPoll poll, SessionSink session_sink = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
+    explicit PlayPacketEventDispatcher(Sink sink, std::size_t maximum_events = DEFAULT_MAXIMUM_EVENTS, std::size_t maximum_bytes = DEFAULT_MAXIMUM_BYTES, OutputPoll poll = {}, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
+    PlayPacketEventDispatcher(Sink sink, OutputPoll poll, LossSink loss_sink = {}, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{200});
     ~PlayPacketEventDispatcher();
 
     bool publish(PlayPacketEvent event);
-    bool publish_session(PlayPacketSessionEvent event);
     void close();
 
     std::uint64_t dropped_events() const;
@@ -57,12 +55,11 @@ private:
     };
 
     void run();
-    void report_loss(bool lifecycle);
+    void report_loss();
 
     Sink sink;
     OutputPoll poll;
     std::chrono::milliseconds poll_interval;
-    SessionSink session_sink;
     LossSink loss_sink;
     std::size_t maximum_events;
     std::size_t maximum_bytes;

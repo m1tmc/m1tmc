@@ -107,7 +107,6 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
         }
     }
 
-    parsed->script_path = options.script_path;
     parsed->access_path = options.access_path;
     if (log) {
         parsed->play_log = *log;
@@ -252,30 +251,13 @@ void ConnectionService::start_agent() {
 }
 
 void ConnectionService::start_events() {
-    start_javascript();
-
-    JavaScriptRuntime::PacketSink javascript_sink;
-    JavaScriptRuntime::SessionSink javascript_sessions;
-    JavaScriptRuntime::LossSink javascript_loss;
-#ifdef M1TMC_HAS_JAVASCRIPT
-    if (javascript) {
-        javascript_sink = javascript->packet_sink();
-        javascript_sessions = javascript->session_sink();
-        javascript_loss = javascript->loss_sink();
-    }
-#endif
-
     if (observations) {
         retained_pick = world_pick_snapshot();
     }
 
     ConnectionObservations::Outputs outputs{
         .log = options.play_log,
-        .capture = capture,
-        .packets = std::move(javascript_sink),
-        .sessions = std::move(javascript_sessions),
-        .loss = std::move(javascript_loss),
-        .poll = javascript_reporter
+        .capture = capture
     };
     if (entity_references) {
         outputs.entity_release = [this](const WorldBlockObservation& observed) { prepare_entity_references(observed); };
@@ -311,11 +293,11 @@ void ConnectionService::stop_proxy() {
     cancel_world_pick(0, "Pick cancelled: proxy stopped");
     cancel_startup();
 
-    stop_javascript();
-
     if (experiment) {
         stop_script();
     }
+    observers.clear();
+
     if (campaign) {
         campaign->stop();
     }
@@ -344,9 +326,6 @@ void ConnectionService::stop_proxy() {
         observations->stop();
     }
 
-    report_javascript();
-    javascript_reporter = {};
-    javascript.reset();
 
     if (capture && !capture->flush()) {
         SynchronizedOutput(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
@@ -436,14 +415,6 @@ vector<string> ConnectionService::status_lines() const {
 
 vector<ConnectionStatusLine> ConnectionService::status_report() const {
     vector<ConnectionStatusLine> lines;
-
-#ifdef M1TMC_HAS_JAVASCRIPT
-    if (javascript) {
-        const auto script = javascript->snapshot();
-        lines.push_back({(script.accepting_events ? community_messages().text("tui.connectionservice.javascript_observing_processed_dropped_log_drops", {{"script_processed_packets", to_string(script.processed_packets)}, {"script_dropped_packets", to_string(script.dropped_packets)}, {"script_dropped_messages", to_string(script.dropped_messages)}}) : community_messages().text("tui.connectionservice.javascript_stopped_processed_dropped_log_drops", {{"script_processed_packets", to_string(script.processed_packets)}, {"script_dropped_packets", to_string(script.dropped_packets)}, {"script_dropped_messages", to_string(script.dropped_messages)}}))});
-        lines.push_back({community_messages().text("tui.connectionservice.javascript_sources_files_bytes_pending_timers", {{"script_loaded_source_files", to_string(script.loaded_source_files)}, {"script_loaded_source_bytes", to_string(script.loaded_source_bytes)}, {"script_pending_timers", to_string(script.pending_timers)}}), true});
-    }
-#endif
 
     if (!capture) {
         lines.push_back({community_messages().text("tui.connectionservice.capture_off_output_drops", {{"state", to_string(observations ? observations->dropped_events() : 0)}})});

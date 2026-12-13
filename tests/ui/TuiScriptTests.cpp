@@ -80,13 +80,13 @@ void test_script_editing_and_run_feedback() {
 
     run.phase = m1tmc::ExperimentPhase::Failed;
     run.failure_source_line = 2;
-    run.message = "helpers.js:8: test error";
+    run.message = "helpers.m1t:8: test error";
 
     for (const size_t width : {80, 120, 160}) {
         const auto page = scripts.render(40, width);
 
         require(contains_line(page.status, "Submitted run error at line 2"), "Failure feedback must identify the submitted source line.");
-        require(contains_line(page.secondary.lines, "helpers.js:8"), "Detailed runtime errors must remain visible outside the trace log.");
+        require(contains_line(page.secondary.lines, "helpers.m1t:8"), "Detailed runtime errors must remain visible outside the trace log.");
     }
 
     scripts.key('e');
@@ -210,6 +210,44 @@ void test_script_workspace() {
             visual.phase == ExperimentPhase::Completed &&
             visual.shown_values->at(5)->value == 3,
             "The TUI must run the complete exported timer counter unchanged."
+        );
+
+        scripts.key('n');
+        const string functions = R"(input amount number
+
+function magnitude(sample: number) -> number
+    return abs(sample)
+end
+
+function delayedSize(n: number) -> number
+    wait 1
+    let result_call1 = magnitude(n)
+    return result_call1
+end
+
+let result_call2 = delayedSize(amount)
+let result_call3 = delayedSize(-22)
+show result_call2 + result_call3 as number
+)";
+        m1tmc::test::paste_text(scripts, functions);
+        require(scripts.copy_selection() == functions && runner.snapshot().run_id == visual.run_id, "Opening native functions must preserve their source without evaluating them.");
+
+        scripts.key(7);
+        scripts.paste('m');
+        scripts.key('\r');
+        require(scripts.input_active(), "The local program requires its declared input.");
+
+        m1tmc::test::paste_text(scripts, string(R"({"amount":-20})"));
+        scripts.key('\r');
+        context.restart();
+        context.run_for(std::chrono::milliseconds(400));
+
+        const auto calculated = runner.snapshot();
+        require(
+            calculated.phase == ExperimentPhase::Completed &&
+            calculated.shown_values &&
+            calculated.shown_values->at(15)->value == 42,
+            "Both native calls must resume once and display their combined result."
         );
 
         scripts.key('n');
