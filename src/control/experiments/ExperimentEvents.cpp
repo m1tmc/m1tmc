@@ -15,7 +15,7 @@ constexpr milliseconds connection_check_interval{100};
 
 }
 
-bool experiment_observes_spatial_events_only(const ExperimentScript& script) {
+bool experiment_accepts_observation_session(const ExperimentScript& script) {
     if (script.handlers.empty() || script.sends) {
         return false;
     }
@@ -24,13 +24,15 @@ bool experiment_observes_spatial_events_only(const ExperimentScript& script) {
         return handler.kind == ExperimentEventKind::Region || handler.kind == ExperimentEventKind::Entity;
     });
 
-    return spatial && std::ranges::none_of(script.steps, [](const auto& step) {
+    const bool observes = spatial || !script.datasets.empty() || !script.temporal.empty() || !script.webhooks.empty();
+
+    return observes && script.handlers.front().state == ProtocolState::Play && std::ranges::none_of(script.steps, [](const auto& step) {
         return step.action == ExperimentAction::NetworkDelay || step.action == ExperimentAction::Await;
     });
 }
 
 ExperimentEvents::ExperimentEvents(const ExperimentScript& script)
-    : stats(script.handlers.size()), handlers(script.handlers), schedules(handlers.size()) {
+    : stats(script.handlers.size()), handlers(script.handlers), schedules(handlers.size()), temporal(!script.temporal.empty()) {
     const auto now = Clock::now();
 
     for (size_t i = 0; i < handlers.size(); ++i) {
@@ -53,6 +55,7 @@ ExperimentEvents::Pending* ExperimentEvents::reserve(size_t index, Clock::time_p
 
     if (handler.policy == ExperimentScheduling::Skip && (busy || !queue.empty())) {
         ++count.skipped;
+        ++epoch;
         return nullptr;
     }
 
@@ -60,29 +63,58 @@ ExperimentEvents::Pending* ExperimentEvents::reserve(size_t index, Clock::time_p
         queue.erase(std::ranges::find(queue, index, &Pending::index));
         --count.pending;
         ++count.dropped;
+        ++epoch;
     }
 
     if (queue.size() == maximum_pending) {
         ++count.dropped;
+        ++epoch;
         return nullptr;
     }
 
     ++count.pending;
-    return &queue.emplace_back(Pending{index, arrival, {}, {}, 0});
+    return &queue.emplace_back(Pending{index, arrival, {}, {}, 0, epoch, arrival, {}, 0});
 }
 
 void ExperimentEvents::observe(const PlayPacketEvent& event) {
-    if (event.dropped_events_before) {
+    if (event.dropped_events_before && temporal) {
+        ++epoch;
+        positions.clear();
+    } else if (event.dropped_events_before) {
         loss = std::to_string(event.dropped_events_before) + " packet observations were lost.";
         return;
     }
 
     if (event.origin != PlayPacketOrigin::Received || event.injected || event.delivery || event.interception ||
-        event.replay_of || event.draft_id || event.decode_error || event.sequence <= sequence) {
+        event.replay_of || event.draft_id) {
+        return;
+    }
+
+    if (event.sequence <= sequence || (temporal && (event.received_at == Clock::time_point{} || event.received_at < last_receipt))) {
+        ++epoch;
+        positions.clear();
+        ++ordering;
         return;
     }
 
     sequence = event.sequence;
+    last_receipt = event.received_at;
+
+    if (event.decode_error) {
+        ++epoch;
+        ++malformed;
+        return;
+    }
+
+    if (temporal && event.entities) {
+        if (world && (*world != event.entities->world || dimension != event.entities->dimension)) {
+            ++epoch;
+            positions.clear();
+        }
+
+        world = event.entities->world;
+        dimension = event.entities->dimension;
+    }
     const auto& packet = event.original;
     const auto now = Clock::now();
 
@@ -97,10 +129,12 @@ void ExperimentEvents::observe(const PlayPacketEvent& event) {
 
         if (packet.payload.size() > MAXIMUM_SCRIPT_BYTES || event.session_id.size() > 512 || (packet.name && packet.name->size() > 256)) {
             ++stats[i].dropped;
+            ++epoch;
             continue;
         }
 
         if (auto* item = reserve(i, now)) {
+            item->observed = event.received_at;
             item->event.packet = event;
             item->event.packet.entities.reset();
             item->event.packet.original.name.reset();
@@ -128,7 +162,59 @@ void ExperimentEvents::observe_positions(const PlayPacketEvent& event) {
 
     world = batch.world;
 
-    for (const auto& entity : batch.changes) {
+    if (batch.changes.size() > 256 || batch.dimension.size() > 256) {
+        positions.clear();
+        ++epoch;
+        return;
+    }
+
+    for (std::size_t index = 0; index < batch.changes.size(); ++index) {
+        const auto& entity = batch.changes[index];
+        const auto& point = entity.position;
+        const bool lifetime = entity.reliable_lifetime && entity.lifetime && batch.world;
+        const bool anchored = lifetime && point && point->anchor_sequence && point->sequence == event.sequence &&
+            std::isfinite(point->x) && std::isfinite(point->y) && std::isfinite(point->z);
+
+        for (size_t i = 0; i < handlers.size(); ++i) {
+            if (!handlers[i].snapshot || event.original.payload.size() > MAXIMUM_SCRIPT_BYTES) {
+                continue;
+            }
+
+            auto* item = reserve(i, Clock::now());
+
+            if (!item) {
+                continue;
+            }
+
+            item->observed = event.received_at;
+            item->event.packet = event;
+            item->event.packet.entities.reset();
+            item->event.packet.original.name.reset();
+
+            if (event.original.name) {
+                item->packet_name = *event.original.name;
+            }
+
+            item->sub_index = index;
+            item->snapshot = {
+                {"id", entity.id},
+                {"lifetime", std::to_string(entity.lifetime)},
+                {"world", std::to_string(batch.world)},
+                {"dimension", batch.dimension},
+                {"localPlayer", entity.local_player},
+                {"lifetimeKnown", lifetime},
+                {"positionKnown", anchored}
+            };
+
+            if (anchored) {
+                item->snapshot["x"] = point->x;
+                item->snapshot["y"] = point->y;
+                item->snapshot["z"] = point->z;
+                item->snapshot["anchorSequence"] = std::to_string(point->anchor_sequence);
+                item->snapshot["positionProvenance"] = point->relative ? "anchored_relative" : "absolute";
+            }
+        }
+
         const auto found = positions.find(entity.id);
         const bool same_lifetime = found != positions.end() && found->second.lifetime == entity.lifetime;
 
@@ -158,11 +244,12 @@ void ExperimentEvents::observe_positions(const PlayPacketEvent& event) {
                     region->contains(previous) == region->entering || region->contains(current) != region->entering) {
                     continue;
                 }
-            } else if (handler.kind != ExperimentEventKind::Entity) {
+            } else if (handler.kind != ExperimentEventKind::Entity || handler.snapshot) {
                 continue;
             }
 
             if (auto* item = reserve(i, Clock::now())) {
+                item->observed = event.received_at;
                 item->event.spatial = ExperimentSpatialInvocation{
                     event.session_id,
                     *event.protocol_generation,
@@ -256,6 +343,7 @@ ExperimentEvents::Clock::time_point ExperimentEvents::poll(Clock::time_point now
             schedule.due += interval * (missed + 1);
             schedule.ticks += missed + 1;
             stats[i].dropped += missed;
+            epoch += missed;
 
             if (auto* item = reserve(i, now)) {
                 item->tick = schedule.ticks;

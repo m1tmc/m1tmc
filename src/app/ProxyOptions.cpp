@@ -96,6 +96,8 @@ expected<void, string> apply_proxy_option(ProxyOptions& options, string_view opt
         options.tui = value == "on";
     } else if (option == "--capture") {
         options.capture_path = path(u8string(value.begin(), value.end()));
+    } else if (option == "--allow-outputs") {
+        options.access_path = path(u8string(value.begin(), value.end()));
     } else if (option == "--program") {
         options.program_path = path(u8string(value.begin(), value.end()));
     } else if (option == "--inputs") {

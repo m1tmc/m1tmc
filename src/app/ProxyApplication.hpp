@@ -38,7 +38,7 @@ private:
     std::string program;
     ExperimentInputs arguments;
     ProtocolState program_state = ProtocolState::Play;
-    bool spatial_program = false;
+    bool observation_program = false;
     std::uint64_t program_run = 0;
     void shutdown();
 

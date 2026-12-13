@@ -108,6 +108,7 @@ expected<void, string> ConnectionService::begin_start_with_log(const ProxySettin
     }
 
     parsed->script_path = options.script_path;
+    parsed->access_path = options.access_path;
     if (log) {
         parsed->play_log = *log;
     }

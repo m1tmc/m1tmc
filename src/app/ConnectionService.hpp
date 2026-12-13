@@ -97,6 +97,7 @@ protected:
     std::unique_ptr<ConnectionObservations> observations;
     std::unique_ptr<ProxyServer> proxy;
     std::vector<std::string> script_trace;
+    ProgramAccess program_access;
     std::unique_ptr<ExperimentRunner> experiment;
     std::unique_ptr<PacketCampaignRunner> campaign;
     std::shared_ptr<JavaScriptRuntime> javascript;

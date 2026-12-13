@@ -7,7 +7,7 @@
 
 namespace m1tmc {
 
-bool experiment_observes_spatial_events_only(const ExperimentScript& script);
+bool experiment_accepts_observation_session(const ExperimentScript& script);
 
 class ExperimentEvents {
 public:
@@ -19,6 +19,10 @@ public:
         ExperimentEventInvocation event{};
         std::optional<std::string> packet_name;
         std::uint64_t tick = 0;
+        std::uint64_t epoch = 0;
+        Clock::time_point observed{};
+        nlohmann::json snapshot;
+        std::size_t sub_index = 0;
     };
 
     explicit ExperimentEvents(const ExperimentScript& script);
@@ -35,6 +39,8 @@ public:
     bool busy = false;
     bool idle = false;
     std::string loss;
+    std::uint64_t malformed = 0;
+    std::uint64_t ordering = 0;
 
 private:
     struct Position {
@@ -57,6 +63,10 @@ private:
     std::map<std::int32_t, Position> positions;
     std::optional<std::uint64_t> world;
     std::optional<std::uint64_t> block_loss;
+    bool temporal = false;
+    std::uint64_t epoch = 0;
+    Clock::time_point last_receipt{};
+    std::string dimension;
     std::uint64_t sequence = 0;
     std::uint64_t block_sequence = 0;
 };

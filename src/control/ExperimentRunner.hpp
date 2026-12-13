@@ -96,6 +96,22 @@ struct ExperimentEventStats {
     std::string target_issue;
 };
 
+struct TemporalStats {
+    std::uint64_t resets = 0;
+    std::uint64_t evicted = 0;
+    std::uint64_t expired = 0;
+    std::uint64_t truncated = 0;
+    std::uint64_t invalid = 0;
+    std::uint64_t ordering = 0;
+};
+
+struct TemporalStatus {
+    std::string node;
+    std::size_t keys = 0;
+    std::size_t samples = 0;
+    nlohmann::json last;
+};
+
 struct ExperimentSnapshot {
     std::uint64_t run_id = 0;
     std::uint64_t session = 0;
@@ -121,6 +137,10 @@ struct ExperimentSnapshot {
     std::size_t failure_source_line = 0;
     std::vector<ExperimentEventStats> handlers;
     std::size_t handler_line = 0;
+    DatasetStatus datasets;
+    DeliveryStats deliveries;
+    TemporalStats temporal;
+    std::vector<TemporalStatus> histories;
 
 
     bool active() const {
@@ -145,10 +165,11 @@ public:
     ExperimentRunner(const ExperimentRunner&) = delete;
     ExperimentRunner& operator=(const ExperimentRunner&) = delete;
 
-    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
+    std::string run(std::uint64_t session, std::int32_t protocol_version, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {}, const ProgramAccess& access = {});
     std::expected<void, std::string> run_recorded(std::string_view source, const CaptureRecord& record, std::shared_ptr<ExperimentEventState> retained, bool record_values = false);
     static std::expected<void, std::string> validate_recorded(const ExperimentScript& script);
 
+    void drain();
     std::string stop();
     std::string status() const;
     ExperimentSnapshot snapshot() const;

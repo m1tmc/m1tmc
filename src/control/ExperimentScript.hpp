@@ -3,6 +3,7 @@
 #pragma once
 
 #include "control/ExperimentValue.hpp"
+#include "control/ProgramData.hpp"
 #include "protocol/MinecraftPacket.hpp"
 #include "protocol/PacketContext.hpp"
 #include "protocol/ProtocolVersion.hpp"
@@ -57,6 +58,10 @@ enum class ExperimentAction {
     NetworkDelay,
     Break,
     Continue,
+    Insert,
+    Query,
+    Temporal,
+    Webhook,
     Return,
     Show
 };
@@ -77,6 +82,18 @@ struct ExperimentJavaScript {
     }
 };
 
+struct TemporalDefinition {
+    std::string operation;
+    std::string type;
+    std::size_t maximum_keys = 128;
+    std::uint64_t expires_ms = 300000;
+    std::uint64_t window_ms = 10000;
+    std::size_t maximum_samples = 256;
+    bool operator==(const TemporalDefinition&) const = default;
+};
+
+void validate_temporal_definition(const TemporalDefinition& definition);
+
 struct ExperimentStep {
     ExperimentAction action = ExperimentAction::Send;
     std::string name;
@@ -94,6 +111,8 @@ struct ExperimentStep {
     std::size_t maximum_items = 0;
     bool initialize = false;
     std::size_t scope_end = 0;
+    std::optional<nlohmann::json> filter;
+    bool tolerate_missing = false;
 };
 
 struct ExperimentRegion {
@@ -130,6 +149,7 @@ struct ExperimentHandler {
     std::size_t begin = 0;
     std::size_t end = 0;
     std::string name = "event";
+    bool snapshot = false;
     std::optional<PacketDirection> direction;
     std::optional<std::int32_t> identifier;
     ProtocolState state = ProtocolState::Play;
@@ -143,6 +163,9 @@ struct ExperimentHandler {
 };
 
 struct ExperimentScript {
+    DatasetDefinitions datasets;
+    WebhookRequirements webhooks;
+    std::map<std::string, TemporalDefinition> temporal;
     std::vector<ExperimentHandler> handlers;
     std::map<std::string, ExperimentFunction> functions;
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;

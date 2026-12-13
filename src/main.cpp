@@ -261,21 +261,33 @@ optional<int> run_command(span<const string_view> arguments) {
     }
 
     if (command == "script-run") {
-        if (parameters.empty() || parameters.size() > 2) {
-            cerr << "Usage: m1tmc script-run <file.m1t> [inputs.json]\n";
+        const bool outputs = parameters.size() >= 3 && parameters[parameters.size() - 2] == "--allow-outputs";
+        const auto count = parameters.size() - (outputs ? 2 : 0);
+
+        if (!count || count > 2) {
+            cerr << "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\n";
             return 1;
         }
 
         m1tmc::ProxyOptions options;
         options.program_path = parameters[0];
 
-        if (parameters.size() == 2) {
+        if (outputs) {
+            options.access_path = parameters.back();
+        }
+
+        if (count == 2) {
             options.inputs_path = parameters[1];
         }
 
-        ProxyApplication application(std::move(options));
-        application.run_program();
-        return 0;
+        try {
+            ProxyApplication application(std::move(options));
+            application.run_program();
+            return 0;
+        } catch (const exception& error) {
+            cerr << error.what() << '\n';
+            return 1;
+        }
     }
 
     if (command == "script-check") {
@@ -298,7 +310,7 @@ optional<int> run_command(span<const string_view> arguments) {
 }
 
 int run_proxy(span<const string_view> arguments) {
-    if (arguments.empty()) {
+    if (arguments.empty() || (arguments.size() == 2 && arguments.front() == "--allow-outputs")) {
         const auto file = default_proxy_settings_path();
         auto settings = load_proxy_settings(file);
         ProxySettings initial_settings = default_proxy_settings();
@@ -310,7 +322,12 @@ int run_proxy(span<const string_view> arguments) {
             settings_error = settings.error();
         }
 
-        ProxyApplication application({});
+        m1tmc::ProxyOptions options;
+        if (!arguments.empty()) {
+            options.access_path = arguments.back();
+        }
+
+        ProxyApplication application(std::move(options));
         application.run_interactive(std::move(initial_settings), file, std::move(settings_error));
         return 0;
     }

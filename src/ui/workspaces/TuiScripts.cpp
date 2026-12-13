@@ -585,10 +585,10 @@ bool TuiScripts::can_run(bool running) const {
     }
 
     if (!script->handlers.empty() && connection) {
-        const bool spatial = experiment_observes_spatial_events_only(*script);
+        const bool observing = experiment_accepts_observation_session(*script);
 
         return session &&
-            (connection->can_run_packet_handler() || (spatial && connection->can_observe_entities())) &&
+            (connection->can_run_packet_handler() || (observing && connection->can_observe_entities())) &&
             connection->protocol == script->protocol_version &&
             connection->state == script->handlers.front().state;
     }

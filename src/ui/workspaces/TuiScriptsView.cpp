@@ -92,7 +92,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             page.status_tones.push_back(TuiTone::Muted);
         }
 
-        if (!run->handlers.empty() && access.status) {
+        if (access.status && (!run->handlers.empty() || run->datasets.ready || run->deliveries.accepted || run->datasets.rejected)) {
             page.status.push_back(terminal_text(access.status(), 512));
             page.status_tones.push_back(TuiTone::Muted);
         }

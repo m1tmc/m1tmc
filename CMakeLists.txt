@@ -50,7 +50,8 @@ endif()
 find_path(BOOST_INCLUDE_DIRECTORY boost/asio.hpp REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json REQUIRED)
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto SSL)
+find_package(SQLite3 3.38 REQUIRED)
 find_package(ZLIB REQUIRED)
 
 option(M1TMC_BUILD_TUI "Build the Community CLI and terminal interface" ON)
@@ -295,6 +296,11 @@ add_library(m1tmc_workbench STATIC
     src/control/experiments/ExperimentFlow.cpp
     src/control/experiments/ExperimentRegion.cpp
     src/control/experiments/ExperimentEvents.cpp
+    src/control/experiments/ProgramStorage.cpp
+    src/control/experiments/ProgramOperations.cpp
+    src/control/experiments/TemporalHistory.cpp
+    src/control/experiments/DeliveryQueue.cpp
+    src/control/experiments/Webhook.cpp
     src/control/experiments/ExperimentRunner.cpp
     src/control/experiments/ExperimentScript.cpp
     src/control/experiments/ExperimentTrace.cpp
@@ -315,7 +321,7 @@ add_library(m1tmc_workbench STATIC
     src/control/mutations/PacketMutationArchive.cpp
     src/control/mutations/PacketMutationInspection.cpp
 )
-target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research)
+target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research PRIVATE SQLite::SQLite3 OpenSSL::SSL)
 
 if(WIN32)
     target_sources(m1tmc_workbench PRIVATE src/capture/CaptureInputWindows.cpp)

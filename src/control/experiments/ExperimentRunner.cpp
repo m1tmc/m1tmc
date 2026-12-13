@@ -4,6 +4,7 @@
 
 #include "control/EntityAliases.hpp"
 #include "control/ExperimentEvents.hpp"
+#include "control/ProgramOperations.hpp"
 
 #include "capture/CaptureReader.hpp"
 #include "control/ExperimentFlow.hpp"
@@ -15,6 +16,7 @@
 #include "scripting/JavaScriptRuntime.hpp"
 #endif
 
+#include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/system/system_error.hpp>
 
@@ -91,10 +93,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
     }
 
-    expected<nlohmann::json, string> prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source) const;
+    expected<nlohmann::json, string> prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source, bool metadata = false) const;
 
     void start_run(uint64_t number, ExperimentScript parsed, std::shared_ptr<ExperimentEventState> retained, nlohmann::json event_input, const ExperimentInputs& supplied = {}) {
         variables.clear();
+        querying = false;
+        draining = false;
+        drain_requested = false;
         events.reset();
         handler_line = 0;
         arguments.clear();
@@ -199,6 +204,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void finish_execution(Phase terminal, const string* failure = nullptr) {
+        if (operations) {
+            operations->stop(terminal != Phase::Completed, events.get());
+        }
+
         phase = terminal;
 
         if (events) {
@@ -411,6 +420,29 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         switch (step.action) {
+            case ExperimentAction::Insert:
+            case ExperimentAction::Webhook: {
+                const auto result = operations->output(step, [this](const auto& expression) { return evaluate_input(expression); });
+
+                if (!result) {
+                    fail(step, result.error());
+                    return;
+                }
+
+                record_value("output", *result, "string");
+                schedule(0);
+                return;
+            }
+            case ExperimentAction::Query:
+                operations->storage->query(step.expression, step.maximum_items, step.line);
+                querying = true;
+                schedule(1);
+                return;
+            case ExperimentAction::Temporal: {
+                auto value = operations->observe(step, [this](const auto& expression) { return evaluate_input(expression); });
+                store_value(step, std::move(value));
+                return;
+            }
             case ExperimentAction::Break:
             case ExperimentAction::Continue: {
                 const auto end = steps()[step.jump].jump;
@@ -504,6 +536,21 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        if (operations && operations->storage) {
+            const auto view = operations->storage->status();
+            if (!view.failure.empty()) {
+                ExperimentStep step;
+                step.line = view.line ? view.line : current_line;
+                fail(step, view.failure);
+                return;
+            }
+
+            if (!view.ready) {
+                schedule(2);
+                return;
+            }
+        }
+
         waiting_for_delay = false;
         const ExperimentStep empty;
         const auto& previous = script.steps.empty() ? empty : script.steps[next_step ? next_step - 1 : 0];
@@ -515,6 +562,30 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         if (!current_session()) {
             fail(previous, "Workflow session or protocol generation changed, or the bound target lifetime ended. No later steps will run", false);
+            return;
+        }
+
+        if (draining) {
+            if (operations->pending()) {
+                schedule(5);
+            } else {
+                finish_execution(Phase::Completed);
+                status = "completed";
+                emit("Program evaluation completed. Check storage and HTTP outcomes separately.");
+            }
+            return;
+        }
+
+        if (querying) {
+            auto result = operations->storage->take_result();
+
+            if (!result) {
+                schedule(2);
+                return;
+            }
+
+            querying = false;
+            store_value(previous, std::move(*result));
             return;
         }
 
@@ -764,7 +835,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return binding->state == current.state || !events->idle;
             }
 
-            return current.can_process_spatial_event(binding->protocol_generation) && experiment_observes_spatial_events_only(script);
+            return current.can_process_spatial_event(binding->protocol_generation) && experiment_accepts_observation_session(script);
         }
 
         if (spatial_binding || block_binding) {
@@ -875,9 +946,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        timer.expires_after(std::chrono::milliseconds(milliseconds));
-
-        timer.async_wait([self = shared_from_this(), generation = generation](const error_code& error) {
+        const auto resume = [self = shared_from_this(), generation = generation](const error_code& error) {
             if (error ||
                 self->phase != Phase::Running ||
                 generation != self->generation) {
@@ -885,7 +954,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
 
             self->dispatch_callback([&] { self->advance_ready(); });
-        });
+        };
+
+        if (milliseconds == 0) {
+            boost::asio::post(timer.get_executor(), [resume] { resume({}); });
+            return;
+        }
+
+        timer.expires_after(std::chrono::milliseconds(milliseconds));
+        timer.async_wait(resume);
     }
 
     size_t template_bytes() const {
@@ -926,7 +1003,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
-        if (events && active() && binding && number == session && event.session_id == binding->identity &&
+        if (events && active() && !draining && !drain_requested && binding && number == session && event.session_id == binding->identity &&
             event.protocol_generation == binding->protocol_generation && event.original.context.protocol_version == binding->protocol &&
             event.original.context.state == binding->state) {
             events->observe(event);
@@ -1362,18 +1439,22 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        store_value(step, std::move(*value));
+    }
+
+    void store_value(const ExperimentStep& step, nlohmann::json result) {
         const auto key = "state:" + step.name;
 
         if (step.field == "auto" && inputs.contains(key)) {
             const auto previous_type = experiment_input_type(inputs.at(key).at("value"));
 
-            if (previous_type != experiment_input_type(*value)) {
+            if (previous_type != experiment_input_type(result)) {
                 fail(step, "Assignment cannot change the variable type.");
                 return;
             }
         }
 
-        const auto retained = retain_input(key, {{"type", step.field}, {"value", std::move(*value)}});
+        const auto retained = retain_input(key, {{"type", step.field}, {"value", std::move(result)}});
 
         if (!retained) {
             fail(step, retained.error());
@@ -1795,6 +1876,20 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        if (draining) {
+            return;
+        }
+
+        if (operations && operations->storage) {
+            const auto view = operations->storage->status();
+            if (!view.failure.empty()) {
+                ExperimentStep step;
+                step.line = view.line;
+                fail(step, view.failure);
+                return;
+            }
+        }
+
         const auto wake = events->poll(ExperimentEvents::Clock::now());
 
         wake_events();
@@ -1866,14 +1961,31 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 }
             }
 
+            const auto dropped = event.packet.dropped_events_before;
+            if (!script.temporal.empty()) {
+                event.packet.dropped_events_before = 0;
+            }
+
             event.state = event_state;
-            auto prepared = prepare_event_input(handler.region ? &*handler.region : nullptr, *binding, event, {});
+            const bool metadata = operations && !script.sends && handler.field.empty();
+            auto prepared = prepare_event_input(handler.region ? &*handler.region : nullptr, *binding, event, {}, metadata);
 
             if (!prepared) {
                 return unexpected(prepared.error());
             }
 
             value = std::move(*prepared);
+            if (dropped) {
+                value["droppedEventsBefore"] = to_string(dropped);
+            }
+
+            if (handler.snapshot) {
+                value["entity"] = item.snapshot;
+                for (const auto* key : {"fields", "exactFields", "payload", "unavailableFields"}) {
+                    value.erase(key);
+                }
+            }
+
             spatial_binding = std::move(event.spatial);
             block_binding = std::move(event.block);
 
@@ -1884,6 +1996,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                     return matches;
                 }
             }
+        }
+
+        if (operations) {
+            operations->event(item, handler, value);
         }
 
         if (const auto retained = retain_input(handler.name, std::move(value)); !retained) {
@@ -1936,7 +2052,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             const auto current = binding ? read_session(session) : std::nullopt;
             const bool transitioned = current && current->state != binding->state;
 
-            if (transitioned || events->finished()) {
+            if (transitioned || events->finished() || drain_requested) {
+                if (drain_outputs()) {
+                    return;
+                }
+
                 finish_execution(Phase::Completed);
                 status = "completed";
                 emit(transitioned ? "The observed protocol state ended." : "All event invocation limits reached.");
@@ -2006,6 +2126,33 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return values;
     }
 
+    bool drain_outputs() {
+        if (!operations) {
+            return false;
+        }
+
+        operations->stop(false, events.get());
+
+        if (!operations->pending()) {
+            if (operations->storage) {
+                const auto data = operations->storage->status();
+                if (!data.failure.empty()) {
+                    ExperimentStep failed;
+                    failed.line = data.line;
+                    fail(failed, data.failure);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        draining = true;
+        status = "evaluation complete, waiting for output";
+        schedule(2);
+        return true;
+    }
+
     void complete_execution() {
         release_locals();
         observe_values();
@@ -2051,10 +2198,16 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
+        if (drain_outputs()) {
+            return;
+        }
+
         finish_execution(Phase::Completed);
         status = "completed";
 
-        if (recorded) {
+        if (operations) {
+            emit("Program evaluation completed. Check storage and HTTP outcomes separately.");
+        } else if (recorded) {
             emit("Offline packet calculation completed; no network actions.");
         } else if (!session) {
             emit("Local calculation completed; no network actions.");
@@ -2182,6 +2335,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     boost::asio::steady_timer timer;
     boost::asio::steady_timer event_timer;
+    std::unique_ptr<ProgramOperations> operations;
+    bool querying = false;
+    bool draining = false;
+    bool drain_requested = false;
     std::unique_ptr<ExperimentEvents> events;
     ExperimentInputs arguments;
     size_t invocation_end = 0;
@@ -2259,7 +2416,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #endif
 };
 
-expected<nlohmann::json, string> ExperimentRunner::State::prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source) const {
+expected<nlohmann::json, string> ExperimentRunner::State::prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source, bool metadata) const {
     const auto session = binding.number;
     const auto protocol_version = *binding.protocol;
     nlohmann::json packet;
@@ -2459,7 +2616,7 @@ expected<nlohmann::json, string> ExperimentRunner::State::prepare_event_input(co
             return unexpected(value.error());
         }
 
-        if (value->at("decodeStatus") == "malformed") {
+        if (!metadata && value->at("decodeStatus") == "malformed") {
             retained.invalidate();
             return unexpected("Triggering packet failed structured validation.");
         }
@@ -2501,7 +2658,7 @@ ExperimentRunner::~ExperimentRunner() {
     state->network_delay = {};
 }
 
-string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& bound_inputs) {
+string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& bound_inputs, const ProgramAccess& access) {
     if (permission && !permission->load()) {
         return "Execution was cancelled before acceptance.";
     }
@@ -2582,7 +2739,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
             binding->protocol != protocol_version ||
             (event ? !event->eligible_session(*binding) :
                 !script->handlers.empty() ? binding->state != script->handlers.front().state ||
-                    (!binding->can_run_packet_handler() && !(binding->can_observe_entities() && experiment_observes_spatial_events_only(*script))) :
+                    (!binding->can_run_packet_handler() && !(binding->can_observe_entities() && experiment_accepts_observation_session(*script))) :
                 !binding->ready || !binding->encrypted || binding->state != ProtocolState::Play)) {
             if (event && event->state) {
                 event->state->invalidate();
@@ -2630,6 +2787,21 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 #endif
     }
 
+    state->operations.reset();
+
+    if (!script->datasets.empty() || !script->webhooks.empty() || !script->temporal.empty()) {
+        if (event) {
+            return "Enable the complete program for dataset, temporal or integration operations.";
+        }
+
+        auto operations = std::make_unique<ProgramOperations>();
+        if (auto result = operations->start(*script, source, access, session); !result) {
+            return result.error();
+        }
+
+        state->operations = std::move(operations);
+    }
+
     if (state->session != session && state->permission) {
         state->permission->store(false);
     }
@@ -2648,6 +2820,10 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 }
 
 expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScript& script) {
+    if (!script.datasets.empty() || !script.webhooks.empty() || !script.temporal.empty()) {
+        return unexpected("Offline replay cannot access datasets, temporal history or webhooks.");
+    }
+
     if (script.event_input.empty() || script.region || (!script.handlers.empty() && (script.handlers.size() != 1 || script.handlers.front().kind != ExperimentEventKind::Packet))) {
         return unexpected("Offline testing requires a Packet event workflow; live world transitions are not reconstructed by replay.");
     }
@@ -2773,6 +2949,7 @@ expected<void, string> ExperimentRunner::run_recorded(string_view source, const 
     state->spatial_binding.reset();
     state->block_binding.reset();
 
+    state->operations.reset();
     state->recorded = true;
     state->record_values = record_values;
 
@@ -2791,10 +2968,39 @@ string ExperimentRunner::stop() {
 
     state->stop();
 
+    if (state->operations) {
+        return "Program stopped. Previously committed rows and external deliveries cannot be undone.";
+    }
+
     return state->session ? "Script stopped. Previously queued sends and staged replacements are not undone." : "Local calculation stopped.";
 }
 
+void ExperimentRunner::drain() {
+    if (state->events && state->active() && !state->draining) {
+        state->drain_requested = true;
+
+        if (state->events->idle) {
+            state->events->idle = false;
+            state->schedule(0);
+        }
+    }
+}
+
 string ExperimentRunner::status() const {
+    string operations;
+
+    if (state->operations) {
+        const auto view = snapshot();
+        const auto& data = view.datasets;
+        const auto& delivery = view.deliveries;
+        operations = " | rows accepted=" + to_string(data.accepted) + " committed=" + to_string(data.committed) +
+            " rejected=" + to_string(data.rejected) + " overflow=" + to_string(data.overflow) + " | HTTP accepted=" + to_string(delivery.accepted) +
+            " acknowledged=" + to_string(delivery.succeeded) + " failed=" + to_string(delivery.failed) +
+            " uncertain=" + to_string(delivery.uncertain) + " throttled=" + to_string(delivery.throttled) +
+            " cancelled=" + to_string(delivery.cancelled) + " expired=" + to_string(delivery.expired) +
+            " rate_limited=" + to_string(delivery.rate_limited) + " overflow=" + to_string(delivery.overflow);
+    }
+
     if (state->events) {
         ExperimentEventStats total;
 
@@ -2813,12 +3019,12 @@ string ExperimentRunner::status() const {
 
         return state->status + " | invoked=" + to_string(total.invoked) + " pending=" + to_string(total.pending) +
             " skipped=" + to_string(total.skipped) + " cooldown=" + to_string(total.cooldown) +
-            " filtered=" + to_string(total.filtered) + " dropped=" + to_string(total.dropped) + total.target_issue;
+            " filtered=" + to_string(total.filtered) + " dropped=" + to_string(total.dropped) + total.target_issue + operations;
     }
 
     return "Script " + state->status + (state->session ? " | session=" + to_string(state->session) : string(" | local")) +
         " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued) +
-        " | replaced=" + to_string(state->replaced);
+        " | replaced=" + to_string(state->replaced) + operations;
 }
 
 ExperimentPhase ExperimentRunner::phase() const {
@@ -2863,6 +3069,15 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
 
     if (state->event_state) {
         result.session_values = state->event_state->values;
+    }
+
+    if (state->operations) {
+        state->operations->snapshot(result);
+
+        if (state->events) {
+            result.temporal.ordering += state->events->ordering;
+            result.datasets.rejected += state->events->malformed;
+        }
     }
 
     result.write_error = state->write_error;

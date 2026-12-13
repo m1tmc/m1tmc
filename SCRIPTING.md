@@ -144,7 +144,140 @@ Omit `target` to accept all qualifying entities. A numeric ID follows that ID, i
 - Invocations run serially within one instance. Waits and JavaScript calls keep that instance busy. Separate runners have independent schedules. Packet candidates are considered in declaration order, followed by position changes derived from the same observation. Field conditions, target resolution and `when` run at dispatch. A queued candidate can therefore be skipped or dropped before those checks.
 - `queue` is the default. It runs pending candidates in arrival order. The program holds at most 64 pending candidates, with at most 64 KiB of packet payload each. Overflow drops the incoming candidate. `skip` skips candidates when the program is running an invocation or has pending work. `latest` replaces that handler's waiting candidate and appends the replacement at its new arrival time. It never interrupts the running invocation.
 - A positive `limit` counts started invocations per handler. Omit it for continuous listening. Cooldown compares candidate arrival times with the last accepted arrival for that handler. Status distinguishes invoked, pending, skipped, cooldown, filtered and dropped counts. Replaced, oversized and discarded pending events count as dropped. The program completes when every handler reaches its limit.
-- Each invocation has its own execution, wait and send budgets. Live inputs and state share the retained value budget. Region tracking keeps at most 4096 entity positions. Observation loss that invalidates state, a required stale target, a failed command or a timeout ends the run. Stop, disconnection or a change of binding or protocol generation ends the instance and discards pending work. Already received Handshake and Login observations may finish in their immediate successor state on the same connection. No later generation can use them. Unfinished changes do not commit. Queued packets and completed side effects cannot be recalled. Re-enabling starts with fresh state. No state is saved to disk.
+- Each invocation has its own execution, wait and send budgets. Live inputs and state share the retained value budget. Region tracking keeps at most 4096 entity positions. Programs using temporal operations restart their observation history on packet loss. Otherwise upstream packet loss ends the run. A required stale target, a failed command or a timeout ends the run. Stop, disconnection or a change of binding or protocol generation ends the instance and discards pending work. Already received Handshake and Login observations may finish in their immediate successor state on the same connection. No later generation can use them. Unfinished changes do not commit. Queued packets and completed side effects cannot be recalled. Re-enabling starts with fresh state. Shared variables and history are held in memory. Explicit dataset writes persist.
+
+## Datasets and named destinations
+
+Declare each dataset before the body of the program. The name is local to the program. A `table` declaration describes the SQLite table and its columns. An authorized run creates the database and missing tables at startup. Existing tables must match the column names, order and SQLite types. A check or preview opens no output.
+
+```text
+dataset samples table "stats" ("x": integer, "name": string optional)
+function save(n: number) -> number
+    if n > 0
+        insert samples {x: n}
+    end
+    return n
+end
+for each x in [1, 0, 9007199254740993]
+    let value = save(x)
+end
+query rows from samples limit 10
+show rows
+```
+
+Save this as `samples.m1t`. Create a separate private JSON file and replace the example path with an absolute path in an existing folder. Include only the permissions the program needs. Use forward slashes or escaped backslashes on Windows.
+
+```json
+{
+    "datasets": {
+        "samples": "/home/me/stats.sqlite"
+    }
+}
+```
+
+```text
+m1tmc script-check samples.m1t
+m1tmc script-run samples.m1t --allow-outputs private.json
+m1tmc --allow-outputs private.json
+```
+
+The last command opens the interactive application. Use **F6 Scripts** to run a reviewed program. For a live command, add `--allow-outputs private.json` before the connection addresses. A program can use only the named files and destinations you grant. The application loads the settings when you run a program and keeps them for that process. Restart after changing permissions. Keep this file private and restrict its file permissions. Check the source before granting access. A program with both permissions can send data it reads.
+
+### Rows and queries
+
+`insert name expression` accepts an object with the declared fields. Omit an optional field to store NULL. Use `where expression` to skip an output when its condition is false. A failed operation normally stops evaluation. Append `skip_invalid` after the optional condition to count a rejected mapping or queue submission and continue. A storage worker failure still stops the program.
+
+| Declared type | Input and storage |
+| --- | --- |
+| `integer` | Exact signed 64-bit integer in INTEGER |
+| `integer_text` | Signed decimal string in INTEGER, read back as decimal text |
+| `number` | Integer or real in a STRICT ANY column |
+| `real` | Number within the safe conversion range in REAL |
+| `boolean` | Boolean in INTEGER as 0 or 1 |
+| `string` | UTF-8 text in TEXT |
+| `bytes` | Byte value in BLOB |
+| `list`, `object` | Structured value encoded as JSON in TEXT |
+
+Use `dataset log observations ("id": number)` for a packet observation database with the original event metadata and computed fields. Insert from a packet handler or an entity position snapshot handler. Use native value types for these fields. A compatible closed observation file can be reopened for another run. Keep custom tables in separate files.
+
+`query rows from samples limit 10` binds a list of objects in the current scope. It runs after earlier queued writes and returns up to the requested number of rows in SQLite scan order. The limit must be 1 to 200. For observations the result contains the computed fields. Use ordinary expressions and loops to process the list. Queries suspend the current program and are available outside functions. Functions can insert custom rows, update history and windows and submit webhooks. Pass query results into a function when needed. There is no arbitrary SQL or path expression.
+
+A program can declare eight datasets of up to 32 columns each. The storage worker admits one pending query and up to 1024 writes with 8 MiB of queued row data, with a 256 KiB limit per row. It can gather writes for up to 2 ms and writes batches of up to 64 rows per destination in an immediate transaction. A busy database has a 500 ms busy timeout. New databases use WAL. Existing databases retain their journal mode. Tables with triggers are rejected. A failed transaction cannot undo earlier commits or writes to other destinations.
+
+### History, windows and membership
+
+```text
+every 1s limit 12
+    history sample number value event.tick key "counter" keys 32 expires 30000ms
+    window totals 5s value event.tick match event.tick > 2 samples 100
+    show sample
+    show totals
+end
+```
+
+- `history name type value expression` tracks a number, string or boolean. The result has `known` and `changed`. Only a comparable earlier sample supplies `previous`. Booleans also have `entered` and `left`. The first sample cannot confirm a transition.
+- `window name duration value expression` tracks numbers in the interval after the lower boundary through the current observation. Append `match expression` to include only matching samples. An empty window has zero `count` and `sum`. Nonempty windows also report `mean`, `minimum` and `maximum` when representable. Check `complete` before treating a result as a full window. It is false during warm-up and while truncated samples could affect the result.
+- Both accept optional `key expression`, `keys count` and `expires duration` clauses in that order. The string key is at most 256 bytes. Defaults are 128 keys and five minutes of inactivity. Use 1 to 1024 keys and an expiry of one second to one hour covering the window. Windows are at most five minutes. The final `samples count` clause allows 1 to 2048 samples per key, default 256.
+- The result is a local object. Retained history belongs to the running instance. Reusing the same name and settings across handlers shares history. Observations use monotonic receipt time. Entity identities include the observed world and lifetime. Changes of world, loss of observations, invalid input, eviction and expiry can break continuity. A new baseline is unknown. Ordinary shared variables remain under program control. A new run starts empty. Each instance allows 16 temporal names, 2048 retained keys, 65536 window samples and an 8 MiB history budget.
+
+```text
+on entity position snapshot
+    membership area in {"event":"enter","dimension":"minecraft:overworld","minimum":[0,0,0],"maximum":[10,10,10],"localPlayer":false}
+    history visit boolean value area.value
+    if visit.entered
+        show event.entity.id
+    end
+end
+```
+
+The snapshot form exposes observed position data, including `positionKnown`, `lifetimeKnown` and `localPlayer`. It cannot be used as a live target. Membership reports `known` and, when available, `value`. It uses inclusive minima and exclusive maxima. A missing position cannot establish a crossing.
+
+### Webhooks
+
+Use `webhook "updates" http {total: count}` for an object or `webhook "notice" discord "Ready"` for text. A logical name can also be the connection identifier from a visual workflow. There are up to eight named destinations per program. Configure the matching kind, endpoint and optional HTTP authorization in the private file. The following example expects a local HTTP test listener. Replace the path with a fresh database for this example.
+
+```json
+{
+    "datasets": {
+        "samples": "/home/me/status.sqlite"
+    },
+    "webhooks": {
+        "updates": {
+            "kind": "http",
+            "endpoint": "http://127.0.0.1:8080/events",
+            "interval_ms": 1000,
+            "retry_uncertain": false
+        }
+    }
+}
+```
+
+Keep the optional `authorization` header value and Discord webhook URL out of source, messages and inputs. Use HTTPS except for loopback HTTP. Redirects are not followed. Discord accepts only a Discord webhook URL and up to 2000 characters of text. Mentions are disabled. The encoded message limit is 16 KiB.
+
+This program needs JavaScript and one serverbound Status request. The application forwards the request while the program processes its observation.
+
+```text
+protocol 772
+dataset samples table "stats" ("total": integer, "known": boolean)
+state count = 0
+
+on packet serverbound id 0 in status limit 1
+    count = count + 1
+    history seen number value count
+    window activity 5s value count
+    javascript scale (n: number = activity.sum) -> (answer: number) using "x => ({answer: x.n * 2})"
+    insert samples {total: scale.answer, known: seen.known}
+    webhook "updates" http {total: scale.answer, complete: activity.complete}
+end
+```
+
+```text
+m1tmc --mode offline-intercept --program status.m1t --session 1 --allow-outputs private.json 127.0.0.1 auto localhost:25565
+```
+
+Delivery is asynchronous. Status separates evaluation, accepted requests, HTTP acknowledgements, failures and uncertain outcomes. A 2xx response confirms an HTTP acknowledgement only. The shared delivery queue holds up to 64 messages and 256 KiB. Choose an interval of 1000 to 3600000 ms per destination, default 10000. Submissions inside the interval are throttled. Attempts respect rate limits and retry delays. HTTP 429 and server errors can trigger up to three attempts in total. Uncertain network failures are retried only when enabled. Retries reuse a delivery ID but can still duplicate effects. Queued work expires after 60 seconds. A 401, 403 or 404 disables further attempts until the destination is repaired or the process restarts.
+
+A finite program waits for queued work to settle. Cancellation stops future steps and requests cancellation of outstanding work. Committed rows and accepted HTTP requests can outlive a failure or cancellation. Offline replay and inline interception exclude these operations.
 
 ## Values and expressions
 

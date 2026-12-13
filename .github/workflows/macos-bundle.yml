@@ -62,7 +62,7 @@ jobs:
           xcodebuild -version
           xcrun clang++ --version
           ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
-          ./vcpkg/vcpkg install boost-asio nlohmann-json openssl zlib --triplet '${{ matrix.triplet }}' --overlay-triplets="$PWD/cmake/triplets" --disable-metrics
+          ./vcpkg/vcpkg install boost-asio nlohmann-json openssl sqlite3 zlib --triplet '${{ matrix.triplet }}' --overlay-triplets="$PWD/cmake/triplets" --disable-metrics
 
       - name: Configure Community and tests
         run: |
@@ -149,7 +149,7 @@ jobs:
               mkdir -p "$notices/$package"
               cp "$copyright" "$notices/$package/copyright"
           done
-          for package in boost-asio nlohmann-json openssl zlib; do
+          for package in boost-asio nlohmann-json openssl sqlite3 zlib; do
               test -s "$notices/$package/copyright"
           done
           revision=$(git rev-parse HEAD)

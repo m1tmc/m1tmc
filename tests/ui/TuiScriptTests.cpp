@@ -143,7 +143,9 @@ void test_script_workspace() {
         access.directory = directory;
         access.snapshot = [&] { return runner.snapshot(); };
         access.run = [&](auto session, string_view source, const ExperimentInputs& values) {
-            return runner.run(session, 772, source, nullptr, {}, values);
+            ProgramAccess permissions;
+            permissions.datasets["samples"] = directory / "samples.sqlite";
+            return runner.run(session, 772, source, nullptr, {}, values, permissions);
         };
         access.stop = [&] { return runner.stop(); };
         access.status = [&] { return runner.status(); };
@@ -190,6 +192,18 @@ void test_script_workspace() {
             "The TUI must run the complete exported timer counter unchanged."
         );
 
+        scripts.key('n');
+        m1tmc::test::paste_text(scripts, string("dataset samples table \"stats\" (\"count\": integer)\ninsert samples {count: 7}\n"));
+        require(!std::filesystem::exists(directory / "samples.sqlite"), "Editing an insert cannot create the database.");
+
+        scripts.key(7);
+        scripts.paste('d');
+        scripts.key('\r');
+        context.restart();
+        context.run_for(std::chrono::milliseconds(500));
+
+        const auto stored = runner.snapshot();
+        require(stored.phase == ExperimentPhase::Completed && stored.datasets.committed == 1, "Save and run must commit the authorized row.");
         std::filesystem::remove_all(directory);
     }
 

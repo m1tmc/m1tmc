@@ -44,7 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
-          & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static zlib:x64-windows-static --disable-metrics
+          & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
@@ -313,6 +313,7 @@ jobs:
               'boost-asio/copyright'
               'nlohmann-json/copyright'
               'openssl/copyright'
+              'sqlite3/copyright'
               'zlib/copyright'
           )) {
               if (!(Test-Path "share/licenses/m1tmc/$notice") -or (Get-Item "share/licenses/m1tmc/$notice").Length -eq 0) {
@@ -335,7 +336,7 @@ jobs:
                   exit $LASTEXITCODE
               }
               $dependencies
-              if ($dependencies -match '(?i)(vcruntime|msvcp|libcrypto|libssl|zlib).*\.dll') {
+              if ($dependencies -match '(?i)(vcruntime|msvcp|libcrypto|libssl|sqlite3|zlib).*\.dll') {
                   throw 'Unexpected non-system DLL dependency in the static bundle'
               }
           }

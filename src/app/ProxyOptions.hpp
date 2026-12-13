@@ -29,6 +29,7 @@ struct ProxyOptions {
     std::optional<std::filesystem::path> capture_path;
     std::optional<std::filesystem::path> script_path;
     std::optional<std::filesystem::path> program_path;
+    std::optional<std::filesystem::path> access_path;
     std::optional<std::filesystem::path> inputs_path;
     std::uint64_t program_session = 0;
     PlayPacketCaptureOptions capture;

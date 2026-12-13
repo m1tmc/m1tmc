@@ -101,7 +101,7 @@ void ProxyApplication::run_program() {
     if (options.program_session) {
         if (!parsed->handlers.empty()) {
             program_state = parsed->handlers.front().state;
-            spatial_program = experiment_observes_spatial_events_only(*parsed);
+            observation_program = experiment_accepts_observation_session(*parsed);
         }
 
         set_packet_observer([this](uint64_t number, const PlayPacketEvent& event) {
@@ -126,14 +126,20 @@ void ProxyApplication::run_program() {
     report_program();
     context.run();
 
-    if (experiment->phase() == ExperimentPhase::Failed || experiment->phase() == ExperimentPhase::TimedOut) {
+    const auto result = experiment->snapshot();
+
+    if (result.phase == ExperimentPhase::Failed || result.phase == ExperimentPhase::TimedOut) {
         throw runtime_error(experiment->status());
+    }
+
+    if (result.deliveries.failed || result.deliveries.cancelled || result.deliveries.expired || result.datasets.rejected) {
+        throw runtime_error("Program evaluation finished with unsuccessful outputs. Check the reported counts.");
     }
 }
 
 void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* first) {
     for (const auto& session : session_snapshots()) {
-        if (session.number != number || session.state != program_state || (!session.can_run_packet_handler() && !(spatial_program && session.can_observe_entities()))) {
+        if (session.number != number || session.state != program_state || (!session.can_run_packet_handler() && !(observation_program && session.can_observe_entities()))) {
             continue;
         }
 

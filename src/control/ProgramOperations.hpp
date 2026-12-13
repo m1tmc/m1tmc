@@ -1,0 +1,49 @@
+#pragma once
+
+#include "control/TemporalHistory.hpp"
+#include "control/ExperimentEvents.hpp"
+
+namespace m1tmc {
+
+class ProgramOperations {
+public:
+    using Evaluate = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&)>;
+
+    ~ProgramOperations();
+    std::expected<void, std::string> start(const ExperimentScript& script, std::string_view source, const ProgramAccess& access, std::uint64_t session);
+    void event(const ExperimentEvents::Pending& item, const ExperimentHandler& handler, const nlohmann::json& value);
+    nlohmann::json observe(const ExperimentStep& step, const Evaluate& evaluate);
+    std::expected<std::string, std::string> output(const ExperimentStep& step, const Evaluate& evaluate);
+    void stop(bool cancel, const ExperimentEvents* events = nullptr);
+    bool pending() const;
+    void snapshot(ExperimentSnapshot& snapshot) const;
+    std::unique_ptr<ProgramStorage> storage;
+
+private:
+    std::string node(std::size_t line) const;
+    nlohmann::json evidence(const ExperimentStep& step, const nlohmann::json& row, const std::string& warning);
+    std::expected<void, std::string> insert(const ExperimentStep& step, const Evaluate& evaluate);
+
+    DatasetDefinitions datasets;
+    WebhookRequirements webhooks;
+    std::map<std::string, TemporalDefinition> definitions;
+    bool scheduled = false;
+    std::shared_ptr<DeliveryQueue> queue;
+    std::string run;
+    bool delivery_ended = false;
+    DeliveryStats receipts;
+    DatasetStatus mapping;
+    std::map<std::size_t, std::string> nodes;
+    TemporalHistory temporal;
+    std::uint64_t epoch = 0;
+    std::string identity;
+    std::string source;
+    std::uint64_t session = 0;
+    std::uint64_t generation = 0;
+    nlohmann::json packet;
+    nlohmann::json quality;
+    std::size_t sub_index = 0;
+    std::map<std::size_t, std::size_t> insertions;
+};
+
+}

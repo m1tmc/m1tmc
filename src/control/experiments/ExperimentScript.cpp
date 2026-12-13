@@ -165,6 +165,41 @@ public:
                 throw std::invalid_argument("Declare shared state before event handlers.");
             }
 
+            if (action == "dataset") {
+                if (handler || function || !script.steps.empty() || !script.observations.empty() || script.datasets.size() >= 8) {
+                    throw std::invalid_argument("Declare up to eight datasets before the program body.");
+                }
+
+                ExperimentExpression parser(argument, bindings, script.functions);
+                const auto name = parser.name();
+                DatasetDefinition definition;
+
+                if (parser.take("table")) {
+                    definition.table = parser.quoted();
+                } else {
+                    parser.require("observations");
+                }
+
+                parser.require("(");
+                do {
+                    DatasetColumn column;
+                    column.name = parser.quoted();
+                    parser.require(":");
+                    column.type = parser.name();
+                    column.optional = parser.take("optional");
+                    definition.columns.push_back(std::move(column));
+                } while (parser.take(","));
+                parser.require(")");
+                parser.finish();
+                validate_dataset(definition);
+
+                if (!script.datasets.emplace(name, std::move(definition)).second) {
+                    parser.error("Dataset already declared.");
+                }
+
+                continue;
+            }
+
             if (action == "function") {
                 start_function(argument);
                 continue;
@@ -175,12 +210,12 @@ public:
                 continue;
             }
 
-            const bool local_action = assignment || action == "let" || action == "return" || action == "if" ||
+            const bool local_action = assignment || action == "insert" || action == "webhook" || action == "history" || action == "window" || action == "let" || action == "return" || action == "if" ||
                 action == "else" || action == "endif" || action == "for" || action == "endfor" ||
                 action == "while" || action == "endwhile" || action == "break" || action == "continue";
 
             if (function && !local_action) {
-                return unexpected("Line " + to_string(source.number) + ": Functions only support local calculations and control flow.");
+                return unexpected("Line " + to_string(source.number) + ": Functions support calculations, control flow, temporal operations, inserts and webhooks.");
             }
 
             if (action == "protocol") {
@@ -415,6 +450,10 @@ public:
             return step.action == ExperimentAction::Replace && step.input.has_value();
         });
 
+        if (inline_interception && (!script.datasets.empty() || !script.webhooks.empty() || !script.temporal.empty())) {
+            return unexpected("Inline interception cannot use datasets, temporal operations or webhooks.");
+        }
+
         if (!script.input_types.empty() && inline_interception) {
             return unexpected("External Script inputs cannot be retained by an interception rule.");
         }
@@ -431,7 +470,7 @@ public:
             }
         }
 
-        if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs && !calls))) {
+        if (script.datasets.empty() && script.webhooks.empty() && script.temporal.empty() && script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs && !calls))) {
             return unexpected("Script requires at least one send.");
         }
 
@@ -620,13 +659,14 @@ private:
             }
         } else if (handler->kind == ExperimentEventKind::Entity) {
             parser.require("position");
+            handler->snapshot = parser.take("snapshot");
         }
 
         if (handler->state != script.handlers.front().state) {
             parser.error("A subscription is bound to one protocol state. Use separate programs for different states.");
         }
 
-        if ((handler->kind == ExperimentEventKind::Entity || (handler->region && !handler->region->block_event())) && parser.take("target")) {
+        if (!handler->snapshot && (handler->kind == ExperimentEventKind::Entity || (handler->region && !handler->region->block_event())) && parser.take("target")) {
             handler->target = parser.expression();
             const auto type = check_expression(*handler->target);
 
@@ -943,6 +983,161 @@ private:
     }
 
     expected<void, string> parse_command(ExperimentStep& step, string_view action, const string& argument) {
+        if (action == "insert" || action == "webhook") {
+            ExperimentExpression parser(argument, bindings, script.functions);
+
+            if (action == "insert") {
+                step.action = ExperimentAction::Insert;
+                step.name = parser.name();
+
+                if (!script.datasets.contains(step.name)) {
+                    parser.error("Declare this dataset before use.");
+                }
+
+                if (!script.datasets.at(step.name).table && (!handler || (handler->kind != ExperimentEventKind::Packet && !handler->snapshot))) {
+                    parser.error("Observation datasets require a packet or position snapshot handler.");
+                }
+
+                step.input = parser.expression();
+                check_expression(*step.input, "object");
+
+                if (step.input->contains("fields") || step.input->contains("object")) {
+                    const auto& fields = step.input->at(step.input->contains("fields") ? "fields" : "object");
+                    const auto& columns = script.datasets.at(step.name).columns;
+
+                    for (const auto& field : fields.items()) {
+                        const auto found = std::ranges::find_if(columns, [&](const auto& column) {
+                            return column.name == field.key();
+                        });
+
+                        if (found == columns.end()) {
+                            parser.error("Undeclared column " + field.key() + ".");
+                        }
+                    }
+                }
+            } else {
+                step.action = ExperimentAction::Webhook;
+                step.name = parser.quoted();
+                const auto kind = parser.name();
+
+                if (step.name.empty() || step.name.size() > 64 || step.name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- .") != string::npos ||
+                    (kind != "http" && kind != "discord")) {
+                    parser.error("Use a logical destination name and http or discord.");
+                }
+
+                const auto type = kind == "http" ? WebhookKind::Http : WebhookKind::Discord;
+                const auto [found, inserted] = script.webhooks.emplace(step.name, type);
+
+                if (script.webhooks.size() > 8 || found->second != type) {
+                    parser.error("Use up to eight destinations with one kind each.");
+                }
+
+                step.input = parser.expression();
+                check_expression(*step.input, kind == "http" ? "object" : "string");
+            }
+
+            if (parser.take("where")) {
+                step.filter = parser.expression();
+                check_expression(*step.filter, "boolean");
+            }
+
+            step.tolerate_missing = parser.take("skip_invalid");
+            parser.finish();
+            return {};
+        }
+
+        if (action == "query") {
+            ExperimentExpression parser(argument, bindings, script.functions);
+            const auto result = parser.name();
+            parser.require("from");
+            const auto name = parser.name();
+            parser.require("limit");
+            const auto count = parser.count();
+            parser.finish();
+
+            if (!script.datasets.contains(name) || !count || count > 200) {
+                parser.error("Choose a declared dataset and a limit of 1 to 200 rows.");
+            }
+
+            assign(step, result + ": list = []", true);
+            step.action = ExperimentAction::Query;
+            step.expression = name;
+            step.maximum_items = count;
+            return {};
+        }
+
+        if (action == "history" || action == "window" || action == "membership") {
+            ExperimentExpression parser(argument, bindings, script.functions);
+            const auto name = parser.name();
+            TemporalDefinition definition;
+            definition.operation = action == "membership" ? "region" : string(action);
+            json arguments = json::object();
+
+            if (action == "membership") {
+                if (!handler || !handler->snapshot) {
+                    parser.error("Use membership in an entity position snapshot handler.");
+                }
+
+                definition.type = "boolean";
+                parser.require("in");
+                const auto literal = parser.expression();
+                const auto region = parse_experiment_region(literal.value("object", json{}));
+
+                if (!region || region->block_event() || region->local_player) {
+                    parser.error("Use a position region with localPlayer set to false.");
+                }
+
+                arguments["region"] = experiment_region_value(*region);
+            } else {
+                if (action == "window") {
+                    definition.type = "number";
+                    definition.window_ms = duration(parser);
+                } else {
+                    definition.type = parser.type();
+                }
+
+                parser.require("value");
+                arguments["value"] = parser.expression();
+                check_expression(arguments.at("value"), definition.type);
+
+                if (action == "window" && parser.take("match")) {
+                    arguments["match"] = parser.expression();
+                    check_expression(arguments.at("match"), "boolean");
+                }
+
+                if (parser.take("key")) {
+                    arguments["key"] = parser.expression();
+                    check_expression(arguments.at("key"), "string");
+                }
+
+                if (parser.take("keys")) {
+                    definition.maximum_keys = parser.count();
+                }
+
+                if (parser.take("expires")) {
+                    definition.expires_ms = duration(parser);
+                }
+
+                if (action == "window" && parser.take("samples")) {
+                    definition.maximum_samples = parser.count();
+                }
+            }
+
+            parser.finish();
+            validate_temporal_definition(definition);
+            const auto [found, inserted] = script.temporal.emplace(name, definition);
+
+            if (script.temporal.size() > 16 || found->second != definition) {
+                parser.error("Use up to 16 temporal names with consistent settings across handlers.");
+            }
+
+            assign(step, name + ": object = {}", true);
+            step.action = ExperimentAction::Temporal;
+            step.expression = name;
+            step.input = std::move(arguments);
+            return {};
+        }
+
         if (action.empty()) {
             assign(step, argument, false);
             return {};
@@ -1858,6 +2053,10 @@ bool experiment_requires_session(const ExperimentScript& script) {
             case ExperimentAction::Break:
             case ExperimentAction::Continue:
             case ExperimentAction::Show:
+            case ExperimentAction::Insert:
+            case ExperimentAction::Webhook:
+            case ExperimentAction::Query:
+            case ExperimentAction::Temporal:
             case ExperimentAction::Packet:
             case ExperimentAction::Set:
             case ExperimentAction::SetValue:

@@ -185,7 +185,7 @@ On Windows, replace `./bin/m1tmc` with `.\bin\m1tmc.exe`. From a source build, t
 <details>
 <summary>Build Community from source</summary>
 
-On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and Zlib. CMake fetches **fast_float 8.4.0** for portable float and double parsing and **FTXUI 7.0.3** unless that exact FTXUI package is installed; QuickJS-NG is vendored. Downloads are pinned by SHA-256. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation and generation tests.
+On Linux, you'll need C and **C++23** compilers, **CMake 3.20+**, Make or Ninja and development packages for Boost headers, nlohmann_json, OpenSSL Crypto and SSL, SQLite 3.38+ and Zlib. CMake fetches **fast_float 8.4.0** for portable float and double parsing and **FTXUI 7.0.3** unless that exact FTXUI package is installed; QuickJS-NG is vendored. Downloads are pinned by SHA-256. Initial builds need network access for fetched dependencies. Python 3.8+ and Java 17+ enable optional validation and generation tests.
 
 On macOS, use **Xcode 26+**, Ninja and the same development dependencies. The minimum deployment target is **macOS 13.3**. Select Xcode with `DEVELOPER_DIR` if needed.
 
@@ -223,7 +223,7 @@ For a Windows source build, see the [Windows bundle workflow](https://github.com
 
 **Windows:** x64, support for Unix-domain sockets and a modern terminal (Windows Terminal recommended). The release executable statically links its C++ runtime and third-party libraries.
 
-**Linux:** x86-64 with libraries compatible with the **Ubuntu 24.04** build, including glibc, libstdc++, libgcc, OpenSSL 3 and Zlib. Older distributions, musl, Alpine and ARM aren't established release targets.
+**Linux:** x86-64 with libraries compatible with the **Ubuntu 24.04** build, including glibc, libstdc++, libgcc, OpenSSL 3, SQLite 3.38+ and Zlib. Older distributions, musl, Alpine and ARM aren't established release targets.
 
 **macOS (experimental):** macOS 13.3+ on Apple Silicon or Intel, using the matching archive. Extract it and run `./bin/m1tmc` in a modern terminal. Prebuilt native programs need only macOS system libraries, Java is optional. Development builds are ad hoc signed, without Developer ID signing or notarization, and Gatekeeper may block downloaded builds. Verify an archive before extraction with `shasum -a 256 -c ARCHIVE.tar.gz.sha256`.
 
@@ -234,7 +234,7 @@ For a Windows source build, see the [Windows bundle workflow](https://github.com
 On Ubuntu 24.04, the runtime dependencies can be installed with:
 
 ```bash
-sudo apt-get install libstdc++6 libgcc-s1 libssl3t64 zlib1g
+sudo apt-get install libstdc++6 libgcc-s1 libssl3t64 libsqlite3-0 zlib1g
 ```
 
 Each release archive has a matching SHA-256 checksum file. On Linux, keep the archive and its `.sha256` file together and run:

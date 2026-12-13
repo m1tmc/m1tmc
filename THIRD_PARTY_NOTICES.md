@@ -78,6 +78,7 @@ The Windows, Linux and macOS development bundle jobs preserve dependency notices
 | PrismarineJS minecraft-data | MIT; license text plus the attribution and caveat below |
 | Boost.Asio / Boost | Boost Software License 1.0; package copyright notices |
 | nlohmann/json | MIT; package copyright notices |
+| SQLite 3 | Public domain, package copyright notices |
 | OpenSSL 3 | Apache-2.0 and included third-party notices; package copyright notices |
 | Zlib | Zlib license; package copyright notices |
 | Byte Buddy 1.18.14 | Apache-2.0; retained `META-INF/LICENSE`, `META-INF/NOTICE` and bundled ASM's BSD notice at `META-INF/licenses/ASM` in the agent JAR |

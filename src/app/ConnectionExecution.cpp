@@ -170,8 +170,18 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
         return unexpected("Execution requires an eligible observed event, or a ready encrypted Play session for ordinary scripts.");
     }
 
+    if (options.access_path && !program_access.delivery && program_access.datasets.empty()) {
+        auto access = load_program_access(*options.access_path);
+
+        if (!access) {
+            return unexpected(access.error());
+        }
+
+        program_access = std::move(*access);
+    }
+
     const auto before = experiment->snapshot().run_id;
-    const auto result = experiment->run(session.number, *session.protocol, source, event, std::move(permission), inputs);
+    const auto result = experiment->run(session.number, *session.protocol, source, event, std::move(permission), inputs, program_access);
     const auto after = experiment->snapshot();
 
     if (after.run_id == before) {

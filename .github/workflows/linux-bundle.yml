@@ -32,7 +32,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends g++-14 cmake ninja-build libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev unzip
+          sudo apt-get install --yes --no-install-recommends g++-14 cmake ninja-build libboost1.83-dev nlohmann-json3-dev libssl-dev libsqlite3-dev zlib1g-dev unzip
           printf 'SOURCE_DATE_EPOCH=%s\n' "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
 
       - name: Configure Community with the TUI
@@ -93,7 +93,7 @@ jobs:
               > "$bundle/SOURCE.txt"
 
           notices="$bundle/share/licenses/m1tmc"
-          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
+          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev libsqlite3-dev zlib1g-dev gcc-14-base; do
               install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
           done
 
@@ -166,7 +166,7 @@ jobs:
           test -s share/licenses/m1tmc/minecraft-data/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/LICENSE
           test -s share/licenses/m1tmc/byte-buddy/NOTICE
-          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev zlib1g-dev gcc-14-base; do
+          for package in libboost1.83-dev nlohmann-json3-dev libssl-dev libsqlite3-dev zlib1g-dev gcc-14-base; do
               test -s "share/licenses/m1tmc/$package/copyright"
           done
 

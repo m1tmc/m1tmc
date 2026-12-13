@@ -230,6 +230,7 @@ endif()
 
 m1tmc_add_test(player_latency_tests control/PlayerLatencyTests.cpp m1tmc_workbench)
 
+m1tmc_add_test(program_operation_tests control/ProgramOperationTests.cpp m1tmc_workbench SQLite::SQLite3)
 m1tmc_add_test(experiment_tests control/ExperimentTests.cpp m1tmc_workbench)
 if(TARGET m1tmc_experiment_tests)
     target_sources(m1tmc_experiment_tests PRIVATE
@@ -245,6 +246,7 @@ endif()
 
 m1tmc_add_test(experiment_dispatch_tests control/ExperimentDispatchTests.cpp m1tmc_workbench)
 if(TARGET m1tmc_javascript)
+    target_compile_definitions(m1tmc_program_operation_tests PRIVATE M1TMC_HAS_JAVASCRIPT)
     m1tmc_add_test(experiment_javascript_tests control/ExperimentJavaScriptTests.cpp m1tmc_workbench)
     set_tests_properties(experiment_javascript_tests PROPERTIES TIMEOUT 30)
 endif()
