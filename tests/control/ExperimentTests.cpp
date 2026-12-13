@@ -58,7 +58,7 @@ void test_parser() {
     require(
         numeric &&
         numeric->steps.front().action == m1tmc::ExperimentAction::JavaScript &&
-        numeric->steps.front().javascript->inputs.at("n") == "2" &&
+        numeric->steps.front().javascript->inputs.at("n").expression.at("numeric") == "2" &&
         numeric->duration_ms == m1tmc::SCRIPT_JAVASCRIPT_TIMEOUT_MS + m1tmc::SCRIPT_SEND_SPACING_MS,
         "JavaScript calls must bind declared inputs and outputs and contribute their finite timeout budget without executing."
     );

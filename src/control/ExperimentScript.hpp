@@ -23,6 +23,7 @@
 namespace m1tmc {
 
 inline constexpr std::size_t MAXIMUM_SCRIPT_BYTES = 64 * 1024;
+inline constexpr std::size_t MAXIMUM_PROGRAM_BYTES = 256 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_PACKET_BYTES = 4 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_INPUT_BYTES = 1024 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
@@ -56,10 +57,20 @@ enum class ExperimentAction {
     NetworkDelay
 };
 
+struct ExperimentArgument {
+    std::string type;
+    nlohmann::json expression;
+};
+
 struct ExperimentJavaScript {
     std::string function;
-    std::map<std::string, std::string> inputs;
-    std::string output;
+    std::map<std::string, ExperimentArgument> inputs;
+    std::map<std::string, std::string> outputs;
+    bool legacy_numeric = false;
+
+    bool numeric_result() const {
+        return outputs.size() == 1 && outputs.begin()->second == "number";
+    }
 };
 
 struct ExperimentStep {

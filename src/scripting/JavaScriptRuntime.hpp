@@ -19,6 +19,8 @@
 
 namespace m1tmc {
 
+inline constexpr char JAVASCRIPT_CALL_TIMEOUT[] = "JavaScript call timeout exceeded.";
+
 struct JavaScriptLimits {
     std::size_t memory_bytes = 32 * 1024 * 1024;
     std::size_t stack_bytes = 256 * 1024;

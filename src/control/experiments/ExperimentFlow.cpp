@@ -51,10 +51,6 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             return unexpected("Line " + std::to_string(number) + ": " + reason);
         };
 
-        if (line.size() > MAXIMUM_SOURCE_LINE_BYTES) {
-            return error("Line exceeds 8192 bytes.");
-        }
-
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
         }
@@ -76,6 +72,12 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         string argument;
         string extra;
         tokens >> action;
+
+        const bool large_value = blocks.empty() && (action == "javascript" || action == "store");
+
+        if (line.size() > MAXIMUM_SOURCE_LINE_BYTES && !large_value) {
+            return error("Line exceeds 8192 bytes.");
+        }
 
         const size_t index = lines.size();
         lines.push_back({number, line});

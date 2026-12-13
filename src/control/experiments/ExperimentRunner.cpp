@@ -166,7 +166,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void finish_execution(Phase terminal, const string* failure = nullptr) {
         phase = terminal;
 
-        if (terminal == Phase::Failed || terminal == Phase::Stopped) {
+        if (terminal == Phase::Failed || terminal == Phase::Stopped || terminal == Phase::TimedOut) {
             if (permission) {
                 permission->store(false);
             }
@@ -343,9 +343,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         return entry;
     }
 
+    void append_trace(ExperimentTraceEntry entry) {
+        if (trace.use_count() > 1) {
+            trace = std::make_shared<ExperimentTrace>(*trace);
+        }
+
+        trace->append(std::move(entry));
+    }
+
     void record_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
         if (trace) {
-            trace->append(preview_value(kind, value, type, path, error));
+            append_trace(preview_value(kind, value, type, path, error));
         }
     }
 
@@ -378,9 +386,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression) {
+    std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression, const ExperimentInputObserver& observer = {}) {
         return evaluate_experiment_input(
-            expression, variables, false, inputs, input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
+            expression, variables, false, inputs, observer ? observer : input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
                 const bool can_observe_entities = binding && ((spatial_binding || block_binding)
                     ? binding->can_observe_entities()
                     : binding->state == ProtocolState::Play && binding->ready && binding->encrypted && binding->inspecting);
@@ -968,7 +976,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             auto entry = preview_value("show_any", preview, type, {}, error);
 
             if (trace) {
-                trace->append(entry);
+                append_trace(entry);
             }
 
             (*values)[line] = std::make_shared<const ExperimentTraceEntry>(std::move(entry));
@@ -1234,15 +1242,25 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 #ifdef M1TMC_HAS_JAVASCRIPT
         nlohmann::json input = nlohmann::json::object();
 
-        for (const auto& [name, expression] : step.javascript->inputs) {
-            const auto value = evaluate_experiment_value(expression, variables);
+        if (!trace) {
+            trace = std::make_shared<ExperimentTrace>();
+        }
 
-            if (!value) {
-                fail(step, value.error());
+        for (const auto& [name, port] : step.javascript->inputs) {
+            const auto observe = [&](const string& path, const auto& expression, const auto& value) {
+                if (!value || expression.contains("operation") || expression.contains("collection") || expression.contains("get")) {
+                    record_expression("/inputs/" + name + "/value" + path, expression, value);
+                }
+            };
+            auto value = evaluate_input(port.expression, observe);
+
+            if (!value || !experiment_input_matches(*value, port.type)) {
+                fail(step, "JavaScript input " + name + ": " + (value ? "expected " + port.type : value.error()));
                 return;
             }
 
-            input[name] = *value;
+            record_value("javascript_input", *value, port.type, name);
+            input[name] = std::move(*value);
         }
 
         javascript_used = true;
@@ -1302,31 +1320,65 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         if (!result) {
-            fail(step, result.error());
+            if (result.error() == JAVASCRIPT_CALL_TIMEOUT) {
+                timeout();
+            } else {
+                fail(step, result.error());
+            }
+
             return;
         }
 
-        if (!result->is_object() ||
-            result->size() != 1 ||
-            !result->contains(step.javascript->output) ||
-            !result->at(step.javascript->output).is_number()) {
-            fail(step, "JavaScript must return exactly its declared numeric output.");
+        const auto& call = *step.javascript;
+        const auto mismatch = [&](const string& reason) {
+            fail(step, call.legacy_numeric ? "JavaScript must return exactly its declared numeric output." : reason);
+        };
+
+        if (!result->is_object() || result->size() != call.outputs.size()) {
+            mismatch("JavaScript must return exactly its named outputs.");
             return;
         }
 
-        const auto value = result->at(step.javascript->output).get<double>();
+        for (const auto& [name, type] : call.outputs) {
+            if (!result->contains(name) || !experiment_input_matches(result->at(name), type)) {
+                mismatch("Invalid JavaScript output " + name + ". Expected " + type + ".");
+                return;
+            }
+        }
 
-        if (!std::isfinite(value) || (std::trunc(value) == value && std::abs(value) > 9007199254740991.0)) {
-            fail(step, "JavaScript output must be a finite number with safe integer precision.");
+        if (const auto valid = validate_experiment_native_value(*result); !valid) {
+            fail(step, valid.error());
+            return;
+        }
+
+        const auto key = "call:" + step.name;
+
+        if (const auto stored = retain_input(key, std::move(*result)); !stored) {
+            fail(step, stored.error());
             return;
         }
 
         cancel_javascript();
 
-        variables[step.name] = value;
+        const auto& outputs = inputs.at(key);
+
+        for (const auto& [name, type] : call.outputs) {
+            record_value("javascript_output", outputs.at(name), type, name);
+        }
+
+        string message = step.name + " completed.";
+
+        if (call.numeric_result()) {
+            const auto value = outputs.at(call.outputs.begin()->first).get<double>();
+            variables[step.name] = value;
+            if (call.legacy_numeric) {
+                message = step.name + "=" + format_experiment_value(value);
+            }
+        }
+
         status = "running";
 
-        if (emit("Script line " + to_string(step.line) + ": " + step.name + "=" + format_experiment_value(value))) {
+        if (emit("Script line " + to_string(step.line) + ": " + message)) {
             schedule(0);
         }
     }
@@ -1347,11 +1399,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void complete_execution() {
         observe_values();
 
-        if (recorded || event_state) {
+        if (recorded || event_state || !session) {
             auto retained = retained_variables();
 
-            if (recorded) {
+            if (recorded || !session) {
                 auto values = retained;
+
+                for (auto& [key, value] : inputs) {
+                    if (key.starts_with("call:")) {
+                        values.emplace(key, std::move(value));
+                    }
+                }
 
                 for (const auto& [key, value] : variables) {
                     values.emplace("value:" + key, value);

@@ -1310,6 +1310,32 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return evaluate_collection_operation(operation, type, value_type, *output_type, std::move(values), validate_only);
         }
 
+        if (value.size() == 1 && value.contains("numeric") && value["numeric"].is_string()) {
+            const auto number = evaluate_experiment_value(value["numeric"].get_ref<const string&>(), variables, validate_only);
+
+            if (!number) {
+                return unexpected(number.error());
+            }
+
+            return json(*number);
+        }
+
+        if (value.size() == 2 &&
+            value.contains("call") &&
+            value["call"].is_string() &&
+            value.contains("output") &&
+            value["output"].is_string()) {
+            const auto& name = value["call"].get_ref<const string&>();
+            const auto& port = value["output"].get_ref<const string&>();
+            const auto call = inputs.find("call:" + name);
+
+            if (!experiment_name(name) || call == inputs.end() || !call->second.contains(port)) {
+                return unexpected("Unknown JavaScript output: " + name + "." + port);
+            }
+
+            return call->second.at(port);
+        }
+
         if (value.size() == 1 &&
             value.contains("variable") &&
             value["variable"].is_string()) {

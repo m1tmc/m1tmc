@@ -336,7 +336,7 @@ void JavaScriptRuntime::State::run(std::promise<Result> startup) {
 
             try {
                 if (call_expired) {
-                    result = unexpected("JavaScript call timeout exceeded.");
+                    result = unexpected(JAVASCRIPT_CALL_TIMEOUT);
                 } else if (lifecycle_lost) {
                     result = unexpected("Session lifecycle observations were lost; JavaScript stopped to prevent stale asynchronous work.");
                 } else if (cancelled) {

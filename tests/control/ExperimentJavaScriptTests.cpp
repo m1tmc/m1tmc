@@ -87,6 +87,97 @@ struct JavaScriptFixture {
     }
 };
 
+void check_typed_local_calls() {
+    const string source = R"script(protocol 772
+javascript split {"function":"x => ({data: x.record, ok: true, items: [2,3], raw: [0,255]})","inputs":{"record":{"type":"object","value":{"object":{"label":"sum","nested":{"n":5}}}}},"outputs":{"data":"object","ok":"boolean","items":"list","raw":"bytes"}}
+store name string {"get":"/label","type":"string","input":{"call":"split","output":"data"}}
+store answer number 0
+if-input {"call":"split","output":"ok"}
+store answer number {"operation":"add","inputs":[{"get":"/nested/n","type":"number","input":{"call":"split","output":"data"}},1]}
+endif
+javascript finish {"function":"async x => ({message: x.name + x.n, count: x.list.length, byte: x.raw[1]})","inputs":{"name":{"type":"string","value":{"state":"name","type":"string"}},"n":{"type":"number","value":{"state":"answer","type":"number"}},"list":{"type":"list","value":{"call":"split","output":"items"}},"raw":{"type":"bytes","value":{"call":"split","output":"raw"}}},"outputs":{"message":"string","count":"number","byte":"number"}}
+show-any string {"call":"finish","output":"message"}
+)script";
+
+    JavaScriptFixture fixture;
+    const auto parsed = m1tmc::parse_experiment_script(source);
+
+    require(parsed && !m1tmc::experiment_requires_session(*parsed), parsed ? "Typed calls must be local." : parsed.error());
+    require(!fixture.runner.snapshot().run_id, "Parsing a program must not invoke its functions.");
+
+    const auto started = fixture.runner.run(0, 772, source);
+    require(started.contains("started"), started);
+    fixture.wait_for_pending_call();
+    const auto pending = fixture.runner.snapshot();
+
+    fixture.finish();
+    const auto result = fixture.runner.snapshot();
+
+    require(
+        result.phase == ExperimentPhase::Completed &&
+        result.result_values &&
+        result.result_values->at("state:answer").at("value") == 6 &&
+        result.result_values->at("call:finish") == nlohmann::json{{"message", "sum6"}, {"count", 2}, {"byte", 255}} &&
+        result.shown_values->at(9)->value == "sum6" &&
+        fixture.sent.empty(),
+        "Typed outputs must feed conditions, variables, native operations and later calls: " + result.message
+    );
+
+    require(pending.trace && pending.trace->entries.size() == 1, "Later output must not mutate the accepted argument snapshot.");
+}
+
+void check_typed_call_errors() {
+    const string prefix = R"script(javascript check {"function":"x => ({ok:true})","outputs":{"ok":"boolean"},"inputs":)script";
+
+    for (const auto* input : {
+             R"({"x":{"type":"number","value":false}})",
+             R"({"x":{"type":"number","value":1},"x":{"type":"number","value":2}})",
+             R"({"x":{"type":"invalid","value":0}})",
+             R"({"x":{"type":"number","value":{"call":"missing","output":"n"}}})"
+         }) {
+        require(!m1tmc::parse_experiment_script(prefix + input + "}"), "Invalid arguments must fail before invocation.");
+    }
+
+    const string call = prefix + "{}}";
+    require(!m1tmc::parse_experiment_script(call + R"(
+show-any boolean {"call":"check","output":"missing"})"), "Only declared outputs may be referenced.");
+
+    for (const auto* body : {"({ok:1})", "({})", "({ok:true, extra:1})", "({ok:true, value:{bad:Infinity}})"}) {
+        JavaScriptFixture fixture;
+        const nlohmann::json definition{
+            {"function", string("() => ") + body},
+            {"inputs", nlohmann::json::object()},
+            {"outputs", {{"ok", "boolean"}}}
+        };
+
+        fixture.start("javascript broken " + definition.dump() + "\nsend c2s 52 0001");
+        fixture.finish();
+        const auto result = fixture.runner.snapshot();
+
+        require(
+            result.phase == ExperimentPhase::Failed &&
+            result.failure_source_line == 1 &&
+            !result.result_values &&
+            fixture.sent.empty(),
+            "Invalid named results must stop before any downstream action."
+        );
+    }
+
+    JavaScriptFixture fixture;
+    fixture.start(R"script(javascript pending {"function":"() => new Promise(() => {})","inputs":{},"outputs":{"ok":"boolean"}}
+send c2s 52 0001)script");
+    fixture.context.run_for(std::chrono::seconds(7));
+
+    const auto result = fixture.runner.snapshot();
+    require(
+        result.phase == ExperimentPhase::TimedOut &&
+        result.failure_source_line == 1 &&
+        !fixture.permission->load() &&
+        fixture.sent.empty(),
+        "An unresolved call must time out, revoke permission and suppress further steps: " + result.message
+    );
+}
+
 void check_sequential_calls_preserve_numeric_results_and_packet_order() {
     JavaScriptFixture fixture;
     const auto second = nlohmann::json{{"function", "input => ({value: input.previous * 2})"}, {"inputs", {{"previous", "first"}}}, {"output", "value"}};
@@ -201,6 +292,8 @@ void check_await_timeout_releases_prepared_javascript() {
 
 int main() {
     try {
+        check_typed_local_calls();
+        check_typed_call_errors();
         check_sequential_calls_preserve_numeric_results_and_packet_order();
         check_invalid_results_and_rejections_suppress_later_sends();
         check_cancelled_call_cannot_resume_a_replacement_execution();

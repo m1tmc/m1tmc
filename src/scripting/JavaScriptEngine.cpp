@@ -297,7 +297,7 @@ JavaScriptRuntime::Result JavaScriptRuntime::State::Engine::finish_call_if_ready
         return {};
     }
     if (owner.clock() >= *call_deadline) {
-        return unexpected("JavaScript call timeout exceeded.");
+        return unexpected(JAVASCRIPT_CALL_TIMEOUT);
     }
 
     JSValueConst value = call_value.get();

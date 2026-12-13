@@ -715,7 +715,7 @@ void TuiScripts::edit_key(unsigned char value) {
 
         const string insertion = newline + text.substr(begin, end - begin);
 
-        if (insertion.size() > MAXIMUM_SCRIPT_BYTES - text.size()) {
+        if (insertion.size() > MAXIMUM_PROGRAM_BYTES - text.size()) {
             text_input.reject_overflow();
             message = text_input.error();
             message_error = true;
@@ -730,7 +730,7 @@ void TuiScripts::edit_key(unsigned char value) {
 }
 
 void TuiScripts::insert(unsigned char value) {
-    text_input.insert(text, cursor, value, MAXIMUM_SCRIPT_BYTES, TuiTextLines::Multiple);
+    text_input.insert(text, cursor, value, MAXIMUM_PROGRAM_BYTES, TuiTextLines::Multiple);
 
     if (text_input.failed()) {
         message = text_input.error();
@@ -746,10 +746,10 @@ expected<string, string> TuiScripts::read_script(const path& file) {
     }
 
     std::ifstream stream(file, std::ios::binary);
-    string contents(MAXIMUM_SCRIPT_BYTES + 1, '\0');
+    string contents(MAXIMUM_PROGRAM_BYTES + 1, '\0');
     stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
 
-    if (!stream.is_open() || stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_SCRIPT_BYTES)) {
+    if (!stream.is_open() || stream.bad() || (!stream && !stream.eof()) || stream.gcount() > static_cast<std::streamsize>(MAXIMUM_PROGRAM_BYTES)) {
         return unexpected(community_messages().text("tui.scripts.cannot_read_script_or_file_exceeds_64_kib"));
     }
 

@@ -595,7 +595,7 @@ void test_script_unicode_persistence_and_overflow() {
     scripts.key('e');
     scripts.key(21);
 
-    for (size_t index = 0; index <= m1tmc::MAXIMUM_SCRIPT_BYTES; ++index) {
+    for (size_t index = 0; index <= m1tmc::MAXIMUM_PROGRAM_BYTES; ++index) {
         scripts.paste('a');
     }
 

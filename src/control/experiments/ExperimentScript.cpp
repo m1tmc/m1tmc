@@ -183,7 +183,7 @@ public:
                     !experiment_name(name) ||
                     !placeholder ||
                     inputs.contains(name) ||
-                    inputs.size() >= maximum_variables ||
+                    inputs.size() - calls >= maximum_variables ||
                     (tokens >> extra)) {
                     return unexpected("input requires a unique name and native type before commands; external inputs cannot be combined with event handlers.");
                 }
@@ -289,10 +289,6 @@ public:
                 return unexpected("Line " + to_string(source.number) + ": Loop bounds exceed 64 sends/replacements.");
             }
 
-            if (script.duration_ms > maximum_duration_ms) {
-                return unexpected("Line " + to_string(source.number) + ": Scheduled waits and send spacing exceed 60 seconds.");
-            }
-
             script.steps.push_back(std::move(step));
         }
 
@@ -308,7 +304,15 @@ public:
             return unexpected("Inline interception must be the only script operation.");
         }
 
-        if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs))) {
+        if (script.duration_ms > maximum_duration_ms) {
+            const bool local_calls_only = script.duration_ms == calls * SCRIPT_JAVASCRIPT_TIMEOUT_MS && !experiment_requires_session(script);
+
+            if (!local_calls_only) {
+                return unexpected("Scheduled waits, calls and send spacing exceed 60 seconds.");
+            }
+        }
+
+        if (script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs && !calls))) {
             return unexpected("Script requires at least one send.");
         }
 
@@ -365,7 +369,7 @@ private:
             return unexpected(conditional ? "while-input requires a 1..16384 iteration ceiling and a boolean input." : "foreach requires a 1..1024 item limit.");
         }
 
-        if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() == maximum_variables)) {
+        if (!conditional && (!experiment_name(step.name) || !placeholder || inputs.contains(key) || inputs.size() - calls >= maximum_variables)) {
             return unexpected("foreach requires a unique name, element type and an available input binding.");
         }
 
@@ -546,7 +550,7 @@ private:
                 !loops.empty() ||
                 !experiment_name(step.name) ||
                 inputs.contains(step.name) ||
-                inputs.size() == maximum_variables) {
+                inputs.size() - calls >= maximum_variables) {
                 return unexpected("Packet inputs require unique names outside conditionals and loops, within the 32-input limit.");
             }
 
@@ -624,7 +628,7 @@ private:
 
         const auto key = "state:" + step.name;
 
-        if (!inputs.contains(key) && (!branches.empty() || !loops.empty() || inputs.size() >= maximum_variables)) {
+        if (!inputs.contains(key) && (!branches.empty() || !loops.empty() || inputs.size() - calls >= maximum_variables)) {
             return unexpected("Initialize run variables outside conditionals and loops, within the shared 32-input limit.");
         }
 
@@ -716,52 +720,125 @@ private:
         tokens >> step.name;
         std::getline(tokens >> std::ws, source);
 
-        if (!branches.empty() ||
-            !loops.empty() ||
-            !experiment_name(step.name) ||
-            variables.contains(step.name) ||
-            variables.size() == maximum_variables) {
-            return unexpected("JavaScript requires a new variable outside conditional and loop blocks, within the 32-variable limit.");
+        const auto key = "call:" + step.name;
+
+        if (!branches.empty() || !loops.empty() || !experiment_name(step.name) || inputs.contains(key) || calls >= maximum_variables) {
+            return unexpected("JavaScript requires a unique call name outside conditional and loop blocks. Up to 32 calls are supported.");
         }
-        const auto definition = nlohmann::json::parse(source, nullptr, false);
+
+        using nlohmann::json;
+        std::vector<std::set<string>> keys;
+        bool duplicate = false;
+        const auto definition = json::parse(source, [&](int, json::parse_event_t event, json& value) {
+            if (event == json::parse_event_t::object_start) {
+                keys.emplace_back();
+            } else if (event == json::parse_event_t::object_end) {
+                keys.pop_back();
+            } else if (event == json::parse_event_t::key && !keys.back().insert(value.get<string>()).second) {
+                duplicate = true;
+            }
+
+            return true;
+        }, false);
+
+        if (duplicate) {
+            return unexpected("JavaScript declarations require unique property names.");
+        }
 
         if (!definition.is_object() ||
             definition.size() != 3 ||
             !definition.contains("function") ||
             !definition["function"].is_string() ||
             definition["function"].get_ref<const string&>().empty() ||
-            !definition.contains("output") ||
-            !definition["output"].is_string() ||
-            !experiment_name(definition["output"].get<string>()) ||
             !definition.contains("inputs") ||
             !definition["inputs"].is_object() ||
             definition["inputs"].size() > 16) {
-            return unexpected("Use javascript <variable> with a JSON object containing function, inputs (numeric expressions), and output (one numeric port name).");
+            return unexpected("Use javascript <name> with a function, up to 16 inputs and 1 to 16 named outputs.");
         }
 
-        ExperimentJavaScript call{definition["function"].get<string>(), {}, definition["output"].get<string>()};
+        ExperimentJavaScript call;
+        call.function = definition["function"].get<string>();
+        call.legacy_numeric = definition.contains("output");
 
-        for (const auto& input : definition["inputs"].items()) {
-            if (!experiment_name(input.key()) || !input.value().is_string()) {
-                return unexpected("JavaScript input names must be ASCII names and values must be numeric expressions.");
+        if (call.legacy_numeric) {
+            if (!definition["output"].is_string()) {
+                return unexpected("A numeric JavaScript call requires one output name.");
             }
 
-            const auto expression = input.value().get<string>();
-
-            const auto checked = evaluate_experiment_value(expression, variables, true);
-
-            if (!checked) {
-                return unexpected(checked.error());
+            call.outputs.emplace(definition["output"].get<string>(), "number");
+        } else {
+            if (!definition.contains("outputs") ||
+                !definition["outputs"].is_object() ||
+                definition["outputs"].empty() ||
+                definition["outputs"].size() > 16) {
+                return unexpected("Declare 1 to 16 named JavaScript outputs.");
             }
 
-            call.inputs.emplace(input.key(), expression);
+            for (const auto& [name, type] : definition["outputs"].items()) {
+                if (!type.is_string()) {
+                    return unexpected("Each JavaScript output needs a native type.");
+                }
+
+                call.outputs.emplace(name, type.get<string>());
+            }
         }
+
+        auto outputs = nlohmann::json::object();
+
+        for (const auto& [name, type] : call.outputs) {
+            const auto placeholder = experiment_input_placeholder(type);
+
+            if (!experiment_name(name) || !placeholder) {
+                return unexpected("Invalid JavaScript output name or type: " + name);
+            }
+
+            outputs[name] = *placeholder;
+        }
+
+        for (const auto& [name, input] : definition["inputs"].items()) {
+            if (!experiment_name(name)) {
+                return unexpected("Invalid JavaScript input name: " + name);
+            }
+
+            ExperimentArgument port;
+
+            if (call.legacy_numeric && input.is_string()) {
+                port.type = "number";
+                port.expression = {{"numeric", input}};
+            } else if (!call.legacy_numeric &&
+                input.is_object() &&
+                input.size() == 2 &&
+                input.contains("type") &&
+                input["type"].is_string() &&
+                input.contains("value")) {
+                port.type = input["type"].get<string>();
+                port.expression = input["value"];
+            } else {
+                return unexpected("Invalid JavaScript input declaration: " + name);
+            }
+
+            const auto checked = evaluate_experiment_input(port.expression, variables, true, inputs);
+
+            if (!checked || !experiment_input_matches(*checked, port.type)) {
+                return unexpected("JavaScript input " + name + ": " + (checked ? "expected " + port.type : checked.error()));
+            }
+
+            call.inputs.emplace(name, std::move(port));
+        }
+
+        if (call.numeric_result()) {
+            if (variables.contains(step.name) || variables.size() >= maximum_variables) {
+                return unexpected("A numeric JavaScript result requires a new variable within the 32-variable limit.");
+            }
+
+            variables[step.name] = 0;
+        }
+
+        inputs.emplace(key, std::move(outputs));
+        ++calls;
 
         step.action = ExperimentAction::JavaScript;
         step.javascript = std::move(call);
-
-        variables[step.name] = 0;
-
         script.duration_ms += SCRIPT_JAVASCRIPT_TIMEOUT_MS;
 
         return {};
@@ -1122,6 +1199,7 @@ private:
     size_t template_bytes = 0;
     ExperimentVariables variables;
     ExperimentInputs inputs;
+    size_t calls = 0;
     bool has_packet_inputs = false;
     bool matched_packet = false;
     vector<Branch> branches;
@@ -1133,14 +1211,20 @@ private:
 }
 
 expected<ExperimentScript, string> parse_experiment_script(string_view text) {
-    if (text.size() > MAXIMUM_SCRIPT_BYTES) {
-        return unexpected("Script exceeds 64 KiB.");
+    if (text.size() > MAXIMUM_PROGRAM_BYTES) {
+        return unexpected("Program exceeds 256 KiB.");
     }
 
     const auto expanded = expand_experiment_repeats(text);
 
     if (!expanded) {
         return unexpected(expanded.error());
+    }
+
+    if (text.size() > MAXIMUM_SCRIPT_BYTES && std::ranges::none_of(*expanded, [](const auto& line) {
+            return line.text.starts_with("javascript ") || line.text.starts_with("javascript\t");
+        })) {
+        return unexpected("Scripts without JavaScript calls support up to 64 KiB.");
     }
 
     ScriptParser parser;
@@ -1160,6 +1244,12 @@ bool experiment_requires_session(const ExperimentScript& script) {
 
     for (const auto& step : script.steps) {
         if (step.input && experiment_input_requires_live_state(*step.input)) {
+            return true;
+        }
+
+        if (step.javascript && std::ranges::any_of(step.javascript->inputs, [](const auto& port) {
+                return experiment_input_requires_live_state(port.second.expression);
+            })) {
             return true;
         }
 
@@ -1233,7 +1323,7 @@ std::expected<void, std::string> validate_experiment_inputs(const ExperimentScri
 }
 
 expected<ExperimentScript, string> load_experiment_script(const std::filesystem::path& path) {
-    const auto text = read_bounded_file(path, MAXIMUM_SCRIPT_BYTES);
+    const auto text = read_bounded_file(path, MAXIMUM_PROGRAM_BYTES);
     return text ? parse_experiment_script(*text) : unexpected(text.error());
 }
 

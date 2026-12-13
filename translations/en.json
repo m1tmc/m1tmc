@@ -2118,7 +2118,7 @@
         "tui.scripts.cannot_check_saved_file_buffer_retained": "Cannot check saved file. Buffer retained.",
         "tui.scripts.cannot_create_script_directory": "Cannot create script directory: {error_message}",
         "tui.scripts.cannot_read_script_directory": "Cannot read script directory: {error_message}",
-        "tui.scripts.cannot_read_script_or_file_exceeds_64_kib": "Cannot read script, or file exceeds 64 KiB.",
+        "tui.scripts.cannot_read_script_or_file_exceeds_64_kib": "Cannot read the script or the file exceeds 256 KiB.",
         "tui.scripts.cannot_remove_script": "Cannot remove script: {error_message}",
         "tui.scripts.click_selects_double_click_enter_opens_opening_a_script": "Click selects | Double-click/Enter opens | Opening a script does not run it",
         "tui.scripts.completed_steps": "Completed steps",
