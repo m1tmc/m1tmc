@@ -8,6 +8,7 @@
 namespace m1tmc {
 
 bool experiment_accepts_observation_session(const ExperimentScript& script);
+bool experiment_packet_matches(const ExperimentHandler& handler, const PacketContext& context, std::int32_t identifier);
 
 class ExperimentEvents {
 public:

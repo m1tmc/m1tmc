@@ -241,6 +241,57 @@ void delivery() {
     require(failed.phase == ExperimentPhase::Completed && failed.deliveries.failed == 1, "Completed evaluation must report a failed HTTP response separately.");
 }
 
+void notify_once() {
+    const string source = R"(function notify(message: string)
+    if message == ""
+        return
+    end
+    wait 1
+    webhook "notice" discord message
+end
+function summarize() -> number
+    call notify("@everyone sample")
+    return 42
+end
+call notify("")
+show summarize()
+)";
+
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+    ProgramAccess access;
+    access.delivery = std::make_shared<DeliveryQueue>();
+    std::vector<json> messages;
+    access.destinations["notice"] = {WebhookKind::Http, 1000, false, [&](const auto& body, const auto&, const auto&) {
+        messages.push_back(json::parse(body));
+        return WebhookResponse{204};
+    }};
+
+    const auto checked = parse_experiment_script(source);
+    require(checked && checked->webhooks.at("notice") == WebhookKind::Discord, "Reachable nested calls must require their actual destination kind.");
+    runner.run(0, 772, source, nullptr, {}, {}, access);
+    require(!runner.snapshot().run_id && messages.empty(), "An HTTP grant cannot authorize a Discord operation.");
+
+    access.destinations.at("notice").kind = WebhookKind::Discord;
+    const auto started = runner.run(0, 772, source, nullptr, {}, {}, access);
+    require(runner.snapshot().active(), started);
+    context.run_for(3s);
+    runner.wait_for_outputs();
+
+    const auto result = runner.snapshot();
+    require(
+        result.phase == ExperimentPhase::Completed &&
+        result.shown_values->begin()->second->value == 42 &&
+        result.deliveries.succeeded == 1 &&
+        !result.outputs_pending() &&
+        messages.size() == 1 &&
+        messages.front().at("content") == "@everyone sample" &&
+        messages.front().at("allowed_mentions").at("parse") == json::array() &&
+        messages.front().at("tts") == false,
+        "A suspended call must submit one message with mentions disabled and retain its caller's result."
+    );
+}
+
 void handlers(const std::filesystem::path& file) {
     const string source = R"m1t(dataset samples table "slots" ("known": boolean, "size": integer)
 state count = 0
@@ -320,6 +371,7 @@ int main() {
         query_functions(directory / "function.sqlite");
         handlers(directory / "slots.sqlite");
         delivery();
+        notify_once();
 
         std::filesystem::remove_all(directory);
         return 0;

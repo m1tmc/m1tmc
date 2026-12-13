@@ -48,6 +48,22 @@ const ExperimentOperator* experiment_binary_operator(string_view operation) {
     return found == std::end(operators) ? nullptr : found;
 }
 
+std::optional<string_view> experiment_wait_predicate(string_view condition) {
+    const auto first = condition.find_first_not_of(" \t");
+
+    if (first == string_view::npos) {
+        return std::nullopt;
+    }
+
+    condition.remove_prefix(first);
+
+    if (condition.starts_with("when ") || condition.starts_with("when\t")) {
+        return condition.substr(5);
+    }
+
+    return std::nullopt;
+}
+
 bool ExperimentExpression::requires_live_state(string_view operation) {
     return operation == "entity_state" || operation == "resolve_entity";
 }
@@ -67,6 +83,23 @@ bool ExperimentExpression::native_call(string_view name) {
 
 ExperimentExpression::ExperimentExpression(string_view source, const ExperimentBindings& bindings, const std::map<string, ExperimentFunction>& functions)
     : source(source), bindings(bindings), functions(functions) {}
+
+std::expected<std::vector<ExperimentExpression::Reference>, string> ExperimentExpression::references(string_view source) {
+    const ExperimentBindings bindings;
+    const std::map<string, ExperimentFunction> functions;
+    std::vector<Reference> result;
+    ExperimentExpression parser(source, bindings, functions);
+    parser.collected = &result;
+
+    try {
+        parser.expression();
+        parser.finish();
+    } catch (const std::invalid_argument& error) {
+        return std::unexpected(error.what());
+    }
+
+    return result;
+}
 
 void ExperimentExpression::spaces() {
     while (offset < source.size() && (source[offset] == ' ' || source[offset] == '\t')) {
@@ -353,9 +386,16 @@ json ExperimentExpression::primary(unsigned depth) {
         return number;
     }
 
+    const auto start = offset;
     const string id = name();
 
     if (take("(")) {
+        const auto function = functions.find(id);
+
+        if (function != functions.end() && function->second.result.empty()) {
+            error(id + " has no result. Use call " + id + "(...) as a statement.");
+        }
+
         return call(id, depth);
     }
 
@@ -369,6 +409,11 @@ json ExperimentExpression::primary(unsigned depth) {
 
     if (id == "null") {
         return {{"literal", nullptr}};
+    }
+
+    if (collected) {
+        collected->push_back({start, id});
+        return {{"input", id}};
     }
 
     error("Unknown variable: " + id);
@@ -437,7 +482,13 @@ string ExperimentExpression::known_type(const json& expression) const {
 json ExperimentExpression::call(const string& id, unsigned depth) {
     if (id == "index") {
         const auto item = name();
+        const auto start = offset - item.size();
         require(")");
+
+        if (collected) {
+            collected->push_back({start, item});
+            return {{"iteration", item}, {"output", "index"}, {"type", "number"}};
+        }
 
         if (!bindings.contains(item) || !bindings.at(item).contains("iteration")) {
             error("index requires a current iteration variable.");
@@ -540,7 +591,7 @@ json ExperimentExpression::call(const string& id, unsigned depth) {
         error("Use append for a list. concat accepts strings or bytes.");
     }
 
-    if (!native_call(id)) {
+    if (!collected && !native_call(id)) {
         error("Unknown function: " + id);
     }
 
@@ -575,10 +626,26 @@ ExperimentFunction ExperimentExpression::signature() {
         require(")");
     }
 
-    require("->");
-    function.result = type();
+    if (take("->")) {
+        function.result = type();
+    }
+
     finish();
     return function;
+}
+
+json ExperimentExpression::statement_call() {
+    const auto id = name();
+    const auto function = functions.find(id);
+
+    if (function == functions.end() || !function->second.result.empty()) {
+        error("Use call with a previously defined function that has no result.");
+    }
+
+    require("(");
+    auto invocation = call(id, 0);
+    finish();
+    return invocation;
 }
 
 json ExperimentExpression::interception() {

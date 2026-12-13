@@ -122,6 +122,14 @@ show {outer: count, before: original.nested, after: changed.nested}
         "function bad(x: number) -> string\nreturn x\nend",
         "function bad(x: number) -> number\nif x > 0\nreturn x\nend\nend",
         "function bad() -> number\nreturn bad()\nend",
+        "function bad()\ncall bad()\nend",
+        "function bad()\nreturn 1\nend",
+        "function bad() -> number\nreturn\nend",
+        "function print()\nshow 1\nend\nshow [print()]",
+        "function print()\nshow 1\nend\nlet n = print()",
+        "function value() -> number\nreturn 1\nend\ncall value()",
+        "function log(n: number)\nshow n\nend\ncall log(false)",
+        "function log()\nshow 1\nend\ncall log() + 1",
         "if true\nlet hidden = 1\nend\nshow hidden",
         "let n = 1\nn = false",
         "missing = 1",
@@ -198,6 +206,34 @@ show false and [1][2] == 1
 
     const auto inside = run("function report() -> number\nrepeat 2\nwait 1\nshow 7\nreturn 1\nend\nend\nlet value = report()");
     require(inside.phase == ExperimentPhase::Completed && inside.shown_values->at(4)->value == 7, "A called function can produce the only output and return from the first repeat iteration.");
+
+    const auto ordered = run(R"(function report(n: number)
+    if n < 0
+        return
+    end
+    wait 1
+    show n
+end
+function delayed(n: number) -> number
+    wait 1
+    call report(n)
+    return n + 1
+end
+function finish()
+    call report(delayed(9007199254740993))
+    call report(-1)
+end
+call finish()
+show 42
+)");
+    require(
+        ordered.phase == ExperimentPhase::Completed &&
+        ordered.shown_values->size() == 2 &&
+        ordered.shown_values->at(6)->value == 9007199254740994ULL &&
+        ordered.shown_values->at(18)->value == 42 &&
+        ordered.step_visits.front() == 1,
+        "A no-result call must suspend, finish or exit early and continue its caller exactly once."
+    );
 
     const auto nested = run(R"(let sum = 0
 for each x in [2, 3] limit 2

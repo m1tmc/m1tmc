@@ -62,6 +62,7 @@ enum class ExperimentAction {
     Query,
     Temporal,
     Webhook,
+    Call,
     Return,
     Show
 };

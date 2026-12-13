@@ -186,6 +186,35 @@ void test_recorded_inputs() {
         {});
     auto retained = std::make_shared<ExperimentEventState>();
 
+    const std::string filtered = R"(function aboveThreshold(n: number) -> boolean
+    return n > 3
+end
+function report(n: number)
+    show n
+end
+state total = 0
+on packet serverbound id 52 when aboveThreshold(event.fields.slotId)
+    let current = event.fields.slotId
+    total = total + current
+    call report(total)
+end
+)";
+    auto history = std::make_shared<ExperimentEventState>();
+    const auto started = runner.run_recorded(filtered, *record, history);
+    require(started.has_value(), started ? "" : started.error());
+    context.run();
+    const auto first = runner.snapshot();
+    require(
+        first.phase == ExperimentPhase::Completed &&
+        first.handlers.size() == 1 &&
+        first.handlers.front().invoked == 1 &&
+        first.result_values->at("state:current").at("value") == 5 &&
+        first.shown_values &&
+        first.shown_values->at(5)->value == 5,
+        "The recorded filter and no-result call must execute on the shared runner."
+    );
+
+    context.restart();
     require(runner.run_recorded(source, *record, retained).has_value(), "A recorded packet must run without a session reader or synthetic network session.");
 
     context.run();
@@ -207,6 +236,20 @@ void test_recorded_inputs() {
     context.run();
 
     require(runner.snapshot().result_values->at("state:total").at("value") == 8 && runner.snapshot().result_values->at("state:raw").at("value") == 3, "Ordered packets must use incoming decoded fields and exact raw bytes with committed retained values.");
+    require(runner.run_recorded(filtered, *record, history).has_value(), "The filter must see the second observation.");
+    context.restart();
+    context.run();
+    const auto skipped = runner.snapshot();
+    require(
+        skipped.phase == ExperimentPhase::Completed &&
+        skipped.handlers.front().filtered == 1 &&
+        skipped.handlers.front().invoked == 0 &&
+        skipped.session_values->at("state:total").at("value") == 5 &&
+        !skipped.result_values->contains("state:current") &&
+        !skipped.shown_values,
+        "A rejected observation cannot update retained state or run the body."
+    );
+
     require(!runner.run_recorded(source, *record, retained) && !retained->available(), "Repeated or reordered records must invalidate their retained-state lifetime.");
 
     retained = std::make_shared<ExperimentEventState>();

@@ -81,6 +81,13 @@ ExperimentEvents::Pending* ExperimentEvents::reserve(size_t index, Clock::time_p
     return &queue.emplace_back(Pending{index, arrival, {}, {}, 0, epoch, arrival, {}, 0});
 }
 
+bool experiment_packet_matches(const ExperimentHandler& handler, const PacketContext& context, std::int32_t identifier) {
+    return handler.kind == ExperimentEventKind::Packet &&
+        handler.state == context.state &&
+        (!handler.direction || handler.direction == context.direction) &&
+        (!handler.identifier || *handler.identifier == identifier);
+}
+
 void ExperimentEvents::observe(const PlayPacketEvent& event, bool recovering_wait) {
     if (event.dropped_events_before && (temporal || recovering_wait)) {
         ++epoch;
@@ -130,9 +137,7 @@ void ExperimentEvents::observe(const PlayPacketEvent& event, bool recovering_wai
     for (size_t i = 0; i < handlers.size(); ++i) {
         const auto& handler = handlers[i];
 
-        if (handler.kind != ExperimentEventKind::Packet || handler.state != packet.context.state ||
-            (handler.direction && handler.direction != packet.context.direction) ||
-            (handler.identifier && handler.identifier != packet.identifier)) {
+        if (!experiment_packet_matches(handler, packet.context, packet.identifier)) {
             continue;
         }
 

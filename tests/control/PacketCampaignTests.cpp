@@ -107,6 +107,16 @@ struct CampaignFixture {
                   return session;
               }) {}
 
+    void dispatch_case() {
+        const auto previous = packets.size();
+
+        m1tmc::test::run_until(context, [&] {
+            return packets.size() > previous || runner.snapshot().status != PacketCampaignStatus::Running;
+        }, "The scheduled case must queue a write or stop the campaign before the deadline.");
+
+        context.poll();
+    }
+
     void pump(milliseconds duration = milliseconds(1)) {
         context.restart();
         context.run_for(duration);
@@ -204,7 +214,7 @@ void test_serial_delivery_and_pacing() {
     require(fixture.packets.empty(), "Starting must schedule work without synchronous sends.");
 
     fixture.batch.cases[0].packet->payload[1] = byte{8};
-    fixture.pump();
+    fixture.dispatch_case();
 
     require(fixture.packets.size() == 1 && fixture.packets[0].payload[1] == byte{0}, "The runner must own the selected packet snapshot.");
 
@@ -258,7 +268,7 @@ void test_stop_and_restart() {
     before_send.start();
     before_send.runner.stop();
     before_send.start({3, 3, 0});
-    before_send.pump();
+    before_send.dispatch_case();
 
     require(before_send.packets.size() == 1 && before_send.packets[0].payload[1] == byte{1}, "Cancelled callbacks must not send cases from the previous run.");
 
@@ -268,7 +278,7 @@ void test_stop_and_restart() {
 
     CampaignFixture queued;
     queued.start();
-    queued.pump();
+    queued.dispatch_case();
     queued.runner.stop();
 
     require(queued.runner.snapshot().status == PacketCampaignStatus::Stopping, "An outstanding write must remain visible after stop.");
@@ -283,7 +293,7 @@ void test_stop_and_restart() {
 
     CampaignFixture paced;
     paced.start({1, 4, 20});
-    paced.pump();
+    paced.dispatch_case();
     paced.deliver(101);
     paced.runner.stop();
     paced.pump(milliseconds(25));
@@ -295,13 +305,13 @@ void test_failures_and_session_closure() {
     CampaignFixture rejected;
     rejected.send_error = "Queue is full.";
     rejected.start();
-    rejected.pump();
+    rejected.dispatch_case();
 
     require(rejected.runner.snapshot().status == PacketCampaignStatus::Failed && rejected.packets.empty(), "Rejected queue operations must stop the campaign.");
 
     CampaignFixture failed;
     failed.start();
-    failed.pump();
+    failed.dispatch_case();
     failed.deliver(101, false, 1, string(1000, 'x'));
     failed.pump();
 
@@ -322,7 +332,7 @@ void test_failures_and_session_closure() {
 
     CampaignFixture pending;
     pending.start();
-    pending.pump();
+    pending.dispatch_case();
     pending.runner.closed_observer()(1);
 
     require(pending.runner.snapshot().cases[0].status == PacketCampaignCaseStatus::Failed, "Session closure must resolve an unconfirmed write without claiming success.");
@@ -526,7 +536,7 @@ void test_tui_run_controls() {
     require(runs == 0, "Reviewing advanced options must not start the campaign.");
 
     ui.key('\r');
-    fixture.pump();
+    fixture.dispatch_case();
 
     require(
         runs == 1 &&
@@ -536,7 +546,7 @@ void test_tui_run_controls() {
     );
 
     fixture.deliver(101);
-    fixture.pump();
+    fixture.dispatch_case();
     ui.key('x');
     fixture.deliver(102);
 
@@ -599,7 +609,7 @@ void test_binding_and_revocable_approval() {
     require(cancelled.runner.start(1, cancelled.batch, {1, 4, 0}, approval).has_value(), "An approved deterministic campaign must remain schedulable.");
 
     approval->store(false);
-    cancelled.pump();
+    cancelled.dispatch_case();
 
     require(cancelled.packets.empty() && cancelled.runner.snapshot().status == PacketCampaignStatus::Stopped, "Revocation before the first scheduled send must stop all future cases without emitting traffic.");
 
@@ -617,7 +627,7 @@ void test_binding_and_revocable_approval() {
             ++changed.session->protocol_generation;
         }
 
-        changed.pump();
+        changed.dispatch_case();
 
         require(changed.packets.empty() && changed.runner.snapshot().status == PacketCampaignStatus::Failed, "A reused numeric session or changed protocol generation must never authorize a scheduled send.");
     }
@@ -629,7 +639,7 @@ void test_binding_and_revocable_approval() {
 
     require(pending.runner.start(1, pending.batch, {1, 4, 0}, permission).has_value(), "An approved run must start with immutable packet cases.");
 
-    pending.pump();
+    pending.dispatch_case();
     permission->store(false);
     PlayPacketEvent delivery;
     delivery.session_id = "approved-session";
@@ -650,7 +660,7 @@ void test_binding_and_revocable_approval() {
     unrelated.session->identity = "approved-session";
     unrelated.session->protocol_generation = 7;
     unrelated.start({1, 4, 0});
-    unrelated.pump();
+    unrelated.dispatch_case();
     delivery.session_id = "unrelated-session";
     unrelated.runner.observer()(1, delivery);
     const auto uncertain = unrelated.runner.snapshot();

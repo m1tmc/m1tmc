@@ -138,13 +138,15 @@ void test_script_workspace() {
     {
         const auto directory = m1tmc::test::temporary_directory("m1tmc-script-events-");
         boost::asio::io_context context;
+        vector<string> messages;
+        ProgramAccess permissions;
+        permissions.datasets["samples"] = directory / "samples.sqlite";
+
         ExperimentRunner runner(context, {}, {});
         ScriptWorkspaceAccess access;
         access.directory = directory;
         access.snapshot = [&] { return runner.snapshot(); };
         access.run = [&](auto session, string_view source, const ExperimentInputs& values) {
-            ProgramAccess permissions;
-            permissions.datasets["samples"] = directory / "samples.sqlite";
             return runner.run(session, 772, source, nullptr, {}, values, permissions);
         };
         access.stop = [&] { return runner.stop(); };
@@ -251,6 +253,36 @@ show result_call2 + result_call3 as number
         );
 
         scripts.key('n');
+        const string report = R"(function printAmount(amount: number)
+    if amount < 0
+        return
+    end
+    wait 1
+    show amount
+end
+
+call printAmount(9007199254740993)
+call printAmount(-1)
+)";
+        m1tmc::test::paste_text(scripts, report);
+        require(scripts.copy_selection() == report && runner.snapshot().run_id == calculated.run_id, "Pasting calls must keep the previous run unchanged.");
+
+        scripts.key(7);
+        scripts.paste('p');
+        scripts.key('\r');
+        context.restart();
+        context.run_for(std::chrono::milliseconds(400));
+
+        const auto printed = runner.snapshot();
+        require(
+            printed.phase == ExperimentPhase::Completed &&
+            printed.shown_values &&
+            printed.shown_values->size() == 1 &&
+            printed.shown_values->at(6)->value == 9007199254740993ULL,
+            "The exported calls must preserve the exact integer and skip the negative value."
+        );
+
+        scripts.key('n');
         m1tmc::test::paste_text(scripts, string("dataset samples table \"stats\" (\"count\": integer)\ninsert samples {count: 7}\n"));
         require(!std::filesystem::exists(directory / "samples.sqlite"), "Editing an insert cannot create the database.");
 
@@ -262,6 +294,49 @@ show result_call2 + result_call3 as number
 
         const auto stored = runner.snapshot();
         require(stored.phase == ExperimentPhase::Completed && stored.datasets.committed == 1, "Save and run must commit the authorized row.");
+
+        const string timer = R"(dataset samples table "totals" ("total": integer)
+every 20ms as a_tick policy queue limit 1
+    insert samples {"total": 21 * 2}
+    webhook "aaaaaaaa-1111-2222-3333-444444444444" http put({}, "total", 21 * 2)
+end
+)";
+        scripts.key('n');
+        m1tmc::test::paste_text(scripts, timer);
+        scripts.key(19);
+        scripts.paste('h');
+        scripts.key('\r');
+        scripts.key(5);
+        require(scripts.copy_selection() == timer && runner.snapshot().run_id == stored.run_id, "Saving the timer must preserve its source without executing it.");
+
+        const auto totals = directory / "totals.sqlite";
+        permissions.datasets["samples"] = totals;
+        scripts.key('r');
+        require(!std::filesystem::exists(totals) && runner.snapshot().run_id == stored.run_id, "A database grant alone cannot start the timer or open storage.");
+
+        permissions.delivery = std::make_shared<DeliveryQueue>();
+        permissions.destinations["aaaaaaaa-1111-2222-3333-444444444444"] = {WebhookKind::Http, 1000, false, [&](const auto& body, const auto&, const auto&) {
+            messages.push_back(body);
+            return WebhookResponse{204};
+        }};
+
+        scripts.key('r');
+        require(runner.snapshot().active(), runner.status());
+        context.restart();
+        context.run_for(std::chrono::seconds(3));
+        runner.wait_for_outputs();
+
+        const auto delivered = runner.snapshot();
+        require(
+            delivered.phase == ExperimentPhase::Completed &&
+            delivered.datasets.committed == 1 &&
+            delivered.deliveries.succeeded == 1 &&
+            !delivered.outputs_pending() &&
+            std::filesystem::exists(totals) &&
+            messages == vector<string>{R"({"total":42})"},
+            "The authorized timer must commit one row and deliver the same total once."
+        );
+
         std::filesystem::remove_all(directory);
     }
 

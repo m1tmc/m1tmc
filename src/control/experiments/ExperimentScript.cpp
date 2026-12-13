@@ -626,6 +626,7 @@ public:
         const bool has_inputs = !script.input_types.empty() || !script.event_input.empty();
         const bool has_operations = script.sends || find_experiment_step(script, [](const auto& step) {
             return step.action == ExperimentAction::Show ||
+                step.action == ExperimentAction::Call ||
                 step.action == ExperimentAction::NetworkDelay ||
                 (step.action == ExperimentAction::Await && !step.name.empty());
         });
@@ -749,6 +750,11 @@ private:
             }
 
             include_function(name);
+
+            if (found->second.result.empty()) {
+                return json{};
+            }
+
             return experiment_input_placeholder(found->second.result);
         });
     }
@@ -1018,7 +1024,7 @@ private:
             }
         }
 
-        if (!returns.front()) {
+        if (!function->result.empty() && !returns.front()) {
             throw std::invalid_argument("Function " + function->name + " must return a value on every path.");
         }
 
@@ -1411,13 +1417,33 @@ private:
             return {};
         }
 
+        if (action == "call") {
+            ExperimentExpression parser(argument, bindings, script.functions);
+            step.action = ExperimentAction::Call;
+            step.input = parser.statement_call();
+
+            if (const auto valid = check(*step.input); !valid) {
+                return unexpected(valid.error());
+            }
+
+            return {};
+        }
+
         if (action == "return") {
             if (!function) {
                 return unexpected("return requires a function.");
             }
 
             step.action = ExperimentAction::Return;
-            step.input = expression(argument, function->result);
+
+            if (function->result.empty() != argument.empty()) {
+                return unexpected(function->result.empty() ? "Use return without a value in this function." : "Return a value of type " + function->result + ".");
+            }
+
+            if (!argument.empty()) {
+                step.input = expression(argument, function->result);
+            }
+
             return {};
         }
 
@@ -2037,10 +2063,10 @@ private:
 
         std::getline(tokens >> std::ws, step.condition);
 
-        if (step.condition.starts_with("when ") || step.condition.starts_with("when\t")) {
+        if (const auto expression = experiment_wait_predicate(step.condition)) {
             auto scope = bindings;
             scope["candidate"] = {{"packet", "@candidate"}};
-            ExperimentExpression predicate(string_view(step.condition).substr(5), scope, script.functions);
+            ExperimentExpression predicate(*expression, scope, script.functions);
             step.filter = predicate.expression();
             predicate.finish();
 
@@ -2252,6 +2278,7 @@ bool experiment_calculation(ExperimentAction action) {
         action == ExperimentAction::EndWhile ||
         action == ExperimentAction::Break ||
         action == ExperimentAction::Continue ||
+        action == ExperimentAction::Call ||
         action == ExperimentAction::Return;
 }
 
