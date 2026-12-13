@@ -6,6 +6,14 @@ namespace m1tmc {
 
 using ExperimentBindings = std::map<std::string, nlohmann::json>;
 
+struct ExperimentOperator {
+    std::string_view token;
+    unsigned precedence;
+    std::string_view operation;
+};
+
+const ExperimentOperator* experiment_binary_operator(std::string_view operation);
+
 class ExperimentExpression {
 public:
     static bool native_call(std::string_view name);

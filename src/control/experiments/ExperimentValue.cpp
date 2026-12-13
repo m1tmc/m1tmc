@@ -1560,10 +1560,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         const auto operation = value["operation"].get<string>();
         const auto& inputs = value["inputs"];
 
-        const auto* library = experiment_library_operation(operation);
-
-        if (library || (operation == "persistent_entity" && inputs.size() == 3)) {
-            if (library && inputs.size() != library->parameters.size()) {
+        if (const auto* library = experiment_library_operation(operation)) {
+            if (inputs.size() != library->parameters.size()) {
                 return unexpected("Wrong number of arguments for " + operation + ".");
             }
 
@@ -1579,7 +1577,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
                 args.push_back(std::move(*arg));
             }
 
-            if (library) {
+            if (operation != "persistent_entity") {
                 return native::evaluate(*library, std::move(args), validate_only, *work);
             }
 

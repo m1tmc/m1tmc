@@ -173,6 +173,7 @@ struct ProgramAccess {
     std::string run;
     std::map<std::size_t, std::string> nodes;
     nlohmann::json metadata = nlohmann::json::object();
+    bool observe_expressions = false;
 };
 
 std::expected<ProgramAccess, std::string> load_program_access(const std::filesystem::path& file);

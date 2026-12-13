@@ -114,7 +114,7 @@ json ProgramOperations::observe(const ExperimentStep& step, const Evaluate& eval
     const auto& definition = definitions.at(step.expression);
     const auto& arguments = *step.input;
     const auto read = [&](const string& field, json fallback) {
-        return arguments.contains(field) ? evaluate(arguments.at(field)).value_or(json(nullptr)) : fallback;
+        return arguments.contains(field) ? evaluate(arguments.at(field), "/" + field).value_or(json(nullptr)) : fallback;
     };
 
     const auto key = read("key", "");
@@ -207,7 +207,7 @@ std::expected<void, string> ProgramOperations::insert(const ExperimentStep& step
     string warning;
 
     if (!expression.contains("fields")) {
-        const auto value = evaluate(expression);
+        const auto value = evaluate(expression, {});
 
         if (!value || !value->is_object()) {
             return unexpected(value ? "Expected an object for the row." : value.error());
@@ -228,7 +228,7 @@ std::expected<void, string> ProgramOperations::insert(const ExperimentStep& step
                 return unexpected("Unknown dataset column " + name + ".");
             }
 
-            const auto value = evaluate(field);
+            const auto value = evaluate(field, "/fields/" + name);
 
             if (value) {
                 row[name] = *value;
@@ -236,7 +236,7 @@ std::expected<void, string> ProgramOperations::insert(const ExperimentStep& step
                 bool missing = value.error().starts_with("Value path is missing or invalid:");
 
                 if (column->optional && schema.table && field.contains("get") && field.at("input").contains("packet")) {
-                    const auto input = evaluate(field.at("input"));
+                    const auto input = evaluate(field.at("input"), "/fields/" + name + "/input");
                     const json::json_pointer pointer(field.at("get").get<string>());
                     missing |= input && input->contains(pointer) && input->at(pointer).is_null();
                 }
@@ -298,7 +298,7 @@ std::expected<string, string> ProgramOperations::output(const ExperimentStep& st
     };
 
     if (step.filter) {
-        const auto filter = evaluate(*step.filter);
+        const auto filter = evaluate(*step.filter, "/where");
 
         if (!filter || !filter->is_boolean()) {
             return reject(filter ? "Expected a boolean filter." : filter.error());
@@ -318,7 +318,7 @@ std::expected<string, string> ProgramOperations::output(const ExperimentStep& st
         return "Row queued";
     }
 
-    const auto message = evaluate(*step.input);
+    const auto message = evaluate(*step.input, {});
     if (!message) {
         return reject(message.error());
     }

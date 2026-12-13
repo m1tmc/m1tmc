@@ -7,7 +7,7 @@ namespace m1tmc {
 
 class ProgramOperations {
 public:
-    using Evaluate = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&)>;
+    using Evaluate = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&, const std::string&)>;
 
     ~ProgramOperations();
     std::expected<void, std::string> start(const ExperimentScript& script, std::string_view source, const ProgramAccess& access, std::uint64_t session);

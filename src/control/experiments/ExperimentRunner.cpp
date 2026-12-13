@@ -442,10 +442,20 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void execute_step(const ExperimentStep& step) {
+        const auto evaluate_argument = [this](const auto& expression, const string& prefix) {
+            if (!input_observer || prefix.empty()) {
+                return evaluate_input(expression);
+            }
+
+            return evaluate_input(expression, [&](const string& path, const auto& input, const auto& value) {
+                input_observer(prefix + path, input, value);
+            });
+        };
+
         switch (step.action) {
             case ExperimentAction::Insert:
             case ExperimentAction::Webhook: {
-                const auto result = operations->output(step, [this](const auto& expression) { return evaluate_input(expression); });
+                const auto result = operations->output(step, evaluate_argument);
 
                 if (!result) {
                     fail(step, result.error());
@@ -462,7 +472,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 schedule(1);
                 return;
             case ExperimentAction::Temporal: {
-                auto value = operations->observe(step, [this](const auto& expression) { return evaluate_input(expression); });
+                auto value = operations->observe(step, evaluate_argument);
                 store_value(step, std::move(value));
                 return;
             }
@@ -699,28 +709,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     void record_expression(const string& path, const nlohmann::json& expression, const expected<nlohmann::json, string>& value) {
         string type;
-        if (expression.is_object() &&
-            expression.contains("type") &&
-            expression.at("type").is_string()) {
+        if (expression.contains("operation")) {
+            if (const auto* operation = experiment_library_operation(expression.at("operation").get_ref<const string&>())) {
+                type = operation->result;
+            }
+        } else if (expression.contains("invoke")) {
+            type = script.functions.at(expression.at("invoke").get_ref<const string&>()).result;
+        }
+
+        if (type.empty() && expression.contains("type") && expression.at("type").is_string()) {
             type = expression.at("type").get<string>();
             if (expression.contains("collection") && expression.contains("valueType")) {
                 const auto output = experiment_collection_type(expression.at("collection").get<string>(), type, expression.at("valueType").get<string>());
                 type = output ? *output : "auto";
             }
+        }
 
-            if (type == "auto" && value) {
-                type = experiment_input_type(*value);
-            }
-        } else if (expression.is_array()) {
+        if (expression.is_array() || expression.contains("list")) {
             type = "list";
-        } else if (value) {
-            if (value->is_number()) {
-                type = "number";
-            } else if (value->is_array()) {
-                type = "bytes";
-            } else {
-                type = value->type_name();
-            }
+        } else if ((type.empty() || type == "auto") && value) {
+            type = experiment_input_type(*value);
         }
 
         if (value) {
@@ -1758,7 +1766,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         for (const auto& [name, port] : step.javascript->inputs) {
             const auto observe = [&](const string& path, const auto& expression, const auto& value) {
-                if (!value || expression.contains("operation") || expression.contains("collection") || expression.contains("get")) {
+                if (record_values || !value || expression.contains("operation") || expression.contains("collection") || expression.contains("get")) {
                     record_expression("/inputs/" + name + "/value" + path, expression, value);
                 }
             };
@@ -2897,7 +2905,7 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
     state->spatial_binding = event ? event->spatial : std::nullopt;
     state->block_binding = event ? event->block : std::nullopt;
     state->recorded = false;
-    state->record_values = false;
+    state->record_values = access.observe_expressions;
 
     state->start_run(session, event ? *script : std::move(*parsed), event ? event->state : nullptr, std::move(event_input), bound_inputs, start);
 

@@ -17,13 +17,7 @@ using std::string_view;
 
 namespace {
 
-struct Operator {
-    string_view token;
-    unsigned precedence;
-    string_view operation;
-};
-
-constexpr Operator operators[] = {
+constexpr ExperimentOperator operators[] = {
     {"or", 1, "or"},
     {"and", 2, "and"},
     {"==", 3, "equal"},
@@ -49,6 +43,11 @@ bool collection_operation(string_view name) {
 
 }
 
+const ExperimentOperator* experiment_binary_operator(string_view operation) {
+    const auto found = std::ranges::find(operators, operation, &ExperimentOperator::operation);
+    return found == std::end(operators) ? nullptr : found;
+}
+
 bool ExperimentExpression::requires_live_state(string_view operation) {
     return operation == "entity_state" || operation == "resolve_entity";
 }
@@ -62,7 +61,6 @@ bool ExperimentExpression::native_call(string_view name) {
         name == "bytes" ||
         name == "range" ||
         name == "index" ||
-        name == "persistent_entity" ||
         name.starts_with("read_") ||
         name.starts_with("lookup_");
 }
@@ -214,7 +212,7 @@ json ExperimentExpression::expression(unsigned depth, unsigned precedence) {
     unsigned chain = 0;
 
     while (true) {
-        const auto found = std::ranges::find_if(operators, [&](const Operator& op) {
+        const auto found = std::ranges::find_if(operators, [&](const ExperimentOperator& op) {
             return op.precedence >= precedence && take(op.token);
         });
 
@@ -566,7 +564,9 @@ ExperimentFunction ExperimentExpression::signature() {
     ExperimentFunction function;
     function.name = name();
 
-    if (functions.contains(function.name) || (native_call(function.name) && !experiment_library_operation(function.name))) {
+    if (functions.contains(function.name) ||
+        function.name == "persistent_entity" ||
+        (native_call(function.name) && !experiment_library_operation(function.name))) {
         error("Function already defined: " + function.name);
     }
 

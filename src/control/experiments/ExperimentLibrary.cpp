@@ -79,6 +79,7 @@ std::span<const NativeOperation> experiment_library() {
         {"has", NativeCategory::Collections, "boolean", {{"record", "object"}, {"key", "string"}}},
         {"remove_key", NativeCategory::Collections, "object", {{"record", "object"}, {"key", "string"}}},
         {"merge", NativeCategory::Collections, "object", {{"left", "object"}, {"right", "object"}}},
+        {"persistent_entity", NativeCategory::Collections, "object", {{"host", "string"}, {"port", "number"}, {"uuid", "string"}}},
         {"is_null", NativeCategory::Collections, "boolean", {{"value", "auto"}}},
 
         {"bit_and", NativeCategory::Bits, "number", {{"left", "number"}, {"right", "number"}}},
