@@ -76,6 +76,61 @@ show rows
     require(!parse_experiment_script("dataset a table \"t\" (\"x\": number)\nintercept c2s 52 500 as p pass"), "Inline rules must stay isolated.");
 }
 
+void query_functions(const std::filesystem::path& file) {
+    const string source = R"(dataset samples table "stats" ("x": integer)
+function save(n: number) -> number
+    insert samples {x: n}
+    wait 1
+    query rows from samples limit 10
+    return length(rows)
+end
+function collect(start: number) -> object
+    let counts = []
+    for each n in [0, 1]
+        let index = save(start + n)
+        counts = append(counts, index)
+    end
+    return {counts: counts}
+end
+let report = {z: collect(9007199254740993), a: save(3)}
+insert samples {x: save(4) + save(5)} where save(6) > 0
+show false and save(7) > 0
+query rows from samples limit 10
+show report
+show rows
+)";
+
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+    ProgramAccess access;
+    access.datasets["samples"] = file;
+
+    const auto program = parse_experiment_script(source);
+    require(program && !std::filesystem::exists(file), program ? "Checking a program cannot open storage." : program.error());
+
+    const auto denied = runner.run(0, 772, source);
+    require(denied.contains("Authorize") && !std::filesystem::exists(file), "Function calls cannot bypass dataset grants.");
+
+    const auto started = runner.run(0, 772, source, nullptr, {}, {}, access);
+    require(runner.snapshot().active(), started);
+    context.run_for(3s);
+    const auto result = runner.snapshot();
+
+    require(result.phase == ExperimentPhase::Completed && !result.outputs_pending() && result.datasets.committed == 7, result.message);
+    const auto& shown = *result.shown_values;
+    require(shown.at(20)->value == json{{"z", {{"counts", {1, 2}}}}, {"a", 3}}, "Object fields must run in source order across nested queries.");
+
+    json values = json::array();
+    for (const auto& row : shown.at(21)->value) {
+        values.push_back(row.at("x"));
+    }
+
+    require(
+        values == json::array({9007199254740993ULL, 9007199254740994ULL, 3, 6, 4, 5, 11}),
+        "Each selected operand must insert exactly once, with the filter before the row and no work on the skipped branch."
+    );
+}
+
 void preparation(const std::filesystem::path& file) {
     boost::asio::io_context context;
     ExperimentRunner runner(context, {}, {});
@@ -262,6 +317,7 @@ int main() {
 
         preparation(directory / "prepared.sqlite");
         storage(directory / "samples.sqlite");
+        query_functions(directory / "function.sqlite");
         handlers(directory / "slots.sqlite");
         delivery();
 

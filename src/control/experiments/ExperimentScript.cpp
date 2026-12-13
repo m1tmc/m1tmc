@@ -24,6 +24,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace m1tmc {
 
@@ -257,14 +258,7 @@ public:
 
     expected<ExperimentScript, string> parse(const vector<ExperimentSourceLine>& lines) {
         size_t statements = 0;
-        size_t last_command = 0;
         size_t duration_limit_line = 0;
-
-        for (const auto& source : lines) {
-            if (!source.text.starts_with("show ") && !source.text.starts_with("show\t") && !source.text.starts_with("show-any ")) {
-                last_command = source.number;
-            }
-        }
 
         for (const auto& source : lines) {
             current_line = source.number;
@@ -289,6 +283,7 @@ public:
                 }
 
                 start_handler(action, argument);
+                duration_limit_line = 0;
                 continue;
             }
 
@@ -352,15 +347,15 @@ public:
 
             if (action == "endfunction") {
                 end_function();
+                duration_limit_line = 0;
                 continue;
             }
 
-            const bool local_action = assignment || action == "insert" || action == "webhook" || action == "history" || action == "window" || action == "let" || action == "return" || action == "if" ||
-                action == "else" || action == "endif" || action == "for" || action == "endfor" ||
-                action == "while" || action == "endwhile" || action == "break" || action == "continue";
-
-            if (function && !local_action) {
-                return unexpected("Line " + to_string(source.number) + ": Functions support calculations, control flow, temporal operations, inserts and webhooks.");
+            if (function && (action == "javascript" || action == "intercept" || action == "input" || action == "protocol" ||
+                action == "budget" || action == "show-any" || action == "event-packet" || action == "event-region" ||
+                action == "store" || action == "initialize-state" || action == "let-input" || action == "set-input" ||
+                action == "if-input" || action == "while-input" || action == "foreach")) {
+                throw std::invalid_argument("Use native statements inside a function. Headers, JavaScript and inline rules belong outside functions.");
             }
 
             if (action == "protocol") {
@@ -436,7 +431,6 @@ public:
                 inputs.emplace(name, *placeholder);
                 bindings[name] = {{"input", name}};
                 bindings["type:" + name] = type;
-                has_packet_inputs = true;
                 continue;
             }
 
@@ -472,17 +466,11 @@ public:
 
                 inputs.emplace(name, nlohmann::json::object());
                 bindings[name] = {{"packet", name}};
-                has_packet_inputs = true;
                 continue;
             }
 
             if ((action == "show" || action == "show-any") && ++shows > 32) {
                 return unexpected("Line " + to_string(source.number) + ": At most 32 observations are supported.");
-            }
-
-            if (action == "show" && !handler && source.number > last_command) {
-                script.observations.emplace(source.number, observation(argument));
-                continue;
             }
 
             if (action == "show-any") {
@@ -522,7 +510,7 @@ public:
             const auto sends_before = script.sends;
             const auto duration_before = script.duration_ms;
 
-            if (action == "else" || action == "endif" || action == "endfor" || action == "endwhile") {
+            if (action == "else" || action == "endif" || action == "endfor" || action == "endwhile" || action == "endrepeat") {
                 const bool modern = scopes.back().modern;
                 leave_scope();
 
@@ -531,11 +519,14 @@ public:
                 }
             }
 
-            if (action == "for" || action == "while" || action == "while-input" || action == "foreach") {
-                enter_scope(source.modern);
-            }
+            expected<void, string> parsed;
 
-            const auto parsed = parse_command(step, action, assignment ? line : argument);
+            if (action == "for" || action == "while" || action == "while-input" || action == "foreach" || action == "repeat") {
+                enter_scope(source.modern);
+                parsed = begin_loop(step, action, argument);
+            } else {
+                parsed = parse_command(step, action, assignment ? line : argument);
+            }
 
             if (step.action == ExperimentAction::If) {
                 enter_scope(source.modern);
@@ -549,20 +540,19 @@ public:
                 continue;
             }
 
-            if (handler && handler->state != ProtocolState::Play &&
-                (step.action == ExperimentAction::Send || step.action == ExperimentAction::Await || step.action == ExperimentAction::NetworkDelay)) {
-                throw std::invalid_argument("Only Play handlers can send, await packets or change network delay.");
-            }
+            validate_context(step);
 
-            executed_steps += step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
-            script.sends += (script.sends - sends_before) * (weight - 1);
-            script.duration_ms += (script.duration_ms - duration_before) * (weight - 1);
+            const auto visits = step.action == ExperimentAction::While ? weight * (step.maximum_items + 1) : weight;
+            executed_steps += visits;
+            script.sends += (script.sends - sends_before) * (visits - 1);
+            script.duration_ms += (script.duration_ms - duration_before) * (visits - 1);
 
-            if (script.duration_ms - duration_before_handler > maximum_duration_ms && !duration_limit_line) {
+            const auto duration = script.duration_ms - duration_before_handler;
+            if (duration >= maximum_duration_ms && !duration_limit_line) {
                 duration_limit_line = source.number;
             }
 
-            if (handler && duration_limit_line) {
+            if ((handler || function) && duration > maximum_duration_ms) {
                 throw std::invalid_argument("Scheduled waits, calls and send spacing exceed 60 seconds per invocation.");
             }
 
@@ -577,11 +567,26 @@ public:
             script.steps.push_back(std::move(step));
         }
 
+        std::erase_if(script.functions, [&](const auto& entry) { return !used_functions.contains(entry.first); });
+        std::erase_if(script.webhooks, [&](const auto& entry) { return !used_webhooks.contains(entry.first); });
+        std::erase_if(script.temporal, [&](const auto& entry) { return !used_temporal.contains(entry.first); });
+
         if (states && script.handlers.empty()) {
             throw std::invalid_argument("Shared state requires an event handler.");
         }
 
         if (!script.handlers.empty()) {
+            if (script.handlers.front().state != ProtocolState::Play && find_experiment_step(script, [](const auto& step) {
+                    return step.action == ExperimentAction::Send || step.action == ExperimentAction::Await ||
+                        step.action == ExperimentAction::NetworkDelay || experiment_step_reads_live_state(step);
+                })) {
+                throw std::invalid_argument("Live entity reads, sends, packet waits and network delay require Play.");
+            }
+
+            if (find_experiment_step(script, [](const auto& step) { return step.action == ExperimentAction::Replace; })) {
+                throw std::invalid_argument("Interception rules cannot run inside event programs.");
+            }
+
             script.event_input = script.handlers.front().name;
 
             if (script.handlers.size() == 1) {
@@ -615,24 +620,16 @@ public:
             }
         }
 
-        if (script.datasets.empty() && script.webhooks.empty() && script.temporal.empty() && script.observations.empty() && (script.steps.empty() || (!script.sends && !has_packet_inputs && !calls))) {
-            return unexpected("Script requires at least one send.");
-        }
+        const bool has_inputs = !script.input_types.empty() || !script.event_input.empty();
+        const bool has_operations = script.sends || calls || find_experiment_step(script, [](const auto& step) {
+            return step.action == ExperimentAction::Show ||
+                step.action == ExperimentAction::NetworkDelay ||
+                (step.action == ExperimentAction::Await && !step.name.empty());
+        });
 
-        if (!script.event_input.empty() && std::any_of(script.steps.begin(), script.steps.end(), [](const auto& step) {
-                return step.action != ExperimentAction::Store &&
-                    step.action != ExperimentAction::Break &&
-                    step.action != ExperimentAction::Continue &&
-                    step.action != ExperimentAction::If &&
-                    step.action != ExperimentAction::Else &&
-                    step.action != ExperimentAction::ForEach &&
-                    step.action != ExperimentAction::EndForEach &&
-                    step.action != ExperimentAction::While &&
-                    step.action != ExperimentAction::EndWhile &&
-                    step.action != ExperimentAction::Wait &&
-                    step.action != ExperimentAction::NetworkDelay;
-            })) {
-            return unexpected("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
+        if (script.datasets.empty() && script.webhooks.empty() && script.temporal.empty() && script.observations.empty() &&
+            (script.steps.empty() || (!has_operations && !has_inputs))) {
+            return unexpected("Script requires at least one send.");
         }
 
         return std::move(script);
@@ -641,11 +638,92 @@ public:
 private:
     struct Scope {
         ExperimentBindings before;
-        std::map<string, size_t> locals;
+        vector<size_t> locals;
         bool modern;
     };
 
-    expected<json, string> check(const json& expression) const {
+    struct FunctionUse {
+        size_t sends = 0;
+        uint64_t duration_ms = 0;
+        size_t depth = 1;
+        std::set<string> dependencies;
+    };
+
+    std::map<string, FunctionUse> usage;
+    FunctionUse body;
+    std::set<string> used_functions;
+    std::set<string> used_webhooks;
+    std::set<string> used_temporal;
+    bool selecting_event = false;
+
+    void validate_context(const ExperimentStep& step) {
+        const auto action = step.action;
+        const bool calculation = experiment_calculation(action);
+
+        if (selecting_event && !calculation) {
+            throw std::invalid_argument("Event targets and filters can call only side-effect-free functions.");
+        }
+
+        if (function) {
+            return;
+        }
+
+        if (!script.event_input.empty() && !calculation && action != ExperimentAction::Show &&
+            action != ExperimentAction::Wait && action != ExperimentAction::NetworkDelay) {
+            throw std::invalid_argument("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
+        }
+
+        if (action == ExperimentAction::Insert && !script.datasets.at(step.name).table &&
+            (!handler || (handler->kind != ExperimentEventKind::Packet && !handler->snapshot))) {
+            throw std::invalid_argument("Observation datasets require a packet or position snapshot handler.");
+        }
+
+        if (action == ExperimentAction::Webhook) {
+            used_webhooks.insert(step.name);
+        }
+
+        if (action == ExperimentAction::Temporal) {
+            if (script.temporal.at(step.expression).operation == "region" && (!handler || !handler->snapshot)) {
+                throw std::invalid_argument("Use membership in an entity position snapshot handler.");
+            }
+
+            used_temporal.insert(step.expression);
+        }
+    }
+
+    void include_function(const string& name) {
+        const auto& use = usage.at(name);
+
+        if (function) {
+            body.depth = std::max(body.depth, use.depth + 1);
+
+            if (body.depth > MAXIMUM_SCRIPT_CALL_DEPTH) {
+                throw std::invalid_argument("Function calls exceed eight levels.");
+            }
+
+            body.dependencies.insert(name);
+            body.dependencies.insert(use.dependencies.begin(), use.dependencies.end());
+        } else {
+            const auto include = [&](const string& dependency) {
+                used_functions.insert(dependency);
+
+                for (const auto& step : script.functions.at(dependency).steps) {
+                    validate_context(step);
+                }
+            };
+
+            include(name);
+
+            for (const auto& dependency : use.dependencies) {
+                include(dependency);
+            }
+        }
+
+        script.sends += use.sends;
+        script.duration_ms += use.duration_ms;
+    }
+
+    expected<json, string> check(const json& expression) {
         return evaluate_experiment_input(expression, variables, true, inputs, {}, {}, [&](const string& name, json arguments) -> expected<json, string> {
             const auto found = script.functions.find(name);
 
@@ -663,19 +741,16 @@ private:
                 }
             }
 
+            include_function(name);
             return experiment_input_placeholder(found->second.result);
         });
     }
 
-    string check_expression(const json& expression, const string& type = {}) const {
+    string check_expression(const json& expression, const string& type = {}) {
         const auto value = check(expression);
 
         if (!value) {
             throw std::invalid_argument(value.error());
-        }
-
-        if (function && experiment_input_requires_live_state(expression)) {
-            throw std::invalid_argument("Functions take observation values as arguments. Read live entities outside the function.");
         }
 
         const auto known = ExperimentExpression({}, bindings, script.functions).known_type(expression);
@@ -697,7 +772,7 @@ private:
         return actual == "auto" ? experiment_input_type(*value) : actual;
     }
 
-    json expression(string_view text, const string& expected_type) const {
+    json expression(string_view text, const string& expected_type) {
         ExperimentExpression parser(text, bindings, script.functions);
         auto result = parser.expression();
         parser.finish();
@@ -705,7 +780,7 @@ private:
         return result;
     }
 
-    std::pair<string, json> observation(string_view text) const {
+    std::pair<string, json> observation(string_view text) {
         ExperimentExpression parser(text, bindings, script.functions);
         auto value = parser.expression();
         const auto type = check_expression(value, parser.take("as") ? parser.type() : string{});
@@ -811,6 +886,8 @@ private:
             parser.error("A subscription is bound to one protocol state. Use separate programs for different states.");
         }
 
+        selecting_event = true;
+
         if (!handler->snapshot && (handler->kind == ExperimentEventKind::Entity || (handler->region && !handler->region->block_event())) && parser.take("target")) {
             handler->target = parser.expression();
             const auto type = check_expression(*handler->target);
@@ -858,9 +935,14 @@ private:
         if (parser.take("when")) {
             handler->filter = parser.expression();
             check_expression(*handler->filter, "boolean");
+
+            if (handler->state != ProtocolState::Play && experiment_input_requires_live_state(*handler->filter)) {
+                parser.error("Live entity reads require Play.");
+            }
         }
 
         parser.finish();
+        selecting_event = false;
         executed_steps = 0;
         duration_before_handler = script.duration_ms;
         sends_before_handler = script.sends;
@@ -893,10 +975,10 @@ private:
         scopes.pop_back();
         bindings = std::move(scope.before);
 
-        for (const auto& [name, index] : scope.locals) {
+        for (const auto index : scope.locals) {
             auto& local = script.steps[index];
             local.scope_end = script.steps.size();
-            inputs.erase("state:" + local.name);
+            inputs.erase(local.action == ExperimentAction::Await ? local.name : "state:" + local.name);
         }
     }
 
@@ -907,8 +989,10 @@ private:
 
         ExperimentExpression parser(argument, bindings, script.functions);
         function = parser.signature();
-        enter_scope(true);
+        body = {};
+        global_bindings = std::move(bindings);
         bindings.clear();
+        enter_scope(true);
         saved_inputs = std::move(inputs);
         inputs.clear();
 
@@ -932,6 +1016,8 @@ private:
                 returns[i] = returns[i + 1] && returns[step.jump];
             } else if (step.action == ExperimentAction::While || step.action == ExperimentAction::ForEach) {
                 returns[i] = returns[step.jump];
+            } else if (step.action == ExperimentAction::Break || step.action == ExperimentAction::Continue) {
+                returns[i] = returns[script.steps[step.jump].jump];
             } else {
                 returns[i] = returns[i + 1];
             }
@@ -942,12 +1028,29 @@ private:
         }
 
         leave_scope();
+        bindings = std::move(global_bindings);
         inputs = std::move(saved_inputs);
         function->steps.swap(script.steps);
         const auto name = function->name;
         script.functions.emplace(name, std::move(*function));
+        body.sends = std::exchange(script.sends, 0);
+        body.duration_ms = std::exchange(script.duration_ms, 0);
+        usage.emplace(name, std::move(body));
         function.reset();
         executed_steps = 0;
+        variables.clear();
+        templates.clear();
+        captured_templates.clear();
+        template_bytes = 0;
+        matched_packet = false;
+    }
+
+    bool can_declare(const string& name) const {
+        if (!bindings.contains(name)) {
+            return true;
+        }
+
+        return !scopes.empty() && scopes.back().before.contains(name) && bindings.at(name) == scopes.back().before.at(name);
     }
 
     void assign(ExperimentStep& step, string_view text, bool declaration) {
@@ -986,7 +1089,7 @@ private:
                 check_expression(value);
             }
         } else {
-            if (existing != bindings.end() && (scopes.empty() || scopes.back().locals.contains(name) || !scopes.back().before.contains(name))) {
+            if (!can_declare(name)) {
                 parser.error("Variable already declared: " + name);
             }
 
@@ -1012,7 +1115,7 @@ private:
                 }
 
                 if (!scopes.empty()) {
-                    scopes.back().locals.emplace(name, script.steps.size());
+                    scopes.back().locals.push_back(script.steps.size());
                     step.name = "@" + to_string(script.steps.size());
                 }
 
@@ -1032,7 +1135,12 @@ private:
         const bool legacy = action == "foreach" || action == "while-input";
         step.action = conditional ? ExperimentAction::While : ExperimentAction::ForEach;
 
-        if (legacy) {
+        if (action == "repeat") {
+            ExperimentExpression parser(argument, bindings, script.functions);
+            step.action = ExperimentAction::Repeat;
+            step.maximum_items = parser.count();
+            parser.finish();
+        } else if (legacy) {
             istringstream tokens(argument);
 
             if (!conditional) {
@@ -1070,21 +1178,30 @@ private:
             parser.finish();
         }
 
-        check_expression(*step.input, conditional ? "boolean" : "list");
+        if (step.input) {
+            check_expression(*step.input, conditional ? "boolean" : "list");
+        }
+
         const auto maximum = conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS;
 
         if (!step.maximum_items || step.maximum_items > maximum) {
             return unexpected("Loop limit must be between 1 and " + to_string(maximum) + ".");
         }
 
-        if (!conditional) {
+        if (step.action == ExperimentAction::ForEach) {
+            const auto name = step.name;
+
+            if (!legacy && inputs.contains("loop:" + name)) {
+                step.name = "@" + to_string(script.steps.size());
+            }
+
             if (inputs.contains("loop:" + step.name) || inputs.size() - calls >= maximum_variables) {
                 return unexpected("Choose a distinct iteration name within the active binding limit.");
             }
 
             const auto item = step.field == "auto" ? json(nullptr) : *experiment_input_placeholder(step.field);
             inputs["loop:" + step.name] = {{"type", step.field}, {"item", item}, {"index", 0}};
-            bindings[step.name] = {{"iteration", step.name}, {"output", "item"}, {"type", step.field}};
+            bindings[name] = {{"iteration", step.name}, {"output", "item"}, {"type", step.field}};
         }
 
         if (execution_weight > script.execution_budget / step.maximum_items) {
@@ -1118,7 +1235,7 @@ private:
         step.action = conditional ? ExperimentAction::EndWhile : ExperimentAction::EndForEach;
         step.jump = loop.start + (conditional ? 0 : 1);
 
-        if (!conditional) {
+        if (!loop.name.empty()) {
             inputs.erase("loop:" + loop.name);
         }
 
@@ -1137,10 +1254,6 @@ private:
 
                 if (!script.datasets.contains(step.name)) {
                     parser.error("Declare this dataset before use.");
-                }
-
-                if (!script.datasets.at(step.name).table && (!handler || (handler->kind != ExperimentEventKind::Packet && !handler->snapshot))) {
-                    parser.error("Observation datasets require a packet or position snapshot handler.");
                 }
 
                 step.input = parser.expression();
@@ -1219,10 +1332,6 @@ private:
             json arguments = json::object();
 
             if (action == "membership") {
-                if (!handler || !handler->snapshot) {
-                    parser.error("Use membership in an entity position snapshot handler.");
-                }
-
                 definition.type = "boolean";
                 parser.require("in");
                 const auto literal = parser.expression();
@@ -1322,7 +1431,6 @@ private:
             auto [type, value] = observation(argument);
             step.field = std::move(type);
             step.input = std::move(value);
-            has_packet_inputs = true;
             return {};
         }
 
@@ -1336,11 +1444,7 @@ private:
             return {};
         }
 
-        if (action == "for" || action == "while" || action == "foreach" || action == "while-input") {
-            return begin_loop(step, action, argument);
-        }
-
-        if (action == "endfor" || action == "endwhile") {
+        if (action == "endfor" || action == "endwhile" || action == "endrepeat") {
             end_loop(step);
 
             return {};
@@ -1463,20 +1567,25 @@ private:
             tokens >> step.name;
             std::getline(tokens >> std::ws, rest);
 
-            if (!branches.empty() ||
-                !loops.empty() ||
-                !experiment_name(step.name) ||
-                inputs.contains(step.name) ||
-                inputs.size() - calls >= maximum_variables) {
-                return unexpected("Packet inputs require unique names outside conditionals and loops, within the 32-input limit.");
+            const auto name = step.name;
+            const bool local = !scopes.empty();
+
+            if (!experiment_name(name) || inputs.size() - calls >= maximum_variables ||
+                (local && !scopes.back().modern) ||
+                !can_declare(name)) {
+                return unexpected("Packet inputs require distinct names within the active binding limit. Use end for local inputs.");
             }
 
             const auto parsed = await_packet(step, rest);
 
             if (parsed) {
+                if (local) {
+                    scopes.back().locals.push_back(script.steps.size());
+                    step.name = "@" + to_string(script.steps.size());
+                }
+
                 inputs.emplace(step.name, nlohmann::json::object());
-                bindings[step.name] = {{"packet", step.name}};
-                has_packet_inputs = true;
+                bindings[name] = {{"packet", step.name}};
             }
 
             return parsed;
@@ -1491,6 +1600,12 @@ private:
 
             if (argument.find_first_not_of(" \t") == argument.find('{')) {
                 configuration = json::parse(argument, nullptr, false);
+
+                if (configuration.is_object()) {
+                    for (const auto& item : configuration.items()) {
+                        step.argument_order.push_back(item.key());
+                    }
+                }
             } else {
                 ExperimentExpression parser(argument, bindings, script.functions);
 
@@ -1503,6 +1618,7 @@ private:
 
                     parser.require("=");
                     configuration[direction] = parser.expression();
+                    step.argument_order.push_back(direction);
                 } while (parser.take(","));
 
                 parser.finish();
@@ -1537,7 +1653,6 @@ private:
 
             step.action = ExperimentAction::NetworkDelay;
             step.input = configuration;
-            has_packet_inputs = true;
 
             return {};
         }
@@ -1973,6 +2088,33 @@ private:
             return unexpected("capture requires a preceding await and one field path.");
         }
 
+        if (!bindings.contains(step.name) && !scopes.empty() && scopes.back().modern) {
+            const auto path = step.field;
+            assign(step, step.name + ": number = 0", true);
+            step.action = ExperimentAction::Capture;
+            step.expression = path;
+            step.input.reset();
+            return {};
+        }
+
+        if (bindings.contains(step.name) && bindings.at(step.name).contains("state")) {
+            const auto& binding = bindings.at(step.name);
+
+            if (binding.at("type") != "number") {
+                return unexpected("Capture requires a numeric variable.");
+            }
+
+            step.name = binding.at("state").get<string>();
+            step.expression = step.field;
+            step.field = "number";
+            step.action = ExperimentAction::Capture;
+            return {};
+        }
+
+        if (bindings.contains(step.name) && !bindings.at(step.name).contains("variable")) {
+            return unexpected("Cannot capture into an input or iteration binding.");
+        }
+
         if ((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) {
             return unexpected("Initialize variables before using them inside conditional or loop blocks.");
         }
@@ -2129,7 +2271,6 @@ private:
     ExperimentInputs inputs;
     size_t calls = 0;
     size_t shows = 0;
-    bool has_packet_inputs = false;
     bool matched_packet = false;
     vector<Branch> branches;
     vector<Loop> loops;
@@ -2180,6 +2321,61 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
     }
 }
 
+const ExperimentStep* find_experiment_step(const ExperimentScript& script, const std::function<bool(const ExperimentStep&)>& predicate) {
+    for (const auto& step : script.steps) {
+        if (predicate(step)) {
+            return &step;
+        }
+    }
+
+    for (const auto& [name, function] : script.functions) {
+        for (const auto& step : function.steps) {
+            if (predicate(step)) {
+                return &step;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+bool experiment_calculation(ExperimentAction action) {
+    return action == ExperimentAction::Store ||
+        action == ExperimentAction::Let ||
+        action == ExperimentAction::If ||
+        action == ExperimentAction::Else ||
+        action == ExperimentAction::Repeat ||
+        action == ExperimentAction::ForEach ||
+        action == ExperimentAction::EndForEach ||
+        action == ExperimentAction::While ||
+        action == ExperimentAction::EndWhile ||
+        action == ExperimentAction::Break ||
+        action == ExperimentAction::Continue ||
+        action == ExperimentAction::Return;
+}
+
+bool experiment_step_reads_live_state(const ExperimentStep& step) {
+    if (step.filter && experiment_input_requires_live_state(*step.filter)) {
+        return true;
+    }
+
+    if (step.javascript) {
+        return std::ranges::any_of(step.javascript->inputs, [](const auto& port) {
+            return experiment_input_requires_live_state(port.second.expression);
+        });
+    }
+
+    if (!step.input) {
+        return false;
+    }
+
+    if (step.action == ExperimentAction::Temporal || step.action == ExperimentAction::NetworkDelay) {
+        return std::ranges::any_of(*step.input, experiment_input_requires_live_state);
+    }
+
+    return experiment_input_requires_live_state(*step.input);
+}
+
 bool experiment_requires_session(const ExperimentScript& script) {
     if (!script.handlers.empty()) {
         for (const auto& handler : script.handlers) {
@@ -2197,45 +2393,18 @@ bool experiment_requires_session(const ExperimentScript& script) {
         }
     }
 
-    for (const auto& step : script.steps) {
-        if (step.input && experiment_input_requires_live_state(*step.input)) {
+    return find_experiment_step(script, [](const ExperimentStep& step) {
+        if (experiment_step_reads_live_state(step)) {
             return true;
         }
 
-        if (step.javascript && std::ranges::any_of(step.javascript->inputs, [](const auto& port) {
-                return experiment_input_requires_live_state(port.second.expression);
-            })) {
-            return true;
-        }
-
-        switch (step.action) {
-            case ExperimentAction::Break:
-            case ExperimentAction::Continue:
-            case ExperimentAction::Show:
-            case ExperimentAction::Insert:
-            case ExperimentAction::Webhook:
-            case ExperimentAction::Query:
-            case ExperimentAction::Temporal:
-            case ExperimentAction::Packet:
-            case ExperimentAction::Set:
-            case ExperimentAction::SetValue:
-            case ExperimentAction::Let:
-            case ExperimentAction::If:
-            case ExperimentAction::Else:
-            case ExperimentAction::Wait:
-            case ExperimentAction::JavaScript:
-            case ExperimentAction::Store:
-            case ExperimentAction::ForEach:
-            case ExperimentAction::EndForEach:
-            case ExperimentAction::While:
-            case ExperimentAction::EndWhile:
-                break;
-            default:
-                return true;
-        }
-    }
-
-    return false;
+        return step.action == ExperimentAction::Send ||
+            step.action == ExperimentAction::Replace ||
+            step.action == ExperimentAction::Await ||
+            step.action == ExperimentAction::Capture ||
+            step.action == ExperimentAction::CapturePacket ||
+            step.action == ExperimentAction::NetworkDelay;
+    }) != nullptr;
 }
 
 bool experiment_inputs_require_session(const ExperimentInputs& inputs) {

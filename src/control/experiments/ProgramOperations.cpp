@@ -117,11 +117,6 @@ json ProgramOperations::observe(const ExperimentStep& step, const Evaluate& eval
         return arguments.contains(field) ? evaluate(arguments.at(field)).value_or(json(nullptr)) : fallback;
     };
 
-    if (!scheduled) {
-        const auto time = std::chrono::steady_clock::now().time_since_epoch();
-        temporal.advance(std::chrono::duration_cast<std::chrono::microseconds>(time).count());
-    }
-
     const auto key = read("key", "");
     const auto match = read("match", true);
     json value;
@@ -139,6 +134,11 @@ json ProgramOperations::observe(const ExperimentStep& step, const Evaluate& eval
 
     if (packet.contains("entity") && packet["entity"].value("lifetimeKnown", true) == false) {
         value = nullptr;
+    }
+
+    if (!scheduled) {
+        const auto time = std::chrono::steady_clock::now().time_since_epoch();
+        temporal.advance(std::chrono::duration_cast<std::chrono::microseconds>(time).count());
     }
 
     const auto result = temporal.observe(step.expression, definition, identity, key, value, match);
@@ -214,13 +214,20 @@ std::expected<void, string> ProgramOperations::insert(const ExperimentStep& step
         }
 
         row = *value;
-    }
+    } else {
+        const auto& fields = expression.at("fields");
+        const auto order = expression.find("order");
+        std::size_t index = 0;
 
-    for (const auto& column : schema.columns) {
-        const auto& name = column.name;
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            const auto name = order == expression.end() ? it.key() : order->at(index++).get<string>();
+            const auto& field = fields.at(name);
+            const auto column = std::ranges::find(schema.columns, name, &DatasetColumn::name);
 
-        if (expression.contains("fields") && expression.at("fields").contains(name)) {
-            const auto& field = expression.at("fields").at(name);
+            if (column == schema.columns.end()) {
+                return unexpected("Unknown dataset column " + name + ".");
+            }
+
             const auto value = evaluate(field);
 
             if (value) {
@@ -228,17 +235,21 @@ std::expected<void, string> ProgramOperations::insert(const ExperimentStep& step
             } else {
                 bool missing = value.error().starts_with("Value path is missing or invalid:");
 
-                if (column.optional && schema.table && field.contains("get") && field.at("input").contains("packet")) {
+                if (column->optional && schema.table && field.contains("get") && field.at("input").contains("packet")) {
                     const auto input = evaluate(field.at("input"));
                     const json::json_pointer pointer(field.at("get").get<string>());
                     missing |= input && input->contains(pointer) && input->at(pointer).is_null();
                 }
 
-                if (!column.optional || !missing) {
+                if (!column->optional || !missing) {
                     return unexpected(name + ": " + value.error());
                 }
             }
         }
+    }
+
+    for (const auto& column : schema.columns) {
+        const auto& name = column.name;
 
         if (!row.contains(name) && column.optional) {
             ++mapping.unavailable;

@@ -1,4 +1,5 @@
 #include "control/ExperimentEvents.hpp"
+#include "control/ExperimentFlow.hpp"
 
 #include <algorithm>
 
@@ -26,7 +27,7 @@ bool experiment_accepts_observation_session(const ExperimentScript& script) {
 
     const bool observes = spatial || !script.datasets.empty() || !script.temporal.empty() || !script.webhooks.empty();
 
-    return observes && script.handlers.front().state == ProtocolState::Play && std::ranges::none_of(script.steps, [](const auto& step) {
+    return observes && script.handlers.front().state == ProtocolState::Play && !find_experiment_step(script, [](const auto& step) {
         return step.action == ExperimentAction::NetworkDelay || step.action == ExperimentAction::Await;
     });
 }

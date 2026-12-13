@@ -84,7 +84,7 @@ void check_conversion_and_arithmetic_failures() {
     require(evaluate_experiment_input(operation("divide", {1, 0}), {}, true).has_value(), "Validation must check types without executing division or rejecting a runtime-only zero denominator.");
 }
 
-void check_observer_order_and_eager_operands() {
+void check_observer_order_and_short_circuit() {
     const auto expression = operation("multiply", {operation("add", {2, 3}), 4});
     vector<string> paths;
     const auto result = evaluate_experiment_input(expression, {}, false, {}, [&](const auto& path, const auto&, const auto& value) {
@@ -98,13 +98,14 @@ void check_observer_order_and_eager_operands() {
 
     paths.clear();
     const auto missing = json{{"variable", "missing"}};
-    const auto failed = evaluate_experiment_input(
+    const auto skipped = evaluate_experiment_input(
         operation("and", {false, missing}), {}, false, {}, [&](const auto& path, const auto&, const auto&) {
             paths.push_back(path);
         });
 
-    require(!failed && failed.error() == "Unknown input variable.", "Boolean operations must still evaluate and validate both operands eagerly.");
-    require(paths == vector<string>{"/inputs/0", "/inputs/1", ""}, "Failures must notify observers at the failing operand and its parent.");
+    require(skipped && *skipped == false, "A false conjunction must skip the right operand.");
+    require(paths == vector<string>{"/inputs/0", ""}, "An unvisited operand must not report a value or a failure.");
+    require(!evaluate_experiment_input(operation("and", {false, missing}), {}, true), "Passive validation must check both operands.");
 
     paths.clear();
     const auto unsupported =
@@ -198,7 +199,7 @@ int main() {
     try {
         check_operation_results_and_types();
         check_conversion_and_arithmetic_failures();
-        check_observer_order_and_eager_operands();
+        check_observer_order_and_short_circuit();
         check_collection_ranges_and_owned_results();
         check_live_entity_reads_remain_execution_only();
         std::puts("PASS: native operation results, error ordering, observer paths, collection bounds and validation isolation");

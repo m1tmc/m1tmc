@@ -121,7 +121,7 @@ show {outer: count, before: original.nested, after: changed.nested}
         "return 3",
         "function bad(x: number) -> string\nreturn x\nend",
         "function bad(x: number) -> number\nif x > 0\nreturn x\nend\nend",
-        "function bad() -> number\nsend c2s 52 0000\nreturn 1\nend",
+        "function bad() -> number\njavascript f () -> (x: number) using \"() => ({x: 1})\"\nreturn f.x\nend",
         "function bad() -> number\nreturn bad()\nend",
         "if true\nlet hidden = 1\nend\nshow hidden",
         "let n = 1\nn = false",
@@ -140,6 +140,145 @@ show {outer: count, before: original.nested, after: changed.nested}
 
     const auto limited = run("budget 2\nfunction twice(x: number) -> number\nreturn x * 2\nend\nlet n = twice(twice(2))\nshow n");
     require(limited.phase == ExperimentPhase::Failed && limited.message.contains("budget"), "Nested calls must charge the caller's step budget.");
+}
+
+void test_resumable_functions() {
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+
+    const auto run = [&](const string& program) {
+        const auto started = runner.run(0, 772, program);
+        require(runner.snapshot().active(), started);
+        context.restart();
+        context.run();
+        return runner.snapshot();
+    };
+
+    const auto result = run(R"(function pause(n: number) -> number
+    wait 1
+    return n
+end
+function collect(n: number, data: object) -> object
+    repeat 5
+        n = pause(n + 1)
+        let copy = n
+        if n == 2
+            continue
+        end
+        if n == 4
+            break
+        end
+        let n = pause(copy)
+        data = put(data, "values", append(data.values, n))
+    end
+    return {last: n, values: data.values}
+end
+let n = 99
+let data = {values: []}
+let report = collect(0, data)
+show {outer: n, original: data.values, report: report}
+show pause(9007199254740993) + pause(pause(2)) * pause(3)
+show true or pause(1 / 0) > 0
+show false and [1][2] == 1
+)");
+
+    require(result.phase == ExperimentPhase::Completed, result.message);
+    const auto& shown = *result.shown_values;
+    const auto& report = shown.begin()->second->value;
+
+    require(
+        report.at("outer") == 99 &&
+        report.at("original").empty() &&
+        report.at("report").at("last") == 4 &&
+        report.at("report").at("values") == nlohmann::json::array({1, 3}),
+        "Suspension must preserve parameters, local shadowing, loop control and value copies."
+    );
+    require(shown.at(24)->value == 9007199254740999ULL, "Nested calls must compose without rounding.");
+    require(shown.at(25)->value == true && shown.at(26)->value == false, "Skipped boolean operands must never run.");
+    require(!parse_experiment_script("show true or 42"), "Validation still checks skipped operands.");
+
+    const auto inside = run("function report() -> number\nrepeat 2\nwait 1\nshow 7\nreturn 1\nend\nend\nlet value = report()");
+    require(inside.phase == ExperimentPhase::Completed && inside.shown_values->at(4)->value == 7, "A called function can produce the only output and return from the first repeat iteration.");
+
+    const auto nested = run(R"(let sum = 0
+for each x in [2, 3] limit 2
+    for each x in [4, 5] limit 2
+        sum = sum + x + index(x)
+    end
+    sum = sum + x
+end
+show sum
+)");
+    require(nested.phase == ExperimentPhase::Completed && nested.shown_values->at(8)->value == 25, "Inner iterations must restore the outer item and index.");
+
+    const auto modern = run("repeat 3\nshow 7\nend\nshow 1 / 0\nshow 2");
+    require(
+        modern.phase == ExperimentPhase::Failed &&
+        modern.failure_source_line == 4 &&
+        modern.step_visits.at(1) == 3 &&
+        modern.shown_values->size() == 2 &&
+        !modern.shown_values->at(4)->error.empty(),
+        "A trailing show must execute once at its own line and fail before later statements."
+    );
+
+    const auto legacy = run(R"(let n = 0
+repeat 2
+    let n = n + 1
+endrepeat
+show-any number {"variable":"n"}
+)");
+    require(legacy.phase == ExperimentPhase::Completed && legacy.shown_values->at(5)->value == 2, "Legacy repeat and final numeric observations must remain compatible.");
+
+    const auto timer = run(R"(function even(n: number) -> boolean
+    return n % 2 == 0
+end
+function later(n: number) -> number
+    wait 1
+    return n + 1
+end
+every 10ms limit 1 when even(event.intervalMs)
+    show later(event.intervalMs)
+end
+)");
+    require(timer.handlers.front().invoked == 1 && timer.shown_values->at(9)->value == 11, "Pure filters and suspended handlers must share one invocation budget.");
+
+    const string effect = "function effect() -> number\nwait 1\nreturn 1\nend\nfunction wrapper() -> number\nreturn effect()\nend\n";
+    require(!parse_experiment_script(effect + "every 1s when true or wrapper() == 1\nshow 1\nend"), "Nested effects in filters must fail even in a short-circuited branch.");
+    require(!parse_experiment_script(effect + "on entity position target wrapper()\nshow event\nend"), "Target selection cannot suspend for effects.");
+
+    const string live = "function live() -> number\nsend c2s 52 0000\nreturn 1\nend\n";
+    const auto unused = parse_experiment_script(live + "show 1");
+    require(unused && !experiment_requires_session(*unused) && !unused->sends, "Uncalled packet operations must not bind a local calculation.");
+    require(!parse_experiment_script(live + "on packet any in login\nshow live()\nend"), "Packet operations in a function still require Play.");
+    require(!parse_experiment_script(live + "repeat 16\nshow [live(), live(), live(), live(), live()]\nend"), "Calls in loops share the packet ceiling.");
+    require(!parse_experiment_script("function slow() -> boolean\nwait 10000\nreturn true\nend\nwhile slow() limit 6\nshow 1\nend"), "Every condition visit must count toward the time ceiling.");
+
+    const auto offline = parse_experiment_script(effect + "on packet any\nshow wrapper()\nend");
+    require(offline && !ExperimentRunner::validate_recorded(*offline), "Offline replay cannot hide a wait in a nested function.");
+
+    auto items = nlohmann::json::array();
+
+    for (size_t i = 0; i < 90; ++i) {
+        items.push_back(string(4096, 'x'));
+    }
+
+    const string bounded = "input items list\nfunction count(entries: list) -> number\nwait 1\nreturn length(entries)\nend\nshow [items, count(items)]";
+    const auto accepted = runner.run(0, 772, bounded, nullptr, {}, {{"items", items}});
+    require(runner.snapshot().active(), accepted);
+    context.restart();
+    context.run();
+
+    require(runner.phase() == ExperimentPhase::Failed && runner.snapshot().message.contains("1 MiB"), "Inputs, completed operands and suspended function parameters share the retained value budget.");
+
+    const auto started = runner.run(0, 772, "function later() -> number\nwait 10000\nreturn 1\nend\nshow later()");
+    require(runner.snapshot().active(), started);
+    context.restart();
+    context.poll();
+    require(runner.snapshot().active_source_line == 2, "The active line must identify the suspended function body.");
+    runner.stop();
+
+    const auto fresh = run("show 42");
+    require(fresh.phase == ExperimentPhase::Completed && fresh.shown_values->size() == 1 && fresh.shown_values->at(1)->value == 42, "Cancellation must discard every caller and ignore stale continuations.");
 }
 
 void test_parser() {
@@ -360,6 +499,7 @@ int main() {
         test_buffer_run();
         test_parser();
         test_language();
+        test_resumable_functions();
         test_local_execution();
         test_replacement_identity_deadline_and_framing();
         test_replacement_permission_isolation();
@@ -387,6 +527,7 @@ int main() {
         test_packet_input_values();
         test_native_inputs();
         test_event_programs();
+        test_function_packets();
         test_entity_programs();
         test_packet_event_state();
         test_handshake_packet_handlers();

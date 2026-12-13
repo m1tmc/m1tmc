@@ -131,6 +131,7 @@ struct ExperimentSnapshot {
     std::string write_error;
     std::size_t source_step = 0;
     std::vector<ExperimentStepState> step_states;
+    std::vector<std::size_t> step_visits;
     std::shared_ptr<const ExperimentInputs> session_values;
     std::shared_ptr<const ExperimentInputs> result_values;
     std::shared_ptr<const ExperimentTrace> trace;

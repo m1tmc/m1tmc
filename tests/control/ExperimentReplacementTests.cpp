@@ -883,6 +883,9 @@ void test_completion_from_previous_step() {
             return {};
         },
         [](uint64_t) {
+        },
+        [](uint64_t number) {
+            return SessionSnapshot{number, ProtocolState::Play, 772, true, true};
         });
 
     require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nreplace-next slot 1000\nsend slot").contains("started"), "Consecutive replacements must start.");
@@ -911,6 +914,27 @@ void test_completion_from_previous_step() {
     context.run();
 
     require(sends == 1 && runner.status().contains("replaced=2"), "Each replacement must resume its own step exactly once.");
+
+    const string program = R"(function stage() -> number
+    packet slot c2s 52 0000
+    replace-next slot 1000
+    return 1
+end
+show stage() + stage()
+)";
+
+    context.restart();
+    const auto started = runner.run(7, 772, program);
+    require(runner.snapshot().active(), started);
+    m1tmc::test::run_until(context, [&] { return completions.size() == 3; }, "The first call must arm its replacement.");
+    completions[2](44);
+    m1tmc::test::run_until(context, [&] { return completions.size() == 4; }, "The second call must arm the same source line again.");
+    completions[2](45);
+    require(runner.phase() == ExperimentPhase::AwaitingReplacement, "A stale callback cannot complete a later call at the same line.");
+
+    completions[3](46);
+    context.run();
+    require(runner.phase() == ExperimentPhase::Completed && runner.snapshot().shown_values->at(6)->value == 2 && sends == 1, "Each staged replacement must return once without an independent send.");
 }
 
 }

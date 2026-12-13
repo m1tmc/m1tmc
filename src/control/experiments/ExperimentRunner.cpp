@@ -76,6 +76,37 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         size_t bytes = 0;
     };
 
+    struct FunctionFrame {
+        const ExperimentFunction* function = nullptr;
+        size_t next_step = 0;
+        size_t input_bytes = 0;
+        ExperimentInputs inputs;
+        ExperimentVariables variables;
+        std::vector<Loop> loops;
+        std::vector<size_t> locals;
+        std::map<string, PacketTemplate> templates;
+        std::optional<MinecraftPacket> matched_packet;
+        PacketContext matched_context{};
+        uint64_t matched_sequence = 0;
+        ExperimentEvaluation evaluation;
+        const nlohmann::json* call = nullptr;
+        size_t line = 0;
+
+        size_t retained_bytes() const {
+            auto bytes = input_bytes;
+
+            for (const auto& operand : evaluation.completed) {
+                bytes += operand.result ? operand.result->dump().size() : operand.result.error().size();
+            }
+
+            return bytes;
+        }
+    };
+
+    size_t root_step() const {
+        return callers.empty() ? frame.next_step : callers.front().next_step;
+    }
+
     State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay, Entities entities)
         : timer(context),
           event_timer(context),
@@ -96,7 +127,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     expected<nlohmann::json, string> prepare_event_input(const ExperimentRegion* region_definition, const SessionSnapshot& binding, const ExperimentEventInvocation& event, string_view source, bool metadata = false) const;
 
     void start_run(uint64_t number, ExperimentScript parsed, std::shared_ptr<ExperimentEventState> retained, nlohmann::json event_input, const ExperimentInputs& supplied = {}, ExperimentStart start = ExperimentStart::Immediate) {
-        variables.clear();
         querying = false;
         draining = false;
         drain_requested = false;
@@ -120,10 +150,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
-        inputs = supplied;
+        frame.inputs = supplied;
 
-        for (const auto& [key, value] : inputs) {
-            input_bytes += key.size() + value.dump().size();
+        for (const auto& [key, value] : frame.inputs) {
+            frame.input_bytes += key.size() + value.dump().size();
         }
 
         event_state = std::move(retained);
@@ -131,25 +161,21 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (event_state) {
             if (event_state->values) {
                 if (parsed.handlers.empty()) {
-                    inputs = *event_state->values;
+                    frame.inputs = *event_state->values;
                 } else {
                     for (size_t i = 0; i < parsed.handlers.front().begin; ++i) {
                         const auto key = "state:" + parsed.steps[i].name;
-                        inputs.emplace(key, event_state->values->at(key));
+                        frame.inputs.emplace(key, event_state->values->at(key));
                     }
                 }
             }
 
-            inputs.emplace(parsed.event_input, std::move(event_input));
+            frame.inputs.emplace(parsed.event_input, std::move(event_input));
 
-            for (const auto& [key, value] : inputs) {
-                input_bytes += value.dump().size();
+            for (const auto& [key, value] : frame.inputs) {
+                frame.input_bytes += value.dump().size();
             }
         }
-
-        templates.clear();
-        matched_packet.reset();
-        matched_sequence = 0;
 
         script = std::move(parsed);
         invocation_end = script.steps.size();
@@ -163,11 +189,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         session = number;
 
-        next_step = 0;
+        frame.next_step = 0;
         executed_steps = 0;
         failure_line = 0;
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
+        step_visits.assign(script.steps.size(), 0);
         current_line = 0;
 
         queued = 0;
@@ -198,18 +225,16 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void clear_inputs() {
-        inputs.clear();
+        const auto stopped_step = root_step();
+        frame = {};
+        frame.next_step = stopped_step;
+        callers.clear();
+        pending_event.reset();
         bound_inputs.clear();
-        loops.clear();
-        locals.clear();
-        frame = nullptr;
-        call_depth = 0;
 
         pending_packet_input.reset();
         pending_packet_name.reset();
         pending_input_name.clear();
-
-        input_bytes = 0;
     }
 
     void finish_execution(Phase terminal, const string* failure = nullptr) {
@@ -261,111 +286,90 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
     }
 
-    struct FunctionFrame {
-        const ExperimentFunction& function;
-        std::optional<nlohmann::json> result;
-        string error;
-    };
-
     const std::vector<ExperimentStep>& steps() const {
-        return frame ? frame->function.steps : script.steps;
+        return frame.function ? frame.function->steps : script.steps;
     }
 
-    expected<nlohmann::json, string> invoke(const string& name, nlohmann::json arguments) {
-        const auto definition = script.functions.find(name);
+    void enter_function(ExperimentEvaluation::Call call) {
+        const auto& name = call.expression->at("invoke").get_ref<const string&>();
+        const auto& function = script.functions.at(name);
+        ExperimentStep site;
+        site.line = current_line;
 
-        if (definition == script.functions.end() || definition->second.parameters.size() != arguments.size()) {
-            return unexpected("Invalid call to " + name + ".");
+        if (callers.size() >= MAXIMUM_SCRIPT_CALL_DEPTH) {
+            fail(site, "Function calls exceed eight levels.");
+            return;
         }
 
-        if (call_depth >= 8) {
-            return unexpected("Function calls exceed eight levels.");
-        }
+        FunctionFrame callee;
+        callee.function = &function;
+        callee.input_bytes = frame.retained_bytes();
 
-        FunctionFrame call{definition->second, {}, {}};
-        ExperimentInputs parameters;
-        auto bytes = input_bytes;
         size_t index = 0;
-
-        for (const auto& [parameter, type] : call.function.parameters) {
-            auto& argument = arguments[index++];
+        for (const auto& [parameter, type] : function.parameters) {
+            auto& argument = call.arguments.at(index++);
 
             if (!experiment_input_matches(argument, type)) {
-                return unexpected(name + " expects " + type + " for " + parameter + ".");
+                fail(site, name + " expects " + type + " for " + parameter + ".");
+                return;
             }
 
-            auto& value = parameters["state:" + parameter];
+            auto& value = callee.inputs["state:" + parameter];
             value = {{"type", type}, {"value", std::move(argument)}};
-            bytes += value.dump().size();
-
-            if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
-                return unexpected("Function arguments exceed the shared 1 MiB value budget.");
-            }
+            callee.input_bytes += value.dump().size();
         }
 
-        auto* caller = std::exchange(frame, &call);
-        const auto previous_line = current_line;
-        const auto previous_step = std::exchange(next_step, 0);
-        const auto previous_bytes = std::exchange(input_bytes, bytes);
-        auto previous_loops = std::exchange(loops, {});
-        auto previous_locals = std::exchange(locals, {});
-        inputs.swap(parameters);
-        ++call_depth;
-
-        while (!call.result && call.error.empty() && next_step < steps().size()) {
-            if (permission && !permission->load()) {
-                call.error = "Execution cancelled.";
-                break;
-            }
-
-            execute_next_step();
+        if (callee.input_bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            fail(site, "Function arguments and suspended operands exceed the shared 1 MiB value budget.");
+            return;
         }
 
-        --call_depth;
-        inputs.swap(parameters);
-        locals = std::move(previous_locals);
-        loops = std::move(previous_loops);
-        input_bytes = previous_bytes;
-        next_step = previous_step;
-        current_line = previous_line;
-        frame = caller;
+        frame.line = current_line;
+        frame.call = call.expression;
+        callers.push_back(std::move(frame));
+        frame = std::move(callee);
+        schedule(0);
+    }
 
-        if (!call.error.empty()) {
-            return unexpected(name + ": " + call.error);
+    void resume_caller(const ExperimentStep& step, nlohmann::json result) {
+        frame = std::move(callers.back());
+        callers.pop_back();
+        frame.evaluation.completed.push_back({frame.call, std::move(result), true});
+
+        if (frame.retained_bytes() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            fail(step, "Function result exceeds the shared 1 MiB value budget.");
+            return;
         }
 
-        if (!call.result) {
-            return unexpected(name + " did not return a value.");
-        }
-
-        return std::move(*call.result);
+        current_line = frame.line;
+        schedule(0);
     }
 
     void leave_loop() {
-        const auto& loop = loops.back();
+        const auto& loop = frame.loops.back();
 
         if (!loop.name.empty()) {
             const auto key = "loop:" + loop.name;
-            input_bytes -= loop.bytes + inputs.at(key).dump().size();
-            inputs.erase(key);
+            frame.input_bytes -= loop.bytes + frame.inputs.at(key).dump().size();
+            frame.inputs.erase(key);
         }
 
-        loops.pop_back();
+        frame.loops.pop_back();
     }
 
     void release_locals() {
-        while (!locals.empty()) {
-            const auto index = locals.back();
+        while (!frame.locals.empty()) {
+            const auto index = frame.locals.back();
             const auto& step = steps()[index];
 
-            if (next_step > index && next_step < step.scope_end) {
+            if (frame.next_step > index && frame.next_step < step.scope_end) {
                 break;
             }
 
-            const auto key = "state:" + step.name;
-            input_bytes -= inputs.at(key).dump().size();
-            inputs.erase(key);
-            locals.pop_back();
+            const auto key = step.action == ExperimentAction::Await ? step.name : "state:" + step.name;
+            frame.input_bytes -= frame.inputs.at(key).dump().size();
+            frame.inputs.erase(key);
+            frame.locals.pop_back();
         }
     }
 
@@ -387,19 +391,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void show(const ExperimentStep& step) {
         auto entry = observe_value(*step.input, step.field);
 
-        if (!entry.error.empty()) {
-            const bool diagnostic = !script.handlers.empty() && std::all_of(
-                script.steps.begin() + next_step,
-                script.steps.begin() + invocation_end,
-                [](const auto& remaining) { return remaining.action == ExperimentAction::Show; }
-            );
-
-            if (!diagnostic) {
-                fail(step, entry.error);
-                return;
-            }
-        }
-
         auto values = shown_values ? std::make_shared<ExperimentShownValues>(*shown_values) : std::make_shared<ExperimentShownValues>();
         (*values)[step.line] = std::make_shared<const ExperimentTraceEntry>(entry);
         shown_values = std::move(values);
@@ -408,27 +399,47 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             append_trace(entry);
         }
 
-        if (emit("Script line " + to_string(step.line) + ": " + (entry.error.empty() ? entry.value.dump() : entry.error))) {
+        if (!entry.error.empty()) {
+            fail(step, entry.error);
+            return;
+        }
+
+        if (emit("Script line " + to_string(step.line) + ": " + entry.value.dump())) {
             schedule(0);
         }
     }
 
     void execute_next_step() {
-        release_locals();
+        if (!frame.call) {
+            release_locals();
 
-        if (!frame) {
-            source_step = next_step + 1;
-            step_states[next_step] = ExperimentStepState::Entered;
+            if (!frame.function) {
+                source_step = frame.next_step + 1;
+                step_states[frame.next_step] = ExperimentStepState::Entered;
+                ++step_visits[frame.next_step];
+            }
+
+            const auto& step = steps()[frame.next_step++];
+            current_line = step.line;
+
+            if (++executed_steps > script.execution_budget) {
+                fail(step, "Run exceeds the configured " + to_string(script.execution_budget) + "-step execution budget.");
+                return;
+            }
         }
 
-        const auto step = steps()[next_step++];
-        current_line = step.line;
+        frame.evaluation.cursor = 0;
+        frame.call = nullptr;
+        const auto& step = steps()[frame.next_step - 1];
+        const bool returning = step.action == ExperimentAction::Return;
+        execute_step(step);
 
-        if (++executed_steps > script.execution_budget) {
-            fail(step, "Run exceeds the configured " + to_string(script.execution_budget) + "-step execution budget.");
-            return;
+        if (!returning) {
+            frame.evaluation = {};
         }
+    }
 
+    void execute_step(const ExperimentStep& step) {
         switch (step.action) {
             case ExperimentAction::Insert:
             case ExperimentAction::Webhook: {
@@ -468,14 +479,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
             case ExperimentAction::Return: {
-                const auto value = evaluate_input(*step.input);
+                auto value = evaluate_input(*step.input);
 
-                if (!value || !experiment_input_matches(*value, frame->function.result)) {
+                if (!value || !experiment_input_matches(*value, frame.function->result)) {
                     fail(step, value ? "Function returned the wrong type." : value.error());
-                } else {
-                    frame->result = *value;
+                    return;
                 }
 
+                resume_caller(step, std::move(*value));
                 return;
             }
             case ExperimentAction::Show:
@@ -488,7 +499,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 begin_while(step);
                 return;
             case ExperimentAction::EndWhile:
-                next_step = step.jump;
+                frame.next_step = step.jump;
+                schedule(0);
+                return;
+            case ExperimentAction::Repeat:
+                frame.loops.push_back({frame.next_step - 1, {}, {}, {}});
                 schedule(0);
                 return;
             case ExperimentAction::ForEach:
@@ -563,7 +578,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         waiting_for_delay = false;
         const ExperimentStep empty;
-        const auto& previous = script.steps.empty() ? empty : script.steps[next_step ? next_step - 1 : 0];
+        const auto& previous = frame.next_step ? steps()[frame.next_step - 1] : empty;
 
         if (event_state && !event_state->available()) {
             fail(previous, "Packet event subscription was invalidated. No later steps or state commits will run.", false);
@@ -609,18 +624,28 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 #endif
 
-        if (events && next_step == invocation_end) {
+        if (!frame.function && pending_event) {
+            accept_event();
+            return;
+        }
+
+        if (!frame.function && events && frame.next_step == invocation_end && !frame.call) {
             finish_invocation();
             return;
         }
 
-        if (next_step == script.steps.size()) {
+        if (frame.next_step == steps().size() && !frame.call) {
+            if (frame.function) {
+                fail(previous, "Function did not return a value.");
+                return;
+            }
+
             complete_execution();
             return;
         }
 #ifdef M1TMC_HAS_JAVASCRIPT
-        const auto& next = script.steps[next_step];
-        if (next.action == ExperimentAction::JavaScript && javascript_used) {
+        if (!frame.call && steps()[frame.next_step].action == ExperimentAction::JavaScript && javascript_used) {
+            const auto& next = steps()[frame.next_step];
             if (!javascript->snapshot().stopped) {
                 schedule(JAVASCRIPT_POLL_INTERVAL_MS);
                 return;
@@ -646,7 +671,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         entry.path = path;
         entry.loops = nlohmann::json::array();
 
-        for (const auto& loop : loops) {
+        for (const auto& loop : frame.loops) {
             nlohmann::json context{{"line", steps()[loop.start].line}};
 
             context[loop.name.empty() ? "bodiesEntered" : "index"] = loop.index;
@@ -719,7 +744,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
     std::expected<nlohmann::json, string> evaluate_input(const nlohmann::json& expression, const ExperimentInputObserver& observer = {}) {
         return evaluate_experiment_input(
-            expression, variables, false, inputs, observer ? observer : input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
+            expression, frame.variables, false, frame.inputs, observer ? observer : input_observer, [this](const nlohmann::json& reference) -> std::expected<nlohmann::json, string> {
                 const bool can_observe_entities = binding && ((spatial_binding || block_binding)
                     ? binding->can_observe_entities()
                     : binding->state == ProtocolState::Play && binding->ready && binding->encrypted && binding->inspecting);
@@ -760,9 +785,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
                 return value;
             },
-            [this](const string& name, nlohmann::json arguments) {
-                return invoke(name, std::move(arguments));
-            });
+            {}, script.functions.empty() ? nullptr : &frame.evaluation);
     }
 
     expected<nlohmann::json, string> resolve_entity(const nlohmann::json& selector) {
@@ -952,7 +975,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void schedule(uint64_t milliseconds) {
-        if (frame || phase != Phase::Running) {
+        if (phase != Phase::Running) {
             return;
         }
 
@@ -963,7 +986,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
 
-            self->dispatch_callback([&] { self->advance_ready(); });
+            self->dispatch_callback([&] {
+                try {
+                    self->advance_ready();
+                } catch (ExperimentEvaluation::Call& call) {
+                    self->enter_function(std::move(call));
+                }
+            });
         };
 
         if (milliseconds == 0) {
@@ -978,7 +1007,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     size_t template_bytes() const {
         size_t total = 0;
 
-        for (const auto& [name, target] : templates) {
+        for (const auto& caller : callers) {
+            for (const auto& [name, target] : caller.templates) {
+                total += target.packet.payload.size();
+            }
+        }
+
+        for (const auto& [name, target] : frame.templates) {
             total += target.packet.payload.size();
         }
 
@@ -986,15 +1021,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void fail(const ExperimentStep& step, const string& reason, bool operation_failure = true) {
-        if (frame) {
-            if (!failure_line) {
-                failure_line = step.line;
-            }
-
-            frame->error = "Line " + to_string(step.line) + ": " + reason;
-            return;
-        }
-
         if (!failure_line) {
             failure_line = operation_failure ? step.line : 0;
         }
@@ -1007,7 +1033,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void timeout() {
         failure_line = current_line;
         finish_execution(Phase::TimedOut);
-        status = "timed out at line " + to_string(script.steps[next_step - 1].line);
+        status = "timed out at line " + to_string(current_line);
 
         emit("Script " + status + ". No later steps will run.");
     }
@@ -1062,11 +1088,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        const auto& step = script.steps[next_step - 1];
+        const auto& step = steps()[frame.next_step - 1];
 
         const auto& original = event.original;
 
-        if (!step.name.empty() &&
+        if ((!step.name.empty() || (frame.function && binding)) &&
             (event.origin != PlayPacketOrigin::Received || !binding || event.session_id != binding->identity ||
                 event.protocol_generation != binding->protocol_generation)) {
             return;
@@ -1086,14 +1112,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
-        matched_packet.reset();
+        frame.matched_packet.reset();
 
         if (original.payload.size() <= MAXIMUM_SCRIPT_BYTES) {
-            matched_packet = MinecraftPacket{original.identifier, original.payload};
+            frame.matched_packet = MinecraftPacket{original.identifier, original.payload};
         }
 
         if (!step.name.empty()) {
-            if (!matched_packet ||
+            if (!frame.matched_packet ||
                 event.session_id.size() > 512 ||
                 (original.name && original.name->size() > 256)) {
                 fail(step, "Packet input exceeds its bounded payload or identity limits.");
@@ -1114,8 +1140,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             pending_input_name = step.name;
         }
 
-        matched_context = original.context;
-        matched_sequence = event.sequence;
+        frame.matched_context = original.context;
+        frame.matched_sequence = event.sequence;
 
         phase = Phase::Running;
         cancel_timer();
@@ -1127,18 +1153,18 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void await_packet(const ExperimentStep& step) {
-        matched_packet.reset();
+        frame.matched_packet.reset();
         phase = Phase::AwaitingPacket;
         status = "waiting at line " + to_string(step.line);
         deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(*step.await_ms);
 
         timer.expires_at(deadline);
 
-        timer.async_wait([self = shared_from_this(), generation = generation, next_step = next_step](const error_code& error) {
+        timer.async_wait([self = shared_from_this(), generation = generation, sequence = executed_steps](const error_code& error) {
             if (error ||
                 self->phase != Phase::AwaitingPacket ||
                 generation != self->generation ||
-                next_step != self->next_step) {
+                sequence != self->executed_steps) {
                 return;
             }
 
@@ -1149,7 +1175,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void replacement_finished(expected<uint64_t, string> result, uint64_t armed_generation, size_t armed_step) {
-        if (phase != Phase::AwaitingReplacement || generation != armed_generation || next_step != armed_step) {
+        if (phase != Phase::AwaitingReplacement || generation != armed_generation || executed_steps != armed_step) {
             return;
         }
 
@@ -1158,7 +1184,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        const auto& step = script.steps[armed_step - 1];
+        const auto& step = steps()[frame.next_step - 1];
 
         if (!current_session()) {
             cancel(session);
@@ -1188,17 +1214,17 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void replacement_timeout(uint64_t armed_generation, size_t armed_step) {
-        if (phase != Phase::AwaitingReplacement || generation != armed_generation || next_step != armed_step) {
+        if (phase != Phase::AwaitingReplacement || generation != armed_generation || executed_steps != armed_step) {
             return;
         }
 
         phase = Phase::Running;
 
-        const auto step = script.steps[armed_step - 1];
+        const auto step = steps()[frame.next_step - 1];
         const auto cancel_pending = cancel;
         cancel_pending(session);
 
-        if (generation == armed_generation && next_step == armed_step && phase == Phase::Running) {
+        if (generation == armed_generation && executed_steps == armed_step && phase == Phase::Running) {
             fail(step, "Replacement timed out; rule disarmed.");
         }
     }
@@ -1215,7 +1241,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (step.input) {
             request.rule = *parse_packet_replacement_rule(*step.input);
         } else {
-            const auto& target = templates.at(step.name);
+            const auto& target = frame.templates.at(step.name);
             request.packet = target.packet;
             direction = target.direction;
         }
@@ -1228,7 +1254,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         status = "waiting for replacement at line " + to_string(step.line);
 
         const uint64_t armed_generation = generation;
-        const size_t armed_step = next_step;
+        const size_t armed_step = executed_steps;
         const auto replace_packet = replace;
         const auto armed = replace_packet(
             session, request, direction, step.wait_ms,
@@ -1240,7 +1266,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             permission);
 
         if (generation != armed_generation ||
-            next_step != armed_step ||
+            executed_steps != armed_step ||
             phase == Phase::Stopped ||
             phase == Phase::Failed) {
             return;
@@ -1251,7 +1277,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        if (phase != Phase::AwaitingReplacement || generation != armed_generation || next_step != armed_step) {
+        if (phase != Phase::AwaitingReplacement || generation != armed_generation || executed_steps != armed_step) {
             return;
         }
 
@@ -1274,7 +1300,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void mark_skipped(size_t begin, size_t end) {
-        if (frame) {
+        if (frame.function) {
             return;
         }
 
@@ -1286,8 +1312,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void skip_to(size_t target) {
-        mark_skipped(next_step, target);
-        next_step = target;
+        mark_skipped(frame.next_step, target);
+        frame.next_step = target;
     }
 
     expected<bool, string> input_condition(const nlohmann::json& expression) {
@@ -1334,7 +1360,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             mark_skipped(step.jump, steps()[step.jump - 1].jump);
         }
 
-        if (!frame && emit("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".")) {
+        if (frame.function || emit("Script line " + to_string(step.line) + ": condition " + (*result ? "true" : "false") + ".")) {
             schedule(0);
         }
     }
@@ -1345,28 +1371,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        templates[step.name] = {step.packet, step.direction};
+        frame.templates[step.name] = {step.packet, step.direction};
 
         schedule(0);
     }
 
     void capture_packet(const ExperimentStep& step) {
-        if (!matched_packet) {
+        if (!frame.matched_packet) {
             fail(step, "No matched packet within the capture limit.");
             return;
         }
 
-        if (matched_packet->payload.size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
+        if (frame.matched_packet->payload.size() > MAXIMUM_SCRIPT_PACKET_BYTES) {
             fail(step, "Captured template exceeds 4 KiB.");
             return;
         }
 
-        size_t total = matched_packet->payload.size();
+        size_t total = template_bytes() + frame.matched_packet->payload.size();
 
-        for (const auto& [name, target] : templates) {
-            if (name != step.name) {
-                total += target.packet.payload.size();
-            }
+        if (frame.templates.contains(step.name)) {
+            total -= frame.templates.at(step.name).packet.payload.size();
         }
 
         if (total > MAXIMUM_SCRIPT_BYTES) {
@@ -1374,9 +1398,9 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        templates[step.name] = {*matched_packet, matched_context.direction};
+        frame.templates[step.name] = {*frame.matched_packet, frame.matched_context.direction};
 
-        if (emit("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(matched_sequence) + ", " + to_string(matched_packet->payload.size()) + " payload bytes. Nothing sent.")) {
+        if (emit("Script line " + to_string(step.line) + ": template " + step.name + " captured original packet " + to_string(frame.matched_sequence) + ", " + to_string(frame.matched_packet->payload.size()) + " payload bytes. Nothing sent.")) {
             schedule(0);
         }
     }
@@ -1386,24 +1410,24 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return input_number(*step.input);
         }
 
-        if (!matched_packet) {
+        if (!frame.matched_packet) {
             return unexpected("No matched packet within the 64 KiB capture limit.");
         }
 
-        return capture_experiment_value(*matched_packet, matched_context, step.field);
+        return capture_experiment_value(*frame.matched_packet, frame.matched_context, step.expression.empty() ? step.field : step.expression);
     }
 
     expected<void, string> retain_input(const string& key, nlohmann::json value) {
-        const auto previous = inputs.find(key);
-        const size_t old_size = previous == inputs.end() ? 0 : previous->second.dump().size();
+        const auto previous = frame.inputs.find(key);
+        const size_t old_size = previous == frame.inputs.end() ? 0 : previous->second.dump().size();
         const size_t size = value.dump().size();
 
-        if (input_bytes - old_size + size > MAXIMUM_SCRIPT_INPUT_BYTES) {
+        if (frame.input_bytes - old_size + size > MAXIMUM_SCRIPT_INPUT_BYTES) {
             return unexpected("Run inputs exceed their shared 1 MiB retained value budget.");
         }
 
-        input_bytes = input_bytes - old_size + size;
-        inputs[key] = std::move(value);
+        frame.input_bytes = frame.input_bytes - old_size + size;
+        frame.inputs[key] = std::move(value);
 
         return {};
     }
@@ -1435,8 +1459,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void store_variable(const ExperimentStep& step) {
-        if (step.initialize && inputs.contains("state:" + step.name)) {
-            record_value("kept variable " + step.name, inputs.at("state:" + step.name).at("value"), step.field);
+        if (step.initialize && frame.inputs.contains("state:" + step.name)) {
+            record_value("kept variable " + step.name, frame.inputs.at("state:" + step.name).at("value"), step.field);
 
             schedule(0);
             return;
@@ -1455,8 +1479,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     void store_value(const ExperimentStep& step, nlohmann::json result) {
         const auto key = "state:" + step.name;
 
-        if (step.field == "auto" && inputs.contains(key)) {
-            const auto previous_type = experiment_input_type(inputs.at(key).at("value"));
+        if (step.field == "auto" && frame.inputs.contains(key)) {
+            const auto previous_type = experiment_input_type(frame.inputs.at(key).at("value"));
 
             if (previous_type != experiment_input_type(result)) {
                 fail(step, "Assignment cannot change the variable type.");
@@ -1472,10 +1496,10 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         if (step.scope_end) {
-            locals.push_back(next_step - 1);
+            frame.locals.push_back(frame.next_step - 1);
         }
 
-        record_value("assigned " + step.name, inputs.at("state:" + step.name).at("value"), step.field);
+        record_value("assigned " + step.name, frame.inputs.at("state:" + step.name).at("value"), step.field);
 
         schedule(0);
     }
@@ -1488,7 +1512,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return false;
         }
 
-        record_value("iteration", inputs.at("loop:" + loop.name), "object");
+        record_value("iteration", frame.inputs.at("loop:" + loop.name), "object");
 
         return true;
     }
@@ -1520,15 +1544,15 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         const auto bytes = items->dump().size();
 
-        if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES - input_bytes) {
+        if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES - frame.input_bytes) {
             fail(step, "For each snapshot exceeds the shared 1 MiB retained value budget.");
             return;
         }
 
-        input_bytes += bytes;
-        loops.push_back({next_step - 1, step.name, step.field, std::move(*items), 0, bytes});
+        frame.input_bytes += bytes;
+        frame.loops.push_back({frame.next_step - 1, step.name, step.field, std::move(*items), 0, bytes});
 
-        if (bind_iteration(loops.back())) {
+        if (bind_iteration(frame.loops.back())) {
             schedule(0);
         }
     }
@@ -1543,36 +1567,40 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         record_value("condition", *result, "boolean");
 
-        const auto start = next_step - 1;
+        const auto start = frame.next_step - 1;
 
-        const bool entered = !loops.empty() && loops.back().start == start;
+        const bool entered = !frame.loops.empty() && frame.loops.back().start == start;
 
         if (!*result) {
             if (entered) {
-                loops.pop_back();
+                frame.loops.pop_back();
             }
             skip_to(step.jump);
         } else {
             if (!entered) {
-                loops.push_back({start, {}, {}, {}, 0, 0});
+                frame.loops.push_back({start, {}, {}, {}, 0, 0});
             }
 
-            if (loops.back().index == step.maximum_items) {
+            if (frame.loops.back().index == step.maximum_items) {
                 fail(step, "While condition remains true after its iteration ceiling. No later steps will run.");
                 return;
             }
 
-            ++loops.back().index;
+            ++frame.loops.back().index;
         }
 
         schedule(0);
     }
 
     void end_loop(const ExperimentStep& step) {
-        auto& loop = loops.back();
-        if (++loop.index < loop.items.size()) {
-            if (bind_iteration(loop)) {
-                next_step = step.jump;
+        auto& loop = frame.loops.back();
+        const auto& start = steps()[loop.start];
+        const bool repeat = start.action == ExperimentAction::Repeat;
+        const auto count = repeat ? start.maximum_items : loop.items.size();
+
+        if (++loop.index < count) {
+            if (repeat || bind_iteration(loop)) {
+                frame.next_step = step.jump;
                 schedule(0);
             }
             return;
@@ -1590,7 +1618,12 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        variables[step.name] = *value;
+        if (step.action == ExperimentAction::Capture && !step.expression.empty()) {
+            store_value(step, *value);
+            return;
+        }
+
+        frame.variables[step.name] = *value;
 
         record_value("assigned " + step.name, *value, "number");
 
@@ -1600,7 +1633,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void edit_template(const ExperimentStep& step) {
-        auto& target = templates.at(step.name);
+        auto& target = frame.templates.at(step.name);
         string expression = step.expression;
 
         if (step.action == ExperimentAction::SetValue) {
@@ -1644,7 +1677,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         PacketDirection direction = step.direction;
 
         if (!step.name.empty()) {
-            const auto& target = templates.at(step.name);
+            const auto& target = frame.templates.at(step.name);
             packet = target.packet;
             direction = target.direction;
         }
@@ -1732,8 +1765,11 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
 
-            record_value("javascript_input", *value, port.type, name);
             input[name] = std::move(*value);
+        }
+
+        for (const auto& [name, port] : step.javascript->inputs) {
+            record_value("javascript_input", input.at(name), port.type, name);
         }
 
         javascript_used = true;
@@ -1750,7 +1786,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return true;
         }
 
-        pending_packet_input->original.payload = matched_packet->payload;
+        pending_packet_input->original.payload = frame.matched_packet->payload;
         if (pending_packet_name) {
             pending_packet_input->original.name = *pending_packet_name;
         }
@@ -1758,15 +1794,19 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         auto value = experiment_packet_value(*pending_packet_input);
 
         if (!value) {
-            fail(script.steps[next_step - 1], value.error());
+            fail(steps()[frame.next_step - 1], value.error());
             return false;
         }
 
         const auto retained = retain_input(pending_input_name, std::move(*value));
 
         if (!retained) {
-            fail(script.steps[next_step - 1], retained.error());
+            fail(steps()[frame.next_step - 1], retained.error());
             return false;
+        }
+
+        if (steps()[frame.next_step - 1].scope_end) {
+            frame.locals.push_back(frame.next_step - 1);
         }
 
         pending_packet_input.reset();
@@ -1782,7 +1822,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        const auto& step = script.steps[next_step - 1];
+        const auto& step = steps()[frame.next_step - 1];
 
         JavaScriptRuntime::CallResult result;
 
@@ -1838,7 +1878,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         cancel_javascript();
 
-        const auto& outputs = inputs.at(key);
+        const auto& outputs = frame.inputs.at(key);
 
         for (const auto& [name, type] : call.outputs) {
             record_value("javascript_output", outputs.at(name), type, name);
@@ -1848,7 +1888,7 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
         if (call.numeric_result()) {
             const auto value = outputs.at(call.outputs.begin()->first).get<double>();
-            variables[step.name] = value;
+            frame.variables[step.name] = value;
             if (call.legacy_numeric) {
                 message = step.name + "=" + format_experiment_value(value);
             }
@@ -1998,22 +2038,28 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
 
             spatial_binding = std::move(event.spatial);
             block_binding = std::move(event.block);
-
-            if (handler.target) {
-                const auto matches = matches_target(handler, value.at("entity"), events->stats[item.index]);
-
-                if (!matches || !*matches) {
-                    return matches;
-                }
-            }
-        }
-
-        if (operations) {
-            operations->event(item, handler, value);
         }
 
         if (const auto retained = retain_input(handler.name, std::move(value)); !retained) {
             return unexpected(retained.error());
+        }
+
+        return true;
+    }
+
+    expected<bool, string> event_matches(const ExperimentHandler& handler) {
+        frame.evaluation.cursor = 0;
+
+        if (handler.target && !target_checked) {
+            const auto& reference = frame.inputs.at(handler.name).at("entity");
+            const auto matches = matches_target(handler, reference, events->stats[pending_event->index]);
+
+            if (!matches || !*matches) {
+                return matches;
+            }
+
+            target_checked = true;
+            frame.evaluation = {};
         }
 
         if (!handler.filter) {
@@ -2030,13 +2076,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     }
 
     void finish_invocation() {
-        if (executed_steps > script.execution_budget) {
-            ExperimentStep exhausted;
-            exhausted.line = current_line;
-            fail(exhausted, "Function calls exceeded the execution budget.");
-            return;
-        }
-
         if (!event_state->values || events->busy) {
             release_locals();
             auto committed = std::make_shared<const ExperimentInputs>(retained_variables());
@@ -2051,9 +2090,6 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         }
 
         clear_inputs();
-        variables.clear();
-        templates.clear();
-        matched_packet.reset();
         spatial_binding.reset();
         block_binding.reset();
         auto item = events->next();
@@ -2083,18 +2119,42 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         executed_steps = 0;
         source_step = 0;
         step_states.assign(script.steps.size(), ExperimentStepState::Pending);
-        inputs = arguments;
-        inputs.insert(event_state->values->begin(), event_state->values->end());
+        step_visits.assign(script.steps.size(), 0);
+        frame.inputs = arguments;
+        frame.inputs.insert(event_state->values->begin(), event_state->values->end());
 
-        for (const auto& [key, value] : inputs) {
-            input_bytes += key.size() + value.dump().size();
+        for (const auto& [key, value] : frame.inputs) {
+            frame.input_bytes += key.size() + value.dump().size();
 
             if (experiment_entity_reference(value)) {
                 bound_inputs.emplace(key, value);
             }
         }
 
-        const auto accepted = bind_event(*item, handler);
+        const auto bound = bind_event(*item, handler);
+
+        if (!bound) {
+            ExperimentStep step;
+            step.line = handler.line;
+            fail(step, bound.error());
+            return;
+        }
+
+        if (!*bound) {
+            ++events->stats[item->index].filtered;
+            schedule(0);
+            return;
+        }
+
+        pending_event = std::move(item);
+        events->busy = true;
+        target_checked = false;
+        accept_event();
+    }
+
+    void accept_event() {
+        const auto& handler = script.handlers[pending_event->index];
+        const auto accepted = event_matches(handler);
 
         if (!accepted) {
             ExperimentStep step;
@@ -2103,15 +2163,24 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        frame.evaluation = {};
+        frame.call = nullptr;
+
         if (*accepted) {
-            events->started(*item);
-            next_step = handler.begin;
+            if (operations) {
+                operations->event(*pending_event, handler, frame.inputs.at(handler.name));
+            }
+
+            events->started(*pending_event);
+            frame.next_step = handler.begin;
             invocation_end = handler.end;
             status = "running";
         } else {
-            ++events->stats[item->index].filtered;
+            events->busy = false;
+            ++events->stats[pending_event->index].filtered;
         }
 
+        pending_event.reset();
         schedule(0);
     }
 
@@ -2121,13 +2190,13 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         if (events) {
             for (size_t i = 0; i < script.handlers.front().begin; ++i) {
                 const auto key = "state:" + script.steps[i].name;
-                values.emplace(key, inputs.at(key));
+                values.emplace(key, frame.inputs.at(key));
             }
 
             return values;
         }
 
-        for (const auto& [key, value] : inputs) {
+        for (const auto& [key, value] : frame.inputs) {
             if (key.starts_with("state:")) {
                 values.emplace(key, value);
             }
@@ -2172,26 +2241,19 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        if (executed_steps > script.execution_budget) {
-            ExperimentStep exhausted;
-            exhausted.line = failure_line;
-            fail(exhausted, "Function calls exceeded the execution budget.");
-            return;
-        }
-
         if (recorded || event_state || !session) {
             auto retained = retained_variables();
 
             if (recorded || !session) {
                 auto values = retained;
 
-                for (auto& [key, value] : inputs) {
+                for (auto& [key, value] : frame.inputs) {
                     if (key.starts_with("call:")) {
                         values.emplace(key, std::move(value));
                     }
                 }
 
-                for (const auto& [key, value] : variables) {
+                for (const auto& [key, value] : frame.variables) {
                     values.emplace("value:" + key, value);
                 }
 
@@ -2240,7 +2302,8 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
         std::optional<uint64_t> c2s;
         std::optional<uint64_t> s2c;
 
-        for (const auto& [direction, expression] : step.input->items()) {
+        for (const auto& direction : step.argument_order) {
+            const auto& expression = step.input->at(direction);
             const auto observe = [&](const string& path, const auto& input, const auto& result) {
                 if (input_observer) {
                     input_observer("/" + direction + path, input, result);
@@ -2366,15 +2429,14 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     World read_world;
     NetworkDelay network_delay;
     Entities select_entities;
-    FunctionFrame* frame = nullptr;
-    size_t call_depth = 0;
-    std::vector<size_t> locals;
+    FunctionFrame frame;
+    std::vector<FunctionFrame> callers;
+    std::optional<ExperimentEvents::Pending> pending_event;
+    bool target_checked = false;
     ExecutionPermission permission;
 
     std::optional<SessionSnapshot> binding;
     ExperimentScript script;
-    ExperimentVariables variables;
-    ExperimentInputs inputs;
     ExperimentInputs bound_inputs;
     std::shared_ptr<ExperimentEventState> event_state;
     std::optional<ExperimentSpatialInvocation> spatial_binding;
@@ -2382,34 +2444,26 @@ struct ExperimentRunner::State : std::enable_shared_from_this<State> {
     bool recorded = false;
     bool record_values = false;
 
-
     std::shared_ptr<ExperimentTrace> trace;
     std::shared_ptr<const ExperimentShownValues> shown_values;
     ExperimentInputObserver input_observer;
     std::shared_ptr<const ExperimentInputs> result_values;
 
-    std::vector<Loop> loops;
     size_t executed_steps = 0;
     size_t failure_line = 0;
     bool waiting_for_delay = false;
-    size_t input_bytes = 0;
 
     std::optional<PlayPacketEvent> pending_packet_input;
     std::optional<string> pending_packet_name;
     string pending_input_name;
 
-    std::map<string, PacketTemplate> templates;
-    std::optional<MinecraftPacket> matched_packet;
-    PacketContext matched_context{};
-    uint64_t matched_sequence = 0;
-
     uint64_t session = 0;
     uint64_t generation = 0;
     uint64_t run_id = 0;
 
-    size_t next_step = 0;
     size_t source_step = 0;
     std::vector<ExperimentStepState> step_states;
+    std::vector<size_t> step_visits;
     size_t current_line = 0;
 
     size_t queued = 0;
@@ -2742,11 +2796,17 @@ string ExperimentRunner::run(uint64_t session, std::int32_t protocol_version, st
 
     std::optional<SessionSnapshot> binding;
 
-    if (session && (!script->handlers.empty() || state->read_session || event || uses_javascript || !bound_inputs.empty() || !script->observations.empty() ||
-            std::any_of(script->steps.begin(), script->steps.end(), [](const ExperimentStep& step) {
-                return (step.input && step.action != ExperimentAction::Let && step.action != ExperimentAction::If && step.action != ExperimentAction::SetValue) ||
-                    (step.action == ExperimentAction::Await && !step.name.empty());
-            }))) {
+    const bool requires_binding = !script->handlers.empty() || state->read_session || event || uses_javascript ||
+        !bound_inputs.empty() || !script->observations.empty() || (!script->functions.empty() && experiment_requires_session(*script)) ||
+        find_experiment_step(*script, [](const ExperimentStep& step) {
+            const bool legacy_numeric = step.action == ExperimentAction::Let || step.action == ExperimentAction::If ||
+                step.action == ExperimentAction::SetValue || step.action == ExperimentAction::Return;
+
+            return experiment_step_reads_live_state(step) || (step.input && !legacy_numeric) ||
+                (step.action == ExperimentAction::Await && !step.name.empty());
+        });
+
+    if (session && requires_binding) {
         binding = state->read_session ? state->read_session(session) : std::nullopt;
 
         if (!binding ||
@@ -2853,24 +2913,17 @@ expected<void, string> ExperimentRunner::validate_recorded(const ExperimentScrip
         }
     }
 
-    for (const auto& step : script.steps) {
-        if (step.input && experiment_input_requires_live_state(*step.input)) {
-            return unexpected("Live entity state cannot be read during offline replay. Use a recorded snapshot instead.");
-        }
+    if ((!script.handlers.empty() && script.handlers.front().filter && experiment_input_requires_live_state(*script.handlers.front().filter)) ||
+        find_experiment_step(script, experiment_step_reads_live_state)) {
+        return unexpected("Live entity state cannot be read during offline replay. Use a recorded snapshot instead.");
+    }
 
-        if (step.action != ExperimentAction::Show &&
-            step.action != ExperimentAction::Break &&
-            step.action != ExperimentAction::Continue &&
-            step.action != ExperimentAction::Let &&
-            step.action != ExperimentAction::Store &&
-            step.action != ExperimentAction::If &&
-            step.action != ExperimentAction::Else &&
-            step.action != ExperimentAction::ForEach &&
-            step.action != ExperimentAction::EndForEach &&
-            step.action != ExperimentAction::While &&
-            step.action != ExperimentAction::EndWhile) {
-            return unexpected("Offline replay supports native values, state, conditions and loops only; unsupported action at line " + to_string(step.line) + ". Nothing executed.");
-        }
+    const auto* unsupported = find_experiment_step(script, [](const ExperimentStep& step) {
+        return step.action != ExperimentAction::Show && !experiment_calculation(step.action);
+    });
+
+    if (unsupported) {
+        return unexpected("Offline replay supports native values, state, conditions and loops only; unsupported action at line " + to_string(unsupported->line) + ". Nothing executed.");
     }
 
     return {};
@@ -3084,7 +3137,7 @@ string ExperimentRunner::status() const {
     }
 
     return "Script " + state->status + (state->session ? " | session=" + to_string(state->session) : string(" | local")) +
-        " | steps=" + to_string(state->next_step) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued) +
+        " | steps=" + to_string(state->root_step()) + "/" + to_string(state->script.steps.size()) + " | queued=" + to_string(state->queued) +
         " | replaced=" + to_string(state->replaced) + operations;
 }
 
@@ -3098,9 +3151,10 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
     result.session = state->session;
     result.protocol = state->script.protocol_version;
     result.phase = state->phase;
-    result.step = state->next_step;
+    result.step = state->root_step();
     result.source_step = state->source_step;
     result.step_states = state->step_states;
+    result.step_visits = state->step_visits;
     result.total_steps = state->script.steps.size();
     result.source_line = state->current_line;
     result.queued = state->queued;
@@ -3114,7 +3168,7 @@ ExperimentSnapshot ExperimentRunner::snapshot() const {
 
     bool pending_operation = state->phase == ExperimentPhase::AwaitingPacket ||
         state->phase == ExperimentPhase::AwaitingReplacement ||
-        state->waiting_for_delay;
+        state->waiting_for_delay || state->querying;
 #ifdef M1TMC_HAS_JAVASCRIPT
     pending_operation = pending_operation || state->pending_javascript.valid();
 #endif

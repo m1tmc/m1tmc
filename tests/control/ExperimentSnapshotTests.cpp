@@ -250,6 +250,22 @@ void check_live_entity_values() {
     const auto dynamic = run("let live = resolve_entity(select_entity(\"id:42\"))\nshow entity_state(live).entityId");
     require(dynamic.phase == ExperimentPhase::Completed && dynamic.shown_values->at(2)->value == 42, dynamic.message);
 
+    const string suspended = R"(function later() -> number
+    wait 5
+    return 1
+end
+function observe() -> number
+    let ref = resolve_entity(select_entity("id:42"))
+    return entity_state(ref).position[0] + later()
+end
+show observe()
+)";
+    const auto before_queries = queries;
+    const auto live = m1tmc::parse_experiment_script(suspended);
+    require(live && m1tmc::experiment_requires_session(*live) && queries == before_queries, "A function must require its session without executing a selector.");
+    const auto observed = run(suspended);
+    require(observed.phase == ExperimentPhase::Completed && observed.shown_values->at(9)->value == 11 && queries == before_queries + 1, observed.message);
+
     auto wrong_server = query;
     wrong_server.replace(wrong_server.find("Example.org"), 11, "other.test");
     require(run(wrong_server).message.contains("unavailable"), "An identical UUID on another server cannot satisfy selection.");
@@ -369,7 +385,14 @@ void check_live_entity_values() {
 
     require(!m1tmc::parse_packet_replacement_rule(inline_rule), "Synchronous interception must reject live tracker access even through packet expressions.");
 
+    context.restart();
+    runner.run(7, 772, suspended);
+    context.poll();
+    require(runner.snapshot().active_source_line == 2, "The entity read must precede the nested wait.");
+
     tracker.record(packet(4, "entity_destroy", {std::byte{1}, std::byte{42}}));
+    context.run();
+    require(runner.phase() == ExperimentPhase::Failed && !runner.snapshot().shown_values, "A lost lifetime must invalidate a suspended caller.");
 
     require(run(source).phase == ExperimentPhase::Failed, "Removed entities must not resolve retained historical coordinates.");
 

@@ -7,6 +7,73 @@
 
 namespace m1tmc::test::experiments {
 
+void test_function_packets() {
+    using namespace std::chrono_literals;
+    boost::asio::io_context context;
+    PlayPacketEventSource source;
+    SessionSnapshot session{7, ProtocolState::Play, 772, true, true};
+    session.identity = source.identity();
+    session.protocol_generation = 3;
+
+    std::vector<unsigned> sent;
+    ExperimentRunner runner(context, [&](auto number, const auto& packet, auto direction) -> expected<uint64_t, string> {
+        require(number == 7 && direction == PacketDirection::ClientToServer && packet.identifier == 52, "Keep the original writer binding.");
+        sent.push_back(std::to_integer<unsigned>(packet.payload.at(1)));
+        return sent.size();
+    }, {}, {}, {}, [&](auto) { return session; });
+
+    const string program = R"(function forward() -> number
+    packet slot c2s 52 0000
+    await-packet next c2s 52 1000
+    capture selected slotId
+    set-value slot slotId selected
+    send slot
+    return next.fields.slotId
+end
+packet slot c2s 52 0002
+show forward() + forward()
+send slot
+)";
+
+    require(!runner.run(0, 772, program).contains("started"), "A nested packet operation requires a live connection.");
+    const auto started = runner.run(7, 772, program);
+    require(runner.snapshot().active(), started);
+
+    for (unsigned value : {4u, 5u}) {
+        context.run_for(150ms);
+        require(runner.phase() == ExperimentPhase::AwaitingPacket && runner.snapshot().active_source_line == 3, runner.status());
+
+        auto packet = source.make_received_event({52, {std::byte{0}, static_cast<std::byte>(value)}}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
+        packet.protocol_generation = session.protocol_generation;
+        runner.observer()(7, packet);
+    }
+
+    context.run_for(1s);
+    const auto result = runner.snapshot();
+    require(
+        result.phase == ExperimentPhase::Completed &&
+        result.shown_values->at(10)->value == 9 &&
+        sent == std::vector<unsigned>{4, 5, 2} &&
+        result.unconfirmed == 3,
+        "Packet waits must resume each operand once, preserving independent matched inputs and packet templates. " + result.message
+    );
+
+    context.restart();
+    runner.run(7, 772, "function next() -> number\nawait c2s 52 5\nreturn 1\nend\nshow next()");
+    context.run_for(100ms);
+    require(runner.phase() == ExperimentPhase::TimedOut && runner.snapshot().failure_source_line == 2, "A timeout must stop the suspended expression at the await line.");
+
+    context.restart();
+    runner.run(7, 772, program);
+    context.poll();
+    ++session.protocol_generation;
+    auto stale = source.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, ProtocolState::Play, PacketDirection::ClientToServer});
+    stale.protocol_generation = 3;
+    runner.observer()(7, stale);
+    context.run_for(100ms);
+    require(runner.phase() == ExperimentPhase::Failed && sent.size() == 3, "A stale session cannot resume the function or enqueue a packet.");
+}
+
 void test_event_programs() {
     using namespace std::chrono_literals;
     const string program = R"(input amount number

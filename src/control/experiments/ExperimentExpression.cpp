@@ -264,6 +264,7 @@ json ExperimentExpression::primary(unsigned depth) {
 
     if (take("{")) {
         auto fields = json::object();
+        auto order = json::array();
 
         if (!take("}")) {
             do {
@@ -276,6 +277,7 @@ json ExperimentExpression::primary(unsigned depth) {
 
                 require(":");
                 fields[key] = expression(depth + 1);
+                order.push_back(key);
             } while (take(","));
 
             require("}");
@@ -286,6 +288,10 @@ json ExperimentExpression::primary(unsigned depth) {
         });
 
         if (!constant) {
+            if (!std::is_sorted(order.begin(), order.end())) {
+                return {{"fields", std::move(fields)}, {"order", std::move(order)}};
+            }
+
             return {{"fields", std::move(fields)}};
         }
 

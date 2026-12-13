@@ -30,6 +30,7 @@ inline constexpr std::size_t MAXIMUM_SCRIPT_INPUT_BYTES = 1024 * 1024;
 inline constexpr std::size_t MAXIMUM_SCRIPT_STATEMENTS = 256;
 inline constexpr std::size_t DEFAULT_SCRIPT_EXECUTION_BUDGET = 256;
 inline constexpr std::size_t MAXIMUM_SCRIPT_EXECUTION_BUDGET = 16384;
+inline constexpr unsigned MAXIMUM_SCRIPT_CALL_DEPTH = 8;
 inline constexpr unsigned DEFAULT_SCRIPT_LOOP_ITEMS = 16;
 inline constexpr unsigned MAXIMUM_SCRIPT_LOOP_ITEMS = 1024;
 inline constexpr std::uint64_t SCRIPT_SEND_SPACING_MS = 100;
@@ -51,6 +52,7 @@ enum class ExperimentAction {
     Await,
     JavaScript,
     Store,
+    Repeat,
     ForEach,
     EndForEach,
     While,
@@ -113,6 +115,7 @@ struct ExperimentStep {
     std::size_t scope_end = 0;
     std::optional<nlohmann::json> filter;
     bool tolerate_missing = false;
+    std::vector<std::string> argument_order;
 };
 
 struct ExperimentRegion {

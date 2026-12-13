@@ -70,7 +70,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
 
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
 
-        if (braces || line.starts_with("insert ") || line.starts_with("webhook ") || line.starts_with("show ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
+        if (braces || line.starts_with("insert ") || line.starts_with("webhook ") || line.starts_with("show ") || line.starts_with("return ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
             bool quoted = false;
             bool escaped = false;
 
@@ -110,6 +110,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         tokens >> action;
 
         const bool handler_body = blocks.size() == 1 && blocks.front().kind == "handler";
+        const bool function_body = blocks.size() == 1 && blocks.front().kind == "function";
         const bool large_value = (blocks.empty() || handler_body) && (action == "javascript" || action == "store" || action == "let");
 
         if (line.size() > MAXIMUM_SOURCE_LINE_BYTES && !large_value) {
@@ -226,12 +227,12 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
 
             const SourceBlock block = blocks.back();
-            if (block.kind == "repeat") {
+            if (block.kind == "repeat" && action == "endrepeat") {
                 repeats.emplace(block.start, RepeatBlock{index, block.count});
             }
 
             blocks.pop_back();
-        } else if (action == "packet" && !blocks.empty() && !handler_body) {
+        } else if (action == "packet" && !blocks.empty() && !handler_body && !function_body) {
             return error("Declare packet templates outside control blocks.");
         }
     }

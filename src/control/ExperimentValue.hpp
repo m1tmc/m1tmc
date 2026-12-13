@@ -13,6 +13,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace m1tmc {
 
@@ -32,6 +33,22 @@ using ExperimentInputObserver = std::function<void(const std::string&, const nlo
 using ExperimentFunctionCall = std::function<std::expected<nlohmann::json, std::string>(const std::string&, nlohmann::json)>;
 using ExperimentEntityReader = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&)>;
 
+struct ExperimentEvaluation {
+    struct Call {
+        const nlohmann::json* expression;
+        nlohmann::json arguments;
+    };
+
+    struct Operand {
+        const nlohmann::json* expression;
+        std::expected<nlohmann::json, std::string> result;
+        bool returned = false;
+    };
+
+    std::vector<Operand> completed;
+    std::size_t cursor = 0;
+};
+
 std::expected<void, std::string> validate_experiment_native_value(const nlohmann::json& value);
 bool experiment_list_literal(const nlohmann::json& value);
 std::string experiment_input_type(const nlohmann::json& value);
@@ -50,7 +67,7 @@ bool experiment_entity_reference(const nlohmann::json& value);
 std::expected<nlohmann::json, std::string> experiment_entity_value(const EntityRecord& entity);
 
 std::expected<std::string, std::string> experiment_operation_type(std::string_view operation, std::string_view input_type);
-std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {}, const ExperimentInputObserver& observer = {}, const ExperimentEntityReader& entity_reader = {}, const ExperimentFunctionCall& invoke = {});
+std::expected<nlohmann::json, std::string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only = false, const ExperimentInputs& inputs = {}, const ExperimentInputObserver& observer = {}, const ExperimentEntityReader& entity_reader = {}, const ExperimentFunctionCall& invoke = {}, ExperimentEvaluation* progress = nullptr);
 
 std::string experiment_number_text(const nlohmann::json& number);
 bool experiment_javascript_safe(const nlohmann::json& value);

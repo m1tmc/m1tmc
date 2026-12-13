@@ -432,6 +432,57 @@ expected<nlohmann::json, string> evaluate_binary_operation(string_view operation
     return json(*checked);
 }
 
+expected<void, string> validate_native_value(const nlohmann::json& value, bool allow_captured_payloads) {
+    std::vector<std::pair<const nlohmann::json*, std::size_t>> pending{{&value, 0}};
+    std::size_t nodes = 0;
+
+    while (!pending.empty()) {
+        const auto [item, depth] = pending.back();
+        pending.pop_back();
+
+        if (allow_captured_payloads && item->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES && experiment_input_matches(*item, "bytes")) {
+            continue;
+        }
+
+        const bool bytes = item->is_array() &&
+            item->size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES &&
+            experiment_input_matches(*item, "bytes");
+        const auto collection_limit = bytes ? MAXIMUM_NATIVE_BYTE_VALUE_BYTES : MAXIMUM_COLLECTION_ENTRIES;
+
+        if (++nodes > MAXIMUM_NATIVE_VALUE_NODES ||
+            depth > MAXIMUM_NATIVE_VALUE_DEPTH ||
+            (item->is_structured() && item->size() > collection_limit)) {
+            return unexpected("Native value exceeds nesting, node or collection limits.");
+        }
+
+        if (item->is_object()) {
+            for (const auto& [key, child] : item->items()) {
+                if (key.size() > 4096) {
+                    return unexpected("Native object keys exceed 4096 bytes.");
+                }
+
+                pending.emplace_back(&child, depth + 1);
+            }
+        } else if (item->is_array()) {
+            for (const auto& child : *item) {
+                pending.emplace_back(&child, depth + 1);
+            }
+        } else if (!item->is_null() && experiment_input_type(*item).empty()) {
+            return unexpected("Native value contains an unsupported, oversized or nonfinite scalar.");
+        }
+    }
+
+    try {
+        if (value.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+            return unexpected("Native value exceeds the 1 MiB input budget.");
+        }
+    } catch (const nlohmann::json::exception&) {
+        return unexpected("Native value contains invalid observation text.");
+    }
+
+    return {};
+}
+
 expected<nlohmann::json, string> evaluate_collection_operation(string_view operation, string_view type, string_view value_type, string_view output_type, nlohmann::json values, bool validate_only) {
     using nlohmann::json;
 
@@ -557,8 +608,8 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
         }
     }
 
-    if (result.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
-        return unexpected("Collection exceeds the 1 MiB value budget.");
+    if (const auto valid = validate_native_value(result, true); !valid) {
+        return unexpected(valid.error());
     }
 
     return result;
@@ -693,50 +744,7 @@ bool experiment_input_matches(const nlohmann::json& value, string_view type) {
 }
 
 expected<void, string> validate_experiment_native_value(const nlohmann::json& value) {
-    std::vector<std::pair<const nlohmann::json*, std::size_t>> pending{{&value, 0}};
-    std::size_t nodes = 0;
-
-    while (!pending.empty()) {
-        const auto [item, depth] = pending.back();
-        pending.pop_back();
-
-        const bool bytes = item->is_array() &&
-            item->size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES &&
-            experiment_input_matches(*item, "bytes");
-        const auto collection_limit = bytes ? MAXIMUM_NATIVE_BYTE_VALUE_BYTES : MAXIMUM_COLLECTION_ENTRIES;
-
-        if (++nodes > MAXIMUM_NATIVE_VALUE_NODES ||
-            depth > MAXIMUM_NATIVE_VALUE_DEPTH ||
-            (item->is_structured() && item->size() > collection_limit)) {
-            return unexpected("Native value exceeds nesting, node or collection limits.");
-        }
-
-        if (item->is_object()) {
-            for (const auto& [key, child] : item->items()) {
-                if (key.size() > 4096) {
-                    return unexpected("Native object keys exceed 4096 bytes.");
-                }
-
-                pending.emplace_back(&child, depth + 1);
-            }
-        } else if (item->is_array()) {
-            for (const auto& child : *item) {
-                pending.emplace_back(&child, depth + 1);
-            }
-        } else if (!item->is_null() && experiment_input_type(*item).empty()) {
-            return unexpected("Native value contains an unsupported, oversized or nonfinite scalar.");
-        }
-    }
-
-    try {
-        if (value.dump().size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
-            return unexpected("Native value exceeds the 1 MiB input budget.");
-        }
-    } catch (const nlohmann::json::exception&) {
-        return unexpected("Native value contains invalid observation text.");
-    }
-
-    return {};
+    return validate_native_value(value, false);
 }
 
 expected<string, string> experiment_collection_type(string_view operation, string_view input_type, string_view value_type) {
@@ -1052,7 +1060,7 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke, ExperimentEvaluation* progress) {
     using nlohmann::json;
 
     size_t nodes = 0;
@@ -1060,7 +1068,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
     const auto packet_input = [&](const json& value) -> expected<const json*, string> {
         const auto& name = value["packet"].get_ref<const string&>();
 
-        if (!experiment_name(name)) {
+        if (!experiment_name(name) && !name.starts_with("@")) {
             return unexpected("Invalid packet input name.");
         }
 
@@ -1073,7 +1081,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         return &found->second;
     };
 
-    const auto evaluate_value = [&](const auto& self, const json& value, unsigned depth, const string& path) -> expected<json, string> {
+    const auto evaluate_value = [&](const auto& self, const json& value, unsigned depth, const string& path, size_t first) -> expected<json, string> {
         if (++nodes > MAXIMUM_EXPRESSION_NODES || depth > MAXIMUM_EXPRESSION_DEPTH) {
             return unexpected("Input exceeds its nesting or operation limit.");
         }
@@ -1118,10 +1126,15 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
 
         if (value.size() == 2 && value.contains("access") && value.contains("input")) {
             auto parent = self(self, value["input"], depth + 1, path + "/input");
+
+            if (!parent) {
+                return unexpected(parent.error());
+            }
+
             auto key = self(self, value["access"], depth + 1, path + "/access");
 
-            if (!parent || !key) {
-                return unexpected(parent ? key.error() : parent.error());
+            if (!key) {
+                return unexpected(key.error());
             }
 
             if (validate_only && parent->is_null()) {
@@ -1151,7 +1164,8 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return unexpected("Missing property or invalid index " + key->dump() + ".");
         }
 
-        const bool fields = value.size() == 1 && value.contains("fields") && value["fields"].is_object();
+        const bool fields = value.contains("fields") && value["fields"].is_object() &&
+            (value.size() == 1 || (value.size() == 2 && value.contains("order")));
         const bool list = value.size() == 1 && value.contains("list") && value["list"].is_array();
         const bool call = value.size() == 2 && value.contains("invoke") && value["invoke"].is_string() &&
             value.contains("inputs") && value["inputs"].is_array();
@@ -1161,7 +1175,27 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             json result = fields ? json::object() : json::array();
             size_t bytes = 0;
 
-            for (const auto& [name, child] : value[key].items()) {
+            const auto& children = value[key];
+            const bool ordered = fields && value.contains("order");
+
+            if (ordered && (!value["order"].is_array() || value["order"].size() != children.size())) {
+                return unexpected("Invalid object field order.");
+            }
+
+            for (auto it = children.begin(); it != children.end(); ++it) {
+                string name = fields ? it.key() : std::to_string(result.size());
+
+                if (ordered) {
+                    const auto& field = value["order"][result.size()];
+
+                    if (!field.is_string() || !children.contains(field.get_ref<const string&>()) || result.contains(field.get_ref<const string&>())) {
+                        return unexpected("Invalid object field order.");
+                    }
+
+                    name = field.get<string>();
+                }
+
+                const auto& child = ordered ? children.at(name) : *it;
                 auto item = self(self, child, depth + 1, path + "/" + key + "/" + name);
 
                 if (!item) {
@@ -1182,6 +1216,11 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             }
 
             if (call) {
+                if (progress) {
+                    progress->completed.resize(first);
+                    throw ExperimentEvaluation::Call{&value, std::move(result)};
+                }
+
                 if (!invoke) {
                     return unexpected("Native function is unavailable here.");
                 }
@@ -1324,7 +1363,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
 
             const auto found = inputs.find("loop:" + name);
 
-            if (!experiment_name(name) ||
+            if ((!experiment_name(name) && !name.starts_with("@")) ||
                 found == inputs.end() ||
                 (port != "item" && port != "index")) {
                 return unexpected("Iteration values are available only inside their For each body.");
@@ -1561,6 +1600,10 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return evaluate_unary_operation(operation, *left, entity_reader);
         }
 
+        if (!validate_only && ((operation == "and" && *left == false) || (operation == "or" && *left == true))) {
+            return left;
+        }
+
         const expected<json, string> right = self(self, inputs[1], depth + 1, observer ? path + "/inputs/1" : path);
 
         if (!right) {
@@ -1575,7 +1618,26 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
     };
 
     const auto evaluate = [&](const auto& self, const json& value, unsigned depth, const string& path) -> expected<json, string> {
-        auto result = evaluate_value(self, value, depth, path);
+        const auto first = progress ? progress->cursor : 0;
+
+        if (progress && first < progress->completed.size() && progress->completed[first].expression == &value) {
+            auto& operand = progress->completed[progress->cursor++];
+
+            if (observer && operand.returned) {
+                observer(path, value, operand.result);
+                operand.returned = false;
+            }
+
+            return operand.result;
+        }
+
+        auto result = evaluate_value(self, value, depth, path, first);
+
+        if (progress) {
+            progress->completed.resize(first);
+            progress->completed.push_back({&value, result});
+            progress->cursor = first + 1;
+        }
 
         if (observer && !validate_only) {
             observer(path, value, result);
