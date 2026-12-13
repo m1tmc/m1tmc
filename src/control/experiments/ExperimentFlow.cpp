@@ -3,6 +3,7 @@
 #include "control/ExperimentFlow.hpp"
 
 #include "control/ExperimentScript.hpp"
+#include "control/ExperimentExpression.hpp"
 
 #include <charconv>
 #include <map>
@@ -22,7 +23,6 @@ namespace {
 constexpr size_t MAXIMUM_SOURCE_LINE_BYTES = 8192;
 constexpr size_t MAXIMUM_CONTROL_DEPTH = 8;
 constexpr unsigned int MAXIMUM_REPEAT_COUNT = 16;
-constexpr size_t MAXIMUM_CONDITION_CHARACTERS = 512;
 
 struct SourceBlock {
     size_t start;
@@ -73,7 +73,7 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         string extra;
         tokens >> action;
 
-        const bool large_value = blocks.empty() && (action == "javascript" || action == "store");
+        const bool large_value = blocks.empty() && (action == "javascript" || action == "store" || action == "let");
 
         if (line.size() > MAXIMUM_SOURCE_LINE_BYTES && !large_value) {
             return error("Line exceeds 8192 bytes.");
@@ -82,7 +82,29 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
         const size_t index = lines.size();
         lines.push_back({number, line});
 
+        const auto equals = line.find('=');
+
+        if (equals != string::npos && !line.substr(equals).starts_with("==")) {
+            const auto target = line.substr(0, line.find_first_of(" \t="));
+
+            if (experiment_name(target) && line.find_first_not_of(" \t", target.size()) == equals) {
+                lines.back().text = target + " " + line.substr(equals);
+                continue;
+            }
+        }
+
+        if (action == "endfunction") {
+            return error("Close a function with end.");
+        }
+
+        if (action == "function" && !blocks.empty()) {
+            return error("Declare functions at the top level.");
+        }
+
         if (action == "if" ||
+            action == "function" ||
+            action == "for" ||
+            action == "while" ||
             action == "if-input" ||
             action == "repeat" ||
             action == "foreach" ||
@@ -123,13 +145,23 @@ expected<void, string> read_source_lines(string_view text, vector<ExperimentSour
             }
 
             blocks.back().has_else = true;
-        } else if (action == "endif" ||
+        } else if (action == "end" ||
+            action == "endif" ||
             action == "endrepeat" ||
             action == "endfor" ||
             action == "endwhile") {
             string_view kind = "if";
 
-            if (action == "endrepeat") {
+            if (action == "end" && !blocks.empty()) {
+                kind = blocks.back().kind;
+                lines.back().text = "end" + string(kind);
+
+                if (kind == "foreach") {
+                    lines.back().text = "endfor";
+                }
+
+                lines[blocks.back().start].modern = true;
+            } else if (action == "endrepeat") {
                 kind = "repeat";
             } else if (action == "endfor") {
                 kind = "foreach";
@@ -201,63 +233,13 @@ bool append_expanded_lines(const vector<ExperimentSourceLine>& lines, const Repe
 }
 
 expected<bool, string> evaluate_experiment_condition(string_view expression, const ExperimentVariables& variables, bool validate_only) {
-    if (expression.size() > MAXIMUM_CONDITION_CHARACTERS) {
-        return unexpected("Condition exceeds 512 characters.");
+    const auto value = evaluate_experiment_expression(expression, variables, validate_only);
+
+    if (!value || !value->is_boolean()) {
+        return unexpected(value ? "Expected a boolean condition." : value.error());
     }
 
-    const auto start = expression.find_first_of("<>=!");
-
-    if (start == string_view::npos) {
-        return unexpected("Condition requires ==, !=, <, <=, > or >=.");
-    }
-
-    size_t count = 1;
-    if (start + 1 < expression.size() && expression[start + 1] == '=') {
-        count = 2;
-    }
-
-    const auto operation = expression.substr(start, count);
-
-    if (operation == "=" || operation == "!") {
-        return unexpected("Use == or != for equality.");
-    }
-
-    const auto left = evaluate_experiment_value(expression.substr(0, start), variables, validate_only);
-    const auto right = evaluate_experiment_value(expression.substr(start + count), variables, validate_only);
-
-    if (!left) {
-        return unexpected(left.error());
-    }
-
-    if (!right) {
-        return unexpected(right.error());
-    }
-
-    if (validate_only) {
-        return false;
-    }
-
-    if (operation == "==") {
-        return *left == *right;
-    }
-
-    if (operation == "!=") {
-        return *left != *right;
-    }
-
-    if (operation == "<") {
-        return *left < *right;
-    }
-
-    if (operation == "<=") {
-        return *left <= *right;
-    }
-
-    if (operation == ">") {
-        return *left > *right;
-    }
-
-    return *left >= *right;
+    return value->get<bool>();
 }
 
 expected<vector<ExperimentSourceLine>, string> expand_experiment_repeats(string_view text) {

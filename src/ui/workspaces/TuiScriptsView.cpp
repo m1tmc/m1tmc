@@ -185,6 +185,13 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
             page.primary.lines = access.trace();
         }
 
+        if (run && run->run_id == submitted_run && run->shown_values) {
+            for (const auto& [line, entry] : *run->shown_values) {
+                const auto display = entry->error.empty() ? entry->value.dump() : entry->error;
+                page.primary.lines.push_back("show [" + to_string(line) + "] " + terminal_text(display, 512) + (entry->truncated ? "..." : ""));
+            }
+        }
+
         if (page.primary.lines.empty()) {
             page.primary.lines = {community_messages().text("tui.scripts.no_execution_trace_retained")};
         }
@@ -308,7 +315,48 @@ void TuiScripts::render_buffer(TuiPage& page, size_t columns) {
         }
 
         const auto end = line.find_first_of(" \t", first);
-        page.primary.styles[row].push_back({first, (end == string::npos ? line.size() : end) - first, TuiTone::Type});
+        auto& styles = page.primary.styles[row];
+        styles.push_back({first, (end == string::npos ? line.size() : end) - first, TuiTone::Type});
+
+        for (auto offset = end; offset < line.size();) {
+            if (line[offset] == '"') {
+                const auto start = offset++;
+
+                while (offset < line.size()) {
+                    const char c = line[offset++];
+
+                    if (c == '"') {
+                        break;
+                    }
+
+                    if (c == '\\' && offset < line.size()) {
+                        ++offset;
+                    }
+                }
+
+                styles.push_back({start, offset - start, TuiTone::Value});
+                continue;
+            }
+
+            const auto start = offset;
+            offset = line.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", start);
+
+            if (start == offset) {
+                ++offset;
+                continue;
+            }
+
+            const auto token = string_view(line).substr(start, offset - start);
+
+            if (token == "each" || token == "in" || token == "and" || token == "or" || token == "not" ||
+                token == "limit" || token == "as" || token == "using") {
+                styles.push_back({start, token.size(), TuiTone::Type});
+            } else if (token == "true" || token == "false" || (token.front() >= '0' && token.front() <= '9')) {
+                styles.push_back({start, token.size(), TuiTone::Value});
+            } else if (offset < line.size() && line[offset] == '(') {
+                styles.push_back({start, token.size(), TuiTone::Field});
+            }
+        }
     }
 
     const auto& checked = analyze();

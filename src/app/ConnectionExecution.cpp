@@ -66,7 +66,19 @@ void ConnectionService::start_experiments() {
             return proxy ? proxy->set_network_delay(binding, c2s, s2c, std::move(valid)) : unexpected("Proxy stopped.");
         };
 
-        experiment = make_unique<ExperimentRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay);
+        const auto select_entities = [this](uint64_t session, std::string_view filter, std::string_view scope) {
+            if (!scope.empty()) {
+                const auto server = entity_alias_server(session);
+
+                if (!server || entity_alias_server_key(*server) != scope) {
+                    return EntitySnapshot{};
+                }
+            }
+
+            return entity_snapshot(session, filter, false, 2);
+        };
+
+        experiment = make_unique<ExperimentRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay, select_entities);
     }
 
     if (!proxy) {

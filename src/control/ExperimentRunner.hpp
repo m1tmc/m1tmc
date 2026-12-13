@@ -123,9 +123,10 @@ public:
     using CancelReplacement = std::function<void(std::uint64_t)>;
     using Session = std::function<std::optional<SessionSnapshot>(std::uint64_t)>;
     using Entity = std::function<std::optional<EntityRecord>(std::uint64_t, std::int32_t)>;
+    using Entities = std::function<EntitySnapshot(std::uint64_t, std::string_view, std::string_view)>;
     using World = std::function<std::shared_ptr<const WorldSnapshot>(std::uint64_t)>;
 
-    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {}, World world = {}, NetworkDelay network_delay = {});
+    ExperimentRunner(boost::asio::io_context& context, Send send, std::function<void(std::string)> output, Replace replace = {}, CancelReplacement cancel = {}, Session session = {}, Entity entity = {}, World world = {}, NetworkDelay network_delay = {}, Entities entities = {});
     ~ExperimentRunner();
 
     ExperimentRunner(const ExperimentRunner&) = delete;

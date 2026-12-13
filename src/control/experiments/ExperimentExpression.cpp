@@ -1,0 +1,680 @@
+#include "control/ExperimentExpression.hpp"
+
+#include "codec/FloatParsing.hpp"
+#include "control/PacketHex.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <set>
+#include <stdexcept>
+
+namespace m1tmc {
+
+using nlohmann::json;
+using std::string;
+using std::string_view;
+
+namespace {
+
+struct Operator {
+    string_view token;
+    unsigned precedence;
+    string_view operation;
+};
+
+constexpr Operator operators[] = {
+    {"or", 1, "or"},
+    {"and", 2, "and"},
+    {"==", 3, "equal"},
+    {"!=", 3, "not_equal"},
+    {"<=", 4, "less_equal"},
+    {">=", 4, "greater_equal"},
+    {"<", 4, "less"},
+    {">", 4, "greater"},
+    {"+", 5, "add"},
+    {"-", 5, "subtract"},
+    {"*", 6, "multiply"},
+    {"/", 6, "divide"},
+    {"%", 6, "remainder"}
+};
+
+bool identifier_character(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+bool collection_operation(string_view name) {
+    return name == "append" || name == "put" || name == "lookup" || name == "length" || name == "slice" || name == "replace";
+}
+
+}
+
+bool ExperimentExpression::requires_live_state(string_view operation) {
+    return operation == "entity_state" || operation == "resolve_entity";
+}
+
+bool ExperimentExpression::native_call(string_view name) {
+    return experiment_operation_unary(name) ||
+        collection_operation(name) ||
+        name == "concat" ||
+        name == "contains" ||
+        name == "bytes" ||
+        name == "range" ||
+        name == "index" ||
+        name == "persistent_entity" ||
+        name.starts_with("read_") ||
+        name.starts_with("lookup_");
+}
+
+ExperimentExpression::ExperimentExpression(string_view source, const ExperimentBindings& bindings, const std::map<string, ExperimentFunction>& functions)
+    : source(source), bindings(bindings), functions(functions) {}
+
+void ExperimentExpression::spaces() {
+    while (offset < source.size() && (source[offset] == ' ' || source[offset] == '\t')) {
+        ++offset;
+    }
+}
+
+void ExperimentExpression::error(const string& reason) const {
+    throw std::invalid_argument("At byte " + std::to_string(offset + 1) + " of the expression: " + reason);
+}
+
+bool ExperimentExpression::take(string_view token) {
+    spaces();
+    const auto rest = source.substr(offset);
+
+    if (!rest.starts_with(token)) {
+        return false;
+    }
+
+    if (identifier_character(token.back()) && rest.size() > token.size() && identifier_character(rest[token.size()])) {
+        return false;
+    }
+
+    offset += token.size();
+    return true;
+}
+
+void ExperimentExpression::require(string_view token) {
+    if (!take(token)) {
+        error("Expected '" + string(token) + "'.");
+    }
+}
+
+void ExperimentExpression::finish() {
+    spaces();
+
+    if (offset != source.size()) {
+        error("Unexpected token. Check the operator or closing delimiter.");
+    }
+}
+
+string ExperimentExpression::name() {
+    spaces();
+    const auto start = offset;
+
+    while (offset < source.size() && identifier_character(source[offset])) {
+        ++offset;
+    }
+
+    const string result(source.substr(start, offset - start));
+
+    if (!experiment_name(result)) {
+        error("Expected an ASCII name of 1 to 32 characters.");
+    }
+
+    return result;
+}
+
+string ExperimentExpression::type() {
+    auto result = name();
+
+    if (!experiment_input_placeholder(result)) {
+        error("Unknown type " + result + ".");
+    }
+
+    return result;
+}
+
+std::size_t ExperimentExpression::count() {
+    spaces();
+    std::size_t value = 0;
+    const auto parsed = std::from_chars(source.data() + offset, source.data() + source.size(), value);
+
+    if (parsed.ec != std::errc{}) {
+        error("Expected an unsigned integer.");
+    }
+
+    offset = parsed.ptr - source.data();
+    return value;
+}
+
+string ExperimentExpression::quoted() {
+    spaces();
+    const auto start = offset;
+    require("\"");
+
+    while (offset < source.size()) {
+        const auto c = source[offset++];
+
+        if (c == '"') {
+            auto value = json::parse(source.substr(start, offset - start), nullptr, false);
+
+            if (!value.is_string()) {
+                error("Invalid string or escape sequence.");
+            }
+
+            return value.get<string>();
+        }
+
+        if (c == '\\' && offset < source.size()) {
+            ++offset;
+        }
+    }
+
+    error("Unterminated string.");
+}
+
+json ExperimentExpression::expression(unsigned depth, unsigned precedence) {
+    if (depth > 16 || ++nodes > MAXIMUM_NATIVE_VALUE_NODES) {
+        error("Expression exceeds its nesting or operation limit.");
+    }
+
+    auto left = primary(depth);
+
+    while (true) {
+        if (take(".")) {
+            const auto field = name();
+            left = {{"access", field}, {"input", std::move(left)}};
+        } else if (take("[")) {
+            auto key = expression(depth + 1);
+            require("]");
+            left = {{"access", std::move(key)}, {"input", std::move(left)}};
+        } else {
+            break;
+        }
+
+        if (++depth > 16) {
+            error("Too many nested property accesses.");
+        }
+    }
+
+    unsigned chain = 0;
+
+    while (true) {
+        const auto found = std::ranges::find_if(operators, [&](const Operator& op) {
+            return op.precedence >= precedence && take(op.token);
+        });
+
+        if (found == std::end(operators)) {
+            return left;
+        }
+
+        if (++chain > 16) {
+            error("Too many nested operations.");
+        }
+
+        auto right = expression(depth + 1, found->precedence + 1);
+        left = {{"operation", found->operation}, {"inputs", json::array({std::move(left), std::move(right)})}};
+    }
+}
+
+json ExperimentExpression::primary(unsigned depth) {
+    if (take("(")) {
+        auto result = expression(depth + 1);
+        require(")");
+        return result;
+    }
+
+    for (const auto& [token, op] : {std::pair{"-", "negate"}, {"+", "positive"}, {"not", "not"}}) {
+        if (take(token)) {
+            auto operand = expression(depth + 1, 7);
+            const json unary{{"operation", op}, {"inputs", json::array({operand})}};
+
+            if (operand.is_number() && string_view(op) != "not") {
+                const auto literal = evaluate_experiment_input(unary, {});
+
+                if (!literal) {
+                    error(literal.error());
+                }
+
+                return *literal;
+            }
+
+            return unary;
+        }
+    }
+
+    if (take("[")) {
+        auto items = json::array();
+
+        if (!take("]")) {
+            do {
+                items.push_back(expression(depth + 1));
+            } while (take(","));
+
+            require("]");
+        }
+
+        if (experiment_list_literal(items)) {
+            return items;
+        }
+
+        return {{"list", std::move(items)}};
+    }
+
+    if (take("{")) {
+        auto fields = json::object();
+
+        if (!take("}")) {
+            do {
+                spaces();
+                auto key = source.substr(offset).starts_with('"') ? quoted() : name();
+
+                if (fields.contains(key)) {
+                    error("Duplicate property " + key + ".");
+                }
+
+                require(":");
+                fields[key] = expression(depth + 1);
+            } while (take(","));
+
+            require("}");
+        }
+
+        const bool constant = std::ranges::all_of(fields, [](const json& field) {
+            return !field.is_object() || field.contains("object") || field.contains("literal") || field.contains("bytes");
+        });
+
+        if (!constant) {
+            return {{"fields", std::move(fields)}};
+        }
+
+        for (auto& field : fields) {
+            if (field.is_object()) {
+                auto value = std::move(field.front());
+                field = std::move(value);
+            }
+        }
+
+        return {{"object", std::move(fields)}};
+    }
+
+    spaces();
+    const auto rest = source.substr(offset);
+
+    if (rest.empty() || rest.front() == ')' || rest.front() == ']' || rest.front() == '}') {
+        error("Expected a value.");
+    }
+
+    if (rest.front() == '"') {
+        return quoted();
+    }
+
+    if ((rest.front() >= '0' && rest.front() <= '9') || rest.front() == '.') {
+        const auto digits = rest.find_first_not_of("0123456789");
+
+        if (digits == string_view::npos || (rest[digits] != '.' && rest[digits] != 'e' && rest[digits] != 'E')) {
+            std::uint64_t number = 0;
+            const auto parsed = std::from_chars(rest.data(), rest.data() + rest.size(), number);
+
+            if (parsed.ec != std::errc{}) {
+                error("Integer literal exceeds 64 bits.");
+            }
+
+            offset += parsed.ptr - rest.data();
+            return number;
+        }
+
+        double number = 0;
+        const auto parsed = parse_float(rest.data(), rest.data() + rest.size(), number);
+
+        if (parsed.ec != std::errc{} || parsed.ptr == rest.data()) {
+            error("Invalid decimal literal.");
+        }
+
+        offset += parsed.ptr - rest.data();
+        return number;
+    }
+
+    const string id = name();
+
+    if (take("(")) {
+        return call(id, depth);
+    }
+
+    if (const auto found = bindings.find(id); found != bindings.end()) {
+        if (bindings.contains("call:" + id) && take(".")) {
+            return {{"call", id}, {"output", name()}};
+        }
+
+        return found->second;
+    }
+
+    if (id == "true" || id == "false") {
+        return id == "true";
+    }
+
+    if (id == "null") {
+        return {{"literal", nullptr}};
+    }
+
+    error("Unknown variable: " + id);
+}
+
+string ExperimentExpression::known_type(const json& expression) const {
+    if (expression.is_array() || expression.contains("list")) {
+        return "list";
+    }
+
+    if (expression.contains("bytes")) {
+        return "bytes";
+    }
+
+    if (expression.contains("invoke")) {
+        return functions.at(expression.at("invoke").get<string>()).result;
+    }
+
+    if (expression.contains("call")) {
+        const auto key = "call:" + expression.at("call").get<string>();
+        const auto port = expression.at("output").get<string>();
+
+        if (bindings.contains(key) && bindings.at(key).contains(port)) {
+            return bindings.at(key).at(port).get<string>();
+        }
+    }
+
+    if (expression.contains("collection")) {
+        const auto& operation = expression.at("collection");
+
+        if (operation == "lookup") {
+            return expression.at("valueType").get<string>();
+        }
+
+        if (operation == "length") {
+            return "number";
+        }
+
+        if (operation == "slice" || operation == "replace") {
+            return "bytes";
+        }
+
+        if (operation == "append") {
+            return "list";
+        }
+    }
+
+    if (expression.contains("type")) {
+        return expression.at("type").get<string>();
+    }
+
+    if (expression.contains("input") && expression.at("input").is_string()) {
+        const auto key = "type:" + expression.at("input").get<string>();
+
+        if (bindings.contains(key)) {
+            return bindings.at(key).get<string>();
+        }
+    }
+
+    if (expression.contains("object") || expression.contains("fields")) {
+        return "object";
+    }
+
+    return {};
+}
+
+json ExperimentExpression::call(const string& id, unsigned depth) {
+    if (id == "index") {
+        const auto item = name();
+        require(")");
+
+        if (!bindings.contains(item) || !bindings.at(item).contains("iteration")) {
+            error("index requires a current iteration variable.");
+        }
+
+        return {{"iteration", bindings.at(item).at("iteration")}, {"output", "index"}, {"type", "number"}};
+    }
+
+    if (id == "range") {
+        const auto length = count();
+        require(")");
+
+        if (length > MAXIMUM_COLLECTION_ENTRIES) {
+            error("A range has at most 1024 items.");
+        }
+
+        auto items = json::array();
+
+        for (std::size_t index = 0; index < length; ++index) {
+            items.push_back(index);
+        }
+
+        return items;
+    }
+
+    if (id == "bytes") {
+        const auto text = quoted();
+        require(")");
+        const auto data = parse_packet_hex(text);
+
+        if (!data || data->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+            error("Expected at most 4096 complete hexadecimal bytes.");
+        }
+
+        auto bytes = json::array();
+
+        for (const auto byte : *data) {
+            bytes.push_back(std::to_integer<unsigned>(byte));
+        }
+
+        return {{"bytes", std::move(bytes)}};
+    }
+
+    auto arguments = json::array();
+
+    if (!take(")")) {
+        do {
+            arguments.push_back(expression(depth + 1));
+        } while (take(","));
+
+        require(")");
+    }
+
+    if (const auto function = functions.find(id); function != functions.end()) {
+        if (arguments.size() != function->second.parameters.size()) {
+            error("Wrong number of arguments for " + id + ".");
+        }
+
+        for (std::size_t index = 0; index < arguments.size(); ++index) {
+            const auto& [parameter, expected] = function->second.parameters[index];
+            const auto actual = known_type(arguments[index]);
+
+            if (!actual.empty() && actual != "auto" && actual != expected) {
+                error(id + " expects " + expected + " for " + parameter + ".");
+            }
+        }
+
+        return {{"invoke", id}, {"inputs", std::move(arguments)}};
+    }
+
+    if (id.starts_with("read_")) {
+        if (arguments.size() != 2 || !arguments[1].is_string()) {
+            error("A typed read needs a value and a quoted property path.");
+        }
+
+        return {{"get", arguments[1]}, {"type", id.substr(5)}, {"input", arguments[0]}};
+    }
+
+    if (collection_operation(id) || id.starts_with("lookup_")) {
+        const auto lookup = id.starts_with("lookup_");
+        const auto kind = arguments.empty() ? string{} : known_type(arguments.front());
+
+        return {
+            {"collection", lookup ? "lookup" : id},
+            {"type", kind.empty() ? "auto" : kind},
+            {"valueType", lookup ? id.substr(7) : "auto"},
+            {"inputs", std::move(arguments)}
+        };
+    }
+
+    if (id == "concat" && std::ranges::any_of(arguments, [&](const auto& item) { return known_type(item) == "list"; })) {
+        error("Use append for a list. concat accepts strings or bytes.");
+    }
+
+    if (!native_call(id)) {
+        error("Unknown function: " + id);
+    }
+
+    return {{"operation", id}, {"inputs", std::move(arguments)}};
+}
+
+ExperimentFunction ExperimentExpression::signature() {
+    ExperimentFunction function;
+    function.name = name();
+
+    if (native_call(function.name) || functions.contains(function.name)) {
+        error("Function already defined: " + function.name);
+    }
+
+    std::set<string> names;
+    require("(");
+
+    if (!take(")")) {
+        do {
+            auto parameter = name();
+
+            if (!names.insert(parameter).second || names.size() > 16) {
+                error("Use up to 16 distinct parameter names.");
+            }
+
+            require(":");
+            function.parameters.emplace_back(parameter, type());
+        } while (take(","));
+
+        require(")");
+    }
+
+    require("->");
+    function.result = type();
+    finish();
+    return function;
+}
+
+json ExperimentExpression::javascript() {
+    auto inputs = json::object();
+    auto outputs = json::object();
+    require("(");
+
+    if (!take(")")) {
+        do {
+            const auto port = name();
+
+            if (inputs.contains(port)) {
+                error("Duplicate JavaScript input " + port + ".");
+            }
+
+            require(":");
+            const auto kind = type();
+            require("=");
+            auto value = expression();
+            const auto actual = known_type(value);
+
+            if (!actual.empty() && actual != "auto" && actual != kind) {
+                error("JavaScript input " + port + " expects " + kind + ".");
+            }
+
+            inputs[port] = {{"type", kind}, {"value", std::move(value)}};
+        } while (take(","));
+
+        require(")");
+    }
+
+    require("->");
+    require("(");
+
+    do {
+        const auto port = name();
+
+        if (outputs.contains(port)) {
+            error("Duplicate JavaScript output " + port + ".");
+        }
+
+        require(":");
+        outputs[port] = type();
+    } while (take(","));
+
+    require(")");
+    require("using");
+    auto function = quoted();
+    finish();
+
+    return {{"function", std::move(function)}, {"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}};
+}
+
+json ExperimentExpression::interception() {
+    require("as");
+    const auto input = name();
+    const auto decision = name();
+    const bool continuous = take("continuous");
+    ExperimentBindings scope{{input, {{"packet", input}}}};
+    ExperimentExpression body(source.substr(offset), scope, functions);
+
+    json rule{{"input", input}, {"decision", decision}, {"continuous", continuous}, {"condition", true}};
+
+    if (body.take("when")) {
+        rule["condition"] = body.expression();
+    }
+
+    if (body.take("payload")) {
+        rule["payload"] = body.expression();
+    }
+
+    while (body.take("set")) {
+        const auto field = body.quoted();
+        body.require("=");
+        rule["edits"].push_back({{"field", field}, {"value", body.expression()}});
+    }
+
+    body.finish();
+
+    const auto bind_bytes = [](const auto& self, json& value) -> void {
+        if (!value.is_structured()) {
+            return;
+        }
+
+        if (value.contains("collection") && value.at("type") == "auto") {
+            value["type"] = "bytes";
+        }
+
+        for (auto& child : value) {
+            self(self, child);
+        }
+    };
+
+    bind_bytes(bind_bytes, rule);
+    return rule;
+}
+
+std::expected<json, string> evaluate_experiment_expression(string_view text, const ExperimentVariables& variables, bool validate_only) {
+    if (text.size() > 512) {
+        return std::unexpected("Expression exceeds 512 characters.");
+    }
+
+    ExperimentBindings bindings;
+
+    for (const auto& [name, value] : variables) {
+        bindings[name] = {{"variable", name}};
+    }
+
+    try {
+        const std::map<string, ExperimentFunction> functions;
+        ExperimentExpression parser(text, bindings, functions);
+        const auto expression = parser.expression();
+        parser.finish();
+
+        return evaluate_experiment_input(expression, variables, validate_only);
+    } catch (const std::invalid_argument& error) {
+        return std::unexpected(error.what());
+    }
+}
+
+}

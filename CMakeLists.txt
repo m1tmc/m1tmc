@@ -291,6 +291,7 @@ add_library(m1tmc_workbench STATIC
     src/control/drafts/DraftWorkspace.cpp
     src/control/drafts/PacketDraftStore.cpp
     src/control/experiments/ExperimentEntityValue.cpp
+    src/control/experiments/ExperimentExpression.cpp
     src/control/experiments/ExperimentFlow.cpp
     src/control/experiments/ExperimentRegion.cpp
     src/control/experiments/ExperimentRunner.cpp

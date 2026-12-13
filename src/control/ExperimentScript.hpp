@@ -54,7 +54,11 @@ enum class ExperimentAction {
     EndForEach,
     While,
     EndWhile,
-    NetworkDelay
+    NetworkDelay,
+    Break,
+    Continue,
+    Return,
+    Show
 };
 
 struct ExperimentArgument {
@@ -89,6 +93,7 @@ struct ExperimentStep {
     std::optional<nlohmann::json> input = {};
     std::size_t maximum_items = 0;
     bool initialize = false;
+    std::size_t scope_end = 0;
 };
 
 struct ExperimentRegion {
@@ -108,7 +113,15 @@ struct ExperimentRegion {
     bool contains(const std::array<double, 3>& position) const;
 };
 
+struct ExperimentFunction {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> parameters;
+    std::string result;
+    std::vector<ExperimentStep> steps;
+};
+
 struct ExperimentScript {
+    std::map<std::string, ExperimentFunction> functions;
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
     std::string event_input;

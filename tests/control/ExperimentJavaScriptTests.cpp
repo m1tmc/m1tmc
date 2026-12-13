@@ -126,6 +126,37 @@ show-any string {"call":"finish","output":"message"}
     require(pending.trace && pending.trace->entries.size() == 1, "Later output must not mutate the accepted argument snapshot.");
 }
 
+void check_readable_calls() {
+    JavaScriptFixture fixture;
+    const string source = R"script(function twice(x: number) -> number
+    return x * 2
+end
+javascript calculate (data: object = {value: twice(20)}, raw: bytes = bytes("0002")) -> (result: number, ok: boolean) using "x => ({result: x.data.value + x.raw[1], ok: true})"
+show calculate.result
+show calculate.ok
+)script";
+    const auto started = fixture.runner.run(0, 772, source);
+    require(started.contains("started"), started);
+    fixture.finish();
+
+    const auto result = fixture.runner.snapshot();
+
+    require(
+        result.phase == ExperimentPhase::Completed &&
+        result.shown_values->at(5)->value == 42 &&
+        result.shown_values->at(6)->value == true &&
+        fixture.sent.empty(),
+        "Native calls, bytes, structured arguments and named JavaScript results must share execution."
+    );
+
+    JavaScriptFixture unsafe;
+    const auto refused = unsafe.runner.run(0, 772, R"script(javascript check (value: object = {ids: [9007199254740993]}) -> (ok: boolean) using "x => ({ok:true})")script");
+    require(refused.contains("started"), refused);
+    unsafe.finish();
+
+    require(unsafe.runner.snapshot().phase == ExperimentPhase::Failed && unsafe.runner.status().contains("exact numeric range"), "Nested integers must not silently lose precision in QuickJS.");
+}
+
 void check_typed_call_errors() {
     const string prefix = R"script(javascript check {"function":"x => ({ok:true})","outputs":{"ok":"boolean"},"inputs":)script";
 
@@ -293,6 +324,7 @@ void check_await_timeout_releases_prepared_javascript() {
 int main() {
     try {
         check_typed_local_calls();
+        check_readable_calls();
         check_typed_call_errors();
         check_sequential_calls_preserve_numeric_results_and_packet_order();
         check_invalid_results_and_rejections_suppress_later_sends();

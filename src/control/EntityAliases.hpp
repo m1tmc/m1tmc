@@ -43,6 +43,7 @@ private:
 };
 
 std::filesystem::path default_entity_aliases_path();
+std::optional<std::string> canonical_entity_uuid(std::string_view text);
 std::optional<std::string> entity_alias_server_key(const EntityAliasServer& server);
 
 }

@@ -23,6 +23,7 @@ bool experiment_entity_reference(const nlohmann::json& value) {
         value.value("kind", nlohmann::json{}) != "entity_reference" ||
         !value.contains("entityId") ||
         !value["entityId"].is_number_integer() ||
+        (value["entityId"].is_number_unsigned() && value["entityId"].get<std::uint64_t>() > std::numeric_limits<std::int32_t>::max()) ||
         value["entityId"] < std::numeric_limits<std::int32_t>::min() ||
         value["entityId"] > std::numeric_limits<std::int32_t>::max() ||
         !value.contains("localPlayer") ||

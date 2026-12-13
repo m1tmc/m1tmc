@@ -1,0 +1,44 @@
+#pragma once
+
+#include "control/ExperimentScript.hpp"
+
+namespace m1tmc {
+
+using ExperimentBindings = std::map<std::string, nlohmann::json>;
+
+class ExperimentExpression {
+public:
+    static bool native_call(std::string_view name);
+    static bool requires_live_state(std::string_view operation);
+
+    ExperimentExpression(std::string_view source, const ExperimentBindings& bindings, const std::map<std::string, ExperimentFunction>& functions);
+
+    nlohmann::json expression(unsigned depth = 0, unsigned precedence = 1);
+    std::string known_type(const nlohmann::json& expression) const;
+    ExperimentFunction signature();
+    nlohmann::json javascript();
+    nlohmann::json interception();
+    std::string name();
+    std::string type();
+    std::size_t count();
+    bool take(std::string_view token);
+    void require(std::string_view token);
+    void finish();
+    [[noreturn]] void error(const std::string& reason) const;
+
+private:
+    void spaces();
+    std::string quoted();
+    nlohmann::json primary(unsigned depth);
+    nlohmann::json call(const std::string& name, unsigned depth);
+
+    std::string_view source;
+    const ExperimentBindings& bindings;
+    const std::map<std::string, ExperimentFunction>& functions;
+    std::size_t offset = 0;
+    std::size_t nodes = 0;
+};
+
+std::expected<nlohmann::json, std::string> evaluate_experiment_expression(std::string_view text, const ExperimentVariables& variables, bool validate_only);
+
+}

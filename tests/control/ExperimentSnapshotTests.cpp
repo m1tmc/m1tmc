@@ -170,6 +170,7 @@ void check_live_entity_values() {
     binding.protocol_generation = 5;
     bool connected = true;
     unsigned reads = 0;
+    unsigned queries = 0;
     io_context context;
     ExperimentRunner runner(
         context, {}, {}, {}, {},
@@ -183,6 +184,20 @@ void check_live_entity_values() {
             const auto snapshot = tracker.snapshot("id:" + std::to_string(id), false, 1);
 
             return snapshot.entries.empty() ? std::nullopt : std::optional{snapshot.entries.front()};
+        },
+        {}, {},
+        [&](uint64_t number, std::string_view filter, std::string_view scope) {
+            require(number == 7, "Selection must retain the accepted session.");
+            ++queries;
+
+            if (!scope.empty() && scope != "example.org:25565") {
+                return m1tmc::EntitySnapshot{};
+            }
+
+            auto view = tracker.snapshot(filter, false, 2);
+            view.session = binding.identity;
+            view.protocol_generation = binding.protocol_generation;
+            return view;
         });
     const auto reference = [&](const m1tmc::EntityRecord& entity, bool local = false) {
         return json{
@@ -222,6 +237,27 @@ void check_live_entity_values() {
         "Compile/validation must require a connection without querying an entity."
     );
     require(!runner.run(0, 772, source).starts_with("Script started"), "Live reads cannot masquerade as local calculations.");
+
+    require(original.uuid.has_value(), "The spawn must expose an observed UUID.");
+    const auto selector = "persistent_entity(\"Example.org\", 25565, \"" + *original.uuid + "\")";
+    const auto query = "let target = resolve_entity(" + selector + ")\nlet seen = entity_state(target)\nshow seen.position[0]";
+    const auto prepared = m1tmc::parse_experiment_script(query);
+
+    require(prepared && m1tmc::experiment_requires_session(*prepared) && !queries, "Selector validation must remain inert.");
+    const auto resolved = run(query);
+    require(resolved.phase == ExperimentPhase::Completed && resolved.shown_values->at(3)->value == 10, resolved.message);
+
+    const auto dynamic = run("let live = resolve_entity(select_entity(\"id:42\"))\nshow entity_state(live).entityId");
+    require(dynamic.phase == ExperimentPhase::Completed && dynamic.shown_values->at(2)->value == 42, dynamic.message);
+
+    auto wrong_server = query;
+    wrong_server.replace(wrong_server.find("Example.org"), 11, "other.test");
+    require(run(wrong_server).message.contains("unavailable"), "An identical UUID on another server cannot satisfy selection.");
+    require(run("let found = resolve_entity(select_entity(\"id:777\"))\nshow found").message.contains("unavailable"), "Missing observations must be explicit.");
+    auto other = spawn(3, 11, 2);
+    other.original.payload[0] = std::byte{43};
+    tracker.record(other);
+    require(run("let found = resolve_entity(select_entity(\"uuid:0000\"))\nshow found").message.contains("Ambiguous"), "A selector matching multiple observations must never choose the first.");
 
     const auto first = run(source);
 
@@ -337,7 +373,21 @@ void check_live_entity_values() {
 
     require(run(source).phase == ExperimentPhase::Failed, "Removed entities must not resolve retained historical coordinates.");
 
+    require(run(query).message.contains("unavailable"), "A persistent selector must not return a removed entity.");
+
     tracker.record(spawn(5, 99));
+
+    const auto stale = run("let current = entity_state(" + reference(original).dump() + ")\nshow current");
+    require(stale.phase == ExperimentPhase::Failed && stale.message.contains("lifetime"), "Readable live references must reject a reused numeric ID.");
+
+    const auto refreshed = run(query);
+
+    require(
+        refreshed.phase == ExperimentPhase::Completed &&
+        refreshed.shown_values->at(3)->value == 99 &&
+        resolved.shown_values->at(3)->value == 10,
+        "An explicit new UUID lookup may observe a new lifetime without changing an earlier snapshot."
+    );
 
     require(run(source).phase == ExperimentPhase::Failed, "A new spawn reusing the numeric ID must not inherit an old reference.");
 

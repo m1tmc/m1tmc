@@ -12,6 +12,7 @@ namespace m1tmc {
 struct ExperimentSourceLine {
     std::size_t number;
     std::string text;
+    bool modern = false;
 };
 
 std::expected<std::vector<ExperimentSourceLine>, std::string> expand_experiment_repeats(std::string_view text);

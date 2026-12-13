@@ -4,6 +4,144 @@
 
 namespace m1tmc::test::experiments {
 
+void test_language() {
+    boost::asio::io_context context;
+    ExperimentRunner runner(context, {}, {});
+
+    const auto run = [&](const string& source) {
+        const auto start = runner.run(0, 772, source);
+        require(start.contains("started"), start);
+
+        context.restart();
+        context.run();
+        return runner.snapshot();
+    };
+
+    const auto clamped = run(R"(function clamp(value: number, minimum: number, maximum: number) -> number
+    if value < minimum
+        return minimum
+    end
+    if value > maximum
+        return maximum
+    end
+    return value
+end
+
+let values = [12, 48, 23, 71]
+let total = 0
+for each value in values
+    total = total + clamp(value, 0, 40)
+end
+show total
+)");
+
+    require(clamped.phase == ExperimentPhase::Completed && clamped.shown_values->at(16)->value == 115, "The clamp example must execute through the local runner.");
+
+    const auto structured = run(R"(function summarize(entries: list) -> object
+    let total = 0
+    for each entry: number in entries
+        if entry == 2
+            continue
+        end
+        if entry > 4
+            break
+        end
+        total = total + entry
+    end
+    return {total: total, data: [bytes("00ff"), {ok: true}]}
+end
+let total = 77
+let report = summarize([1, 2, 3, 5, 4])
+while total > 70 limit 5
+    total = total - 2
+    if total == 73
+        continue
+    end
+    let copy = total
+    if copy == 71
+        break
+    end
+end
+show {outer: total, sum: report.total, byte: report.data[0][1], ok: report.data[1].ok}
+)");
+
+    require(structured.phase == ExperimentPhase::Completed, structured.message);
+    const auto& report = structured.shown_values->begin()->second->value;
+    require(report["outer"] == 71 && report["sum"] == 4 && report["byte"] == 255 && report["ok"] == true, "Functions and loops must preserve locals, nested values, continue and break.");
+
+    const auto exact = run(R"(let id = integer("9007199254740993")
+show id + 2 * 3
+show to_string(18446744073709551615)
+show -9223372036854775808 < -42 and not false or false
+show 9 % 4 == 1 and id != 9007199254740992
+show [12, 48]
+show bytes("0c30")
+show 18446744073709551615 - (3 * 2)
+show range(5)
+)");
+    const auto& shown = *exact.shown_values;
+
+    require(
+        shown.at(2)->value.dump() == "9007199254740999" &&
+        shown.at(3)->value == "18446744073709551615" &&
+        shown.at(4)->value == true &&
+        shown.at(5)->value == true &&
+        shown.at(6)->type == "list" &&
+        shown.at(7)->type == "bytes" &&
+        shown.at(8)->value.dump() == "18446744073709551609" &&
+        shown.at(9)->value == nlohmann::json::array({0, 1, 2, 3, 4}),
+        "Exact integer arithmetic, operator precedence and declared byte and list kinds must survive evaluation."
+    );
+
+    const auto copies = run(R"(let original = {nested: [1, 2]}
+let changed = put(original, "nested", append(original.nested, 3))
+let count = 9
+if true
+    let count = length(changed.nested)
+    show count as number
+end
+count=count+1
+show {outer: count, before: original.nested, after: changed.nested}
+)");
+
+    require(copies.phase == ExperimentPhase::Completed, copies.message);
+    require(copies.shown_values->at(6)->value == 3, "The branch must see the shadowing local binding.");
+    const auto& result = copies.shown_values->at(9)->value;
+
+    require(
+        result["outer"] == 10 &&
+        result["before"] == nlohmann::json::array({1, 2}) &&
+        result["after"] == nlohmann::json::array({1, 2, 3}),
+        "Collection updates must return independent values and leave the outer variable in scope."
+    );
+
+    for (const auto* invalid : {
+        "break",
+        "continue",
+        "return 3",
+        "function bad(x: number) -> string\nreturn x\nend",
+        "function bad(x: number) -> number\nif x > 0\nreturn x\nend\nend",
+        "function bad() -> number\nsend c2s 52 0000\nreturn 1\nend",
+        "function bad() -> number\nreturn bad()\nend",
+        "if true\nlet hidden = 1\nend\nshow hidden",
+        "let n = 1\nn = false",
+        "missing = 1",
+        "let x = {name: 1, name: 2}",
+        "let x = 18446744073709551616",
+        "let x = range(1025)",
+        "for each n in [1]\nshow n"
+    }) {
+        const auto parsed = parse_experiment_script(string(invalid) + "\nshow 1");
+        require(!parsed && parsed.error().starts_with("Line "), invalid);
+    }
+
+    const auto overflow = run("let invalid = 18446744073709551615 + 1\nshow invalid");
+    require(overflow.phase == ExperimentPhase::Failed && overflow.failure_source_line == 1, "Integer overflow must stop the run at its source line.");
+
+    const auto limited = run("budget 2\nfunction twice(x: number) -> number\nreturn x * 2\nend\nlet n = twice(twice(2))\nshow n");
+    require(limited.phase == ExperimentPhase::Failed && limited.message.contains("budget"), "Nested calls must charge the caller's step budget.");
+}
+
 void test_parser() {
     const auto parsed = parse_experiment_script("\n send c2s 0x34 0005\r\nwait 25\nsend s2c 0x0a 0300\n");
 
@@ -221,6 +359,7 @@ int main() {
         test_packet_capture_edit_and_limits();
         test_buffer_run();
         test_parser();
+        test_language();
         test_local_execution();
         test_replacement_identity_deadline_and_framing();
         test_replacement_permission_isolation();

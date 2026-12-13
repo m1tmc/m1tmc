@@ -2,6 +2,7 @@
 
 #include "control/PacketReplacement.hpp"
 
+#include "control/ExperimentExpression.hpp"
 #include "control/ExperimentValue.hpp"
 
 #include <set>
@@ -95,7 +96,9 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
         unsigned nodes = 0;
         bool live_state = false;
         const auto validate_expression = [&](const auto& self, const json& expression, unsigned depth) -> bool {
-            if (expression.is_object() && expression.contains("operation") && expression["operation"] == "entity_state") {
+            if (expression.contains("operation") &&
+                expression["operation"].is_string() &&
+                ExperimentExpression::requires_live_state(expression["operation"].get_ref<const string&>())) {
                 live_state = true;
 
                 return false;

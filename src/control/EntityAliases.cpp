@@ -20,11 +20,7 @@ using std::string_view;
 using std::unexpected;
 using std::filesystem::path;
 
-namespace {
-
-constexpr size_t MAXIMUM_ALIAS_FILE_BYTES = 2 * 1024 * 1024;
-
-optional<string> canonical_uuid(string_view text) {
+optional<string> canonical_entity_uuid(string_view text) {
     if (text.size() != 36) {
         return {};
     }
@@ -54,6 +50,10 @@ optional<string> canonical_uuid(string_view text) {
 
     return nonzero ? optional<string>{result} : std::nullopt;
 }
+
+namespace {
+
+constexpr size_t MAXIMUM_ALIAS_FILE_BYTES = 2 * 1024 * 1024;
 
 bool valid_label(string_view label) {
     if (label.empty() || label.size() > MAXIMUM_ENTITY_ALIAS_BYTES || label.front() == ' ' || label.back() == ' ') {
@@ -140,7 +140,7 @@ expected<void, string> EntityAliases::load(path next_file) {
 
             const auto port = number.get<std::uint16_t>();
             const auto server = entity_alias_server_key({value.at("host").get<string>(), port});
-            const auto uuid = canonical_uuid(value.at("uuid").get<string>());
+            const auto uuid = canonical_entity_uuid(value.at("uuid").get<string>());
             const auto label = value.at("label").get<string>();
 
             if (!server || !uuid || !valid_label(label) || !loaded.emplace(Key{*server, *uuid}, label).second) {
@@ -159,7 +159,7 @@ expected<void, string> EntityAliases::load(path next_file) {
 
 optional<string> EntityAliases::find(const EntityAliasServer& server, string_view uuid) const {
     const auto scope = entity_alias_server_key(server);
-    const auto identity = canonical_uuid(uuid);
+    const auto identity = canonical_entity_uuid(uuid);
 
     if (!scope || !identity) {
         return {};
@@ -212,7 +212,7 @@ expected<void, string> EntityAliases::set(const EntityAliasServer& server, strin
     }
 
     const auto scope = entity_alias_server_key(server);
-    const auto identity = canonical_uuid(uuid);
+    const auto identity = canonical_entity_uuid(uuid);
 
     if (!scope || !identity) {
         return unexpected("Saving an alias requires a known server and a nonzero observed UUID.");
