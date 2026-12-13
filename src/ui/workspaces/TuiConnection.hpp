@@ -14,6 +14,7 @@
 #include <ftxui/screen/box.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -25,7 +26,7 @@ class TuiConnection {
 public:
     static constexpr std::size_t NAVIGATION_ROWS = 2;
 
-    explicit TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access = {});
+    explicit TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access = {}, std::function<void()> open_scripts = {});
     ~TuiConnection();
     void refresh(std::optional<SessionSnapshot> session = {}, std::size_t connections = 0);
     bool workspace_visible() const;
@@ -72,6 +73,7 @@ private:
     ftxui::Element screen_view();
 
     void select_page(Page destination);
+    void show_scripts();
     bool workbench_available() const;
 
     void start();
@@ -100,6 +102,7 @@ private:
     ProxySettings settings;
     ProxySettings initial_settings;
     TuiPreferencesAccess preferences_access;
+    std::function<void()> open_scripts;
     TuiPreferences preferences;
     TuiPreferences opened_preferences;
     std::optional<TuiPreferences> saved_preferences;
@@ -161,6 +164,7 @@ private:
     ftxui::Component help_button;
     ftxui::Component quit_button;
     ftxui::Component home_workbench_button;
+    ftxui::Component scripts_button;
     ftxui::Component settings_actions;
     ftxui::Component validate_button;
     ftxui::Component save_button;

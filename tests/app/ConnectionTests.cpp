@@ -360,9 +360,17 @@ void test_connection_keyboard_and_paste() {
     access.save = [](const ProxySettings&) -> expected<void, string> {
         return {};
     };
-    TuiConnection connection(access);
+    unsigned scripts = 0;
+    TuiConnection connection(access, {}, [&] { ++scripts; });
+    const auto home = connection.render(100, 28);
 
-    require(connection.render(100, 28).contains("Home"), "No-argument setup must initially show Home.");
+    require(home.contains("Home") && home.contains("F6 Scripts"), "Home must offer Scripts before opening a listener.");
+
+    connection.escape("\x1b[17~");
+    connection.refresh();
+
+    require(connection.workspace_visible() && scripts == 1 && starts == 0, "F6 must open the script workspace without starting a connection.");
+    connection.home();
 
     connection.key('\t');
     connection.key('\t');

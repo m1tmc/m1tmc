@@ -106,8 +106,8 @@ void TuiScripts::key(unsigned char value) {
         if (value == '\r' || value == '\n') {
             const auto values = parse_experiment_inputs(input);
 
-            if (!values || name_input.failed()) {
-                message = name_input.failed() ? name_input.error() : values.error();
+            if (!values || !name_input.ready()) {
+                message = !name_input.ready() ? name_input.error() : values.error();
                 message_error = true;
                 return;
             }
@@ -294,12 +294,14 @@ void TuiScripts::key(unsigned char value) {
 
 void TuiScripts::paste(unsigned char value) {
     if (naming || binding_inputs) {
-        name_input.insert(input, name_cursor, value, binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_CHARACTERS);
+        const auto limit = binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_CHARACTERS;
+        const auto lines = binding_inputs ? TuiTextLines::Whitespace : TuiTextLines::Single;
+        name_input.insert(input, name_cursor, value, limit, lines);
 
         if (name_input.failed()) {
             message = name_input.error();
         }
-    } else if (editing) {
+    } else if (editing && !discarding) {
         insert(value);
     }
 }
@@ -572,7 +574,7 @@ const expected<ExperimentScript, string>& TuiScripts::analyze() const {
 bool TuiScripts::can_run(bool running) const {
     const auto& script = analyze();
 
-    if (!script || !access.run || (script->handlers.empty() && !script->event_input.empty())) {
+    if (!text_input.ready() || !script || !access.run || (script->handlers.empty() && !script->event_input.empty())) {
         return false;
     }
 
@@ -607,6 +609,11 @@ void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
 
     if (file_view || trace_view) {
         message = community_messages().text("tui.scripts.open_the_script_buffer_before_running");
+        return;
+    }
+
+    if (!text_input.ready()) {
+        message = text_input.error();
         return;
     }
 

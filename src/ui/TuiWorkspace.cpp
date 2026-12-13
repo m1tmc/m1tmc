@@ -196,6 +196,10 @@ bool TuiWorkspace::input_active() const {
     }
 }
 
+void TuiWorkspace::open_scripts() {
+    select_page(Page::Scripts);
+}
+
 void TuiWorkspace::suspend() {
     context_menu.close();
     menu_binding.reset();

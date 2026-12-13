@@ -219,6 +219,7 @@ void TuiConnection::build_home() {
         },
         tui_button_style());
     quit_button = Button(community_messages().text("tui.connection.quit"), [this] { quit = true; }, tui_button_style());
+    scripts_button = Button(community_messages().text("tui.workspace.f6_scripts"), [this] { show_scripts(); }, tui_button_style());
     home_workbench_button = Button(community_messages().text("tui.connection.open_workbench"), [this] { select_page(Page::Workbench); }, tui_button_style());
 
     const auto can_start = [this] {
@@ -231,10 +232,10 @@ void TuiConnection::build_home() {
     auto stop_control = Maybe(stop_button, can_stop);
     auto disabled_start = Maybe(unavailable(community_messages().text("tui.connection.start_disabled")), [this, can_start] { return current.state == ProxyConnectionState::Stopped && !can_start(); });
     auto workbench = Maybe(home_workbench_button, [this] { return workbench_available(); });
-    auto disabled_workbench = Maybe(unavailable(community_messages().text("tui.connection.open_workbench")), [this] { return !workbench_available(); });
-    auto primary = Horizontal({start_control, disabled_start, stop_control, workbench, disabled_workbench, settings_button});
+    auto scripts = Maybe(scripts_button, [this] { return open_scripts && !workbench_available(); });
+    auto primary = Horizontal({start_control, disabled_start, stop_control, workbench, scripts, settings_button});
 
-    auto primary_view = Renderer(primary, [this, can_start, disabled_start, disabled_workbench] {
+    auto primary_view = Renderer(primary, [this, can_start, disabled_start] {
         vector<Component> buttons;
         vector<string> labels;
 
@@ -246,8 +247,14 @@ void TuiConnection::build_home() {
             labels.push_back(community_messages().text("tui.connection.f12_stop"));
         }
 
-        buttons.push_back(workbench_available() ? home_workbench_button : disabled_workbench);
-        labels.push_back(community_messages().text("tui.connection.open_workbench"));
+        if (workbench_available()) {
+            buttons.push_back(home_workbench_button);
+            labels.push_back(community_messages().text("tui.connection.open_workbench"));
+        } else if (open_scripts) {
+            buttons.push_back(scripts_button);
+            labels.push_back(community_messages().text("tui.workspace.f6_scripts"));
+        }
+
         buttons.push_back(settings_button);
         labels.push_back(community_messages().text("tui.connection.configure"));
 

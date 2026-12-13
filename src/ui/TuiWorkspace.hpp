@@ -35,6 +35,7 @@ public:
     void set_preferences_file(std::filesystem::path file);
     TuiPreferencesAccess preferences_access();
     void cancel_drag();
+    void open_scripts();
     void suspend();
     void reset_connection();
     void refresh();

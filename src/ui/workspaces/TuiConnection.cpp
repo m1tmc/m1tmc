@@ -63,8 +63,8 @@ bool TuiConnection::active_settings_match(const ProxySettings& left, const Proxy
         left.capture_maximum_bytes == right.capture_maximum_bytes;
 }
 
-TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access)
-    : access(std::move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(std::move(preferences_access)), notice(this->access.message) {
+TuiConnection::TuiConnection(ProxyConnectionAccess access, TuiPreferencesAccess preferences_access, std::function<void()> open_scripts)
+    : access(std::move(access)), settings(this->access.settings), initial_settings(settings), preferences_access(std::move(preferences_access)), open_scripts(std::move(open_scripts)), notice(this->access.message) {
     captures = std::make_unique<TuiCaptureFiles>(CaptureInspectionOptions{}, true);
     notice_error = !notice.empty();
 
@@ -604,6 +604,7 @@ void TuiConnection::refresh(std::optional<SessionSnapshot> selected_session, siz
         notice_error = snapshot.state == ProxyConnectionState::Stopped && snapshot.message != "Proxy stopped.";
     }
 
+    const bool was_listening = workbench_available();
     current = snapshot;
 
     if (current.state == ProxyConnectionState::Stopped) {
@@ -615,7 +616,7 @@ void TuiConnection::refresh(std::optional<SessionSnapshot> selected_session, siz
         open_when_ready = false;
     }
 
-    if (page == Page::Workbench && !workbench_available()) {
+    if (page == Page::Workbench && was_listening && !workbench_available()) {
         home();
     }
 }
@@ -625,7 +626,16 @@ bool TuiConnection::workbench_available() const {
 }
 
 bool TuiConnection::workspace_visible() const {
-    return page == Page::Workbench && workbench_available();
+    return page == Page::Workbench;
+}
+
+void TuiConnection::show_scripts() {
+    if (page != Page::Home || !open_scripts) {
+        return;
+    }
+
+    page = Page::Workbench;
+    open_scripts();
 }
 
 void TuiConnection::select_page(Page destination) {
@@ -763,6 +773,8 @@ void TuiConnection::move_focus(bool reverse) {
 
         if (workbench_available()) {
             controls.push_back(home_workbench_button);
+        } else if (open_scripts) {
+            controls.push_back(scripts_button);
         }
 
         controls.insert(controls.end(), {settings_button, capture_button, help_button, quit_button});
@@ -854,7 +866,9 @@ void TuiConnection::mouse_event(string_view sequence) {
 }
 
 void TuiConnection::escape(string_view sequence) {
-    if (page == Page::Capture) {
+    if (page == Page::Home && sequence == "\x1b[17~") {
+        show_scripts();
+    } else if (page == Page::Capture) {
         captures->escape(sequence);
     } else if (sequence == "\x1b[Z") {
         move_focus(true);

@@ -533,7 +533,9 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
         };
         preferences.file = default_tui_preferences_path();
 
-        state->connection = make_unique<TuiConnection>(std::move(connection), std::move(preferences));
+        state->connection = make_unique<TuiConnection>(std::move(connection), std::move(preferences), [owner = state.get()] {
+            owner->workspace->open_scripts();
+        });
     }
 
     state->initialize();

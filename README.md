@@ -91,7 +91,7 @@ When the session reaches **Play**, open **F1 Packets** to see the live stream. Y
 There's more under the other tabs:
 
 - **F5 Server:** investigate observed server details, commands, channels and supporting packet evidence.
-- **F6 Scripts:** write and run [local calculations and packet scripts](SCRIPTING.md) with explicit execution controls.
+- **F6 Scripts:** open Scripts from Home to paste and run a local program. Packet scripts need a compatible connection.
 - **F7 Runs:** manage saved experiments, variants, results and comparisons.
 - **F8 Status and F9 Logs:** inspect connection and capture health, diagnostics and operational events.
 

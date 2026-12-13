@@ -156,18 +156,26 @@ void test_script_workspace() {
         const string program = "protocol 772\ninput initial number\nstate count: number = initial\nevery 5ms as a_tick policy queue limit 1\n    count = count + 1\n    show count as number\nend\n";
 
         for (char ch : program) {
+            if (ch == '\n') {
+                scripts.paste('\r');
+            }
+
             scripts.paste(ch);
         }
 
+        require(scripts.copy_selection() == program, "Windows paste must preserve each newline and the original indentation exactly once.");
         require(!runner.snapshot().run_id, "Pasting generated source cannot enable a listener.");
         scripts.key(7);
         scripts.paste('t');
         scripts.key('\r');
         require(scripts.input_active() && !runner.snapshot().run_id, "Save and run waits for declared inputs.");
 
-        for (char ch : string(R"({"initial":7})")) {
-            scripts.paste(ch);
-        }
+        m1tmc::test::paste_text(scripts, string("{\"initial\":1\n2}"));
+        scripts.key('\r');
+        require(scripts.input_active() && !runner.snapshot().run_id, "A line break cannot join two JSON numbers into a different input.");
+
+        scripts.key(21);
+        m1tmc::test::paste_text(scripts, string("{\r\n    \"initial\": 7\r\n}"));
 
         scripts.key('\r');
         context.run_for(std::chrono::milliseconds(200));
@@ -178,9 +186,21 @@ void test_script_workspace() {
         scripts.key('n');
         const string exported = "protocol 772\nstate count: number = 1\nevery 20ms as a_tick policy queue limit 2\n    count = (count + 1)\n    show count as number\nend\n";
         m1tmc::test::paste_text(scripts, exported);
-        scripts.key(7);
+        scripts.key(19);
         scripts.paste('v');
         scripts.key('\r');
+        scripts.paste(0xc3);
+        scripts.key(7);
+
+        require(runner.snapshot().run_id == result.run_id, "An incomplete pasted UTF-8 character must block execution even when the visible prefix matches the saved file.");
+
+        scripts.key(18);
+        scripts.key(5);
+        scripts.key('f');
+        scripts.key('\r');
+        require(scripts.copy_selection() == exported && runner.snapshot().run_id == result.run_id, "Opening the saved export must retain its source without running it.");
+
+        scripts.key('r');
         context.restart();
         context.run_for(std::chrono::milliseconds(400));
 
