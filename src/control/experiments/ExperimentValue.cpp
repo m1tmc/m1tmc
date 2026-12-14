@@ -1079,7 +1079,7 @@ expected<string, string> experiment_operation_type(string_view operation, string
     return unexpected("Unsupported operation or operand type.");
 }
 
-expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentVariables& variables, bool validate_only, const ExperimentInputs& inputs, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke, ExperimentEvaluation* progress, ExperimentWork* work) {
+expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json& expression, const ExperimentInputs& inputs, bool validate_only, const ExperimentInputObserver& observer, const ExperimentEntityReader& entity_reader, const ExperimentFunctionCall& invoke, ExperimentEvaluation* progress, ExperimentWork* work) {
     using nlohmann::json;
 
     ExperimentWork local_work;
@@ -1142,7 +1142,7 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
         }
 
         if (!value.is_object()) {
-            return unexpected("Input requires a scalar, list literal, numeric variable, or native operation.");
+            return unexpected("Input requires a scalar, list literal, binding or native operation.");
         }
 
         if (value.size() == 1 && value.contains("literal") && value["literal"].is_null()) {
@@ -1512,27 +1512,6 @@ expected<nlohmann::json, string> evaluate_experiment_input(const nlohmann::json&
             return result;
         }
 
-        if (value.size() == 1 && value.contains("numeric") && value["numeric"].is_string()) {
-            const auto number = evaluate_experiment_value(value["numeric"].get_ref<const string&>(), variables, validate_only, work);
-
-            if (!number) {
-                return unexpected(number.error());
-            }
-
-            return json(*number);
-        }
-
-        if (value.size() == 1 &&
-            value.contains("variable") &&
-            value["variable"].is_string()) {
-            const auto found = variables.find(value["variable"].get<string>());
-
-            if (found == variables.end()) {
-                return unexpected("Unknown input variable.");
-            }
-            return json(found->second);
-        }
-
         if (value.size() != 2 ||
             !value.contains("operation") ||
             !value["operation"].is_string() ||
@@ -1689,16 +1668,6 @@ bool experiment_name(string_view name) {
     }
 
     return std::all_of(name.begin(), name.end(), name_character);
-}
-
-expected<double, string> evaluate_experiment_value(string_view expression, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work) {
-    const auto result = evaluate_experiment_expression(expression, variables, validate_only, work);
-
-    if (!result || !result->is_number()) {
-        return unexpected(result ? "Expected a numeric expression." : result.error());
-    }
-
-    return bounded_value(result->get<double>());
 }
 
 string experiment_number_text(const json& number) {

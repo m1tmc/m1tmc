@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "ExperimentTestSupport.hpp"
 #include "CaptureEntityTestSupport.hpp"
 #include "TestSupport.hpp"
 #include "WorldFixtureSupport.hpp"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 
 namespace {
 
@@ -36,7 +38,7 @@ void check_delivery_and_restart() {
             return ++sequence;
         },
         [](const string&) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(!runner.snapshot().active() && runner.snapshot().phase == ExperimentPhase::Idle, "A new runner must have an idle typed snapshot.");
 
@@ -126,7 +128,7 @@ void check_wait_timeout_and_replacement_stop() {
         },
         [&](auto) {
             ++cancelled;
-        });
+        }, m1tmc::test::experiments::play_session);
     runner.run(7, 772, "await c2s 0x34 100\nsend c2s 0x34 0000");
     context.run_for(milliseconds(5));
 
@@ -211,10 +213,10 @@ void check_live_entity_values() {
         };
     };
     const auto expression = [&](const json& ref) {
-        return json{{"operation", "entity_state"}, {"inputs", json::array({json{{"object", ref}}})}};
+        return "entity_state(" + ref.dump() + ")";
     };
-    const auto program = [&](const json& value, const string& type = "object") {
-        return "protocol 772\nstore result " + type + " " + value.dump() + "\nshow-any " + type + " " + json{{"state", "result"}, {"type", type}}.dump() + "\n";
+    const auto program = [&](const string& value, const string& type = "object") {
+        return "protocol 772\nlet result: " + type + " = " + value + "\nshow result\n";
     };
     const auto run = [&](const string& source) {
         context.restart();
@@ -226,8 +228,8 @@ void check_live_entity_values() {
         return runner.snapshot();
     };
     const auto state = expression(reference(original));
-    const auto position = json{{"get", "/position/0"}, {"type", "number"}, {"input", state}};
-    const auto source = program(json{{"operation", "add"}, {"inputs", json::array({position, 5})}}, "number");
+    const auto position = state + ".position[0]";
+    const auto source = program(position + " + 5", "number");
     const auto parsed = m1tmc::parse_experiment_script(source);
 
     require(
@@ -296,11 +298,11 @@ show observe()
     );
 
     const auto before_branch = reads;
-    const auto unvisited = run("protocol 772\nstore result number 0\nif 0 == 1\nstore result number " + position.dump() + "\nendif\nshow-any number 1\n");
+    const auto unvisited = run("protocol 772\nlet result = 0\nif false\nresult = " + position + "\nend\nshow 1\n");
 
     require(unvisited.phase == ExperimentPhase::Completed && reads == before_branch, "Unvisited branches must not query live entities or evaluate unused native dependencies.");
 
-    const auto event_source = string("protocol 772\nevent-packet packet\n") + source.substr(source.find('\n') + 1);
+    const auto event_source = string("protocol 772\non packet clientbound as packet\n") + source.substr(source.find('\n') + 1) + "end\n";
     m1tmc::ExperimentEventInvocation invocation{std::make_shared<m1tmc::ExperimentEventState>(), spawn(3, 10)};
     invocation.packet.protocol_generation = 5;
     invocation.packet.origin = m1tmc::PlayPacketOrigin::Received;
@@ -330,13 +332,13 @@ show observe()
         "Local-player references must resolve observed identity rather than a fixed entity ID."
     );
 
-    const auto missing = run(program(json{{"get", "/position"}, {"type", "list"}, {"input", expression(reference(*local, true))}}, "list"));
+    const auto missing = run(program(expression(reference(*local, true)) + ".position", "list"));
 
-    require(missing.phase == ExperimentPhase::Failed && missing.message.find("/position") != string::npos, "Unobserved positions must fail explicitly rather than returning zero or empty coordinates.");
+    require(missing.phase == ExperimentPhase::Failed && missing.message.contains("\"position\""), "Unobserved positions must fail explicitly rather than returning zero or empty coordinates. " + missing.message);
 
-    const auto rotation = run(program(json{{"get", "/rotation"}, {"type", "object"}, {"input", state}}));
+    const auto rotation = run(program(state + ".rotation"));
 
-    require(rotation.phase == ExperimentPhase::Failed && rotation.message.find("/rotation") != string::npos, "Unsupported fields must fail at their actual native Read value consumer.");
+    require(rotation.phase == ExperimentPhase::Failed && rotation.message.contains("\"rotation\""), "Unsupported fields must fail at their actual native Read value consumer. " + rotation.message);
 
     auto wrong = reference(original);
     wrong["world"] = "999";
@@ -371,8 +373,7 @@ show observe()
 
     require(reads == before_stop && runner.snapshot().phase == ExperimentPhase::Stopped, "Cancellation must prevent deferred entity reads and observations.");
 
-    auto replay = *parsed;
-    replay.event_input = "packet";
+    const auto replay = *m1tmc::parse_experiment_script(event_source);
 
     require(!ExperimentRunner::validate_recorded(replay), "Offline replay must explicitly reject live entity state without invoking a reader.");
 
@@ -463,7 +464,13 @@ show observe()
 }
 
 int main() {
-    check_live_entity_values();
-    check_delivery_and_restart();
-    check_wait_timeout_and_replacement_stop();
+    try {
+        check_live_entity_values();
+        check_delivery_and_restart();
+        check_wait_timeout_and_replacement_stop();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+
+        return 1;
+    }
 }

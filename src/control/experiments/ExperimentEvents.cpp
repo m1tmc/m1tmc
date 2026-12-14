@@ -21,13 +21,7 @@ bool experiment_accepts_observation_session(const ExperimentScript& script) {
         return false;
     }
 
-    const bool spatial = std::ranges::all_of(script.handlers, [](const auto& handler) {
-        return handler.kind == ExperimentEventKind::Region || handler.kind == ExperimentEventKind::Entity;
-    });
-
-    const bool observes = spatial || !script.datasets.empty() || !script.temporal.empty() || !script.webhooks.empty();
-
-    return observes && script.handlers.front().state == ProtocolState::Play && !find_experiment_step(script, [](const auto& step) {
+    return script.handlers.front().state == ProtocolState::Play && !find_experiment_step(script, [](const auto& step) {
         return step.action == ExperimentAction::NetworkDelay || step.action == ExperimentAction::Await;
     });
 }

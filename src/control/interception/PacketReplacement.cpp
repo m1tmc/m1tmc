@@ -183,7 +183,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             inputs.emplace(rule.input, std::move(*packet));
         }
 
-        const auto condition = evaluate_experiment_input(rule.condition, {}, false, inputs);
+        const auto condition = evaluate_experiment_input(rule.condition, inputs, false);
 
         if (!condition || !condition->is_boolean()) {
             fail(condition ? "Interception condition must be boolean" : condition.error());
@@ -199,7 +199,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         }
 
         if (decision == "modify" && rule.payload) {
-            const auto payload = evaluate_experiment_input(*rule.payload, {}, false, inputs);
+            const auto payload = evaluate_experiment_input(*rule.payload, inputs, false);
 
             if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_PAYLOAD_BYTES) {
                 fail(payload ? "Raw Modify requires Bytes within 4 KiB" : payload.error());
@@ -217,7 +217,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             vector<PacketFieldAssignment> assignments;
 
             for (const auto& edit : rule.edits) {
-                auto value = evaluate_experiment_input(edit.value, {}, false, inputs);
+                auto value = evaluate_experiment_input(edit.value, inputs, false);
 
                 if (!value) {
                     fail(value.error());

@@ -22,6 +22,10 @@ using std::string;
 using std::string_view;
 using std::uint64_t;
 
+inline SessionSnapshot play_session(uint64_t number) {
+    return {number, ProtocolState::Play, 772, true, true};
+}
+
 struct ScriptFileFixture {
     string source;
     std::filesystem::path path = std::filesystem::temp_directory_path() / ("m1tmc-experiment-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".m1t");
@@ -40,6 +44,8 @@ struct ScriptFileFixture {
 
 inline PlayPacketEvent slot_event() {
     m1tmc::PlayPacketEvent event;
+    event.origin = PlayPacketOrigin::Received;
+    event.protocol_generation = 0;
     event.sequence = 123;
     event.original.context = {MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     event.original.identifier = 52;
@@ -50,6 +56,7 @@ inline PlayPacketEvent slot_event() {
 
 void test_parser();
 void test_local_execution();
+void test_event_cooldown();
 void test_event_programs();
 void test_function_packets();
 void test_entity_programs();

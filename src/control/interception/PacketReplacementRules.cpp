@@ -179,7 +179,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
         }
 
         const ExperimentInputs inputs{{rule.input, json::object()}};
-        const auto condition = evaluate_experiment_input(rule.condition, {}, true, inputs);
+        const auto condition = evaluate_experiment_input(rule.condition, inputs, true);
 
         if (!condition || !condition->is_boolean()) {
             return unexpected(condition ? "Interception condition must be boolean." : condition.error());
@@ -194,7 +194,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
                 return unexpected("Inline assignments share the 64-expression and depth-8 limits.");
             }
 
-            const auto replacement = evaluate_experiment_input(edit.value, {}, true, inputs);
+            const auto replacement = evaluate_experiment_input(edit.value, inputs, true);
 
             if (!replacement || (!replacement->is_number() && !replacement->is_boolean() && !replacement->is_string())) {
                 return unexpected(replacement ? "Modify requires a number, boolean or string field value." : replacement.error());
@@ -210,7 +210,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
                 return unexpected("Raw payloads share the 64-expression and depth-8 limits.");
             }
 
-            const auto payload = evaluate_experiment_input(*rule.payload, {}, true, inputs);
+            const auto payload = evaluate_experiment_input(*rule.payload, inputs, true);
 
             if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
                 return unexpected(payload ? "Raw Modify requires Bytes within 4096 bytes." : payload.error());

@@ -42,7 +42,6 @@ enum class ExperimentAction {
     Set,
     SetValue,
     Capture,
-    Let,
     If,
     Else,
     Replace,
@@ -94,7 +93,6 @@ struct ExperimentStep {
     bool recover_wait = false;
     std::optional<nlohmann::json> input = {};
     std::size_t maximum_items = 0;
-    bool initialize = false;
     std::size_t scope_end = 0;
     std::optional<nlohmann::json> filter;
     bool tolerate_missing = false;
@@ -156,13 +154,14 @@ struct ExperimentScript {
     std::map<std::string, ExperimentFunction> functions;
     std::int32_t protocol_version = MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
     std::vector<ExperimentStep> steps;
-    std::string event_input;
-    std::optional<ExperimentRegion> region;
     std::size_t sends = 0;
     std::uint64_t duration_ms = 0;
     std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;
-    std::map<std::size_t, std::pair<std::string, nlohmann::json>> observations;
     std::map<std::string, std::string> input_types;
+
+    const ExperimentRegion* single_region() const {
+        return handlers.size() == 1 && handlers.front().region ? &*handlers.front().region : nullptr;
+    }
 };
 
 std::expected<ExperimentRegion, std::string> parse_experiment_region(const nlohmann::json& value);

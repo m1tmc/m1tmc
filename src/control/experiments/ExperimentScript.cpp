@@ -131,7 +131,7 @@ void collect_references(const json& expression, std::set<string>& references) {
         return;
     }
 
-    for (const auto* key : {"state", "variable", "iteration"}) {
+    for (const auto* key : {"state", "iteration"}) {
         if (expression.contains(key) && expression.at(key).is_string()) {
             references.insert(expression.at(key).get<string>());
         }
@@ -149,7 +149,6 @@ expected<void, string> validate_webhook_values(const vector<ExperimentStep>& ste
 
     for (const auto& step : steps) {
         if (!step.input || (step.action != ExperimentAction::Store &&
-            step.action != ExperimentAction::Let &&
             step.action != ExperimentAction::ForEach &&
             step.action != ExperimentAction::Temporal)) {
             continue;
@@ -195,6 +194,7 @@ expected<void, string> validate_webhook_values(const vector<ExperimentStep>& ste
 
 constexpr size_t maximum_templates = 32;
 constexpr size_t maximum_variables = 32;
+constexpr size_t maximum_repeat_count = 16;
 constexpr size_t maximum_sends = 64;
 constexpr uint64_t maximum_duration_ms = 60000;
 
@@ -285,7 +285,7 @@ public:
             }
 
             if (action == "on" || action == "every") {
-                if (script.handlers.empty() && (!script.event_input.empty() || script.steps.size() != states || !script.observations.empty())) {
+                if (script.handlers.empty() && script.steps.size() != states) {
                     throw std::invalid_argument("Put only declarations before event handlers.");
                 }
 
@@ -303,17 +303,16 @@ public:
                 throw std::invalid_argument("Put commands inside an event handler.");
             }
 
-            if (handler && (action == "protocol" || action == "input" || action == "budget" || action == "event-packet" ||
-                    action == "event-region" || action == "show-any" || action == "replace-next" || action == "intercept")) {
-                throw std::invalid_argument("Headers, legacy observations and interception rules cannot occur inside a handler.");
+            if (handler && (action == "protocol" || action == "input" || action == "budget" || action == "replace-next" || action == "intercept")) {
+                throw std::invalid_argument("Headers and interception rules cannot occur inside a handler.");
             }
 
-            if (action == "state" && (handler || function || !scopes.empty() || script.steps.size() != states || !script.event_input.empty())) {
+            if (action == "state" && (handler || function || !scopes.empty() || script.steps.size() != states)) {
                 throw std::invalid_argument("Declare shared state before event handlers.");
             }
 
             if (action == "dataset") {
-                if (handler || function || !script.steps.empty() || !script.observations.empty() || script.datasets.size() >= 8) {
+                if (handler || function || !script.steps.empty() || script.datasets.size() >= 8) {
                     throw std::invalid_argument("Declare up to eight datasets before the program body.");
                 }
 
@@ -358,17 +357,12 @@ public:
                 continue;
             }
 
-            if (function && (action == "intercept" || action == "input" || action == "protocol" ||
-                action == "budget" || action == "show-any" || action == "event-packet" || action == "event-region" ||
-                action == "store" || action == "initialize-state" || action == "let-input" || action == "set-input" ||
-                action == "if-input" || action == "while-input" || action == "foreach")) {
+            if (function && (action == "intercept" || action == "input" || action == "protocol" || action == "budget")) {
                 throw std::invalid_argument("Use native statements inside a function. Headers and inline rules belong outside functions.");
             }
 
             if (action == "protocol") {
-                if (statements ||
-                    protocol_declared ||
-                    !script.observations.empty()) {
+                if (statements || protocol_declared) {
                     return unexpected("Line " + to_string(source.number) + ": Protocol must be declared once, before all commands.");
                 }
 
@@ -400,7 +394,6 @@ public:
 
                 if (statements ||
                     budget_declared ||
-                    !script.observations.empty() ||
                     !(fields >> value) ||
                     (fields >> extra) ||
                     !parse_unsigned_integer(value, budget) ||
@@ -424,8 +417,6 @@ public:
                 const auto placeholder = experiment_input_placeholder(type);
 
                 if (statements ||
-                    !script.observations.empty() ||
-                    !script.event_input.empty() ||
                     !experiment_name(name) ||
                     !placeholder ||
                     inputs.contains(name) ||
@@ -441,69 +432,8 @@ public:
                 continue;
             }
 
-            if (action == "event-packet" || action == "event-region") {
-                istringstream tokens(argument);
-                string name;
-                string extra;
-
-                if (statements ||
-                    !script.input_types.empty() ||
-                    !script.event_input.empty() ||
-                    !script.observations.empty() ||
-                    !(tokens >> name) ||
-                    !experiment_name(name)) {
-                    return unexpected("event-packet requires one named input before all commands.");
-                }
-
-                if (action == "event-region") {
-                    std::getline(tokens >> std::ws, extra);
-
-                    const auto region = parse_experiment_region(nlohmann::json::parse(extra, nullptr, false));
-
-                    if (!region) {
-                        return unexpected(region.error());
-                    }
-
-                    script.region = *region;
-                } else if (tokens >> extra) {
-                    return unexpected("event-packet requires one named input before all commands.");
-                }
-
-                script.event_input = name;
-
-                inputs.emplace(name, nlohmann::json::object());
-                bindings[name] = {{"packet", name}};
-                continue;
-            }
-
-            if ((action == "show" || action == "show-any") && ++shows > 32) {
+            if (action == "show" && ++shows > 32) {
                 return unexpected("Line " + to_string(source.number) + ": At most 32 observations are supported.");
-            }
-
-            if (action == "show-any") {
-                istringstream tokens(argument);
-                string type;
-                string expression;
-                tokens >> type;
-                std::getline(tokens >> std::ws, expression);
-
-                auto value = nlohmann::json::parse(expression, nullptr, false);
-
-                const auto checked = evaluate_experiment_input(value, variables, true, inputs);
-
-                if (!branches.empty() ||
-                    !loops.empty() ||
-                    !checked ||
-                    !experiment_input_matches(*checked, type)) {
-                    return unexpected("Line " + to_string(source.number) + ": Show Any requires an available native value after all workflow actions, within 32 observations.");
-                }
-
-                script.observations.emplace(source.number, std::pair{type, std::move(value)});
-                continue;
-            }
-
-            if (!script.observations.empty()) {
-                return unexpected("Show Any observations follow all workflow actions.");
             }
 
             if (++statements > MAXIMUM_SCRIPT_STATEMENTS) {
@@ -518,25 +448,24 @@ public:
             const auto duration_before = script.duration_ms;
 
             if (action == "else" || action == "endif" || action == "endfor" || action == "endwhile" || action == "endrepeat") {
-                const bool modern = scopes.back().modern;
                 leave_scope();
 
                 if (action == "else") {
-                    enter_scope(modern);
+                    enter_scope();
                 }
             }
 
             expected<void, string> parsed;
 
-            if (action == "for" || action == "while" || action == "while-input" || action == "foreach" || action == "repeat") {
-                enter_scope(source.modern);
+            if (action == "for" || action == "while" || action == "repeat") {
+                enter_scope();
                 parsed = begin_loop(step, action, argument);
             } else {
                 parsed = parse_command(step, action, assignment ? line : argument);
             }
 
             if (step.action == ExperimentAction::If) {
-                enter_scope(source.modern);
+                enter_scope();
             }
 
             if (!parsed) {
@@ -584,20 +513,17 @@ public:
 
         if (!script.handlers.empty()) {
             if (script.handlers.front().state != ProtocolState::Play && find_experiment_step(script, [](const auto& step) {
-                    return step.action == ExperimentAction::Send || step.action == ExperimentAction::Await ||
-                        step.action == ExperimentAction::NetworkDelay || experiment_step_reads_live_state(step);
+                    return step.action == ExperimentAction::Packet ||
+                        step.action == ExperimentAction::Send ||
+                        step.action == ExperimentAction::Await ||
+                        step.action == ExperimentAction::NetworkDelay ||
+                        experiment_step_reads_live_state(step);
                 })) {
-                throw std::invalid_argument("Live entity reads, sends, packet waits and network delay require Play.");
+                throw std::invalid_argument("Live entity reads, packet templates, sends, packet waits and network delay require Play.");
             }
 
             if (find_experiment_step(script, [](const auto& step) { return step.action == ExperimentAction::Replace; })) {
                 throw std::invalid_argument("Interception rules cannot run inside event programs.");
-            }
-
-            script.event_input = script.handlers.front().name;
-
-            if (script.handlers.size() == 1) {
-                script.region = script.handlers.front().region;
             }
 
             return std::move(script);
@@ -615,7 +541,7 @@ public:
             return unexpected("External Script inputs cannot be retained by an interception rule.");
         }
 
-        if (inline_interception && (script.steps.size() != 1 || !script.observations.empty())) {
+        if (inline_interception && script.steps.size() != 1) {
             return unexpected("Inline interception must be the only script operation.");
         }
 
@@ -623,7 +549,7 @@ public:
             return unexpected("Line " + to_string(duration_limit_line) + ": Scheduled waits, calls and send spacing exceed 60 seconds.");
         }
 
-        const bool has_inputs = !script.input_types.empty() || !script.event_input.empty();
+        const bool has_inputs = !script.input_types.empty();
         const bool has_operations = script.sends || find_experiment_step(script, [](const auto& step) {
             return step.action == ExperimentAction::Show ||
                 step.action == ExperimentAction::Call ||
@@ -631,9 +557,9 @@ public:
                 (step.action == ExperimentAction::Await && !step.name.empty());
         });
 
-        if (script.datasets.empty() && script.webhooks.empty() && script.temporal.empty() && script.observations.empty() &&
+        if (script.datasets.empty() && script.webhooks.empty() && script.temporal.empty() &&
             (script.steps.empty() || (!has_operations && !has_inputs))) {
-            return unexpected("Script requires at least one send.");
+            return unexpected("Add an executable operation such as show or send.");
         }
 
         return std::move(script);
@@ -643,7 +569,6 @@ private:
     struct Scope {
         ExperimentBindings before;
         vector<size_t> locals;
-        bool modern;
     };
 
     struct FunctionUse {
@@ -670,11 +595,6 @@ private:
 
         if (function) {
             return;
-        }
-
-        if (!script.event_input.empty() && !calculation && action != ExperimentAction::Show &&
-            action != ExperimentAction::Wait && action != ExperimentAction::NetworkDelay) {
-            throw std::invalid_argument("Packet event handlers support native state, conditions, collections, bounded loops and waits only. Nothing executed.");
         }
 
         if (action == ExperimentAction::Insert && !script.datasets.at(step.name).table &&
@@ -728,7 +648,7 @@ private:
     }
 
     expected<json, string> check(const json& expression, bool allow_functions = true) {
-        return evaluate_experiment_input(expression, variables, true, inputs, {}, {}, [&](const string& name, json arguments) -> expected<json, string> {
+        return evaluate_experiment_input(expression, inputs, true, {}, {}, [&](const string& name, json arguments) -> expected<json, string> {
             if (!allow_functions) {
                 return unexpected("Packet predicates accept expressions and pure built-in operations only.");
             }
@@ -960,15 +880,14 @@ private:
         handler = nullptr;
         bindings = std::move(global_bindings);
         inputs = std::move(saved_inputs);
-        variables.clear();
         templates.clear();
         captured_templates.clear();
         template_bytes = 0;
         matched_packet = false;
     }
 
-    void enter_scope(bool modern) {
-        scopes.push_back({bindings, {}, modern});
+    void enter_scope() {
+        scopes.push_back({bindings, {}});
     }
 
     void leave_scope() {
@@ -984,7 +903,7 @@ private:
     }
 
     void start_function(const string& argument) {
-        if (function || !script.steps.empty() || !script.observations.empty() || !scopes.empty()) {
+        if (function || !script.steps.empty() || !scopes.empty()) {
             throw std::invalid_argument("Declare functions before executable commands.");
         }
 
@@ -993,7 +912,7 @@ private:
         body = {};
         global_bindings = std::move(bindings);
         bindings.clear();
-        enter_scope(true);
+        enter_scope();
         saved_inputs = std::move(inputs);
         inputs.clear();
 
@@ -1039,7 +958,6 @@ private:
         usage.emplace(name, std::move(body));
         function.reset();
         executed_steps = 0;
-        variables.clear();
         templates.clear();
         captured_templates.clear();
         template_bytes = 0;
@@ -1054,120 +972,74 @@ private:
         return !scopes.empty() && scopes.back().before.contains(name) && bindings.at(name) == scopes.back().before.at(name);
     }
 
-    void assign(ExperimentStep& step, string_view text, bool declaration) {
-        ExperimentExpression parser(text, bindings, script.functions);
-        const auto name = parser.name();
-        auto type = declaration && parser.take(":") ? parser.type() : string{};
-        parser.require("=");
-        auto value = parser.expression();
-        parser.finish();
+    void declare_variable(ExperimentStep& step, const string& name, const string& type) {
+        if (!can_declare(name)) {
+            throw std::invalid_argument("Variable already declared: " + name);
+        }
 
-        const auto existing = bindings.find(name);
-        const bool legacy = type.empty() && variables.contains(name) && (scopes.empty() || !scopes.back().modern);
-
-        if (!declaration || legacy) {
-            if (existing == bindings.end()) {
-                parser.error("Unknown variable " + name + ". Declare it with let.");
-            }
-
-            const auto& binding = existing->second;
-
-            if (binding.contains("variable")) {
-                step.action = ExperimentAction::Let;
-                step.name = name;
-                type = "number";
-            } else if (binding.contains("state")) {
-                step.action = ExperimentAction::Store;
-                step.name = binding.at("state").get<string>();
-                type = binding.at("type").get<string>();
-            } else {
-                parser.error("Cannot assign to an input or iteration binding.");
-            }
-
-            if (type != "auto") {
-                check_expression(value, type);
-            } else {
-                check_expression(value);
-            }
-        } else {
-            if (!can_declare(name)) {
-                parser.error("Variable already declared: " + name);
-            }
-
-            if (!scopes.empty() && !scopes.back().modern) {
-                parser.error("Use end to declare a block-local variable.");
-            }
-
-            const bool inferred = type.empty();
-            type = check_expression(value, type);
-            step.name = name;
-
-            if (inferred && type == "number" && scopes.empty() && script.event_input.empty() && !handler && !declaring_state) {
-                if (variables.size() >= maximum_variables) {
-                    parser.error("Script exceeds 32 variables.");
-                }
-
-                variables[name] = 0;
-                bindings[name] = {{"variable", name}};
-                step.action = ExperimentAction::Let;
-            } else {
-                if (inputs.size() >= maximum_variables) {
-                    parser.error("Script exceeds 32 active input and state bindings.");
-                }
-
-                if (!scopes.empty()) {
-                    scopes.back().locals.push_back(script.steps.size());
-                    step.name = "@" + to_string(script.steps.size());
-                }
-
-                const auto placeholder = type == "auto" ? json(nullptr) : *experiment_input_placeholder(type);
-                inputs["state:" + step.name] = {{"type", type}, {"value", placeholder}};
-                bindings[name] = {{"state", step.name}, {"type", type}};
-                step.action = ExperimentAction::Store;
-            }
+        if (inputs.size() >= maximum_variables) {
+            throw std::invalid_argument("Script exceeds 32 active input and state bindings.");
         }
 
         step.field = type;
-        step.input = std::move(value);
+        step.name = name;
+
+        if (!scopes.empty()) {
+            scopes.back().locals.push_back(script.steps.size());
+            step.name = "@" + to_string(script.steps.size());
+        }
+
+        const auto placeholder = type == "auto" ? json(nullptr) : *experiment_input_placeholder(type);
+        inputs["state:" + step.name] = {{"type", type}, {"value", placeholder}};
+        bindings[name] = {{"state", step.name}, {"type", type}};
+    }
+
+    void assign(ExperimentStep& step, string_view text, bool declaration) {
+        ExperimentExpression parser(text, bindings, script.functions);
+        const auto name = parser.name();
+        const auto type = declaration && parser.take(":") ? parser.type() : string{};
+        parser.require("=");
+        step.action = ExperimentAction::Store;
+        step.input = parser.expression();
+        parser.finish();
+
+        if (declaration) {
+            declare_variable(step, name, check_expression(*step.input, type));
+            return;
+        }
+
+        const auto existing = bindings.find(name);
+
+        if (existing == bindings.end()) {
+            parser.error("Unknown variable " + name + ". Declare it with let.");
+        }
+
+        const auto& binding = existing->second;
+
+        if (!binding.contains("state")) {
+            parser.error("Cannot assign to an input or iteration binding.");
+        }
+
+        step.name = binding.at("state").get<string>();
+        step.field = binding.at("type").get<string>();
+        check_expression(*step.input, step.field == "auto" ? string{} : step.field);
     }
 
     expected<void, string> begin_loop(ExperimentStep& step, string_view action, const string& argument) {
-        const bool conditional = action == "while" || action == "while-input";
-        const bool legacy = action == "foreach" || action == "while-input";
-        step.action = conditional ? ExperimentAction::While : ExperimentAction::ForEach;
+        ExperimentExpression parser(argument, bindings, script.functions);
+        const bool conditional = action == "while";
+        size_t maximum = MAXIMUM_SCRIPT_LOOP_ITEMS;
 
         if (action == "repeat") {
-            ExperimentExpression parser(argument, bindings, script.functions);
             step.action = ExperimentAction::Repeat;
             step.maximum_items = parser.count();
-            parser.finish();
-        } else if (legacy) {
-            istringstream tokens(argument);
-
-            if (!conditional) {
-                tokens >> step.name >> step.field;
-
-                if (!experiment_name(step.name) || !experiment_input_placeholder(step.field)) {
-                    return unexpected("foreach requires a name and a supported item type.");
-                }
-            }
-
-            uint64_t count = 0;
-            string limit;
-            tokens >> limit;
-
-            if (!parse_unsigned_integer(limit, count)) {
-                return unexpected("Expected a loop limit.");
-            }
-
-            string source;
-            std::getline(tokens >> std::ws, source);
-            step.maximum_items = count;
-            step.input = json::parse(source, nullptr, false);
+            maximum = maximum_repeat_count;
         } else {
-            ExperimentExpression parser(argument, bindings, script.functions);
-
-            if (!conditional) {
+            if (conditional) {
+                step.action = ExperimentAction::While;
+                maximum = MAXIMUM_SCRIPT_EXECUTION_BUDGET;
+            } else {
+                step.action = ExperimentAction::ForEach;
                 parser.require("each");
                 step.name = parser.name();
                 step.field = parser.take(":") ? parser.type() : "auto";
@@ -1176,14 +1048,10 @@ private:
 
             step.input = parser.expression();
             step.maximum_items = parser.take("limit") ? parser.count() : DEFAULT_SCRIPT_LOOP_ITEMS;
-            parser.finish();
-        }
-
-        if (step.input) {
             check_expression(*step.input, conditional ? "boolean" : "list");
         }
 
-        const auto maximum = conditional ? MAXIMUM_SCRIPT_EXECUTION_BUDGET : MAXIMUM_SCRIPT_LOOP_ITEMS;
+        parser.finish();
 
         if (!step.maximum_items || step.maximum_items > maximum) {
             return unexpected("Loop limit must be between 1 and " + to_string(maximum) + ".");
@@ -1192,7 +1060,7 @@ private:
         if (step.action == ExperimentAction::ForEach) {
             const auto name = step.name;
 
-            if (!legacy && inputs.contains("loop:" + name)) {
+            if (inputs.contains("loop:" + name)) {
                 step.name = "@" + to_string(script.steps.size());
             }
 
@@ -1318,7 +1186,7 @@ private:
                 parser.error("Choose a declared dataset and a limit of 1 to 200 rows.");
             }
 
-            assign(step, result + ": list = []", true);
+            declare_variable(step, result, "list");
             step.action = ExperimentAction::Query;
             step.expression = name;
             step.maximum_items = count;
@@ -1386,7 +1254,7 @@ private:
                 parser.error("Use up to 16 temporal names with consistent settings across handlers.");
             }
 
-            assign(step, name + ": object = {}", true);
+            declare_variable(step, name, "object");
             step.action = ExperimentAction::Temporal;
             step.expression = name;
             step.input = std::move(arguments);
@@ -1398,22 +1266,12 @@ private:
             return {};
         }
 
-        if (action == "state") {
-            declaring_state = true;
+        if (action == "state" || action == "let") {
             assign(step, argument, true);
-            declaring_state = false;
-            step.initialize = true;
-            ++states;
-            return {};
-        }
 
-        if (action == "let" || action == "initialize") {
-            if (action == "initialize" && script.event_input.empty()) {
-                return unexpected("Use state before the handlers. initialize is only for legacy event declarations.");
+            if (action == "state") {
+                ++states;
             }
-
-            assign(step, argument, true);
-            step.initialize = action == "initialize";
             return {};
         }
 
@@ -1471,18 +1329,6 @@ private:
             return {};
         }
 
-        if (action == "if-input" || action == "set-input" || action == "let-input") {
-            return typed_input(step, action, argument);
-        }
-
-        if (action == "store" || action == "initialize-state") {
-            step.initialize = action == "initialize-state";
-            if (step.initialize && script.event_input.empty()) {
-                return unexpected("Use state before the handlers. initialize-state is only for legacy event declarations.");
-            }
-            return store(step, argument);
-        }
-
         if (action == "if") {
             return begin_branch(step, argument);
         }
@@ -1535,27 +1381,7 @@ private:
             string source;
             std::getline(tokens >> std::ws, source);
 
-            nlohmann::json value;
-
-            try {
-                if (source.starts_with("as ") || source.starts_with("as\t")) {
-                    value = ExperimentExpression(source, bindings, script.functions).interception();
-                } else {
-                    value = nlohmann::json::parse(
-                        source,
-                        [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
-                            if (depth > 24) {
-                                throw std::runtime_error("Interception JSON exceeds its nesting limit.");
-                            }
-
-                            return true;
-                        },
-                        false);
-                }
-            } catch (const std::runtime_error&) {
-                return unexpected("Interception JSON exceeds its nesting limit.");
-            }
-
+            const auto value = ExperimentExpression(source, bindings, script.functions).interception();
             const auto rule = parse_packet_replacement_rule(value);
 
             if (!rule) {
@@ -1589,7 +1415,6 @@ private:
             const bool local = !scopes.empty();
 
             if (!experiment_name(name) || inputs.size() >= maximum_variables ||
-                (local && !scopes.back().modern) ||
                 !can_declare(name)) {
                 return unexpected("Packet inputs require distinct names within the active binding limit. Use end for local inputs.");
             }
@@ -1616,31 +1441,21 @@ private:
         if (action == "network-delay") {
             auto configuration = json::object();
 
-            if (argument.find_first_not_of(" \t") == argument.find('{')) {
-                configuration = json::parse(argument, nullptr, false);
+            ExperimentExpression parser(argument, bindings, script.functions);
 
-                if (configuration.is_object()) {
-                    for (const auto& item : configuration.items()) {
-                        step.argument_order.push_back(item.key());
-                    }
+            do {
+                const auto direction = parser.name();
+
+                if (configuration.contains(direction)) {
+                    return unexpected("Duplicate network delay direction.");
                 }
-            } else {
-                ExperimentExpression parser(argument, bindings, script.functions);
 
-                do {
-                    const auto direction = parser.name();
+                parser.require("=");
+                configuration[direction] = parser.expression();
+                step.argument_order.push_back(direction);
+            } while (parser.take(","));
 
-                    if (configuration.contains(direction)) {
-                        return unexpected("Duplicate network delay direction.");
-                    }
-
-                    parser.require("=");
-                    configuration[direction] = parser.expression();
-                    step.argument_order.push_back(direction);
-                } while (parser.take(","));
-
-                parser.finish();
-            }
+            parser.finish();
 
             if (!configuration.is_object() ||
                 configuration.empty() ||
@@ -1683,106 +1498,7 @@ private:
             return send_packet(step, argument);
         }
 
-        return unexpected("Use packet <name> <direction> <id> <hex|->, set <name> <path>=<value>, send <name>, raw send, wait <milliseconds>, or await <direction> <id> <timeout-ms> [path=value], capture <variable> <path>, let <variable> = <expression>, set-value <template> <path> <expression>, or capture-packet <template>.");
-    }
-
-    expected<void, string> store(ExperimentStep& step, const string& argument) {
-        istringstream tokens(argument);
-        tokens >> step.name >> step.field;
-
-        const auto placeholder = experiment_input_placeholder(step.field);
-
-        if (!experiment_name(step.name) || !placeholder) {
-            return unexpected("store requires a variable name and supported value type.");
-        }
-
-        const auto key = "state:" + step.name;
-
-        if (!inputs.contains(key) && (!branches.empty() || !loops.empty() || inputs.size() >= maximum_variables)) {
-            return unexpected("Initialize run variables outside conditionals and loops, within the shared 32-input limit.");
-        }
-
-        if (inputs.contains(key) && inputs.at(key).at("type") != step.field) {
-            return unexpected("A run variable cannot change type.");
-        }
-
-        string source;
-        std::getline(tokens >> std::ws, source);
-
-        const auto expression = nlohmann::json::parse(source, nullptr, false);
-
-        const auto checked = check(expression);
-
-        if (!checked || !experiment_input_matches(*checked, step.field)) {
-            return unexpected(checked ? "Run variable input differs from its declared type." : checked.error());
-        }
-
-        inputs[key] = nlohmann::json{{"type", step.field}, {"value", *placeholder}};
-
-        bindings[step.name] = {{"state", step.name}, {"type", step.field}};
-        step.action = ExperimentAction::Store;
-        step.input = expression;
-
-        return {};
-    }
-
-    expected<void, string> typed_input(ExperimentStep& step, string_view action, const string& argument) {
-        istringstream tokens(argument);
-
-        if (action != "if-input") {
-            tokens >> step.name;
-
-            if (!experiment_name(step.name)) {
-                return unexpected("Invalid input target name.");
-            }
-        }
-
-        if (action == "set-input") {
-            tokens >> step.field;
-
-            if (!templates.contains(step.name) || step.field.empty()) {
-                return unexpected("set-input requires a declared template and field path.");
-            }
-        }
-
-        string source;
-        std::getline(tokens >> std::ws, source);
-
-        const auto expression = nlohmann::json::parse(source, nullptr, false);
-
-        const auto checked = check(expression);
-
-        if (!checked) {
-            return unexpected(checked.error());
-        }
-
-        if (action == "if-input") {
-            if (!checked->is_boolean()) {
-                return unexpected("if-input requires a boolean input.");
-            }
-
-            step.action = ExperimentAction::If;
-            branches.push_back({script.steps.size(), {}, matched_packet});
-        } else {
-            if (!checked->is_number()) {
-                return unexpected("Packet and numeric variable inputs require a number.");
-            }
-
-            step.action = action == "set-input" ? ExperimentAction::SetValue : ExperimentAction::Let;
-
-            if (action == "let-input") {
-                if (((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) ||
-                    (!variables.contains(step.name) && variables.size() == maximum_variables)) {
-                    return unexpected("Initialize input variables outside conditionals and loops, within the 32-variable limit.");
-                }
-
-                variables[step.name] = 0;
-                bindings[step.name] = {{"variable", step.name}};
-            }
-        }
-        step.input = expression;
-
-        return {};
+        return unexpected("Unknown statement. Use native .m1t commands and close blocks with end.");
     }
 
     expected<void, string> begin_branch(ExperimentStep& step, const string& argument) {
@@ -1972,45 +1688,28 @@ private:
             return unexpected("capture requires a preceding await and one field path.");
         }
 
-        if (!bindings.contains(step.name) && !scopes.empty() && scopes.back().modern) {
-            const auto path = step.field;
-            assign(step, step.name + ": number = 0", true);
-            step.action = ExperimentAction::Capture;
-            step.expression = path;
-            step.input.reset();
+        step.action = ExperimentAction::Capture;
+        step.expression = step.field;
+        const auto name = step.name;
+        const auto existing = bindings.find(name);
+
+        if (existing == bindings.end()) {
+            declare_variable(step, name, "number");
             return {};
         }
 
-        if (bindings.contains(step.name) && bindings.at(step.name).contains("state")) {
-            const auto& binding = bindings.at(step.name);
+        const auto& binding = existing->second;
 
-            if (binding.at("type") != "number") {
-                return unexpected("Capture requires a numeric variable.");
-            }
-
-            step.name = binding.at("state").get<string>();
-            step.expression = step.field;
-            step.field = "number";
-            step.action = ExperimentAction::Capture;
-            return {};
-        }
-
-        if (bindings.contains(step.name) && !bindings.at(step.name).contains("variable")) {
+        if (!binding.contains("state")) {
             return unexpected("Cannot capture into an input or iteration binding.");
         }
 
-        if ((!branches.empty() || !loops.empty()) && !variables.contains(step.name)) {
-            return unexpected("Initialize variables before using them inside conditional or loop blocks.");
+        if (binding.at("type") != "number") {
+            return unexpected("Capture requires a numeric variable.");
         }
 
-        if (!variables.contains(step.name) && variables.size() == maximum_variables) {
-            return unexpected("Script exceeds 32 variables.");
-        }
-
-        step.action = ExperimentAction::Capture;
-        variables[step.name] = 0;
-        bindings[step.name] = {{"variable", step.name}};
-
+        step.name = binding.at("state").get<string>();
+        step.field = "number";
         return {};
     }
 
@@ -2155,7 +1854,6 @@ private:
     size_t states = 0;
     size_t sends_before_handler = 0;
     uint64_t duration_before_handler = 0;
-    bool declaring_state = false;
     ExperimentBindings bindings;
     vector<Scope> scopes;
     optional<ExperimentFunction> function;
@@ -2165,7 +1863,6 @@ private:
     std::map<string, PacketTemplate> templates;
     std::set<string> captured_templates;
     size_t template_bytes = 0;
-    ExperimentVariables variables;
     ExperimentInputs inputs;
     size_t shows = 0;
     bool matched_packet = false;
@@ -2195,8 +1892,15 @@ expected<void, string> check_script_format(string_view source, string_view exten
         const auto command = line.substr(0, line.find_first_of(" \t\r"));
         const auto argument = line.find_first_not_of(" \t", command.size());
 
-        if (argument != string_view::npos && line[argument] == '=') {
+        if (argument != string_view::npos && (line[argument] == '=' || line[argument] == ':')) {
             continue;
+        }
+
+        if (command == "event-packet" || command == "event-region" || command == "show-any" ||
+            command == "initialize" || command == "initialize-state" || command == "store" ||
+            command == "let-input" || command == "set-input" || command == "if-input" ||
+            command == "while-input" || command == "foreach") {
+            return unexpected("Line " + to_string(number) + ": Unsupported script syntax. Keep the original and rewrite it in a new .m1t file.");
         }
 
         if (command == "javascript" || line.starts_with("m1tmc.") || line.starts_with("import ") || line.starts_with("export ")) {
@@ -2218,15 +1922,15 @@ expected<ExperimentScript, string> parse_experiment_script(string_view text) {
         return unexpected("Program exceeds 64 KiB.");
     }
 
-    const auto expanded = expand_experiment_repeats(text);
+    const auto lines = read_experiment_source(text);
 
-    if (!expanded) {
-        return unexpected(expanded.error());
+    if (!lines) {
+        return unexpected(lines.error());
     }
 
     ScriptParser parser;
     try {
-        auto script = parser.parse(*expanded);
+        auto script = parser.parse(*lines);
 
         if (script && !script->webhooks.empty()) {
             if (const auto result = validate_webhook_values(script->steps); !result) {
@@ -2268,7 +1972,6 @@ const ExperimentStep* find_experiment_step(const ExperimentScript& script, const
 
 bool experiment_calculation(ExperimentAction action) {
     return action == ExperimentAction::Store ||
-        action == ExperimentAction::Let ||
         action == ExperimentAction::If ||
         action == ExperimentAction::Else ||
         action == ExperimentAction::Repeat ||
@@ -2299,18 +2002,8 @@ bool experiment_step_reads_live_state(const ExperimentStep& step) {
 }
 
 bool experiment_requires_session(const ExperimentScript& script) {
-    if (!script.handlers.empty()) {
-        for (const auto& handler : script.handlers) {
-            if (handler.kind != ExperimentEventKind::Timer || (handler.filter && experiment_input_requires_live_state(*handler.filter))) {
-                return true;
-            }
-        }
-    } else if (!script.event_input.empty()) {
-        return true;
-    }
-
-    for (const auto& [line, observation] : script.observations) {
-        if (experiment_input_requires_live_state(observation.second)) {
+    for (const auto& handler : script.handlers) {
+        if (handler.kind != ExperimentEventKind::Timer || (handler.filter && experiment_input_requires_live_state(*handler.filter))) {
             return true;
         }
     }

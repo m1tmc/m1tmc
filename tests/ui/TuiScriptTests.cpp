@@ -43,9 +43,9 @@ void test_script_editing_and_run_feedback() {
     scripts.key('\r');
 
     m1tmc::test::paste_text(scripts, string("wait 2"));
-    m1tmc::test::paste_text(scripts, string("\nshow-any number 1"));
+    m1tmc::test::paste_text(scripts, string("\nshow 1"));
 
-    const string expected = "protocol 772\n  wait 1\n  wait 2\nshow-any number 1";
+    const string expected = "protocol 772\n  wait 1\n  wait 2\nshow 1";
     scripts.key(19);
 
     m1tmc::test::paste_text(scripts, string("indented"));
@@ -186,7 +186,7 @@ void test_script_workspace() {
             "The TUI must run the saved program with the supplied JSON inputs.");
 
         scripts.key('n');
-        const string exported = "protocol 772\nstate count: number = 1\nevery 20ms as a_tick policy queue limit 2\n    count = (count + 1)\n    show count as number\nend\n";
+        const string exported = "state count: number = 1\nevery 20ms as a_tick policy queue limit 2\n    count = count + 1\n    show count as number\nend\n";
         m1tmc::test::paste_text(scripts, exported);
         scripts.key(19);
         scripts.paste('v');
@@ -210,7 +210,7 @@ void test_script_workspace() {
         require(
             visual.run_id != result.run_id &&
             visual.phase == ExperimentPhase::Completed &&
-            visual.shown_values->at(5)->value == 3,
+            visual.shown_values->at(4)->value == 3,
             "The TUI must run the complete exported timer counter unchanged."
         );
 
@@ -477,7 +477,7 @@ end
         scripts.open(std::nullopt);
         scripts.key('n');
 
-        for (const auto value : std::string("protocol 769\nshow-any number 42\n")) {
+        for (const auto value : std::string("protocol 769\nshow 42\n")) {
             scripts.paste(value);
         }
 
@@ -500,7 +500,7 @@ end
 
         scripts.key('r');
 
-        require(runs == 5 && executed == "protocol 769\nshow-any number 42\n", "TUI local execution must submit the exact reviewed source without a fabricated session.");
+        require(runs == 5 && executed == "protocol 769\nshow 42\n", "TUI local execution must submit the exact reviewed source without a fabricated session.");
     }
     {
         m1tmc::TuiScripts scripts(access);

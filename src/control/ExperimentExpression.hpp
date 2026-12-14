@@ -56,6 +56,6 @@ private:
     std::vector<Reference>* collected = nullptr;
 };
 
-std::expected<nlohmann::json, std::string> evaluate_experiment_expression(std::string_view text, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work = nullptr);
+std::expected<nlohmann::json, std::string> evaluate_experiment_expression(std::string_view text, const ExperimentInputs& inputs, bool validate_only = false);
 
 }

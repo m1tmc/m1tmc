@@ -104,7 +104,9 @@ class ScriptServiceHarness : public ConnectionService {
 public:
     void prepare_run() {
         experiment = std::make_unique<m1tmc::ExperimentRunner>(
-            io_context(), [](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return 1; }, [](const string&) {});
+            io_context(), [](auto, const auto&, auto) -> std::expected<std::uint64_t, string> { return 1; },
+            [](const string&) {}, m1tmc::ExperimentRunner::Replace{}, m1tmc::ExperimentRunner::CancelReplacement{},
+            [](auto number) { return m1tmc::SessionSnapshot{number, m1tmc::ProtocolState::Play, 772, true, true}; });
         experiment->run(7, 772, "wait 10000\nsend c2s 0x34 0000");
     }
 };
@@ -414,7 +416,7 @@ void test_script_results_survive_stop() {
 
     require(service.script_snapshot().run_id == run && service.script_snapshot().phase == m1tmc::ExperimentPhase::Stopped, "Repeated cleanup must preserve the terminal run result.");
 
-    const auto local = service.start_script(0, "protocol 769\nshow-any number 42\n");
+    const auto local = service.start_script(0, "protocol 769\nshow 42\n");
 
     require(
         local &&
@@ -428,7 +430,7 @@ void test_script_results_survive_stop() {
     require(service.script_snapshot().phase == m1tmc::ExperimentPhase::Completed && service.script_snapshot().shown_values->begin()->second->value == 42, "Local calculations must retain the existing service's value evidence without a Minecraft session.");
 
     service.stop_proxy();
-    const auto next = service.start_script(0, "protocol 769\nlet n = 1\nwait 1000\nshow-any number {\"variable\":\"n\"}\n");
+    const auto next = service.start_script(0, "protocol 769\nlet n = 1\nwait 1000\nshow n\n");
 
     require(
         next &&

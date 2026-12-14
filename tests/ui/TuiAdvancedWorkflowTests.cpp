@@ -67,7 +67,7 @@ void script_save_run_and_file_lifecycle() {
     scripts.open({});
     scripts.key('n');
 
-    const string source = "protocol 772\nshow-any number 42\n";
+    const string source = "protocol 772\nshow 42\n";
     paste_text(scripts, source);
 
     require(contains_line(scripts.render(30, 120).status, "Syntax: valid"), "The current buffer must show engine validation before execution.");
@@ -98,7 +98,7 @@ void script_save_run_and_file_lifecycle() {
 
     scripts.key('x');
     scripts.key('e');
-    paste_text(scripts, "show-any boolean true\n");
+    paste_text(scripts, "show true\n");
     scripts.key(7);
 
     require(stops == 1, "Stop must cancel the active script.");
@@ -109,7 +109,7 @@ void script_save_run_and_file_lifecycle() {
     run.failure_source_line = 2;
     run.message = "Submitted failure";
     scripts.key('e');
-    paste_text(scripts, "show-any number 7\n");
+    paste_text(scripts, "show 7\n");
     scripts.key(TERMINAL_KEY_FINISH);
 
     require(contains_line(scripts.render(30, 120).status, "buffer differs"), "Run feedback must identify when the editor differs from the accepted source.");
@@ -121,7 +121,7 @@ void script_save_run_and_file_lifecycle() {
     scripts.key('d');
     scripts.key('y');
 
-    const string external = "protocol 772\nshow-any number 99\n";
+    const string external = "protocol 772\nshow 99\n";
     std::ofstream(directory.root / "calculation.m1t", std::ios::binary) << external;
 
     require(read(directory.root / "calculation.m1t") == external, "The external fixture must preserve exact source bytes before reload.");

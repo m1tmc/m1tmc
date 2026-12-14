@@ -725,7 +725,7 @@ void test_replacement_runner() {
 
             ++cancellations;
             completion = {};
-        });
+        }, m1tmc::test::experiments::play_session);
     const auto wait_for_replacement = [&](unsigned expected_arms) {
         m1tmc::test::run_until(context, [&] {
             return arms >= expected_arms;
@@ -852,7 +852,7 @@ void test_inline_replacement_completion() {
         },
         [&](uint64_t) {
             ++cancellations;
-        });
+        }, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 100\nsend slot").contains("started"), "Inline replacement fixture must start.");
 

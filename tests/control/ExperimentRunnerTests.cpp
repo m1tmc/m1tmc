@@ -22,7 +22,7 @@ void test_local_execution() {
         });
 
     for (const auto protocol : {47, 769, m1tmc::default_protocol_version()}) {
-        auto source = "protocol " + std::to_string(protocol) + "\nshow-any number {\"operation\":\"add\",\"inputs\":[20,22]}\n";
+        auto source = "protocol " + std::to_string(protocol) + "\nshow 20 + 22\n";
 
         require(!m1tmc::experiment_requires_session(*parse_experiment_script(source)) && runner.run(0, protocol, source).contains("started locally"), "Native calculations must be accepted without a connection or session reader for supported protocols.");
 
@@ -42,9 +42,9 @@ void test_local_execution() {
 
     for (const auto& source : {
         "protocol 772\nsend c2s 0x7fff -\n",
-        "protocol 772\nevent-packet packet\nshow-any number 1\n",
+        "protocol 772\non packet serverbound as packet\nshow 1\nend\n",
         "protocol 772\nawait c2s 0x7fff 10\nsend c2s 0x7fff -\n",
-        "protocol 772\nif 1 == 0\nsend c2s 0x7fff -\nendif\n"
+        "protocol 772\nif 1 == 0\nsend c2s 0x7fff -\nend\n"
     }) {
         const auto parsed = parse_experiment_script(source);
         const auto run = runner.snapshot().run_id;
@@ -58,7 +58,7 @@ void test_local_execution() {
         );
     }
 
-    const string cancellable = "protocol 772\nwait 1\nshow-any number 42\n";
+    const string cancellable = "protocol 772\nwait 1\nshow 42\n";
     m1tmc::ExecutionPermission permission = std::make_shared<std::atomic<bool>>(false);
 
     require(runner.run(0, 772, cancellable, nullptr, permission).contains("cancelled before acceptance"), "Revoking execution permission before a queued request is accepted must prevent even a local script from starting.");
@@ -74,7 +74,7 @@ void test_local_execution() {
 
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Stopped && network_accesses == 0, "Revocation between engine turns must stop later script steps without accessing a Minecraft session.");
 
-    const string delayed = "protocol 772\nlet counter = 42\nwait 1000\nshow-any number {\"variable\":\"counter\"}\n";
+    const string delayed = "protocol 772\nlet counter = 42\nwait 1000\nshow counter\n";
 
     require(runner.run(0, 772, delayed).contains("started locally"), "A local delayed calculation must remain cancellable.");
 
@@ -102,7 +102,7 @@ void test_await_matching() {
         return ++sends;
     },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     auto observe = runner.observer();
     runner.run(7, 772, fixture.source);
     observe(7, slot_event());
@@ -117,6 +117,7 @@ void test_await_matching() {
 
     for (int type = 0; type < 10; ++type) {
         auto event = slot_event();
+        event.sequence += type + 1;
 
         if (type == 0) {
             event.injected = true;
@@ -163,8 +164,10 @@ void test_await_matching() {
 
     require(runner.status().contains("waiting at line 1"), "Unrelated, injected and malformed events must not match.");
 
-    observe(7, slot_event());
-    observe(7, slot_event());
+    auto match = slot_event();
+    match.sequence += 11;
+    observe(7, match);
+    observe(7, match);
 
     require(sends == 0, "Matching must never send synchronously.");
 
@@ -175,7 +178,8 @@ void test_await_matching() {
 
     require(runner.status().contains("waiting at line 2"), "One event must consume only one armed wait.");
 
-    observe(7, slot_event());
+    ++match.sequence;
+    observe(7, match);
 
     require(sends == 0, "Second match must also defer sending.");
 
@@ -193,7 +197,7 @@ void test_await_timeout_and_stop() {
         return ++sends;
     },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     runner.run(7, 772, fixture.source);
     context.run();
     runner.observer()(7, slot_event());
@@ -230,7 +234,7 @@ void test_await_timeout_and_stop() {
                 return ++sends;
             },
             [](string) {
-            });
+            }, {}, {}, m1tmc::test::experiments::play_session);
         observer = temporary.observer();
         temporary.run(7, 772, fixture.source);
         m1tmc::test::run_until(context, [&] {
@@ -256,7 +260,7 @@ void test_buffer_run() {
             return ++sends;
         },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(0, 772, "send c2s 0x34 0005").contains("compatible Minecraft connection"), "Packet-sending buffer runs must still require a connection.");
     require(runner.run(7, 772, "invalid").contains("Line 1"), "Buffer syntax errors must be rejected without sending.");
@@ -296,7 +300,7 @@ void test_runner() {
         },
         [&](string line) {
             output.push_back(std::move(line));
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(m1tmc::load_experiment_script(fixture.path).has_value() && sends == 0, "Validation must have no network effects.");
     require(runner.run(7, 772, fixture.source).contains("started"), "Valid run must start.");
@@ -328,7 +332,7 @@ void test_stop_restart_and_rejection() {
         return ++sends;
     },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     runner.run(2, 772, fixture.source);
     m1tmc::test::run_until(context, [&] {
         return sends != 0;
@@ -363,7 +367,7 @@ void test_stop_restart_and_rejection() {
             return std::unexpected("Session closed");
         },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     failing.run(2, 772, fixture.source);
     context.run();
 
@@ -379,7 +383,7 @@ void test_stop_restart_and_rejection() {
                 return 1;
             },
             [](string) {
-            });
+            }, {}, {}, m1tmc::test::experiments::play_session);
         destroyed.run(2, 772, fixture.source);
     }
 
@@ -408,7 +412,7 @@ void test_restart_from_send_callback() {
             return 102;
         },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     current = &runner;
 
     require(runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003").contains("started"), "The original callback fixture must start.");
@@ -446,7 +450,7 @@ void test_session_closure_cancels_pending_steps() {
                 return {};
             },
             [](uint64_t) {
-            });
+            }, m1tmc::test::experiments::play_session);
 
         require(runner.run(7, 772, source).contains("started"), "Closure fixture must start with a pending wait.");
 
@@ -497,7 +501,7 @@ void test_restart_from_output_callback() {
 
                 require(current->run(2, 772, "send c2s 52 0002").contains("started"), "An output callback may explicitly restart on another session.");
             }
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
     current = &runner;
     runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003");
     m1tmc::test::run_until(context, [&] {
@@ -532,7 +536,7 @@ void test_destroy_from_send_callback() {
             return 101;
         },
         [](string) {
-        });
+        }, ExperimentRunner::Replace{}, ExperimentRunner::CancelReplacement{}, play_session);
     const auto observe = runner->observer();
     const auto closed = runner->closed_observer();
     runner->run(7, 772, "send c2s 52 0001\nsend c2s 52 0002");

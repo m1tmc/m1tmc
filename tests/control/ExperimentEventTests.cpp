@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "ExperimentTestSupport.hpp"
+#include "control/ExperimentEvents.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
@@ -74,6 +75,38 @@ send slot
     require(runner.phase() == ExperimentPhase::Failed && sent.size() == 3, "A stale session cannot resume the function or enqueue a packet.");
 }
 
+void test_event_cooldown() {
+    using namespace std::chrono_literals;
+    using Clock = ExperimentEvents::Clock;
+
+    const auto timer = parse_experiment_script("every 10ms limit 2 cooldown 20ms\nshow event.tick\nend");
+    require(timer.has_value(), "The timer must declare a finite invocation policy.");
+
+    const auto start = Clock::now();
+    ExperimentEvents events(*timer);
+    const auto due = events.poll(start);
+    events.poll(due);
+    const auto first = events.next();
+
+    require(first && first->tick == 1, "The first tick must start one invocation.");
+    events.started(*first);
+    events.busy = false;
+
+    const auto eligible = first->arrival + 20ms;
+    events.poll(eligible - Clock::duration{1});
+    require(!events.next() && events.stats.front().cooldown == 1, "A candidate one clock tick before the boundary must be skipped.");
+
+    events.poll(eligible);
+    const auto second = events.next();
+
+    require(second && second->tick == 3, "The boundary must admit a new tick without replaying the skipped one.");
+    events.started(*second);
+    events.busy = false;
+    events.poll(eligible + 20ms);
+
+    require(events.finished() && !events.next() && events.stats.front().invoked == 2, "Expiry must not reactivate an exhausted handler.");
+}
+
 void test_event_programs() {
     using namespace std::chrono_literals;
     const string program = R"(input amount number
@@ -122,6 +155,26 @@ end
         event.protocol_generation = session.protocol_generation;
         runner.observer()(7, event);
     };
+
+    session.ready = false;
+    session.encrypted = false;
+    const auto observing = runner.run(7, 772, "on packet any limit 1\nshow event.id\nend");
+    require(runner.snapshot().active(), observing);
+    publish(1);
+    context.run();
+
+    require(runner.snapshot().phase == ExperimentPhase::Completed && runner.snapshot().shown_values->at(2)->value == 52,
+        "An inspected Play session can supply observations without declaring storage or authorizing sends.");
+
+    for (const auto* command : {"send c2s 52 0001", "await c2s 52 1000"}) {
+        const auto source_text = string("on packet any\n") + command + "\nend";
+        require(parse_experiment_script(source_text).has_value(), "The protected operation must be a valid Play command.");
+        require(!runner.run(7, 772, source_text).contains("started"), "Observation access cannot authorize sending or a live packet wait.");
+    }
+
+    session.ready = true;
+    session.encrypted = true;
+    context.restart();
 
     const auto enabled = runner.run(7, 772, program, nullptr, {}, {{"amount", 2}});
     require(runner.snapshot().active(), enabled);
@@ -321,21 +374,31 @@ void test_packet_event_state() {
         {}, {}, {}, [&](auto) {
             return std::optional{session};
         });
-    const string source = "protocol 772\nevent-packet packet\ninitialize-state count number 0\n"
-                          "store count number {\"operation\":\"add\",\"inputs\":[{\"state\":\"count\",\"type\":\"number\"},1]}\n"
-                          "store id number {\"get\":\"/id\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    const string source = "protocol 772\nstate count = 0\nstate id = 0\non packet serverbound as packet\n"
+                          "count = count + 1\nid = packet.id\nend\n";
 
     require(parse_experiment_script(source).has_value(), "Observation-only handlers must validate without a send or a future Await.");
 
     runner.run(7, 772, source);
-
-    require(runner.snapshot().run_id == 0, "Manual execution without an actual event must fail before acceptance.");
+    context.poll();
+    require(runner.snapshot().active() && runner.snapshot().handlers.front().invoked == 0, "Enabling a listener must not invent an observation.");
+    runner.stop();
+    context.restart();
 
     m1tmc::ExperimentEventInvocation input{
         std::make_shared<m1tmc::ExperimentEventState>(),
         events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer})
     };
     input.packet.protocol_generation = 3;
+
+    const auto enabled = runner.snapshot().run_id;
+
+    for (const auto* command : {"send c2s 52 0000", "await c2s 52 1000"}) {
+        const auto handler = string("on packet serverbound\n") + command + "\nend";
+        const auto message = runner.run(7, 772, handler, &input);
+
+        require(message.contains("observation handler") && runner.snapshot().run_id == enabled, "Supplied evidence cannot authorize live packet work.");
+    }
 
     for (unsigned count = 1; count <= 2; ++count) {
         const auto before = runner.snapshot().run_id;
@@ -405,8 +468,8 @@ void test_packet_event_state() {
     runner.run(7, 772, source, &input);
     context.restart();
 
-    for (unsigned step = 0; step < 3; ++step) {
-        require(context.run_one() == 1, "The retained-state fixture must advance each native step before completion.");
+    while (runner.snapshot().active() && runner.snapshot().source_line != 6) {
+        require(context.run_one() == 1, "The retained-state fixture must advance through the final assignment.");
     }
 
     require(runner.snapshot().active(), "State changes must remain uncommitted until the completion boundary.");
@@ -426,12 +489,13 @@ void test_packet_event_state() {
     context.restart();
     context.run();
     const auto cached_run = runner.snapshot().run_id;
-    runner.run(7, 772, source + "store extra number 1\n", &input);
+    runner.run(7, 772, source + "\n", &input);
 
     require(runner.snapshot().run_id == cached_run && !input.state->available(), "A cached event program must never permit a different reviewed source to reuse retained state.");
 
     for (const auto* forbidden : {"send c2s 52 0000", "await c2s 52 1000", "packet original c2s 52 0000"}) {
-        require(!parse_experiment_script(source + forbidden), "Packet handlers must reject all unsupported transmission and Await operations during whole-script preflight.");
+        const auto early = string("on packet serverbound in handshake\n") + forbidden + "\nend";
+        require(!parse_experiment_script(early), "Early protocol observations must reject Play packet operations.");
     }
 }
 
@@ -459,8 +523,7 @@ void test_handshake_packet_handlers() {
             events.make_received_event(packet, {772, ProtocolState::Handshake, PacketDirection::ClientToServer})
         };
         input.packet.protocol_generation = 0;
-        const string source = "protocol 772\nevent-packet packet\n"
-                              "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
+        const string source = "protocol 772\nstate phase = \"\"\non packet serverbound in handshake as packet\nphase = packet.state\nend\n";
         runner.run(7, 772, source, &input);
 
         require(runner.snapshot().run_id == 1, "An owned Handshake packet must be accepted after the same live session advances once to Status or Login.");
@@ -493,7 +556,7 @@ void test_handshake_packet_handlers() {
             require(
                 view.phase == m1tmc::ExperimentPhase::Completed &&
                 view.session_values &&
-                view.session_values->at("state:state").at("value") == "handshake",
+                view.session_values->at("state:phase").at("value") == "handshake",
                 "Native values must retain the observed Handshake state rather than substituting its successor state."
             );
 
@@ -528,9 +591,7 @@ void test_owned_login_packet_handlers() {
             events.make_received_event({127, {std::byte{9}}}, {protocol, ProtocolState::Login, PacketDirection::ServerToClient})
         };
         input.packet.protocol_generation = 1;
-        const string source = "protocol " + std::to_string(protocol) +
-                              "\nevent-packet packet\n"
-                              "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n";
+        const string source = "protocol " + std::to_string(protocol) + "\nstate phase = \"\"\non packet clientbound in login as packet\nphase = packet.state\nend\n";
         runner.run(7, protocol, source, &input);
 
         require(runner.snapshot().run_id == 1, "Owned Login packets must be accepted in the immediate live Configuration or legacy Play successor.");
@@ -548,7 +609,7 @@ void test_owned_login_packet_handlers() {
         context.run();
 
         if (variant < 2) {
-            require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && runner.snapshot().session_values->at("state:state").at("value") == "login", "Deferred native processing must retain the Login packet's original state.");
+            require(runner.snapshot().phase == m1tmc::ExperimentPhase::Completed && runner.snapshot().session_values->at("state:phase").at("value") == "login", "Deferred native processing must retain the Login packet's original state.");
 
         } else {
             require(
@@ -575,9 +636,10 @@ void test_configuration_packet_handlers() {
         {}, {}, {}, [&](auto) {
             return std::optional{session};
         });
-    const string source = "protocol 772\nevent-packet packet\n"
-                          "store state string {\"get\":\"/state\",\"type\":\"string\",\"input\":{\"packet\":\"packet\"}}\n"
-                          "store first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    const auto handler = [](const string& phase) {
+        return "protocol 772\nstate phase = \"\"\nstate first = 0\non packet any in " + phase + " as packet\nphase = packet.state\nfirst = packet.payload[0]\nend\n";
+    };
+    const auto source = handler("configuration");
 
     for (const auto direction : {PacketDirection::ClientToServer, PacketDirection::ServerToClient}) {
         m1tmc::ExperimentEventInvocation input{
@@ -596,7 +658,7 @@ void test_configuration_packet_handlers() {
 
         require(
             view.phase == m1tmc::ExperimentPhase::Completed &&
-            view.session_values->at("state:state").at("value") == "configuration" &&
+            view.session_values->at("state:phase").at("value") == "configuration" &&
             view.session_values->at("state:first").at("value") == 9 &&
             sends == 0,
             "Non-Play event handlers must execute real native metadata/raw access without forwarding operations."
@@ -626,14 +688,14 @@ void test_configuration_packet_handlers() {
 
         session.state = m1tmc::ProtocolState::Login;
         input.state = std::make_shared<m1tmc::ExperimentEventState>();
-        runner.run(7, 772, source, &input);
+        runner.run(7, 772, handler("login"), &input);
         context.restart();
         context.run();
 
         require(
             runner.snapshot().run_id == accepted + 1 &&
             runner.snapshot().phase == m1tmc::ExperimentPhase::Completed &&
-            runner.snapshot().session_values->at("state:state").at("value") == "login",
+            runner.snapshot().session_values->at("state:phase").at("value") == "login",
             "Unknown Login layouts must now support observation-only native metadata and raw access."
         );
 

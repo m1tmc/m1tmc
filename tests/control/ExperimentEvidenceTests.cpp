@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "ExperimentTestSupport.hpp"
 #include "TestSupport.hpp"
 #include "capture/CaptureReader.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
@@ -19,14 +20,15 @@ using m1tmc::test::require;
 namespace {
 
 void test_repeated_branches() {
-    const std::string source = "protocol 772\nlet counter = 0\nrepeat 3\nif counter < 2\nsend c2s 52 0000\nelse\nsend c2s 52 0001\nendif\nlet counter = counter + 1\nendrepeat\n";
+    const std::string source = "protocol 772\nlet counter = 0\nrepeat 3\nif counter < 2\nsend c2s 52 0000\nelse\nsend c2s 52 0001\nend\ncounter = counter + 1\nend\n";
     boost::asio::io_context context;
-    std::uint64_t sends = 0;
+    std::vector<std::byte> decisions;
     ExperimentRunner runner(
-        context, [&](std::uint64_t, const MinecraftPacket&, PacketDirection) -> std::expected<std::uint64_t, std::string> {
-            return ++sends;
+        context, [&](std::uint64_t, const MinecraftPacket& packet, PacketDirection) -> std::expected<std::uint64_t, std::string> {
+            decisions.push_back(packet.payload.back());
+            return decisions.size();
         },
-        {});
+        {}, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(1, 772, source).starts_with("Script started"), "Branch script must start.");
 
@@ -46,35 +48,19 @@ void test_repeated_branches() {
 
     require(
         done.phase == ExperimentPhase::Completed &&
-        sends == 3 &&
+        decisions == std::vector<std::byte>{std::byte{0}, std::byte{0}, std::byte{1}} &&
         script,
         "Only the chosen branch may send on each iteration."
     );
 
-    unsigned true_entered = 0;
-    unsigned true_skipped = 0;
-    unsigned false_entered = 0;
-    unsigned false_skipped = 0;
-
     for (std::size_t index = 0; index < script->steps.size(); ++index) {
-        require(done.step_states[index] != ExperimentStepState::Pending, "Every completed occurrence must be entered or skipped.");
+        require(done.step_states[index] != ExperimentStepState::Pending, "Every completed statement must be entered or skipped.");
 
-        if (script->steps[index].line == 5) {
-            true_entered += done.step_states[index] == ExperimentStepState::Entered;
-            true_skipped += done.step_states[index] == ExperimentStepState::Skipped;
-        } else if (script->steps[index].line == 7) {
-            false_entered += done.step_states[index] == ExperimentStepState::Entered;
-            false_skipped += done.step_states[index] == ExperimentStepState::Skipped;
+        if (script->steps[index].line == 5 || script->steps[index].line == 7) {
+            require(done.step_states[index] == ExperimentStepState::Entered, "Evidence must preserve both visited branches across iterations.");
         }
     }
 
-    require(
-        true_entered == 2 &&
-        true_skipped == 1 &&
-        false_entered == 1 &&
-        false_skipped == 2,
-        "Evidence must retain each repeated branch decision."
-    );
     require(done.source_step && script->steps[done.source_step - 1].line == done.source_line, "Source occurrence must identify the last entered step.");
 
     context.restart();
@@ -102,9 +88,9 @@ void test_branch_stop(bool chosen) {
     ExperimentRunner runner(context, [](std::uint64_t, const MinecraftPacket&, PacketDirection) -> std::expected<std::uint64_t, std::string> {
         return 1;
     },
-        {});
-    const std::string source = chosen ? "protocol 772\nif 1 == 1\nwait 10000\nelse\nsend c2s 52 0000\nendif\nsend c2s 52 0001\n"
-                                      : "protocol 772\nif 0 == 1\nsend c2s 52 0000\nelse\nwait 10000\nendif\nsend c2s 52 0001\n";
+        {}, {}, {}, m1tmc::test::experiments::play_session);
+    const std::string source = chosen ? "protocol 772\nif 1 == 1\nwait 10000\nelse\nsend c2s 52 0000\nend\nsend c2s 52 0001\n"
+                                      : "protocol 772\nif 0 == 1\nsend c2s 52 0000\nelse\nwait 10000\nend\nsend c2s 52 0001\n";
 
     require(runner.run(1, 772, source).starts_with("Script started"), "Stop fixture must start.");
     require(context.run_one_for(std::chrono::seconds(1)) == 1, "The next scheduled branch step must complete within the test deadline.");
@@ -137,8 +123,8 @@ void test_failed_condition() {
     ExperimentRunner runner(context, [](std::uint64_t, const MinecraftPacket&, PacketDirection) -> std::expected<std::uint64_t, std::string> {
         return 1;
     },
-        {});
-    runner.run(1, 772, "protocol 772\nif 1 / 0 == 1\nsend c2s 52 0000\nelse\nsend c2s 52 0001\nendif\n");
+        {}, {}, {}, m1tmc::test::experiments::play_session);
+    runner.run(1, 772, "protocol 772\nif 1 / 0 == 1\nsend c2s 52 0000\nelse\nsend c2s 52 0001\nend\n");
     context.run();
     const auto failed = runner.snapshot();
 
@@ -174,10 +160,8 @@ void test_recorded_inputs() {
         "Recorded values must preserve fields, bytes and timestamps without inventing unrecorded generation or provenance."
     );
 
-    const std::string source =
-        "protocol 772\nevent-packet packet\ninitialize-state total number 0\n"
-        "store total number {\"operation\":\"add\",\"inputs\":[{\"state\":\"total\",\"type\":\"number\"},{\"get\":\"/fields/slotId\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}]}\n"
-        "store raw number {\"get\":\"/payload/1\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    const std::string source = "protocol 772\nstate total = 0\non packet serverbound as packet\n"
+                               "total = total + packet.fields.slotId\nlet raw = packet.payload[1]\nend\n";
     boost::asio::io_context context;
     unsigned network_actions = 0;
     ExperimentRunner runner(context, [&](auto, const auto&, auto) -> std::expected<std::uint64_t, std::string> {
@@ -283,12 +267,12 @@ end
     const auto previous = runner.snapshot().run_id;
 
     for (const auto& action : {"wait 1\n", "send c2s 52 0000\n", "await c2s 52 1\n"}) {
-        require(!runner.run_recorded(source + action, *record, std::make_shared<ExperimentEventState>()) && runner.snapshot().run_id == previous, "Live-only actions must be rejected before any part of the offline workflow executes.");
+        require(!runner.run_recorded(source.substr(0, source.size() - 4) + action + "end", *record, std::make_shared<ExperimentEventState>()) && runner.snapshot().run_id == previous, "Live-only actions must be rejected before any part of the offline workflow executes.");
     }
 
     auto unknown = *record;
     unknown.original->identifier = 32767;
-    const std::string raw = "protocol 772\nevent-packet packet\nstore first number {\"get\":\"/payload/0\",\"type\":\"number\",\"input\":{\"packet\":\"packet\"}}\n";
+    const std::string raw = "protocol 772\non packet any as packet\nlet first = packet.payload[0]\nend\n";
 
     require(runner.run_recorded(raw, unknown, std::make_shared<ExperimentEventState>()).has_value(), "Unknown packets must retain raw-byte computation.");
 
@@ -298,8 +282,9 @@ end
     require(runner.snapshot().result_values->at("state:first").at("value") == 0, "Unknown raw bytes must come from the actual recorded payload.");
 
     const std::string analysis = R"m1t(protocol 772
-event-packet packet
+on packet any as packet
 show decode_integer(read_bytes(packet, "/payload"), false, "big")
+end
 )m1t";
     const auto accepted = runner.run_recorded(analysis, unknown, std::make_shared<ExperimentEventState>());
     require(accepted.has_value(), accepted ? "" : accepted.error());
@@ -331,7 +316,8 @@ show decode_integer(read_bytes(packet, "/payload"), false, "big")
         status_value->at("fields").at("payload") == 5,
         "Non-Play recorded inputs must preserve direction, state and existing structured fields without Play readiness."
     );
-    require(runner.run_recorded(raw, *status_record, std::make_shared<ExperimentEventState>()).has_value(), "A native observer must consume non-Play records offline.");
+    const std::string status_handler = "protocol 772\non packet clientbound in status as packet\nlet first = packet.payload[0]\nend\n";
+    require(runner.run_recorded(status_handler, *status_record, std::make_shared<ExperimentEventState>()).has_value(), "A native observer must consume non-Play records offline.");
 
     context.restart();
     context.run();
@@ -366,12 +352,12 @@ show decode_integer(read_bytes(packet, "/payload"), false, "big")
         "Stop must cancel offline work and prevent stale result/state commits."
     );
 
-    const std::string limited = "protocol 772\nbudget 2\nevent-packet packet\nwhile-input 10 true\nstore value number 1\nendwhile\n";
+    const std::string limited = "protocol 772\nbudget 2\non packet any\nwhile true limit 10\nlet value = 1\nend\nend\n";
     const auto over_budget = runner.run_recorded(limited, *record, std::make_shared<ExperimentEventState>());
 
     require(!over_budget && over_budget.error().find("budget") != std::string::npos, "Offline loops must preserve conservative compile-time budget checks.");
 
-    const auto loop = runner.run_recorded("protocol 772\nevent-packet packet\nstore item number 0\nwhile-input 3 true\nstore item number 1\nendwhile\n",
+    const auto loop = runner.run_recorded("protocol 772\non packet any\nlet item = 0\nwhile true limit 3\nitem = 1\nend\nend\n",
         *record, std::make_shared<ExperimentEventState>());
 
     require(loop.has_value(), "A bounded offline native loop must use the existing runner.");
@@ -392,22 +378,24 @@ void test_recorded_values() {
     m1tmc::PlayPacketEventSource events;
     const auto event = events.make_received_event({52, {std::byte{0}, std::byte{5}}}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
     const auto record = *m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Full));
-    const json item{{"iteration", "items"}, {"output", "item"}, {"type", "number"}};
-    const json total{{"state", "total"}, {"type", "number"}};
-    const json condition{{"operation", "greater"}, {"inputs", {item, 1}}};
-    const json increment{{"operation", "add"}, {"inputs", {total, item}}};
-    const json object{
-        {"collection", "put"},
-        {"type", "object"},
-        {"valueType", "boolean"},
-        {"inputs", {json{{"collection", "empty"}, {"type", "object"}, {"valueType", "boolean"}, {"inputs", json::array()}}, "flag", true}}
-    };
-    const json read{{"get", "/flag"}, {"input", object}, {"type", "boolean"}};
-    const std::string source = "protocol 772\nevent-packet packet\nstore total number 0\nforeach items number 3 [1,2,3]\nif-input " + condition.dump() +
-                               "\nstore total number " + increment.dump() + "\nelse\nstore total number " + total.dump() +
-                               "\nendif\nendfor\n"
-                               "store flag boolean true\nstore text string \"hello\"\nstore bytes bytes {\"bytes\":[0,255]}\nstore list list [true,\"x\",3]\nstore object object " +
-                               object.dump() + "\nstore read boolean " + read.dump() + "\n";
+    const std::string source = R"m1t(protocol 772
+on packet any
+    let total = 0
+    for each item: number in [1,2,3] limit 3
+        if item > 1
+            total = total + item
+        else
+            total = total
+        end
+    end
+    let flag = true
+    let text = "hello"
+    let bytes = bytes("00ff")
+    let list = [true,"x",3]
+    let object = put({}, "flag", true)
+    let read = read_boolean(put({}, "flag", true), "/flag")
+end
+)m1t";
     boost::asio::io_context context;
     ExperimentRunner runner(context, {}, {});
 
@@ -473,9 +461,7 @@ void test_recorded_values() {
 
     require(!runner.snapshot().trace && *runner.snapshot().result_values == *traced.result_values, "Recording is opt-in and must not change results or retain a previous trace.");
 
-    const json divide{{"operation", "divide"}, {"inputs", {1, 0}}};
-    const json failed{{"operation", "add"}, {"inputs", {divide, 2}}};
-    const auto failure = "protocol 772\nevent-packet packet\nstore failed number " + failed.dump() + "\n";
+    const std::string failure = "protocol 772\non packet any\nlet failed = (1 / 0) + 2\nend\n";
 
     require(runner.run_recorded(failure, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A valid expression must fail only when actually evaluated.");
 
@@ -496,10 +482,10 @@ void test_recorded_values() {
         large += "€";
     }
 
-    const auto bounded = "protocol 772\nbudget 1024\nevent-packet packet\nstore text string " + json(large).dump() +
-                         "\nstore total number 0\nforeach items number 128 " + json(std::vector<int>(128, 1)).dump() + "\nstore total number " + increment.dump() + "\nendfor\n";
+    const auto bounded = "protocol 772\nbudget 1024\non packet any\nlet text = " + json(large).dump() +
+                         "\nlet total = 0\nfor each item in range(128) limit 128\ntotal = total + 1\nend\n";
 
-    require(runner.run_recorded(bounded + "show-any number {\"state\":\"total\",\"type\":\"number\"}\n", record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A larger algorithm must remain valid under existing execution budgets.");
+    require(runner.run_recorded(bounded + "show total\nend\n", record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A larger algorithm must remain valid under existing execution budgets.");
 
     context.restart();
     context.run();
@@ -528,7 +514,7 @@ void test_recorded_values() {
         !text->value.dump().empty(),
         "Long UTF-8 strings must retain a valid typed preview and explicit truncation."
     );
-    require(runner.run_recorded(bounded + "store failed number " + failed.dump() + "\n", record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A bounded recording must preserve later failure attribution.");
+    require(runner.run_recorded(bounded + "let failed = (1 / 0) + 2\nend\n", record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "A bounded recording must preserve later failure attribution.");
 
     context.restart();
     context.run();
@@ -571,8 +557,7 @@ void test_show_any() {
         {}, {}, {}, [&](auto) {
             return std::optional{session};
         });
-    const json expression{{"operation", "add"}, {"inputs", json::array({json{{"get", "/id"}, {"type", "number"}, {"input", {{"packet", "packet"}}}}, 5})}};
-    const auto source = "protocol 772\nevent-packet packet\nshow-any number " + expression.dump() + "\n";
+    const std::string source = "protocol 772\non packet serverbound as packet\nshow packet.id + 5\nend\n";
     m1tmc::ExperimentEventInvocation input{
         std::make_shared<m1tmc::ExperimentEventState>(),
         events.make_received_event({0x28, std::vector<std::byte>(11)}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer})
@@ -581,7 +566,7 @@ void test_show_any() {
     const auto accepted = runner.run(7, 772, source, &input);
 
     require(accepted.starts_with("Script started"), "Terminal Show Any must accept a real event: " + accepted);
-    require(runner.snapshot().total_steps == 0 && !runner.snapshot().shown_values, "Show Any must add no execution action or inferred value.");
+    require(runner.snapshot().total_steps == 1 && !runner.snapshot().shown_values, "Show must run at its statement and publish nothing before execution.");
 
     context.run();
     const auto first = runner.snapshot();
@@ -593,7 +578,7 @@ void test_show_any() {
         first.session_values->empty() &&
         !first.trace &&
         sends == 0,
-        "Packet ID 0x28 plus five must display 45 without execution steps, variables or network side effects."
+        "Packet ID 0x28 plus five must display 45 without persistent variables or network side effects."
     );
 
     input.packet = events.make_received_event({0x29, std::vector<std::byte>(3)}, {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer});
@@ -623,10 +608,10 @@ void test_show_any() {
         "Offline evidence must agree with the displayed value."
     );
 
-    json large_object{{"collection", "empty"}, {"type", "object"}, {"valueType", "string"}, {"inputs", json::array()}};
+    auto large_object = json::object();
 
     for (unsigned index = 0; index < 8; ++index) {
-        large_object = json{{"collection", "put"}, {"type", "object"}, {"valueType", "string"}, {"inputs", json::array({large_object, "property" + std::to_string(index), std::string(500, 'x')})}};
+        large_object["property" + std::to_string(index)] = std::string(500, 'x');
     }
 
     const std::vector<std::pair<std::string, json>> values{
@@ -636,13 +621,21 @@ void test_show_any() {
         {"string", std::string(3000, 'x')},
         {"list", json::array({1, true, "x"})},
         {"list", json::array_t(1000, 1)},
-        {"bytes", json{{"bytes", json::array_t(1000, 7)}}},
+        {"bytes", json::array_t(1000, 7)},
         {"object", large_object},
-        {"object", json{{"packet", "packet"}}}
+        {"object", nullptr}
     };
 
     for (const auto& [type, value] : values) {
-        const auto program = "protocol 772\nevent-packet packet\nshow-any " + type + " " + value.dump() + "\n";
+        auto expression = value.is_null() ? std::string("packet") : value.dump();
+
+        if (type == "bytes") {
+            expression = "bytes(\"" + std::string(2000, '7') + "\")";
+        } else if (type == "list" && value.size() == 1000) {
+            expression = "range(1000)";
+        }
+
+        const auto program = "protocol 772\non packet any as packet\nshow " + expression + " as " + type + "\nend\n";
         const auto accepted = runner.run_recorded(program, record, std::make_shared<m1tmc::ExperimentEventState>());
 
         require(accepted.has_value(), "Supported Show Any type " + type + " must validate without new conversion rules: " + (accepted ? std::string{} : accepted.error()));
@@ -693,7 +686,7 @@ void test_show_any() {
         require(traced.shown_values->at(3)->value == shown.value && traced.shown_values->at(3)->truncated == shown.truncated, "Optional tracing must leave the displayed preview unchanged.");
     }
 
-    const std::string ordinary = "protocol 772\nlet counter = 0\nrepeat 3\nlet counter = counter + 1\nendrepeat\nshow-any number {\"variable\":\"counter\"}\n";
+    const std::string ordinary = "protocol 772\nlet counter = 0\nrepeat 3\ncounter = counter + 1\nend\nshow counter\n";
 
     require(runner.run(7, 772, ordinary).starts_with("Script started"), "Ordinary workflows must support terminal value observation.");
 
@@ -702,7 +695,7 @@ void test_show_any() {
 
     require(runner.snapshot().phase == ExperimentPhase::Completed && runner.snapshot().shown_values->at(6)->value == 3, "Show Any must observe current values at invocation completion without changing loop execution.");
 
-    const std::string branch = "protocol 772\nstore result number 0\nif 0 == 1\nstore result number 99\nendif\nshow-any number {\"state\":\"result\",\"type\":\"number\"}\n";
+    const std::string branch = "protocol 772\nlet result = 0\nif false\nresult = 99\nend\nshow result\n";
 
     require(runner.run(7, 772, branch).starts_with("Script started"), "Show Any must preserve conditional execution.");
 
@@ -711,16 +704,16 @@ void test_show_any() {
 
     require(runner.snapshot().phase == ExperimentPhase::Completed && runner.snapshot().shown_values->at(6)->value == 0, "An observer must never execute an unvisited branch to produce a value.");
 
-    const std::string unavailable = "protocol 772\nshow-any number {\"operation\":\"divide\",\"inputs\":[1,0]}\n";
+    const std::string unavailable = "protocol 772\nshow 1 / 0\n";
 
     require(runner.run(7, 772, unavailable).starts_with("Script started"), "Valid observer inputs may still be unavailable at runtime.");
 
     context.restart();
     context.run();
 
-    require(runner.snapshot().phase == ExperimentPhase::Completed && !runner.snapshot().shown_values->at(2)->error.empty(), "Observer failures must explain unavailable values without changing workflow results.");
+    require(runner.snapshot().phase == ExperimentPhase::Failed && !runner.snapshot().shown_values->at(2)->error.empty(), "A failed Show must stop the run and explain the error.");
 
-    const std::string recorded_unavailable = "protocol 772\nevent-packet packet\nshow-any number {\"operation\":\"divide\",\"inputs\":[1,0]}\n";
+    const std::string recorded_unavailable = "protocol 772\non packet any\nshow 1 / 0\nend\n";
 
     require(runner.run_recorded(recorded_unavailable, record, std::make_shared<m1tmc::ExperimentEventState>(), true).has_value(), "Unavailable observations must also support optional tracing.");
 
@@ -728,22 +721,24 @@ void test_show_any() {
     context.run();
     const auto failed_observation = runner.snapshot();
     const auto& shown_error = *failed_observation.shown_values->at(3);
-    const auto& traced_error = failed_observation.trace->entries.back();
+    const auto error_entry = std::ranges::find(failed_observation.trace->entries, "show_any", &m1tmc::ExperimentTraceEntry::kind);
+    require(error_entry != failed_observation.trace->entries.end(), "Failed Show must retain its evaluated observation.");
+    const auto& traced_error = *error_entry;
 
     require(
-        failed_observation.phase == ExperimentPhase::Completed &&
+        failed_observation.phase == ExperimentPhase::Failed &&
         traced_error.kind == "show_any" &&
         !shown_error.error.empty() &&
         traced_error.error == shown_error.error &&
         traced_error.value == shown_error.value &&
         traced_error.truncated == shown_error.truncated,
-        "An unavailable observation must retain the same diagnostic in its display and trace without failing execution."
+        "A failed Show must retain the same diagnostic in its display and trace."
     );
 
     std::string too_many;
 
     for (unsigned index = 0; index < 33; ++index) {
-        too_many += "show-any number 1\n";
+        too_many += "show 1\n";
     }
 
     require(!m1tmc::parse_experiment_script(too_many), "Observation storage must remain bounded.");

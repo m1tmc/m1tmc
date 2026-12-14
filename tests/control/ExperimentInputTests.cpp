@@ -87,7 +87,7 @@ void check_conversion_and_arithmetic_failures() {
 void check_observer_order_and_short_circuit() {
     const auto expression = operation("multiply", {operation("add", {2, 3}), 4});
     vector<string> paths;
-    const auto result = evaluate_experiment_input(expression, {}, false, {}, [&](const auto& path, const auto&, const auto& value) {
+    const auto result = evaluate_experiment_input(expression, {}, false, [&](const auto& path, const auto&, const auto& value) {
         require(value.has_value(), "Every visited node in the valid expression must report its successful result.");
 
         paths.push_back(path);
@@ -97,9 +97,9 @@ void check_observer_order_and_short_circuit() {
     require(paths == vector<string>{"/inputs/0/inputs/0", "/inputs/0/inputs/1", "/inputs/0", "/inputs/1", ""}, "Observers must retain left-to-right, child-before-parent order and exact expression paths.");
 
     paths.clear();
-    const auto missing = json{{"variable", "missing"}};
+    const auto missing = json{{"input", "missing"}};
     const auto skipped = evaluate_experiment_input(
-        operation("and", {false, missing}), {}, false, {}, [&](const auto& path, const auto&, const auto&) {
+        operation("and", {false, missing}), {}, false, [&](const auto& path, const auto&, const auto&) {
             paths.push_back(path);
         });
 
@@ -109,7 +109,7 @@ void check_observer_order_and_short_circuit() {
 
     paths.clear();
     const auto unsupported =
-        evaluate_experiment_input(operation("add", {true, missing}), {}, false, {}, [&](const auto& path, const auto&, const auto&) {
+        evaluate_experiment_input(operation("add", {true, missing}), {}, false, [&](const auto& path, const auto&, const auto&) {
             paths.push_back(path);
         });
 
@@ -118,7 +118,7 @@ void check_observer_order_and_short_circuit() {
 
     paths.clear();
 
-    require(evaluate_experiment_input(expression, {}, true, {}, [&](const auto& path, const auto&, const auto&) {
+    require(evaluate_experiment_input(expression, {}, true, [&](const auto& path, const auto&, const auto&) {
         paths.push_back(path);
     }).has_value(), "Validation must still accept the same nested expression.");
     require(paths.empty(), "Validation must not publish runtime observation feedback.");
@@ -167,10 +167,10 @@ void check_live_entity_reads_remain_execution_only() {
         return json::object();
     };
 
-    require(evaluate_experiment_input(expression, {}, true, {}, {}, reader).has_value(), "Validation must inspect the operation type without reading live state.");
+    require(evaluate_experiment_input(expression, {}, true, {}, reader).has_value(), "Validation must inspect the operation type without reading live state.");
     require(reads == 0, "Preparing an expression must execute no live entity reads.");
 
-    const auto invalid = evaluate_experiment_input(expression, {}, false, {}, {}, reader);
+    const auto invalid = evaluate_experiment_input(expression, {}, false, {}, reader);
 
     require(!invalid && invalid.error() == "Read live entity state requires a tracked reference created from World or Entities.", "Runtime entity reads must validate the lifetime-bound reference before invoking a reader.");
     require(reads == 0, "An invalid entity reference must not invoke the live reader.");
@@ -181,7 +181,7 @@ void check_live_entity_reads_remain_execution_only() {
 
     require(!unavailable && unavailable.error() == "Live entity state is unavailable in this execution context.", "A valid identity still requires an explicitly supplied execution-context reader.");
 
-    const auto observed = evaluate_experiment_input(valid_expression, {}, false, {}, {}, [&](const json& requested) -> std::expected<json, string> {
+    const auto observed = evaluate_experiment_input(valid_expression, {}, false, {}, [&](const json& requested) -> std::expected<json, string> {
         require(requested == reference, "The reader must receive the exact connection, generation, world and lifetime reference.");
 
         ++reads;

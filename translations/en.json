@@ -2211,7 +2211,6 @@
         "tui.scripts.t_trace": "t Trace",
         "tui.scripts.input_json": "Inputs (JSON) ",
         "tui.scripts.enter_run": "Enter Run",
-        "tui.scripts.this_script_requires_bound_input_or_an_observed_event": "This script requires bound input or an observed event context.",
         "tui.scripts.timed_out": "Timed out",
         "tui.scripts.transport_queued_written_failed_acceptance_unknown": "Transport: queued {run_queued} | written {run_written} | failed {run_write_failed} | acceptance unknown",
         "tui.scripts.unsaved": " *unsaved*",

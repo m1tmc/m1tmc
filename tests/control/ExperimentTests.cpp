@@ -256,13 +256,30 @@ show sum
         "A trailing show must execute once at its own line and fail before later statements."
     );
 
-    const auto legacy = run(R"(let n = 0
+    const auto repeated = run(R"(let n = 0
 repeat 2
-    let n = n + 1
-endrepeat
-show-any number {"variable":"n"}
+    n = n + 1
+end
+show n
 )");
-    require(legacy.phase == ExperimentPhase::Completed && legacy.shown_values->at(5)->value == 2, "Legacy repeat and final numeric observations must remain compatible.");
+    require(repeated.phase == ExperimentPhase::Completed && repeated.shown_values->at(5)->value == 2, "Repeat must update the outer binding before Show.");
+
+    for (const auto* obsolete : {
+        "repeat 2\nshow 1\nendrepeat",
+        "if true\nshow 1\nendif",
+        "for each n in [1]\nshow n\nendfor",
+        "while false\nshow 1\nendwhile",
+        "let n = 1\nlet n = 2\nshow n",
+        "initialize n: number = 1\nshow n",
+        "store n number 1\nshow n",
+        "show-any number 1",
+        "event-packet packet\nshow packet",
+        "event-region event {}\nshow event",
+        R"(network-delay {"c2s":5})",
+        R"(intercept c2s 52 1000 {"input":"p","decision":"drop"})"
+    }) {
+        require(!parse_experiment_script(obsolete), "Retired syntax must be rejected before execution.");
+    }
 
     const auto timer = run(R"(function even(n: number) -> boolean
     return n % 2 == 0
@@ -466,15 +483,15 @@ void test_await_parser() {
 }
 
 void test_protocol_binding() {
-    const auto legacy = parse_experiment_script("send c2s 52 0000");
+    const auto implicit_version = parse_experiment_script("send c2s 52 0000");
     const auto explicit_version = parse_experiment_script("protocol   772\nsend c2s 52 0000");
 
     require(
-        legacy &&
+        implicit_version &&
         explicit_version &&
-        legacy->protocol_version == 772 &&
+        implicit_version->protocol_version == 772 &&
         explicit_version->protocol_version == 772,
-        "Legacy and explicit scripts must retain a concrete validated protocol."
+        "Default and explicit protocol versions must retain a concrete validated protocol."
     );
 
     for (const auto source : {
@@ -493,7 +510,7 @@ void test_protocol_binding() {
         return ++sends;
     },
         [](const string&) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(1, m1tmc::test::UNREGISTERED_PROTOCOL, "protocol 772\nsend c2s 52 0000").contains("supported protocol"), "An unsupported actual session must be rejected before scheduling any steps.");
 
@@ -548,6 +565,7 @@ int main() {
         test_await_timeout_and_stop();
         test_packet_input_values();
         test_native_inputs();
+        test_event_cooldown();
         test_event_programs();
         test_function_packets();
         test_entity_programs();

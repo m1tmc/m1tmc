@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "ExperimentTestSupport.hpp"
 #include "TestSupport.hpp"
 #include "control/ExperimentRunner.hpp"
 
@@ -34,7 +35,7 @@ void check_send_exceptions_revoke_before_later_steps() {
 
                 throw std::runtime_error("send fixture failure");
             },
-            {});
+            {}, {}, {}, m1tmc::test::experiments::play_session);
 
         require(runner.run(7, 772, "send c2s 52 0001\nsend c2s 52 0002", nullptr, permission).contains("started"), "The dispatch fixture must start normally.");
 
@@ -57,7 +58,7 @@ void check_throwing_output_cannot_hide_failure_or_retain_permission() {
         throw std::runtime_error("output fixture failure");
     });
 
-    require(runner.run(0, 772, "let first = 1\nlet second = 2\nshow-any number {\"variable\":\"second\"}", nullptr, permission).contains("started"), "The output fixture must start a local calculation.");
+    require(runner.run(0, 772, "show 1\nlet second = 2\nshow second", nullptr, permission).contains("started"), "The output fixture must start a local calculation.");
 
     context.run();
     const auto result = runner.snapshot();
@@ -87,7 +88,7 @@ void check_old_exception_cannot_fail_a_replacement_run() {
 
             return 42;
         },
-        {});
+        {}, {}, {}, m1tmc::test::experiments::play_session);
     current = &runner;
     runner.run(1, 772, "send c2s 52 0001\nsend c2s 52 0003", nullptr, first_permission);
     context.run();
@@ -117,7 +118,7 @@ void check_replacement_armer_exceptions_cancel_and_ignore_late_results() {
             require(!permission->load(), "Replacement cancellation must observe already revoked authorization.");
 
             ++cancellations;
-        });
+        }, m1tmc::test::experiments::play_session);
     runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 1000\nsend slot", nullptr, permission);
     context.run();
 
@@ -144,7 +145,7 @@ void check_replacement_timeout_contains_cancellation_errors() {
         [&](auto) {
             ++cancellations;
             throw std::runtime_error("cancellation fixture failure");
-        });
+        }, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "packet slot c2s 52 0000\nreplace-next slot 100\nsend slot", nullptr, permission).contains("started"), "The timeout fixture must accept a bounded replacement request.");
 
@@ -167,7 +168,7 @@ void check_await_timeout_contains_reporting_errors() {
             if (line.contains("timed out")) {
                 throw std::runtime_error("timeout reporting fixture failure");
             }
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "await c2s 52 1\nsend c2s 52 0001", nullptr, permission).contains("started"), "The reporting fixture must first reach an ordinary Await timeout.");
 
@@ -189,13 +190,13 @@ void check_observation_reporting_errors_revoke_pending_execution() {
             if (line.contains("matched original packet")) {
                 throw std::runtime_error("observation reporting fixture failure");
             }
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "await c2s 52 1000\nsend c2s 52 0001", nullptr, permission).contains("started"), "The observation fixture must accept a script waiting for a later packet.");
     require(context.run_one_for(std::chrono::seconds(1)) == 1, "Scheduled Await dispatch must complete within the test deadline.");
     require(runner.snapshot().phase == ExperimentPhase::AwaitingPacket, "The real scheduled dispatch must enter Await before delivering its observation.");
 
-    m1tmc::PlayPacketEvent packet;
+    auto packet = m1tmc::test::experiments::slot_event();
     packet.original.context = {772, m1tmc::ProtocolState::Play, PacketDirection::ClientToServer};
     packet.original.identifier = 52;
     packet.original.payload = {std::byte{0}, std::byte{1}};

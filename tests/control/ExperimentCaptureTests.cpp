@@ -10,8 +10,8 @@ void test_packet_capture_parser() {
         "await c2s 52 100\ncapture-packet\nsend c2s 12 -",
         "await c2s 52 100\ncapture-packet c2s\nsend c2s 12 -",
         "await c2s 52 100\ncapture-packet p extra\nsend p",
-        "await c2s 52 100\nif 1 == 1\ncapture-packet p\nendif\nsend p",
-        "if 1 == 1\nawait c2s 52 100\nendif\ncapture-packet p\nsend p"
+        "await c2s 52 100\nif 1 == 1\ncapture-packet p\nend\nsend p",
+        "if 1 == 1\nawait c2s 52 100\nend\ncapture-packet p\nsend p"
     }) {
         require(!parse_experiment_script(source), "Capture requires a definite match and an unconditionally declared template.");
     }
@@ -68,7 +68,7 @@ void test_packet_capture_snapshot() {
         },
         [&](string line) {
             trace += line + "\n";
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "await c2s 0x11 1000\ncapture-packet click\nsend click").contains("started"), "Fresh click capture must start.");
 
@@ -111,7 +111,7 @@ void test_packet_capture_multiple_matches() {
             return ++sends;
         },
         [](string) {
-        });
+        }, {}, {}, m1tmc::test::experiments::play_session);
 
     require(runner.run(7, 772, "await c2s 52 1000\n" "capture-packet first\n" "await s2c 32767 1000\n" "capture-packet second\n" "send first\n" "send second") .contains("started"), "Multiple captures must start.");
 
@@ -132,6 +132,7 @@ void test_packet_capture_multiple_matches() {
     require(sends == 0 && runner.status().contains("waiting at line 3"), "First capture must not send before the second match.");
 
     auto event = slot_event();
+    ++event.sequence;
     event.original.identifier = 32767;
     event.original.context.direction = PacketDirection::ServerToClient;
     event.original.payload.clear();
@@ -148,7 +149,8 @@ void test_packet_capture_edit_and_limits() {
         auto event = slot_event();
 
         if (size != 2) {
-            event.original.identifier = 32767;
+            ++event.sequence;
+    event.original.identifier = 32767;
             event.original.payload.assign(size, std::byte{0x42});
             event.original.context.direction = PacketDirection::ServerToClient;
         }
@@ -169,7 +171,7 @@ void test_packet_capture_edit_and_limits() {
                 return ++sends;
             },
             [](string) {
-            });
+            }, {}, {}, m1tmc::test::experiments::play_session);
 
         require(runner.run(7, 772, source).contains("started"), "Capture test must parse.");
 

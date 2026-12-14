@@ -692,15 +692,16 @@ json ExperimentExpression::interception() {
     return rule;
 }
 
-std::expected<json, string> evaluate_experiment_expression(string_view text, const ExperimentVariables& variables, bool validate_only, ExperimentWork* work) {
+std::expected<json, string> evaluate_experiment_expression(string_view text, const ExperimentInputs& inputs, bool validate_only) {
     if (text.size() > 512) {
         return std::unexpected("Expression exceeds 512 characters.");
     }
 
     ExperimentBindings bindings;
 
-    for (const auto& [name, value] : variables) {
-        bindings[name] = {{"variable", name}};
+    for (const auto& [name, value] : inputs) {
+        bindings[name] = {{"input", name}};
+        bindings["type:" + name] = experiment_input_type(value);
     }
 
     try {
@@ -709,7 +710,7 @@ std::expected<json, string> evaluate_experiment_expression(string_view text, con
         const auto expression = parser.expression();
         parser.finish();
 
-        return evaluate_experiment_input(expression, variables, validate_only, {}, {}, {}, {}, nullptr, work);
+        return evaluate_experiment_input(expression, inputs, validate_only);
     } catch (const std::invalid_argument& error) {
         return std::unexpected(error.what());
     }

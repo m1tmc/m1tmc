@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "ExperimentTestSupport.hpp"
+#include "control/ExperimentExpression.hpp"
 #include "control/ExperimentValue.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -94,7 +95,7 @@ void test_native_inputs() {
     require(evaluate_experiment_input(operation("concat", string(4095, 'x'), "y"), {}).value().get<string>().size() == 4096, "Concatenation must accept the exact string-size boundary.");
     require(!evaluate_experiment_input(operation("concat", string(4096, 'x'), "y"), {}), "Concatenation must fail rather than truncate oversized strings.");
     require(!evaluate_experiment_input(operation("contains", "5", 5), {}), "String operations must reject incompatible inputs.");
-    require(!evaluate_experiment_input(json{{"variable", "missing"}}, {}), "Missing dynamic values must not become zero.");
+    require(!evaluate_experiment_input(json{{"input", "missing"}}, {}), "Missing dynamic values must not become zero.");
 
     const auto literal = json::array({1, true, "hello", -2.5});
 
@@ -131,12 +132,11 @@ void test_native_inputs() {
     }
 
     require(!evaluate_experiment_input(deep, {}), "Native expression nesting must be bounded.");
-    require(!parse_experiment_script("if-input 1\nsend c2s 52 0000\nendif"), "Conditions must require booleans.");
-    require(!parse_experiment_script("if-input true\nsend c2s 52 0000"), "Native conditionals must retain matching-block validation.");
-    require(!parse_experiment_script("packet slot c2s 52 0000\nset-input slot slotId true\nsend slot"), "Packet numeric input types must be checked before execution.");
+    require(!parse_experiment_script("if 1\nsend c2s 52 0000\nend"), "Conditions must require booleans.");
+    require(!parse_experiment_script("if true\nsend c2s 52 0000"), "Native conditionals must retain matching-block validation.");
+    require(!parse_experiment_script("packet slot c2s 52 0000\nset-value slot slotId true\nsend slot"), "Packet numeric input types must be checked before execution.");
 
-    const auto division = operation("divide", 1, 0).dump();
-    const auto source = "packet slot c2s 52 0000\nset-input slot slotId " + division + "\nsend slot";
+    const string source = "packet slot c2s 52 0000\nset-value slot slotId 1 / 0\nsend slot";
 
     require(parse_experiment_script(source).has_value(), "Validation must not evaluate runtime arithmetic.");
 
@@ -162,7 +162,7 @@ void test_native_inputs() {
         "Native runtime errors must stop before subsequent sends."
     );
 
-    const auto bad_conversion = "packet slot c2s 52 0000\nset-input slot slotId " + convert("to_number", "not a number").dump() + "\nsend slot";
+    const string bad_conversion = "packet slot c2s 52 0000\nset-value slot slotId to_number(\"not a number\")\nsend slot";
 
     require(parse_experiment_script(bad_conversion).has_value(), "Runtime conversion failure must not make a structurally valid script uneditable.");
 
@@ -215,7 +215,7 @@ void test_structured_state() {
         inputs["full"].push_back("item");
     }
 
-    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "full"}}, 1})), {}, false, inputs), "List growth must respect its finite entry limit.");
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "full"}}, 1})), inputs, false), "List growth must respect its finite entry limit.");
 
     inputs["large"] = json::array();
 
@@ -223,25 +223,22 @@ void test_structured_state() {
         inputs["large"].push_back(string(4096, 'x'));
     }
 
-    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "large"}}, 1})), {}, false, inputs), "Collection results must respect the byte budget as well as their entry limit.");
+    require(!evaluate_experiment_input(collection("append", "list", "number", json::array({json{{"packet", "large"}}, 1})), inputs, false), "Collection results must respect the byte budget as well as their entry limit.");
 
     string too_many;
 
     for (unsigned index = 0; index < 33; ++index) {
-        too_many += "store value" + std::to_string(index) + " boolean false\n";
+        too_many += "let value" + std::to_string(index) + " = false\n";
     }
 
     require(!parse_experiment_script(too_many + "send c2s 52 0000"), "Run variable declarations must respect the shared input-count limit.");
 
     const json state{{"state", "saved"}, {"type", "list"}};
 
-    require(!parse_experiment_script("store saved list " + state.dump() + "\nsend c2s 52 0000"), "A variable must be initialized before it can be read, including its own initializer.");
-    require(!parse_experiment_script("if-input true\nstore saved list " + empty_list.dump() + "\nendif\nsend c2s 52 0000"), "Conditional initialization must not create possibly missing run variables.");
-    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore saved bytes " + empty_list.dump() + "\nsend c2s 52 0000"), "Lists and byte arrays must retain distinct variable declarations even when both are empty.");
-
-    const auto read_wrong = json{{"state", "saved"}, {"type", "bytes"}};
-
-    require(!parse_experiment_script("store saved list " + empty_list.dump() + "\nstore other bytes " + read_wrong.dump() + "\nsend c2s 52 0000"), "Get variable must use the initialized variable's exact declared type.");
+    require(!parse_experiment_script("let saved: list = saved\nsend c2s 52 0000"), "A variable must be initialized before it can be read.");
+    require(!parse_experiment_script("if true\nlet saved: list = []\nend\nshow saved"), "Conditional initialization must not create possibly missing run variables.");
+    require(!parse_experiment_script("let saved: list = []\nsaved = bytes(\"\")\nsend c2s 52 0000"), "Lists and bytes must remain distinct even when both are empty.");
+    require(!parse_experiment_script("let saved: list = []\nlet other: bytes = saved\nsend c2s 52 0000"), "Variable reads must use the initialized type.");
 
     boost::asio::io_context context;
     m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
@@ -258,10 +255,7 @@ void test_structured_state() {
         {}, {}, [&](auto) {
             return std::optional{session};
         });
-    const auto append = collection("append", "list", "number", json::array({state, 6}));
-    const auto read = collection("lookup", "list", "number", json::array({state, 0}));
-    const auto program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump() + "\nset-input slot slotId " +
-                         read.dump() + "\nsend slot";
+    const string program = "packet slot c2s 52 0000\nlet saved: list = []\nsaved = append(saved, 6)\nset-value slot slotId saved[0]\nsend slot";
 
     require(runner.run(7, 772, program).find("Script started") != string::npos, "Run-local state must pass the existing runner's preflight checks.");
 
@@ -275,14 +269,10 @@ void test_structured_state() {
     );
 
     context.restart();
-    const json record{{"state", "record"}, {"type", "object"}};
-    const auto with_list = collection("put", "object", "list", json::array({record, "items", state}));
-    const auto read_list = collection("lookup", "object", "list", json::array({record, "items"}));
-    const auto first_item = collection("lookup", "list", "number", json::array({read_list, 0}));
-    const auto object_program = "packet slot c2s 52 0000\nstore saved list " + empty_list.dump() + "\nstore saved list " + append.dump() +
-                                "\nstore record object " + empty_object.dump() + "\nstore record object " + with_list.dump() +
-                                "\nstore ready boolean false\nif-input true\nstore ready boolean true\nendif\nstore label string \"ready\"" +
-                                "\nif-input {\"state\":\"ready\",\"type\":\"boolean\"}\nset-input slot slotId " + first_item.dump() + "\nsend slot\nendif";
+    const string object_program = "packet slot c2s 52 0000\nlet saved: list = []\nsaved = append(saved, 6)\n"
+                                  "let record: object = {}\nrecord = put(record, \"items\", saved)\n"
+                                  "let ready = false\nif true\nready = true\nend\nlet label = \"ready\"\n"
+                                  "if ready\nset-value slot slotId record.items[0]\nsend slot\nend";
     runner.run(7, 772, object_program);
     context.run();
 
@@ -295,7 +285,7 @@ void test_structured_state() {
 
     context.restart();
     const auto missing = collection("lookup", "list", "number", json::array({state, 1}));
-    runner.run(7, 772, "store saved list " + empty_list.dump() + "\nlet-input n " + missing.dump() + "\nsend c2s 52 0000");
+    runner.run(7, 772, "let saved: list = []\nlet n = saved[0]\nsend c2s 52 0000");
     context.run();
 
     require(runner.snapshot().phase == m1tmc::ExperimentPhase::Failed && sent.size() == 2, "A new run must not inherit the previous run's collection, and missing runtime values must prevent later sends.");
@@ -342,10 +332,10 @@ void test_packet_input_values() {
     const m1tmc::ExperimentInputs inputs{{"first", *value}};
     const json read{{"get", "/fields/slotId"}, {"type", "number"}, {"input", {{"packet", "first"}}}};
 
-    require(evaluate_experiment_input(read, {}, false, inputs).value() == 5, "Read value must extract a real typed packet field.");
+    require(evaluate_experiment_input(read, inputs, false).value() == 5, "Read value must extract a real typed packet field.");
 
     const json payload_read{{"get", "/payload"}, {"type", "bytes"}, {"input", {{"packet", "first"}}}};
-    auto selected_payload = evaluate_experiment_input(payload_read, {}, false, inputs);
+    auto selected_payload = evaluate_experiment_input(payload_read, inputs, false);
 
     require(selected_payload && *selected_payload == json::array({0, 5}), "Packet reads must return the exact selected bytes.");
 
@@ -356,11 +346,11 @@ void test_packet_input_values() {
     auto unbound = read;
     unbound["input"]["packet"] = "absent";
 
-    require(!evaluate_experiment_input(unbound, {}, false, inputs) && !evaluate_experiment_input(unbound, {}, true, inputs), "Direct packet reads must preserve missing-input checks during execution and validation.");
+    require(!evaluate_experiment_input(unbound, inputs, false) && !evaluate_experiment_input(unbound, inputs, true), "Direct packet reads must preserve missing-input checks during execution and validation.");
 
     unbound["input"]["packet"] = "invalid name";
 
-    require(!evaluate_experiment_input(unbound, {}, false, inputs), "Direct packet reads must preserve input-name validation.");
+    require(!evaluate_experiment_input(unbound, inputs, false), "Direct packet reads must preserve input-name validation.");
 
     json nested_read{{"packet", "first"}};
 
@@ -368,30 +358,30 @@ void test_packet_input_values() {
         nested_read = json{{"get", "/fields"}, {"type", "object"}, {"input", std::move(nested_read)}};
     }
 
-    require(evaluate_experiment_input(nested_read, {}, true, inputs).has_value(), "A packet reference at the expression depth limit must remain valid.");
+    require(evaluate_experiment_input(nested_read, inputs, true).has_value(), "A packet reference at the expression depth limit must remain valid.");
 
     nested_read = json{{"get", "/fields"}, {"type", "object"}, {"input", std::move(nested_read)}};
 
-    require(!evaluate_experiment_input(nested_read, {}, true, inputs), "Borrowing a packet input must not bypass the shared expression depth limit.");
+    require(!evaluate_experiment_input(nested_read, inputs, true), "Borrowing a packet input must not bypass the shared expression depth limit.");
 
     const json mixed{{"operation", "not_equal"}, {"inputs", json::array({json{{"packet", "first"}}, "text"})}};
 
-    require(!evaluate_experiment_input(mixed, {}, false, inputs), "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
+    require(!evaluate_experiment_input(mixed, inputs, false), "Native comparisons must reject packet objects rather than treating unsupported types as strings.");
 
     auto missing = read;
     missing["get"] = "/fields/missing";
 
-    require(!evaluate_experiment_input(missing, {}, false, inputs), "Missing fields must fail instead of becoming zero.");
+    require(!evaluate_experiment_input(missing, inputs, false), "Missing fields must fail instead of becoming zero.");
 
     missing = read;
     missing["type"] = "boolean";
 
-    require(!evaluate_experiment_input(missing, {}, false, inputs), "Wrong field types must fail without coercion.");
+    require(!evaluate_experiment_input(missing, inputs, false), "Wrong field types must fail without coercion.");
 
     missing["get"] = "/payload/2";
     missing["type"] = "number";
 
-    require(!evaluate_experiment_input(missing, {}, false, inputs), "Raw byte indices must be range checked.");
+    require(!evaluate_experiment_input(missing, inputs, false), "Raw byte indices must be range checked.");
 
     event.original.payload[1] = std::byte{2};
 
@@ -522,10 +512,10 @@ void test_packet_input_values() {
     );
 
     const json read_exact{{"get", "/exactFields/payload"}, {"type", "string"}, {"input", {{"input", "packet"}}}};
-    require(evaluate_experiment_input(read_exact, {}, false, {{"packet", *ping}}) == "9007199254740993",
+    require(evaluate_experiment_input(read_exact, {{"packet", *ping}}, false) == "9007199254740993",
         "An exact integer property must work through the existing typed property evaluator.");
     const json adjacent{{"operation", "equal"}, {"inputs", json::array({read_exact, "9007199254740992"})}};
-    require(evaluate_experiment_input(adjacent, {}, false, {{"packet", *ping}}) == false,
+    require(evaluate_experiment_input(adjacent, {{"packet", *ping}}, false) == false,
         "Adjacent wide integers must remain distinct in native comparisons.");
 
     const m1tmc::PacketContext login{772, m1tmc::ProtocolState::Login, PacketDirection::ServerToClient};
@@ -589,10 +579,8 @@ void test_packet_input_values() {
         "Malformed Configuration input must preserve raw access without false-positive fields."
     );
 
-    const auto read_source = read.dump();
-
-    require(!parse_experiment_script("let-input n " + read_source + "\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
-    require(!parse_experiment_script("if 1 == 1\nawait-packet first c2s 52 100\nendif\nsend c2s 52 0000"), "Unsupported conditional packet declarations must fail before any execution.");
+    require(!parse_experiment_script("let n = first.fields.slotId\nawait-packet first c2s 52 100\nsend c2s 52 0000"), "Reads before their named Await must fail preflight.");
+    require(!parse_experiment_script("if true\nawait-packet first c2s 52 100\nend\nshow first"), "Conditional packet declarations must stay local.");
 
     boost::asio::io_context context;
     m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
@@ -611,9 +599,7 @@ void test_packet_input_values() {
         {}, {}, [&](auto) {
             return std::optional{session};
         });
-    const json second{{"get", "/payload/0"}, {"type", "number"}, {"input", {{"packet", "later"}}}};
-    const json sum{{"operation", "add"}, {"inputs", json::array({read, second})}};
-    const auto program = "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-input output slotId " + sum.dump() + "\nsend output";
+    const string program = "packet output c2s 52 0000\nawait-packet first c2s 52 1000\nawait-packet later s2c 32767 1000\nset-value output slotId first.fields.slotId + later.payload[0]\nsend output";
     runner.run(7, 772, program);
     m1tmc::test::run_until(context, [&] {
         return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket;
@@ -674,7 +660,7 @@ void test_packet_input_values() {
     string replacement = "await-packet first s2c 32767 1000\n";
 
     for (unsigned index = 0; index < 8; ++index) {
-        replacement += "store saved object {\"packet\":\"first\"}\n";
+        replacement += index == 0 ? "let saved = first\n" : "saved = first\n";
     }
 
     replacement += "send c2s 52 0000";
@@ -694,7 +680,7 @@ void test_packet_input_values() {
 
     context.restart();
     runner.run(7, 772,
-        "await-packet first s2c 32767 1000\nstore a object {\"packet\":\"first\"}\nstore b object {\"packet\":\"first\"}\nstore c object {\"packet\":\"first\"}\nsend c2s 52 0000");
+        "await-packet first s2c 32767 1000\nlet a = first\nlet b = first\nlet c = first\nsend c2s 52 0000");
     m1tmc::test::run_until(context, [&] {
         return runner.snapshot().phase == m1tmc::ExperimentPhase::AwaitingPacket;
     },
@@ -712,19 +698,19 @@ void test_packet_input_values() {
 }
 
 void test_values() {
-    using m1tmc::evaluate_experiment_value;
-    const m1tmc::ExperimentVariables variables{{"x", 5}, {"zero", 0}};
+    using m1tmc::evaluate_experiment_expression;
+    const m1tmc::ExperimentInputs variables{{"x", 5}, {"zero", 0}};
 
-    require(evaluate_experiment_value("-(x + 1) * 2 + 10 / 2", variables) == -7, "Expressions must honor precedence and unary signs.");
-    require(evaluate_experiment_value("1e-3 + .5", variables) == 0.501, "Decimal and scientific notation must parse.");
-    require(evaluate_experiment_value("2.5e-2*4+.5", variables) == 0.6, "Numeric prefix parsing must retain adjacent expression operators.");
-    require(evaluate_experiment_value("1.0000000000000002", variables) == 0x1.0000000000001p0, "Expressions must preserve double precision.");
-    require(evaluate_experiment_value("4.9406564584124654e-324", variables) == std::numeric_limits<double>::denorm_min(), "Expressions must accept representable subnormal literals.");
-    require(evaluate_experiment_value("9007199254740991", variables) == 9007199254740991.0, "The exact expression bound must remain accepted.");
+    require(evaluate_experiment_expression("-(x + 1) * 2 + 10 / 2", variables) == -7, "Expressions must honor precedence and unary signs.");
+    require(evaluate_experiment_expression("1e-3 + .5", variables) == 0.501, "Decimal and scientific notation must parse.");
+    require(evaluate_experiment_expression("2.5e-2*4+.5", variables) == 0.6, "Numeric prefix parsing must retain adjacent expression operators.");
+    require(evaluate_experiment_expression("1.0000000000000002", variables) == 0x1.0000000000001p0, "Expressions must preserve double precision.");
+    require(evaluate_experiment_expression("4.9406564584124654e-324", variables) == std::numeric_limits<double>::denorm_min(), "Expressions must accept representable subnormal literals.");
+    require(evaluate_experiment_expression("9007199254740991", variables) == 9007199254740991.0, "The exact expression bound must remain accepted.");
 
-    const auto negative_zero = evaluate_experiment_value("-0", variables);
+    const auto negative_zero = evaluate_experiment_expression("-0", variables);
 
-    require(negative_zero && std::signbit(*negative_zero), "Unary negation must preserve signed zero in expressions.");
+    require(negative_zero && std::signbit(negative_zero->get<double>()), "Unary negation must preserve signed zero in expressions.");
 
     for (const auto& expression : {
         "x / zero",
@@ -740,21 +726,21 @@ void test_values() {
         "1.2.3",
         "1,5",
         ".",
-        "9007199254740991 * 2",
+        "9007199254740991.0 * 2",
         "nan",
         "inf",
         "1 +",
         "1;send",
         "0x20"
     }) {
-        require(!evaluate_experiment_value(expression, variables), "Invalid or unbounded calculations must fail.");
+        require(!evaluate_experiment_expression(expression, variables), "Invalid or unbounded calculations must fail.");
     }
 
-    require(!evaluate_experiment_value(string(20, '(') + "1" + string(20, ')'), variables), "Expression nesting must be bounded.");
-    require(!evaluate_experiment_value(string(513, ' '), variables), "Expression length must be bounded.");
+    require(!evaluate_experiment_expression(string(20, '(') + "1" + string(20, ')'), variables), "Expression nesting must be bounded.");
+    require(!evaluate_experiment_expression(string(513, ' '), variables), "Expression length must be bounded.");
 
     for (double value : {0.0, -0.0, 5.0, 101.23456789012345, 1e-200, 9007199254740991.0}) {
-        require(evaluate_experiment_value(m1tmc::format_experiment_value(value), {}) == value, "Formatting must preserve numeric values.");
+        require(evaluate_experiment_expression(m1tmc::format_experiment_value(value), {}) == value, "Formatting must preserve numeric values.");
     }
 
     auto event = slot_event();

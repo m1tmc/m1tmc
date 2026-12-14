@@ -130,7 +130,7 @@ void test_experiment_failures_have_operational_severity() {
     m1tmc::ConnectionService service(options);
     std::ostringstream output;
     auto* previous = std::cout.rdbuf(output.rdbuf());
-    const auto accepted = service.start_script(0, "protocol 772\nstore result number {\"operation\":\"divide\",\"inputs\":[1,0]}\nshow-any number 1\n");
+    const auto accepted = service.start_script(0, "protocol 772\nlet result = 1 / 0\nshow 1\n");
     service.io_context().run_for(std::chrono::milliseconds(30));
     std::cout.rdbuf(previous);
 

@@ -17,7 +17,7 @@ using m1tmc::test::require;
 using nlohmann::json;
 using std::chrono::milliseconds;
 
-const std::string SOURCE = "protocol 772\ninput target object\nshow-any object {\"input\":\"target\"}\n";
+const std::string SOURCE = "protocol 772\ninput target object\nshow target\n";
 
 class CampaignServiceHarness : public m1tmc::ConnectionService {
 public:
@@ -56,14 +56,14 @@ void declarations_and_limits() {
     require(!m1tmc::validate_experiment_inputs(*script, {}), "Declared inputs must be bound explicitly.");
     require(!m1tmc::validate_experiment_inputs(*script, {{"target", 5}}), "Wrong input types must fail before acceptance.");
     require(!m1tmc::validate_experiment_inputs(*script, {{"other", json::object()}}), "Bindings must not silently substitute a different input name.");
-    require(!m1tmc::parse_experiment_script("input target object\ninput target object\nshow-any number 1"), "Duplicate declarations must be rejected.");
-    require(!m1tmc::parse_experiment_script("input target object\nevent-packet packet\nshow-any number 1"), "External inputs must not leak into persistent event handlers.");
-    require(!m1tmc::parse_experiment_script("show-any number 1\ninput target object"), "Declarations after execution must be rejected.");
+    require(!m1tmc::parse_experiment_script("input target object\ninput target object\nshow 1"), "Duplicate declarations must be rejected.");
+    require(!m1tmc::parse_experiment_script("input target object\non packet any\ntarget = {}\nend"), "A listener cannot assign to a host input.");
+    require(!m1tmc::parse_experiment_script("show 1\ninput target object"), "Declarations after execution must be rejected.");
     require(!m1tmc::validate_experiment_inputs(*script, {{"target", {{"kind", "entity_reference"}}}}), "Malformed lifetime references must not degrade into ordinary snapshots.");
     require(!m1tmc::validate_experiment_inputs(*script, {{"target", {{"position", {std::numeric_limits<double>::quiet_NaN(), 0, 0}}}}}), "Nonfinite observations must not enter native input values.");
     require(!m1tmc::validate_experiment_inputs(*script, {{"target", {{"data", std::string(m1tmc::MAXIMUM_SCRIPT_INPUT_BYTES, 'x')}}}}), "Source size limits must not replace the separate input byte budget.");
 
-    const auto bytes = m1tmc::parse_experiment_script("input payload bytes\nshow-any bytes {\"input\":\"payload\"}");
+    const auto bytes = m1tmc::parse_experiment_script("input payload bytes\nshow payload");
 
     require(bytes && m1tmc::validate_experiment_inputs(*bytes, {{"payload", std::vector<unsigned>(m1tmc::MAXIMUM_NATIVE_BYTE_VALUE_BYTES, 0)}}), "Typed byte bindings must preserve the existing 4 KiB native byte-value capacity.");
 
@@ -164,7 +164,6 @@ void plain_scripts_retain_session_binding() {
     }
 }
 
-
 void scripts_and_campaigns_share_execution_ownership() {
     CampaignServiceHarness service;
     const m1tmc::PacketMutationSource source{1, 81, {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer}, {0x34, {std::byte{0}, std::byte{2}}}};
@@ -176,7 +175,7 @@ void scripts_and_campaigns_share_execution_ownership() {
 
     require(batch.has_value(), "The execution ownership fixture batch must generate.");
 
-    const auto script = service.start_script(0, "protocol 772\nwait 1000\nshow-any number 42");
+    const auto script = service.start_script(0, "protocol 772\nwait 1000\nshow 42");
 
     require(script.has_value(), "A local script must start through the shared service.");
     require(!service.accept_campaign(7, *batch, {1, 2, 0}, {}, true) && service.campaign_snapshot().run_id == 0, "The TUI campaign path must reject an active script without accepting or queuing cases.");
@@ -185,7 +184,7 @@ void scripts_and_campaigns_share_execution_ownership() {
     const auto campaign = service.accept_campaign(7, *batch, {1, 2, 0}, {}, true);
 
     require(campaign.has_value(), "Stopping the script must allow an explicitly requested campaign.");
-    require(!service.start_script(0, "protocol 772\nshow-any number 42") && service.script_snapshot().run_id == *script, "An active campaign must reject a script without replacing its last accepted result.");
+    require(!service.start_script(0, "protocol 772\nshow 42") && service.script_snapshot().run_id == *script, "An active campaign must reject a script without replacing its last accepted result.");
 
     m1tmc::test::run_until(service.io_context(), [&] {
         return service.sends == 1;
@@ -197,10 +196,10 @@ void scripts_and_campaigns_share_execution_ownership() {
     service.stop_campaign(*campaign);
 
     require(service.sends == 1 && service.campaign_snapshot().status == m1tmc::PacketCampaignStatus::Stopping, "Stopping a campaign with a queued write must retain its pending transport outcome.");
-    require(!service.start_script(0, "protocol 772\nshow-any number 42"), "A stopping campaign must retain execution ownership until its queued write resolves.");
+    require(!service.start_script(0, "protocol 772\nshow 42"), "A stopping campaign must retain execution ownership until its queued write resolves.");
 
     service.confirm_write();
-    const auto next = service.start_script(0, "protocol 772\nshow-any number 42");
+    const auto next = service.start_script(0, "protocol 772\nshow 42");
 
     require(next && *next > *script, "A resolved campaign must release execution ownership for the next explicit script.");
 
@@ -241,7 +240,7 @@ void live_lifetimes() {
 
     require(runner.run(0, 772, SOURCE, nullptr, {}, inputs).contains("original") && runner.snapshot().run_id == 0, "A live reference must never run as a local snapshot by accident.");
 
-    const std::string live = "protocol 772\ninput target object\nshow-any object {\"operation\":\"entity_state\",\"inputs\":[{\"input\":\"target\"}]}";
+    const std::string live = "protocol 772\ninput target object\nshow entity_state(target)";
     runner.run(7, 772, live, nullptr, {}, inputs);
     context.run_for(milliseconds(20));
 
@@ -286,8 +285,7 @@ void live_lifetimes() {
     require(runner.snapshot().phase == ExperimentPhase::Stopped && sends == 0, "Stop must cancel pending target-bound actions without forwarding traffic.");
 
     context.restart();
-    const std::string workflow = "protocol 772\nstore selected object " + json{{"operation", "entity_state"}, {"inputs", {json{{"object", reference}}}}}.dump() +
-                                 "\nwait 100\nsend c2s 0x34 0005";
+    const std::string workflow = "protocol 772\nlet selected: object = entity_state(" + reference.dump() + ")\nwait 100\nsend c2s 0x34 0005";
     runner.run(7, 772, workflow);
     context.run_for(milliseconds(10));
     ++entity.generation;

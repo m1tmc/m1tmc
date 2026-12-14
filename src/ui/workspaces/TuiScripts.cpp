@@ -580,7 +580,7 @@ const expected<ExperimentScript, string>& TuiScripts::analyze() const {
 bool TuiScripts::can_run(bool running) const {
     const auto& script = analyze();
 
-    if (!text_input.ready() || !script || !access.run || (script->handlers.empty() && !script->event_input.empty())) {
+    if (!text_input.ready() || !script || !access.run) {
         return false;
     }
 
@@ -635,8 +635,6 @@ void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
     if (!can_run(running)) {
         if (access.snapshot && access.snapshot().active()) {
             message = community_messages().text("tui.scripts.a_script_is_already_running_stop_it_before_starting");
-        } else if (script->handlers.empty() && !script->event_input.empty()) {
-            message = community_messages().text("tui.scripts.this_script_requires_bound_input_or_an_observed_event");
         } else {
             message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
         }
