@@ -29,21 +29,33 @@ using std::filesystem::path;
 
 namespace {
 
-constexpr size_t MAXIMUM_SCRIPT_NAME_CHARACTERS = 64;
+constexpr size_t MAXIMUM_SCRIPT_NAME_BYTES = 64;
 constexpr size_t MAXIMUM_SAVED_SCRIPTS = 128;
 constexpr size_t MAXIMUM_SCRIPT_DIRECTORY_ENTRIES = 4096;
 
 bool valid_name(string_view name) {
-    if (name.empty() || name.size() > MAXIMUM_SCRIPT_NAME_CHARACTERS) {
+    if (name.empty() || name.size() > MAXIMUM_SCRIPT_NAME_BYTES || name.front() == ' ' || name.back() == ' ' || !valid_tui_utf8(name)) {
         return false;
     }
 
-    return std::all_of(name.begin(), name.end(), [](unsigned char value) {
+    for (size_t index = 0; index < name.size(); ++index) {
+        const auto value = static_cast<unsigned char>(name[index]);
+        if (value >= 0x80) {
+            if (value == 0xc2 && static_cast<unsigned char>(name[index + 1]) < 0xa0) {
+                return false;
+            }
+            continue;
+        }
+
         const bool lower = value >= 'a' && value <= 'z';
         const bool upper = value >= 'A' && value <= 'Z';
         const bool digit = value >= '0' && value <= '9';
-        return lower || upper || digit || value == '_' || value == '-';
-    });
+        if (!lower && !upper && !digit && value != ' ' && value != '_' && value != '-') {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 }
@@ -68,10 +80,31 @@ void TuiScripts::refresh(optional<uint64_t> value, optional<SessionSnapshot> cur
     connection = std::move(current);
 }
 
-std::optional<std::int32_t> TuiScripts::execution_protocol() const {
+std::function<bool(const SessionSnapshot&)> TuiScripts::session_filter() const {
     const auto& script = analyze();
 
-    return script ? std::optional<std::int32_t>(script->protocol_version) : std::nullopt;
+    if (!script || !program_requires_session(*script)) {
+        return {};
+    }
+
+    const auto protocol = script->protocol_version;
+    if (script->handlers.empty()) {
+        return [protocol](const SessionSnapshot& candidate) {
+            return candidate.protocol == protocol &&
+                candidate.state == ProtocolState::Play &&
+                candidate.inspecting &&
+                candidate.ready &&
+                candidate.encrypted;
+        };
+    }
+
+    const auto state = script->handlers.front().state;
+    const bool observing = program_accepts_observation_session(*script);
+    return [protocol, state, observing](const SessionSnapshot& candidate) {
+        return candidate.protocol == protocol &&
+            candidate.state == state &&
+            (candidate.can_run_packet_handler() || (observing && candidate.can_observe_entities()));
+    };
 }
 
 bool TuiScripts::input_active() const {
@@ -124,7 +157,7 @@ void TuiScripts::key(unsigned char value) {
 
     if (removing) {
         if (value == '\r' || value == '\n') {
-            const auto current = read_script(access.directory / removing_file);
+            const auto current = read_script(script_path(removing_file));
 
             if (!current || *current != removing_contents) {
                 message = community_messages().text("tui.scripts.file_changed_or_became_unavailable_cancel_and_select_it");
@@ -134,7 +167,7 @@ void TuiScripts::key(unsigned char value) {
 
             std::error_code error;
 
-            if (!std::filesystem::remove(access.directory / removing_file, error) || error) {
+            if (!std::filesystem::remove(script_path(removing_file), error) || error) {
                 message = community_messages().text("tui.scripts.cannot_remove_script", {{"error_message", error.message()}});
                 message_error = true;
                 return;
@@ -308,7 +341,7 @@ void TuiScripts::paste(unsigned char value) {
             message_error = false;
         }
 
-        const auto limit = binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_CHARACTERS;
+        const auto limit = binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_BYTES;
         const auto lines = binding_inputs ? TuiTextLines::Whitespace : TuiTextLines::Single;
         name_input.insert(input, name_cursor, value, limit, lines);
 
@@ -337,7 +370,7 @@ void TuiScripts::escape(string_view sequence) {
         } else if (!file_view && !trace_view) {
             if (sequence == "\x1b[D" && cursor > tui_line_start(text, cursor)) {
                 cursor = tui_previous_character(text, cursor);
-            } else if (sequence == "\x1b[C" && cursor < text.size() && text[cursor] != '\n') {
+            } else if (sequence == "\x1b[C" && cursor < text.size() && text[cursor] != '\n' && text[cursor] != '\r') {
                 cursor = tui_next_character(text, cursor);
             } else if (sequence == "\x1b[H" || sequence == "\x1b[F") {
                 tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
@@ -391,8 +424,7 @@ std::vector<string> TuiScripts::trace_lines(const optional<ProgramSnapshot>& run
 
     if (run->run_id == submitted_run && run->shown_values) {
         for (const auto& [line, entry] : *run->shown_values) {
-            const auto display = entry->error.empty() ? entry->value.dump() : entry->error;
-            lines.push_back("show [" + to_string(line) + "] " + terminal_text(display, 512) + (entry->truncated ? "..." : ""));
+            lines.push_back("show [" + to_string(line) + "] " + ProgramTrace::bounded_line(entry->display(), 512));
         }
     }
 
@@ -405,7 +437,7 @@ std::vector<string> TuiScripts::trace_lines(const optional<ProgramSnapshot>& run
 
 string TuiScripts::copy_selection() const {
     if (file_view && selected < files.size()) {
-        return read_script(access.directory / files[selected]).value_or("");
+        return read_script(script_path(files[selected])).value_or("");
     }
 
     if (trace_view) {
@@ -453,12 +485,14 @@ void TuiScripts::refresh_files() {
 
         const auto& entry = *entries;
 
-        if (
-            entry.path().extension() == ".m1t" &&
-            valid_name(entry.path().stem().string()) &&
-            std::filesystem::is_regular_file(entry.symlink_status(error))
-        ) {
-            files.push_back(entry.path().filename().string());
+        if (entry.path().extension() != ".m1t" || !std::filesystem::is_regular_file(entry.symlink_status(error))) {
+            continue;
+        }
+
+        const auto stem = entry.path().stem().u8string();
+        const string filename(stem.begin(), stem.end());
+        if (valid_name(filename)) {
+            files.push_back(filename + ".m1t");
         }
 
         if (files.size() == MAXIMUM_SAVED_SCRIPTS) {
@@ -478,7 +512,7 @@ void TuiScripts::load(const string& filename) {
         return;
     }
 
-    auto contents = read_script(access.directory / filename);
+    auto contents = read_script(script_path(filename));
 
     if (!contents) {
         message = contents.error();
@@ -496,7 +530,7 @@ void TuiScripts::load(const string& filename) {
     text = saved;
 
     text_input.reset();
-    name = std::filesystem::path(filename).stem().string();
+    name = filename.substr(0, filename.size() - string_view(".m1t").size());
     cursor = 0;
     first_column = 0;
     file_view = false;
@@ -532,7 +566,7 @@ void TuiScripts::save() {
         return;
     }
 
-    const auto destination = access.directory / (input + ".m1t");
+    const auto destination = script_path(input + ".m1t");
 
     if (input != name && std::filesystem::exists(destination, error)) {
         message = community_messages().text("tui.scripts.name_already_exists_choose_another_name_or_load_that");
@@ -593,13 +627,13 @@ void TuiScripts::remove_selected() {
         return;
     }
 
-    if (files[selected] == community_messages().text("tui.scripts.m1t", {{"name", name}}) && text != saved) {
+    if (files[selected] == name + ".m1t" && text != saved) {
         message = community_messages().text("tui.scripts.save_or_discard_this_script_s_unsaved_edits_before");
         message_error = true;
         return;
     }
 
-    const auto contents = read_script(access.directory / files[selected]);
+    const auto contents = read_script(script_path(files[selected]));
 
     if (!contents) {
         message = contents.error();
@@ -634,26 +668,8 @@ bool TuiScripts::can_run(bool running) const {
         return false;
     }
 
-    if (!program_requires_session(*script)) {
-        return true;
-    }
-
-    if (!script->handlers.empty() && connection) {
-        const bool observing = program_accepts_observation_session(*script);
-
-        return session &&
-            (connection->can_run_packet_handler() || (observing && connection->can_observe_entities())) &&
-            connection->protocol == script->protocol_version &&
-            connection->state == script->handlers.front().state;
-    }
-
-    return session && (!connection || (
-        connection->ready &&
-        connection->encrypted &&
-        connection->inspecting &&
-        connection->state == ProtocolState::Play &&
-        connection->protocol == script->protocol_version
-    ));
+    const auto compatible = session_filter();
+    return !compatible || (session && (!connection || compatible(*connection)));
 }
 
 void TuiScripts::run_buffer(bool save_first, const ProgramInputs* supplied) {
@@ -868,6 +884,10 @@ void TuiScripts::insert(unsigned char value) {
         message = text_input.error();
         message_error = true;
     }
+}
+
+path TuiScripts::script_path(string_view filename) const {
+    return access.directory / std::u8string(filename.begin(), filename.end());
 }
 
 expected<string, string> TuiScripts::read_script(const path& file) {

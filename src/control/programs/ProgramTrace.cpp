@@ -118,6 +118,19 @@ ProgramTraceEntry ProgramTraceEntry::preview(const nlohmann::json& value, const 
     return entry;
 }
 
+std::string ProgramTrace::bounded_line(const std::string& line, std::size_t maximum) {
+    constexpr std::string_view suffix = " [truncated]";
+    if (line.size() <= maximum) {
+        return line;
+    }
+
+    if (maximum < suffix.size()) {
+        return std::string(suffix.substr(0, maximum));
+    }
+
+    return trace_text(line, maximum - suffix.size()).append(suffix);
+}
+
 void ProgramTrace::append(ProgramTraceEntry entry) {
     if (entry.kind == "expression" && !entry.error.empty() && !failure_line) {
         failure_line = entry.line;

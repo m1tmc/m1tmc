@@ -428,7 +428,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
-        if (emit("Script line " + to_string(step.line) + ": " + entry.value.dump())) {
+        if (emit("Script line " + to_string(step.line) + ": " + entry.display())) {
             schedule(0);
         }
     }
@@ -1076,7 +1076,16 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         finish_execution(Phase::Failed, &reason);
         status = "failed at line " + to_string(step.line) + ": " + reason;
 
-        emit("Script " + status + ". Previously queued sends and staged replacements are not undone.");
+        string message = "Script " + status;
+        if (!message.ends_with('.')) {
+            message += '.';
+        }
+
+        if (session) {
+            message += " Previously queued sends and staged replacements are not undone.";
+        }
+
+        emit(message);
     }
 
     void finish_wait(string outcome, nlohmann::json packet = {}, uint64_t lost = 0) {

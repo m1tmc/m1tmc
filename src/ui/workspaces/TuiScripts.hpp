@@ -32,7 +32,7 @@ public:
     void open(std::optional<std::uint64_t> session);
     void close();
     void refresh(std::optional<std::uint64_t> session, std::optional<SessionSnapshot> connection = {});
-    std::optional<std::int32_t> execution_protocol() const;
+    std::function<bool(const SessionSnapshot&)> session_filter() const;
 
     bool input_active() const;
     void cancel_input();
@@ -66,6 +66,7 @@ private:
     std::vector<std::string> trace_lines(const std::optional<ProgramSnapshot>& run) const;
     void render_buffer(TuiPage& page, std::size_t columns);
 
+    std::filesystem::path script_path(std::string_view filename) const;
     static std::expected<std::string, std::string> read_script(const std::filesystem::path& file);
     static std::size_t diagnostic_line(std::string_view message);
 

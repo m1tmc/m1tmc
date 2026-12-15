@@ -704,6 +704,25 @@ void test_single_line_cursor_editing() {
     require(cursor == text.size() && !m1tmc::tui_edit_text(text, cursor, "\x1b[B"), "End must move to the end; unrelated navigation must remain available to the workspace.");
 }
 
+void test_windows_line_endings() {
+    string text = "abc\r\n\r\nx\nend";
+    require(wrap_terminal_lines(text, 3) == vector<string>{"abc", "", "x", "end"}, "Windows newlines must not add control characters to the preview.");
+    require(m1tmc::tui_text_position(text, 0, 40) == 3 && m1tmc::tui_text_position(text, 1, 40) == 5, "Clicks must stop before a complete line ending.");
+
+    size_t cursor = 0;
+    const auto key = [&](string_view sequence) {
+        return m1tmc::tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+    };
+    require(key("\x1b[F") && cursor == 3, "End must place the caret before CRLF.");
+    require(key("\x1b[C") && cursor == 5 && key("\x1b[D") && cursor == 3, "Move across both newline bytes together.");
+    require(key("\x1b[B") && cursor == 5, "Down must stop at the empty line.");
+
+    TuiTextInput input;
+    input.backspace(text, cursor);
+    require(text == "abc\r\nx\nend" && cursor == 3, "Backspace must remove one complete Windows newline.");
+    require(key("\x1b[3~") && text == "abcx\nend", "Delete must remove both bytes without changing later Unix newlines.");
+}
+
 void test_multiline_cursor_keys() {
     const string source = "abc\n\né\t狐😀\n";
 
@@ -900,6 +919,7 @@ int main() {
     test_script_unicode_persistence_and_overflow();
     test_settings_unicode_and_guards();
     test_single_line_cursor_editing();
+    test_windows_line_endings();
     test_multiline_cursor_keys();
     test_shared_multiline_editing();
     test_unicode_paths_and_live_filters();

@@ -26,6 +26,10 @@ void test_preview_bounds() {
     );
     require(!string.value.dump().empty(), "Truncated strings must remain serializable UTF-8.");
 
+    const auto prefix = std::string(1011, 'a');
+    require(ProgramTrace::bounded_line(prefix + "星" + std::string(12, 'b')) == prefix + " [truncated]", "Clipping a retained line must preserve UTF-8 and signal lost text.");
+    require(ProgramTrace::bounded_line(text) == text, "Keep complete trace lines unchanged.");
+
     const auto list = ProgramTraceEntry::preview(json::array_t(1000, 7), "list");
     const auto bytes = ProgramTraceEntry::preview(json::array_t(1000, 7), "bytes");
 

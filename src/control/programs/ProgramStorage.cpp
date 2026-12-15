@@ -1,5 +1,6 @@
 #include "control/ProgramData.hpp"
 #include "control/ObservationDatabase.hpp"
+#include "control/Program.hpp"
 #include "control/ProgramValue.hpp"
 
 #include <sqlite3.h>
@@ -157,6 +158,29 @@ void execute(sqlite3* db, const char* sql) {
     }
 }
 
+class Transaction {
+public:
+    explicit Transaction(sqlite3* db, const char* begin = "BEGIN IMMEDIATE") : db(db) {
+        execute(db, begin);
+    }
+
+    ~Transaction() {
+        if (!sqlite3_get_autocommit(db)) {
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+        }
+    }
+
+    Transaction(const Transaction&) = delete;
+    Transaction& operator=(const Transaction&) = delete;
+
+    void commit() {
+        execute(db, "COMMIT");
+    }
+
+private:
+    sqlite3* db;
+};
+
 Connection open_file(const path& file, bool writable) {
     if (!file.is_absolute() || file.native().find(path::value_type{}) != path::string_type::npos) {
         throw runtime_error("Choose an absolute dataset path.");
@@ -275,7 +299,11 @@ public:
                 return sqlite3_column_double(stmt, i);
             case SQLITE_TEXT:
                 if (type == "object" || type == "list") {
-                    return json::parse(text(i));
+                    auto parsed = json::parse(text(i), nullptr, false);
+                    if (parsed.is_discarded()) {
+                        throw runtime_error("Existing dataset value is invalid JSON.");
+                    }
+                    return parsed;
                 }
                 return text(i);
             case SQLITE_BLOB: {
@@ -367,7 +395,7 @@ class Output {
 public:
     Output(const DatasetDefinition& definition, const path& file, json metadata)
         : schema(definition), connection(open_file(file, true)), db(connection.get()) {
-        execute(db, "BEGIN IMMEDIATE");
+        Transaction transaction(db);
 
         if (schema.table) {
             prepare_table(db, schema, true);
@@ -393,7 +421,7 @@ public:
         }
 
         version = pragma(db, "schema_version");
-        execute(db, "COMMIT");
+        transaction.commit();
     }
 
     void open_observations(json metadata) {
@@ -416,7 +444,7 @@ public:
             Statement previous(db, "SELECT state,config_json FROM collection ORDER BY rowid DESC LIMIT 1");
 
             if (!previous.next() || previous.text(0) != "stopped") {
-                throw runtime_error("Dataset is active or did not close cleanly.");
+                throw runtime_error("Dataset is active or did not close cleanly. Inspect the existing file and choose a new file to continue.");
             }
 
             const auto prior = json::parse(previous.text(1));
@@ -446,76 +474,86 @@ public:
         }
     }
 
-    void update(const string& state, std::size_t count, json stats = {}) {
+    void update(const string& state, std::size_t count, json stats = {}, const string& reason = {}) {
         if (schema.table) {
             return;
         }
 
-        Statement change(db, "UPDATE collection SET updated_unix_us=?,state=?,stats_json=? WHERE id=?");
+        Statement change(db, "UPDATE collection SET updated_unix_us=?,state=?,stats_json=?,reason=? WHERE id=? AND state='collecting'");
         change.bind(1, now_us());
         change.bind(2, state);
         stats["committed"] = count;
         change.bind(3, stats);
-        change.bind(4, run);
+        change.bind(4, reason);
+        change.bind(5, run);
         change.next();
-    }
 
-    bool write(const std::vector<DatasetRow>& rows, const std::atomic<bool>& cancelled) {
-        execute(db, "BEGIN IMMEDIATE");
-
-        try {
-            verify();
-            Statement statement(db, insert);
-
-            for (const auto& row : rows) {
-                if (cancelled) {
-                    execute(db, "ROLLBACK");
-                    return false;
-                }
-
-                int index = 0;
-
-                if (schema.table) {
-                    for (const auto& column : schema.columns) {
-                        statement.bind(++index, row.values.at(column.name), column.type);
-                    }
-                } else {
-                    statement.bind(++index, run);
-
-                    for (const auto& item : row.evidence) {
-                        statement.bind(++index, item);
-                    }
-                }
-
-                statement.next();
-                statement.check(sqlite3_reset(statement.stmt));
-            }
-
-            update("collecting", committed + rows.size());
-            execute(db, "COMMIT");
-            committed += rows.size();
-            return true;
-        } catch (...) {
-            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
-            throw;
+        if (sqlite3_changes(db) != 1) {
+            throw runtime_error("The active observation collection changed during execution.");
         }
     }
 
-    json query(std::size_t limit) {
-        execute(db, "BEGIN");
+    bool write(const std::vector<DatasetRow>& rows, const std::atomic<bool>& cancelled) {
+        Transaction transaction(db);
+        verify();
+        Statement statement(db, insert);
+
+        for (const auto& row : rows) {
+            if (cancelled) {
+                return false;
+            }
+
+            int index = 0;
+
+            if (schema.table) {
+                for (const auto& column : schema.columns) {
+                    statement.bind(++index, row.values.at(column.name), column.type);
+                }
+            } else {
+                statement.bind(++index, run);
+
+                for (const auto& item : row.evidence) {
+                    statement.bind(++index, item);
+                }
+            }
+
+            statement.next();
+            statement.check(sqlite3_reset(statement.stmt));
+        }
+
+        update("collecting", committed + rows.size());
+        transaction.commit();
+        committed += rows.size();
+        return true;
+    }
+
+    std::optional<json> query(std::size_t limit, const std::atomic<bool>& cancelled) {
+        Transaction transaction(db, "BEGIN");
         verify();
         Statement query(db, select + " LIMIT ?");
         query.bind(1, limit);
         auto rows = json::array();
-        std::size_t bytes = 0;
+        std::size_t bytes = 2;
 
         while (query.next()) {
-            json row = schema.table ? json::object() : json::parse(query.text(0));
+            if (cancelled) {
+                return {};
+            }
+
+            json row = schema.table ? json::object() : json::parse(query.text(0), nullptr, false);
+            if (!row.is_object()) {
+                throw runtime_error("Existing observation does not contain a valid object.");
+            }
+
             int index = 0;
 
             for (const auto& column : schema.columns) {
                 if (schema.table) {
                     row[column.name] = query.value(index++, column.type);
+                }
+
+                if (!row.contains(column.name)) {
+                    throw runtime_error("Existing row is missing column " + column.name + ".");
                 }
 
                 const auto& value = row.at(column.name);
@@ -527,16 +565,27 @@ public:
                 }
             }
 
-            bytes += row.dump().size();
+            if (!validate_program_native_value(row)) {
+                throw runtime_error("Dataset query exceeds native value limits.");
+            }
 
-            if (bytes > 1024 * 1024 || !validate_program_native_value(row)) {
+            bytes += row.dump().size() + (rows.empty() ? 0 : 1);
+            if (bytes > MAXIMUM_SCRIPT_INPUT_BYTES) {
                 throw runtime_error("Dataset query exceeds native value limits.");
             }
 
             rows.push_back(std::move(row));
         }
 
-        execute(db, "COMMIT");
+        if (cancelled) {
+            return {};
+        }
+
+        if (!validate_program_native_value(rows)) {
+            throw runtime_error("Dataset query exceeds native value limits.");
+        }
+
+        transaction.commit();
         return rows;
     }
 
@@ -628,8 +677,12 @@ struct ProgramStorage::Worker {
                 if (limit) {
                     requests.pop_front();
                     lock.unlock();
-                    auto rows = output.query(limit);
+                    auto rows = output.query(limit, cancelled);
                     lock.lock();
+                    if (cancelled) {
+                        break;
+                    }
+
                     result = std::move(rows);
                     continue;
                 }
@@ -669,10 +722,11 @@ struct ProgramStorage::Worker {
             status.line = line;
         }
 
+        bool unconfirmed = false;
         for (auto& [key, output] : opened) {
             if (output && !output->schema.table) {
                 try {
-                    execute(output->db, "BEGIN IMMEDIATE");
+                    Transaction transaction(output->db);
                     output->verify();
                     json stats;
                     {
@@ -680,11 +734,17 @@ struct ProgramStorage::Worker {
                         stats = final_stats;
                     }
 
-                    output->update(status.failure.empty() || cancelled ? "stopped" : "failed", output->committed, std::move(stats));
-                    execute(output->db, "COMMIT");
+                    output->update(status.failure.empty() ? "stopped" : "failed", output->committed, std::move(stats), status.failure);
+                    transaction.commit();
                 } catch (const std::exception& error) {
                     std::lock_guard lock(mutex);
-                    status.failure = error.what();
+                    if (status.failure.empty()) {
+                        status.failure = error.what();
+                    }
+                    if (!unconfirmed) {
+                        unconfirmed = true;
+                        status.failure += " Final collection status is unconfirmed.";
+                    }
                 }
             }
         }
@@ -768,6 +828,7 @@ void ProgramStorage::finish(bool cancel, json stats) {
     }
 
     if (cancel) {
+        worker->result.reset();
         worker->cancelled = true;
     }
 

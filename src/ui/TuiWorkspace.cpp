@@ -134,7 +134,7 @@ void TuiWorkspace::refresh_repeater() {
 void TuiWorkspace::refresh() {
     view_dirty = true;
     const auto previous_session = model.session;
-    model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history, page == Page::Scripts ? scripts.execution_protocol() : std::nullopt);
+    model.refresh(sessions ? sessions() : vector<SessionSnapshot>{}, history, page == Page::Scripts ? scripts.session_filter() : nullptr);
 
     if (previous_session != model.session) {
         list_viewports.clear();

@@ -74,6 +74,57 @@ struct DeliveryQueue::Worker {
     bool stopped = false;
     std::thread thread;
 
+    bool reserve_destinations(const std::map<string, WebhookBinding>& bindings) {
+        constexpr std::size_t maximum_destinations = 256;
+        std::size_t missing = 0;
+
+        for (const auto& [id, binding] : bindings) {
+            if (!binding.attempt || binding.interval_ms < 1000 || binding.interval_ms > 3600000 || id.empty()) {
+                return false;
+            }
+
+            const auto existing = limits.find(id);
+            if (existing == limits.end()) {
+                ++missing;
+            } else if (existing->second.disabled) {
+                return false;
+            }
+        }
+
+        if (limits.size() + missing > maximum_destinations) {
+            const auto now = Clock::now();
+            std::erase_if(limits, [&](const auto& entry) {
+                const auto& [id, limit] = entry;
+                const auto uses = [&](const auto& run) { return run.second->bindings.contains(id); };
+                return !limit.disabled &&
+                    limit.next <= now &&
+                    limit.admission <= now &&
+                    !bindings.contains(id) &&
+                    std::ranges::none_of(runs, uses) &&
+                    std::ranges::none_of(cancelling, uses);
+            });
+
+            if (limits.size() + missing > maximum_destinations) {
+                return false;
+            }
+        }
+
+        for (const auto& [id, binding] : bindings) {
+            limits.try_emplace(id);
+        }
+
+        return true;
+    }
+
+    void retire(Run& run) {
+        if (retired.size() == 64) {
+            retired.pop_front();
+        }
+
+        retired.emplace_back(run.id, run.stats);
+        run.settled.set_value(run.stats);
+    }
+
     void count(Run& run, std::uint64_t DeliveryStats::*field) {
         ++(total.*field);
         ++(run.stats.*field);
@@ -92,17 +143,8 @@ struct DeliveryQueue::Worker {
         record(job, message, status);
         bytes -= job.body.size();
 
-        if (job.run->cancelled) {
-            if (!job.run->stats.pending()) {
-                job.run->settled.set_value(job.run->stats);
-                cancelling.erase(job.run->id);
-            }
-
-            for (auto& [id, stats] : retired) {
-                if (id == job.run->id) {
-                    stats = job.run->stats;
-                }
-            }
+        if (!job.run->stats.pending() && cancelling.erase(job.run->id)) {
+            retire(*job.run);
         }
     }
 
@@ -240,27 +282,8 @@ bool DeliveryQueue::begin(const string& run, std::map<string, WebhookBinding> bi
         return false;
     }
 
-    for (const auto& [id, binding] : bindings) {
-        if (!binding.attempt || binding.interval_ms < 1000 || binding.interval_ms > 3600000 || id.empty()) {
-            return false;
-        }
-
-        if (!worker->limits.contains(id) && worker->limits.size() >= 256) {
-            std::erase_if(worker->limits, [&](const auto& entry) {
-                return !entry.second.disabled && entry.second.next <= Clock::now() && entry.second.admission <= Clock::now() &&
-                    std::ranges::none_of(worker->runs, [&](const auto& item) { return item.second->bindings.contains(entry.first); });
-            });
-
-            if (worker->limits.size() >= 256) {
-                return false;
-            }
-        }
-
-        const auto limit = worker->limits.try_emplace(id).first;
-
-        if (limit->second.disabled) {
-            return false;
-        }
+    if (!worker->reserve_destinations(bindings)) {
+        return false;
     }
 
     auto state = std::make_shared<Worker::Run>();
@@ -290,10 +313,6 @@ std::shared_future<DeliveryStats> DeliveryQueue::end(const string& run) {
     const auto state = worker->runs.at(run);
     state->cancelled = true;
 
-    if (!state->stats.pending()) {
-        state->settled.set_value(state->stats);
-    }
-
     std::erase_if(worker->queue, [&](auto& job) {
         if (job.run->id != run) {
             return false;
@@ -303,15 +322,12 @@ std::shared_future<DeliveryStats> DeliveryQueue::end(const string& run) {
         return true;
     });
 
-    if (worker->retired.size() == 64) {
-        worker->retired.pop_front();
-    }
-
     if (state->stats.pending()) {
         worker->cancelling.emplace(run, state);
+    } else {
+        worker->retire(*state);
     }
 
-    worker->retired.emplace_back(run, state->stats);
     worker->runs.erase(run);
     worker->changed.notify_one();
     return state->result;
@@ -353,9 +369,10 @@ bool DeliveryQueue::submit(const string& run, const string& node, const string& 
         return false;
     }
 
-    limit.admission = now + milliseconds(state.bindings.at(connection).interval_ms);
-    worker->bytes += body.size();
+    const auto size = body.size();
     worker->queue.push_back({found->second, node, connection, std::move(body), operation_id(), now, now});
+    limit.admission = now + milliseconds(state.bindings.at(connection).interval_ms);
+    worker->bytes += size;
     worker->count(state, &DeliveryStats::accepted);
     worker->record(worker->queue.back(), "Accepted into delivery queue");
     worker->changed.notify_one();
@@ -371,6 +388,10 @@ DeliveryStats DeliveryQueue::stats(const string& run) const {
 
     if (worker->runs.contains(run)) {
         return worker->runs.at(run)->stats;
+    }
+
+    if (const auto pending = worker->cancelling.find(run); pending != worker->cancelling.end()) {
+        return pending->second->stats;
     }
 
     for (const auto& [id, stats] : std::views::reverse(worker->retired)) {

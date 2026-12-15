@@ -24,6 +24,10 @@ struct ProgramTraceEntry {
     std::string error;
     std::size_t value_size = 0;
 
+    std::string display() const {
+        return (truncated ? "[truncated] " : "") + (error.empty() ? value.dump() : error);
+    }
+
     static ProgramTraceEntry preview(const nlohmann::json& value, const std::string& type, const std::string& error = {});
 };
 
@@ -36,6 +40,7 @@ struct ProgramTrace {
     std::size_t failure_line = 0;
     std::string failure_path;
 
+    static std::string bounded_line(const std::string& line, std::size_t maximum = 1024);
     void append(ProgramTraceEntry entry);
 };
 

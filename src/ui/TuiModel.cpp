@@ -121,7 +121,7 @@ void TuiModel::reset_view() {
     paused = false;
 }
 
-void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history, std::optional<int32_t> protocol) {
+void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySnapshotReader& read_history, const std::function<bool(const SessionSnapshot&)>& session_filter) {
     sessions = std::move(active_sessions);
 
     for (auto bookmark = bookmarks.begin(); bookmark != bookmarks.end();) {
@@ -135,21 +135,22 @@ void TuiModel::refresh(vector<SessionSnapshot> active_sessions, const HistorySna
     }
 
     const auto compatible = [&](const auto& item) {
-        return item.ready &&
-            item.encrypted &&
-            item.state == ProtocolState::Play &&
-            (!protocol || item.protocol == protocol);
+        if (session_filter) {
+            return session_filter(item);
+        }
+
+        return item.ready && item.encrypted && item.state == ProtocolState::Play;
     };
     const auto* current = session ? find_session(*session) : nullptr;
 
-    if (!current || (protocol && !compatible(*current))) {
+    if (!current || (session_filter && !compatible(*current))) {
         const bool closed = session && !current;
         session.reset();
         const auto ready = std::count_if(sessions.begin(), sessions.end(), compatible);
 
         if (ready == 1) {
             session = std::find_if(sessions.begin(), sessions.end(), compatible)->number;
-        } else if (!protocol && sessions.size() == 1) {
+        } else if (!session_filter && sessions.size() == 1) {
             session = sessions.front().number;
         }
 

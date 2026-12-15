@@ -22,7 +22,6 @@ using std::vector;
 namespace {
 
 constexpr std::size_t MAXIMUM_SCRIPT_TRACE_LINES = 128;
-constexpr std::size_t MAXIMUM_SCRIPT_TRACE_CHARACTERS = 1024;
 
 }
 
@@ -214,11 +213,12 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
 }
 
 string ConnectionService::stop_script(uint64_t run_id) {
-    if (!program_runner || !program_runner->snapshot().active()) {
+    const auto current = script_snapshot();
+    if (!current.active()) {
         return "No script is running.";
     }
 
-    if (run_id && program_runner->snapshot().run_id != run_id) {
+    if (run_id && current.run_id != run_id) {
         return "Run no longer matches. The current script was not stopped.";
     }
 
@@ -229,8 +229,11 @@ string ConnectionService::stop_script(uint64_t run_id) {
 }
 
 ProgramSnapshot ConnectionService::script_snapshot() const {
-    if (program_runner && program_runner->snapshot().run_id) {
-        return program_runner->snapshot();
+    if (program_runner) {
+        auto current = program_runner->snapshot();
+        if (current.run_id) {
+            return current;
+        }
     }
 
     return {};
@@ -241,7 +244,7 @@ void ConnectionService::record_script_trace(const string& line) {
         script_trace.erase(script_trace.begin());
     }
 
-    script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
+    script_trace.push_back(ProgramTrace::bounded_line(line));
 
     const auto phase = program_runner ? program_runner->phase() : ProgramPhase::Idle;
     const bool failed = phase == ProgramPhase::Failed || phase == ProgramPhase::TimedOut;

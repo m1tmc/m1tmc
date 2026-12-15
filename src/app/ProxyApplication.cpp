@@ -259,7 +259,7 @@ void ProxyApplication::report_program() {
             if (options.program_sessions.empty()) {
                 if (view.shown_values) {
                     for (const auto& [line, entry] : *view.shown_values) {
-                        cout << "show [" << line << "] " << (entry->error.empty() ? entry->value.dump() : entry->error) << '\n';
+                        cout << "show [" << line << "] " << entry->display() << '\n';
                     }
                 }
 

@@ -221,7 +221,7 @@ TuiPage TuiScripts::render(size_t rows, size_t columns) {
         if (!files.empty()) {
             if (preview_name != files[selected]) {
                 preview_name = files[selected];
-                auto contents = read_script(access.directory / preview_name);
+                auto contents = read_script(script_path(preview_name));
                 preview_text = contents ? std::move(*contents) : "";
                 preview_error = contents ? "" : contents.error();
             }

@@ -163,6 +163,40 @@ void test_script_editing_and_run_feedback() {
 
 void test_script_workspace() {
     {
+        const auto directory = m1tmc::test::temporary_directory("m1tmc-shared-");
+        const string source = "let title = \"星\"\r\nshow title\r\n";
+        const auto file = directory / u8"Résumé 世界.m1t";
+        std::ofstream(file, std::ios::binary) << source;
+
+        ScriptWorkspaceAccess access;
+        access.directory = directory;
+        string submitted;
+        access.run = [&](auto, string_view program, const auto&) {
+            submitted = program;
+            return string("Submitted");
+        };
+
+        TuiScripts scripts(access);
+        scripts.open({});
+        require(contains_line(scripts.render(24, 120).primary.lines, "Résumé 世界.m1t"), "List shared scripts with spaces and Unicode names.");
+        scripts.key('\r');
+        require(submitted.empty(), "Opening a shared script must stay passive.");
+        scripts.key('r');
+        require(submitted == source, "Run the exact shared UTF-8 bytes including CRLF.");
+
+        scripts.key('s');
+        scripts.key(21);
+        m1tmc::test::paste_text(scripts, string("../outside"));
+        scripts.key('\r');
+        require(scripts.input_active(), "Reject path components in a script name.");
+        scripts.key(21);
+        m1tmc::test::paste_text(scripts, string("Copie 世界"));
+        scripts.key('\r');
+        require(std::filesystem::is_regular_file(directory / u8"Copie 世界.m1t"), "Save the renamed script in the same directory.");
+        std::filesystem::remove_all(directory);
+    }
+
+    {
         const auto directory = m1tmc::test::temporary_directory("m1tmc-script-events-");
         boost::asio::io_context context;
         vector<string> messages;
@@ -490,7 +524,7 @@ end
 
         const auto screen = render_test_page(reopened.render(24, 120), 120, 24);
 
-        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Use 1 to 64 ASCII letters") != std::string::npos; }), "Save must reject path traversal.");
+        require(contains_line(screen, "Use up to 64 UTF-8 bytes"), "Save must reject path traversal.");
 
         reopened.close();
         reopened.open(std::nullopt);

@@ -165,6 +165,40 @@ void check_text_and_collections() {
     }
 }
 
+void check_persistent_entity() {
+    const string uuid = "12345678-1234-1234-1234-123456789abc";
+    const auto selector = [&](const string& port) {
+        return "persistent_entity(\"localhost\", " + port + ", \"" + uuid + "\")";
+    };
+
+    const auto identity = evaluate(selector("25565"));
+    require(identity.at("uuid") == uuid && evaluate(selector("25565.0")) == identity, "An exactly integral port must preserve the identity.");
+    require(evaluate(selector(R"(parse_json("25565"))")) == identity, "Validate dynamic selector arguments at use.");
+
+    rejects(selector("0"));
+    rejects(selector("65536"));
+    rejects(selector("25565.5"));
+    rejects(selector(R"(parse_json("false"))"));
+    rejects(selector(R"(parse_json("null"))"));
+    rejects(R"(persistent_entity("localhost", 25565, "00000000-0000-0000-0000-000000000000"))");
+
+    ProgramWork work;
+    work.remaining = 32;
+    const json expression{{"operation", "persistent_entity"}, {"inputs", {"localhost", 25565, uuid}}};
+    const auto result = evaluate_program_input(expression, {}, false, {}, {}, {}, nullptr, &work);
+    require(!result && result.error().contains("work budget"), "Selector construction must charge input and output work.");
+
+    ProgramWork cancelled;
+    cancelled.permission = std::make_shared<std::atomic<bool>>(true);
+    const auto stopped = evaluate_program_input(expression, {}, false, [&](const auto& path, const auto&, const auto&) {
+        if (path == "/inputs/2") {
+            cancelled.permission->store(false);
+        }
+    }, {}, {}, nullptr, &cancelled);
+
+    require(!stopped && stopped.error().contains("cancelled"), "Cancel selector construction after the final operand.");
+}
+
 void check_binary() {
     require(evaluate(R"(hex(encode_integer(-32768, 2, true, "little")))") == "0080", "Little-endian signed encoding failed.");
     require(evaluate(R"(decode_integer(bytes("8000000000000000"), true, "big"))").dump() == "-9223372036854775808", "Signed minimum changed.");
@@ -173,7 +207,6 @@ void check_binary() {
     require(evaluate(R"(decode_float(encode_float(-0.125, 8, "big"), "big"))") == -0.125, "Binary64 failed to round-trip.");
     require(evaluate(R"(find_bytes(bytes("0a02ff"), bytes("02ff")))") == 1, "Byte search failed.");
     require(evaluate(R"(decode_uuid(encode_uuid("00000000-0000-0000-0000-000000000000")))") == "00000000-0000-0000-0000-000000000000", "Nil UUIDs remain usable as binary data.");
-    rejects(R"(persistent_entity("localhost", 25565, "00000000-0000-0000-0000-000000000000"))");
     require(evaluate("bit_and(bit_not(0), bit_or(1, bit_xor(6, 2)))") == 5, "Bit masks failed.");
     require(evaluate("shift_right(shift_left(1, 63), 63)") == 1, "Shift must be logical.");
     require(evaluate("signed_bits(unsigned_bits(-2, 13), 13)") == -2, "Sign extension failed.");
@@ -412,6 +445,7 @@ int main() {
         check_numbers();
         check_statistics();
         check_text_and_collections();
+        check_persistent_entity();
         check_binary();
         check_encoding_and_time();
         check_work_and_cancellation();

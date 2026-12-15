@@ -478,8 +478,7 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
     }
 
     while (!text.empty()) {
-        const auto newline = text.find('\n');
-        const auto line = text.substr(0, newline);
+        const auto line = tui_first_line(text);
         auto count = tui_character_at_column(line, width);
 
         if (count > 0 && count < line.size()) {
@@ -497,7 +496,9 @@ vector<string> wrap_terminal_lines(string_view text, size_t width) {
         lines.emplace_back(text.substr(0, count));
         text.remove_prefix(count);
 
-        if (!text.empty() && text.front() == '\n') {
+        if (text.starts_with("\r\n")) {
+            text.remove_prefix(2);
+        } else if (text.starts_with('\n')) {
             text.remove_prefix(1);
         }
     }
@@ -519,7 +520,7 @@ TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor,
     }
 
     if (first_column) {
-        const auto line = text.substr(begin, text.find('\n', begin) - begin);
+        const auto line = tui_first_line(text.substr(begin));
         const auto width = tui_character_column(line, line.size());
         first_column = std::min(first_column, width >= columns ? width - columns + 1 : size_t{0});
     }
@@ -528,8 +529,7 @@ TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor,
     size_t start = 0;
 
     while (true) {
-        const auto end = text.find('\n', start);
-        const auto value = text.substr(start, end == string_view::npos ? text.size() - start : end - start);
+        const auto value = tui_first_line(text.substr(start));
         const auto line = tui_editor_line(value);
         auto first = tui_character_at_column(line, first_column);
         auto skipped = tui_character_column(line, first);
@@ -542,11 +542,12 @@ TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor,
         const size_t padding = skipped > first_column ? skipped - first_column : 0;
         panel.lines.push_back(string(padding, ' ') + line.substr(first));
 
-        if (end == string_view::npos) {
+        const auto end = start + value.size();
+        if (end == text.size()) {
             break;
         }
 
-        start = end + 1;
+        start = tui_next_character(text, end);
     }
 
     panel.wrap = false;

@@ -223,8 +223,7 @@ bool tui_edit_text(string& text, size_t& cursor, string_view sequence, TuiTextLi
     } else if (sequence == "\x1b[H" || sequence == "\x1b[1~" || sequence == "\x1bOH") {
         cursor = lines == TuiTextLines::Multiple ? tui_line_start(text, cursor) : 0;
     } else if (sequence == "\x1b[F" || sequence == "\x1b[4~" || sequence == "\x1bOF") {
-        const auto end = lines == TuiTextLines::Multiple ? text.find('\n', cursor) : string::npos;
-        cursor = end == string::npos ? text.size() : end;
+        cursor = lines == TuiTextLines::Multiple ? cursor + tui_first_line(string_view(text).substr(cursor)).size() : text.size();
     } else if (sequence == "\x1b[3~") {
         text.erase(cursor, tui_next_character(text, cursor) - cursor);
     } else if (lines == TuiTextLines::Multiple && (sequence == "\x1b[A" || sequence == "\x1bOA")) {
@@ -245,6 +244,17 @@ size_t tui_line_start(string_view text, size_t cursor) {
     return newline == string_view::npos ? 0 : newline + 1;
 }
 
+string_view tui_first_line(string_view text) {
+    const auto end = text.find('\n');
+    auto line = text.substr(0, end);
+
+    if (end != string_view::npos && line.ends_with('\r')) {
+        line.remove_suffix(1);
+    }
+
+    return line;
+}
+
 size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
     cursor = min(cursor, text.size());
 
@@ -252,15 +262,13 @@ size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
         const size_t begin = tui_line_start(text, cursor);
         const size_t column = tui_character_column(text.substr(begin), cursor - begin);
         size_t target_begin;
-        size_t target_end;
 
         if (amount < 0) {
             if (begin == 0) {
                 break;
             }
 
-            target_end = begin - 1;
-            target_begin = tui_line_start(text, target_end);
+            target_begin = tui_line_start(text, begin - 1);
             ++amount;
         } else {
             const auto end = text.find('\n', cursor);
@@ -270,12 +278,10 @@ size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
             }
 
             target_begin = end + 1;
-            const auto next = text.find('\n', target_begin);
-            target_end = next == string_view::npos ? text.size() : next;
             --amount;
         }
 
-        cursor = target_begin + tui_character_at_column(text.substr(target_begin, target_end - target_begin), column);
+        cursor = target_begin + tui_character_at_column(tui_first_line(text.substr(target_begin)), column);
     }
 
     return cursor;
@@ -283,6 +289,10 @@ size_t tui_move_text_lines(string_view text, size_t cursor, int amount) {
 
 size_t tui_previous_character(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
+
+    if (cursor >= 2 && text.substr(cursor - 2, 2) == "\r\n") {
+        return cursor - 2;
+    }
 
     if (cursor) {
         --cursor;
@@ -297,6 +307,10 @@ size_t tui_previous_character(string_view text, size_t cursor) {
 
 size_t tui_next_character(string_view text, size_t cursor) {
     cursor = min(cursor, text.size());
+
+    if (text.substr(cursor).starts_with("\r\n")) {
+        return cursor + 2;
+    }
 
     if (cursor < text.size()) {
         ++cursor;
@@ -363,10 +377,7 @@ size_t tui_text_position(string_view text, size_t row, size_t column) {
         begin = end + 1;
     }
 
-    const auto end = text.find('\n', begin);
-    const auto value = text.substr(begin, end == string_view::npos ? text.size() - begin : end - begin);
-
-    return begin + tui_character_at_column(value, column);
+    return begin + tui_character_at_column(tui_first_line(text.substr(begin)), column);
 }
 
 string tui_text_tail(string_view text, size_t columns) {

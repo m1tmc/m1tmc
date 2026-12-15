@@ -1,6 +1,7 @@
 #include "ProgramTestSupport.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
+#include <fstream>
 #include <sqlite3.h>
 #include <thread>
 
@@ -74,6 +75,128 @@ show rows
     require(!parse_program("dataset a table \"t\" (\"x\": number)\ninsert a {x: 1, y: 2}"), "Literal rows cannot silently discard undeclared columns.");
     require(!parse_program("dataset a table \"t\" (\"x\": number)\nquery rows from a limit 201"), "Queries must be bounded.");
     require(!parse_program("dataset a table \"t\" (\"x\": number)\nintercept c2s 52 500 as p pass"), "Inline rules must stay isolated.");
+}
+
+void observation_failure(const std::filesystem::path& file, bool oversized) {
+    DatasetDefinitions definitions{{"samples", {{}, {{"first", "string"}, {"second", "string"}}}}};
+    DatasetLocations locations{{"samples", file}};
+    ProgramStorage store(definitions, locations, {{"id", "sample"}, {"workflow", "test"}});
+    const int count = oversized ? 140 : 1;
+    const json values{{"first", string(4000, 'x')}, {"second", string(4000, 'y')}};
+
+    for (int i = 0; i < count; ++i) {
+        const auto evidence = json::array({
+            1,
+            0,
+            "test",
+            "1",
+            "1",
+            772,
+            "1",
+            "play",
+            "serverbound",
+            std::to_string(i),
+            52,
+            "slot",
+            2,
+            nullptr,
+            nullptr,
+            "complete",
+            "",
+            "{}",
+            oversized ? values.dump() : R"({"first":false,"second":"ok"})",
+            "packet"
+        });
+
+        require(store.insert({"samples", 3, values, evidence}).has_value(), "Queue observation rows before reading.");
+    }
+
+    store.query("samples", 200, 4);
+    store.finish(false);
+    store.join();
+
+    const auto status = store.status();
+    const auto expected = oversized ? "query exceeds" : "declared type of first";
+    require(status.closed && status.line == 4 && status.failure.contains(expected), "Retain the original query diagnostic. " + status.failure);
+    require(!store.take_result() && status.committed == static_cast<std::uint64_t>(count) && !status.pending(), "Never publish a partial query or undo earlier commits.");
+
+    sqlite3* db = nullptr;
+    require(sqlite3_open_v2(file.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "Inspect a failed observation file.");
+    sqlite3_stmt* statement = nullptr;
+    sqlite3_prepare_v2(db, "SELECT state,reason,(SELECT count(*) FROM records),stats_json FROM collection", -1, &statement, nullptr);
+    require(sqlite3_step(statement) == SQLITE_ROW, "The collection must remain readable.");
+    const string state = reinterpret_cast<const char*>(sqlite3_column_text(statement, 0));
+    const string reason = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+    const auto rows = sqlite3_column_int(statement, 2);
+    const auto stats = json::parse(reinterpret_cast<const char*>(sqlite3_column_text(statement, 3)));
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+
+    require(state == "failed" && reason.contains(expected) && rows == count && stats.at("committed") == count, "Store the failed state and keep all committed observations.");
+
+    ProgramStorage refused(definitions, locations, {{"id", "retry"}, {"workflow", "test"}});
+    refused.finish(false);
+    refused.join();
+    require(refused.status().failure.contains("did not close cleanly"), "Do not append to failed evidence.");
+}
+
+void observation_interruption(const std::filesystem::path& file, bool cancel) {
+    DatasetDefinitions definitions{{"samples", {{}, {{"first", "string"}}}}};
+    DatasetLocations locations{{"samples", file}};
+    ProgramStorage store(definitions, locations, {{"id", "first"}, {"workflow", "test"}});
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (!store.status().ready && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(2ms);
+    }
+    require(store.status().ready, "Open the observation database before interference.");
+
+    sqlite3* db = nullptr;
+    require(sqlite3_open(file.string().c_str(), &db) == SQLITE_OK, "Open a second connection.");
+    if (!cancel) {
+        require(sqlite3_exec(db, "ALTER TABLE collection ADD COLUMN unexpected TEXT", nullptr, nullptr, nullptr) == SQLITE_OK, "Change the active observation schema.");
+    }
+    sqlite3_close(db);
+
+    store.query("samples", 1, 7);
+    store.finish(cancel);
+    store.join();
+    const auto status = store.status();
+    require(status.closed && !store.take_result(), "Interrupted reads cannot publish a result.");
+
+    if (cancel) {
+        require(status.failure.empty(), "Cancellation must release the read transaction.");
+        ProgramStorage reopened(definitions, locations, {{"id", "second"}, {"workflow", "test"}});
+        reopened.finish(false);
+        reopened.join();
+        require(reopened.status().failure.empty(), "Reopen a collection after a clean stop.");
+    } else {
+        require(status.line == 7 && status.failure.starts_with("Observation schema changed") && status.failure.contains("unconfirmed"), "Do not update altered tables or lose the original error.");
+    }
+}
+
+void show_limits() {
+    boost::asio::io_context context;
+    std::vector<string> lines;
+    ProgramRunner runner(context, {}, [&](string line) {
+        if (line.starts_with("Script line ")) {
+            lines.push_back(std::move(line));
+        }
+    });
+    const auto source = "budget 16384\nwhile false limit 2048\n    break\nend\nshow range(40)\nshow {a: {b: {c: {d: 2}}}}\nshow \"" + string(127, 'a') + "星\"\nshow [1, 2]";
+    const auto started = runner.run(0, 772, source);
+    require(runner.snapshot().active(), started);
+    context.run();
+    const auto result = runner.snapshot();
+    require(result.phase == ProgramPhase::Completed && lines.size() == 4, result.message);
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        const auto& entry = *result.shown_values->at(index + 5);
+        require(entry.truncated == (index < 3) && lines[index].ends_with(entry.display()), "Show the bounded preview at its statement.");
+        require(entry.display().starts_with("[truncated] ") == entry.truncated, "Label incomplete results before the value.");
+    }
+    require(parse_program("budget 16384\nwhile false limit 5461\nshow 1\nend").has_value(), "The condition, show and end fit exactly in the largest budget.");
+    require(!parse_program("budget 16384\nwhile false limit 5462\nshow 1\nend"), "Include the last condition check when reserving loop steps.");
+    require(!parse_program("budget 16384\nwhile false limit 16385\nshow 1\nend"), "Reject while limits beyond the largest execution budget.");
+    require(!parse_program("budget 16384\nfor each n in [] limit 1025\nshow 1\nend"), "Iteration retains its smaller collection bound.");
 }
 
 void query_functions(const std::filesystem::path& file) {
@@ -177,6 +300,84 @@ end
     require(!parse_program("on packet any\nlet copy = event\nwebhook \"out\" http copy\nend"), "Aliasing a whole packet must preserve the outbound check.");
     require(parse_program("every 1s\nwebhook \"out\" http {n: event.tick}\nend").has_value(), "Timer metadata is available to output programs.");
     require(parse_program("on packet any\nwebhook \"out\" http {v: event.payloadSize}\nend").has_value(), "Packet size is selectable metadata.");
+}
+
+void recipient_access(const std::filesystem::path& file) {
+    const string shared = "12345678-1234-4234-8234-123456789abc";
+    const string local = "87654321-4321-4321-8321-cba987654321";
+    const json destination{{"kind", "http"}, {"endpoint", "http://127.0.0.1:8123/test"}};
+    json settings{{"webhooks", {{local, destination}}}};
+    const auto load = [&] {
+        std::ofstream(file) << settings.dump();
+        return load_program_access(file);
+    };
+
+    auto access = load();
+    require(access && access->destinations.contains(local) && !access->destinations.contains(shared), "A local grant cannot authorize a different program name.");
+
+    settings["webhook_bindings"] = {{shared, local}};
+    access = load();
+    require(access && access->destinations.size() == 1 && access->destinations.at(shared).destination == local, "Expose only the explicitly bound requirement.");
+    require(access->delivery->stats().accepted == 0, "Reading private bindings cannot send anything.");
+
+    boost::asio::io_context context;
+    ProgramRunner runner(context, {}, {});
+    const auto rejected = runner.run(0, 772, "webhook \"" + shared + "\" discord \"message\"", nullptr, {}, {}, *access);
+    require(!runner.snapshot().run_id && rejected.contains("Authorize"), "An HTTP grant cannot satisfy Discord.");
+
+    settings["webhook_bindings"][shared] = "unknown";
+    require(!load(), "Reject an unresolved local ID.");
+    settings["webhook_bindings"] = json::array();
+    require(!load(), "Invalid bindings must not fall back to authorizing all destinations.");
+    settings["webhook_bindings"] = json::object();
+    const auto refused = load();
+    require(refused && !refused->delivery && refused->destinations.empty(), "An empty binding set must deny all deliveries.");
+}
+
+void destination_turnover() {
+    const WebhookBinding binding{WebhookKind::Http, 1000, false, [](const auto&, const auto&, const auto&) {
+        return WebhookResponse{204};
+    }};
+    const auto retire = [&](DeliveryQueue& queue, int count) {
+        for (int i = 0; i < count; ++i) {
+            const auto name = std::to_string(i);
+            require(queue.begin(name, {{name, binding}}), "Admit a temporary destination.");
+            queue.end(name);
+        }
+    };
+
+    for (int count : {254, 255, 256}) {
+        DeliveryQueue queue;
+        retire(queue, count);
+        require(queue.begin("new", {{"a", binding}, {"b", binding}}), "Admit both destinations together.");
+        require(queue.authorized("new"), "Cleanup must retain all incoming bindings after " + std::to_string(count) + " destinations.");
+        queue.end("new");
+    }
+
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto ready = entered.get_future();
+    auto resume = release.get_future();
+    DeliveryQueue queue;
+    const WebhookBinding blocked{WebhookKind::Http, 1000, false, [&](const auto&, const auto&, const auto& cancelled) {
+        entered.set_value();
+        resume.wait_for(5s);
+        return WebhookResponse{0, false, false, cancelled.load()};
+    }};
+    require(queue.begin("old", {{"slow", blocked}}) && queue.submit("old", "notice", "slow", WebhookKind::Http, "{}"), "Start a delivery.");
+    require(ready.wait_for(2s) == std::future_status::ready, "Wait for the in-flight callback.");
+    auto settlement = queue.end("old");
+    std::this_thread::sleep_for(1050ms);
+    retire(queue, 300);
+    const auto pending = queue.stats("old").pending();
+    const bool reused = queue.begin("old", {{"slow", binding}});
+    release.set_value();
+    require(settlement.wait_for(2s) == std::future_status::ready, "Delivery must settle after cancellation.");
+    const auto final = settlement.get();
+    require(pending == 1 && !reused && final.cancelled == 1 && final.uncertain == 1 && !final.pending(), "Preserve ownership until callback completion.");
+    require(queue.stats("old").cancelled == 1 && !queue.stats().pending(), "Retire only after pending delivery has settled.");
+    require(queue.begin("old", {{"slow", binding}}) && !queue.submit("old", "notice", "slow", WebhookKind::Http, "{}"), "Retain throttling after callback completion.");
+    queue.end("old");
 }
 
 void delivery() {
@@ -368,6 +569,13 @@ int main() {
 
         preparation(directory / "prepared.sqlite");
         storage(directory / "samples.sqlite");
+        observation_failure(directory / "oversized.sqlite", true);
+        observation_failure(directory / "invalid.sqlite", false);
+        observation_interruption(directory / "cancelled.sqlite", true);
+        observation_interruption(directory / "changed.sqlite", false);
+        show_limits();
+        recipient_access(directory / "private.json");
+        destination_turnover();
         query_functions(directory / "function.sqlite");
         handlers(directory / "slots.sqlite");
         delivery();

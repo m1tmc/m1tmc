@@ -1,4 +1,5 @@
 #include "NativeOperations.hpp"
+#include "control/EntityAliases.hpp"
 
 #include <algorithm>
 #include <set>
@@ -66,6 +67,18 @@ json order_items(string_view name, json& items, const string* key) {
 
 json collections(string_view name, json& args) {
     auto& data = args[0];
+
+    if (name == "persistent_entity") {
+        const auto port = static_cast<std::uint16_t>(count(args[1], 65535));
+        const auto server = entity_alias_server_key({text_of(data), port});
+        const auto uuid = canonical_entity_uuid(text_of(args[2]));
+
+        if (!server || !uuid) {
+            throw std::invalid_argument("A persistent selector needs a valid server and nonzero UUID.");
+        }
+
+        return json{{"kind", "entity_selector"}, {"server", *server}, {"uuid", *uuid}};
+    }
 
     if (name == "is_null") {
         return data.is_null();

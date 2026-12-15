@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 namespace m1tmc {
 
@@ -459,6 +460,26 @@ std::expected<ProgramAccess, string> load_program_access(const std::filesystem::
             access.destinations[name] = {target.kind, target.interval_ms, target.retry_uncertain, [target](const auto& body, const auto& id, const auto& cancelled) {
                 return post_webhook(target, body, id, cancelled);
             }};
+        }
+
+        if (config.contains("webhook_bindings")) {
+            const auto& bindings = config.at("webhook_bindings");
+            if (!bindings.is_object() || bindings.size() > 16) {
+                return std::unexpected("Use up to 16 local webhook bindings.");
+            }
+
+            const auto local = std::exchange(access.destinations, {});
+            for (const auto& [name, id] : bindings.items()) {
+                const auto& key = id.get_ref<const string&>();
+                const auto found = local.find(key);
+                if (name.empty() || name.size() > 64 || key.empty() || found == local.end()) {
+                    return std::unexpected("Bind each webhook requirement to a configured local destination.");
+                }
+
+                auto binding = found->second;
+                binding.destination = key;
+                access.destinations.emplace(name, std::move(binding));
+            }
         }
 
         if (!access.destinations.empty()) {

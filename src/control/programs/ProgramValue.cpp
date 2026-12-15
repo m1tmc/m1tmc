@@ -6,7 +6,6 @@
 #include "capture/CaptureReader.hpp"
 #include "codec/Binary.hpp"
 #include "codec/FloatParsing.hpp"
-#include "control/EntityAliases.hpp"
 #include "control/ProgramExpression.hpp"
 #include "control/Program.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
@@ -1525,30 +1524,7 @@ expected<nlohmann::json, string> evaluate_program_input(const nlohmann::json& ex
                 args.push_back(std::move(*arg));
             }
 
-            if (operation != "persistent_entity") {
-                return native::evaluate(*library, std::move(args), validate_only, *work);
-            }
-
-            if (!args[0].is_string() || !args[1].is_number() || !args[2].is_string()) {
-                return unexpected("persistent_entity requires a host, port and UUID.");
-            }
-
-            if (validate_only) {
-                return json::object();
-            }
-
-            if (!args[1].is_number_integer() || args[1].get<std::uint64_t>() > 65535) {
-                return unexpected("Invalid server port.");
-            }
-
-            const auto server = entity_alias_server_key({args[0].get<string>(), args[1].get<std::uint16_t>()});
-            const auto uuid = canonical_entity_uuid(args[2].get<string>());
-
-            if (!server || !uuid) {
-                return unexpected("A persistent selector needs a valid server and nonzero UUID.");
-            }
-
-            return json{{"kind", "entity_selector"}, {"server", *server}, {"uuid", *uuid}};
+            return native::evaluate(*library, std::move(args), validate_only, *work);
         }
 
         if (inputs.size() != (program_operation_unary(operation) ? 1 : 2)) {

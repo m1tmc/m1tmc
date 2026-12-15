@@ -32,6 +32,7 @@ private:
 
 bool tui_edit_text(std::string& text, std::size_t& cursor, std::string_view sequence, TuiTextLines lines = TuiTextLines::Single);
 std::size_t tui_line_start(std::string_view text, std::size_t cursor);
+std::string_view tui_first_line(std::string_view text);
 std::size_t tui_move_text_lines(std::string_view text, std::size_t cursor, int amount);
 std::size_t tui_previous_character(std::string_view text, std::size_t cursor);
 std::size_t tui_next_character(std::string_view text, std::size_t cursor);

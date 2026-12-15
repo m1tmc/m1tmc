@@ -4,6 +4,7 @@
 #include "ui/TuiTestSupport.hpp"
 #include "ui/TuiWorkspaceTestSupport.hpp"
 #include "ui/TuiModel.hpp"
+#include "ui/workspaces/TuiScripts.hpp"
 
 namespace m1tmc::test::tui {
 
@@ -123,9 +124,35 @@ void test_model() {
     model.refresh({}, read);
     concurrent.front().number = 99;
     concurrent.front().protocol = 769;
-    model.refresh(concurrent, read, 772);
+    const auto filter_for = [](const string& source) {
+        TuiScripts scripts;
+        scripts.open({});
+        scripts.key('n');
+        m1tmc::test::paste_text(scripts, source);
+        return scripts.session_filter();
+    };
+    const auto observe = filter_for("protocol 772\non packet any\nshow 1\nend");
+    const auto send = filter_for("protocol 772\nsend c2s 52 0001");
+    const auto login = filter_for("protocol 772\non packet clientbound in login\nshow 1\nend");
+    require(observe && send && login && !filter_for("show 42"), "Only valid scripts requiring a connection should filter the selection.");
+    concurrent.back().identity = "inspected";
+    model.refresh(concurrent, read, send);
 
     require(model.session == 2, "Script selection must automatically resolve the only compatible protocol.");
+
+    concurrent.back().ready = false;
+    concurrent.back().encrypted = false;
+    model.refresh(concurrent, read, send);
+    require(!model.session, "Offline observation must never make a connection eligible to send.");
+    model.refresh(concurrent, read, observe);
+    model.refresh(concurrent, read, observe);
+    require(model.session == 2, "Packet observers must retain an inspected offline connection across refreshes.");
+
+    concurrent.back().state = ProtocolState::Login;
+    model.refresh(concurrent, read, observe);
+    require(!model.session, "Play observations must not attach during login.");
+    model.refresh(concurrent, read, login);
+    require(model.session == 2, "A login handler must be able to select a matching connection during login.");
 
     model.refresh({}, read);
     model.refresh({concurrent.front()}, read);
