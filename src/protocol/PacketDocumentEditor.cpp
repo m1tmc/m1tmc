@@ -2,12 +2,15 @@
 
 #include "protocol/PacketDocumentEditor.hpp"
 
+#include "codec/Binary.hpp"
+#include "codec/MinecraftCompression.hpp"
 #include "codec/VarInt.hpp"
 #include "protocol/NbtDocument.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <exception>
+#include <limits>
 #include <stdexcept>
 
 namespace m1tmc {
@@ -51,6 +54,10 @@ json parse_document_json(string_view text) {
     });
 }
 
+bool is_compressed_tag(const PacketField& field) {
+    return field.type == "compressedNbt" && field.read_encoding.has_value();
+}
+
 bool is_nbt_tag(const PacketField& field) {
     return field.type.contains("NBT anonymous tag") || field.type.contains("NBT named tag");
 }
@@ -60,7 +67,7 @@ void collect_document_paths(const vector<PacketField>& fields, const string& pre
         const string path = packet_field_path(prefix, field.name);
         const bool encoded_string = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
 
-        if (is_nbt_tag(field) || encoded_string) {
+        if (is_nbt_tag(field) || is_compressed_tag(field) || encoded_string) {
             paths.push_back(path);
         } else {
             collect_document_paths(field.children, path, paths);
@@ -97,6 +104,15 @@ string read_string_value(const PacketField& field, const vector<byte>& bytes) {
 }
 
 PacketDocument read_document(const PacketField& field, const vector<byte>& bytes) {
+    if (is_compressed_tag(field)) {
+        const auto& range = *field.read_encoding;
+        const auto data = decompress_gzip_payload(std::span(bytes).subspan(range.offset, range.length), detail::MAXIMUM_DOCUMENT_PAYLOAD_BYTES);
+        check(data.has_value(), "Cannot decompress this NBT document.");
+        const auto decoded = decode_nbt_structure(*data, DOCUMENT_LIMITS, true);
+        check(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == data->size(), "Incomplete compressed NBT document.");
+        return read_document(decoded.fields.front(), *data);
+    }
+
     if (is_nbt_tag(field)) {
         return {PacketDocumentFormat::Nbt, read_nbt_tag(field, bytes).dump(2, ' ', true)};
     }
@@ -121,6 +137,18 @@ PacketDocument read_document(const PacketField& field, const vector<byte>& bytes
 }
 
 vector<byte> encode_document(const PacketDocument& original, const PacketField& field, const json& edited, string_view text) {
+    if (is_compressed_tag(field)) {
+        const auto data = detail::encode_nbt_tag(edited, true);
+        check(!data.empty() && data.front() == byte{NBT_TAG_COMPOUND}, "Compressed NBT requires a named compound.");
+        const auto compressed = compress_gzip_payload(data);
+        check(compressed && compressed->size() <= std::numeric_limits<std::int16_t>::max(), "Compressed NBT exceeds the signed short length limit.");
+
+        vector<byte> replacement;
+        append_fixed_bytes(replacement, compressed->size(), 2);
+        replacement.insert(replacement.end(), compressed->begin(), compressed->end());
+        return replacement;
+    }
+
     if (original.format == PacketDocumentFormat::Nbt) {
         return detail::encode_nbt_tag(edited, field.type.contains("NBT named tag"));
     }

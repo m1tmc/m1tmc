@@ -19,7 +19,8 @@ constexpr StructuredDecodeLimits FIELD_MAP_LIMITS{.nodes = 8192, .depth = 64, .e
 void add_field_range(const PacketField& field, const string& path, size_t payload_size, vector<PacketFieldRange>& ranges) {
     const bool string_field = field.encoding && (field.encoding->kind == "string" || field.encoding->kind == "nbt_string");
 
-    if (!field.children.empty() && !string_field) {
+    const bool buffer = field.read_encoding && field.read_encoding->kind == "buffer";
+    if (!field.children.empty() && !string_field && !buffer) {
         return;
     }
 
@@ -34,7 +35,10 @@ void add_field_range(const PacketField& field, const string& path, size_t payloa
 
     PacketFieldRange range{path, field.type, field.value, field.offset, field.length, field.encoding};
 
-    if (range.encoding && range.encoding->bits != 0) {
+    if (buffer) {
+        range.offset = field.read_encoding->offset;
+        range.length = field.read_encoding->length;
+    } else if (range.encoding && range.encoding->bits != 0) {
         const auto& encoding = *range.encoding;
 
         if (encoding.offset >= payload_size || encoding.length > payload_size - encoding.offset) {

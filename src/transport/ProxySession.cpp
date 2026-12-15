@@ -65,7 +65,7 @@ void ProxySession::connect_to_server() {
     }
 
     connection_started = true;
-    arm_protocol_timeout(timeouts.connect, "connecting to the server");
+    arm_protocol_timeout(timeouts.connect, "connecting to the server", SessionEnd::DestinationUnavailable);
     const shared_ptr<ProxySession> session = shared_from_this();
     server_endpoint.socket.async_connect(upstream_target.endpoint, [session](const error_code& error) { session->handle_server_connect(error); });
 }
@@ -101,7 +101,7 @@ void ProxySession::handle_server_connect(const error_code& error) {
 
     if (error) {
         SynchronizedOutput(cout) << "[ERROR] [Connection] Could not connect to Minecraft server '" << upstream_target.host << "' on port " << upstream_target.port << ": " << error.message() << ". Check the server address, port and availability, then reconnect Minecraft.\n";
-        close_connection();
+        close_connection(SessionEnd::DestinationUnavailable);
         return;
     }
 
@@ -142,12 +142,13 @@ void ProxySession::finish_disconnect() {
     }
 }
 
-void ProxySession::close_connection() {
+void ProxySession::close_connection(SessionEnd reason) {
     if (connection_closed) {
         return;
     }
 
     connection_closed = true;
+    session_end = protocol_state == ProtocolState::Status ? SessionEnd::None : reason;
     clear_network_delay();
     cancel_timer(delay_rule_timer);
     connection_closing = true;
@@ -223,7 +224,7 @@ void ProxySession::cancel_protocol_timeout() {
     cancel_timer(protocol_timer);
 }
 
-void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase) {
+void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase, SessionEnd reason) {
     cancel_protocol_timeout();
 
     if (connection_closed) {
@@ -233,13 +234,13 @@ void ProxySession::arm_protocol_timeout(milliseconds timeout, string_view phase)
     protocol_timer.expires_after(timeout);
     const uint64_t generation = protocol_timeout_generation;
     const shared_ptr<ProxySession> session = shared_from_this();
-    protocol_timer.async_wait([session, generation, phase](const error_code& error) {
+    protocol_timer.async_wait([session, generation, phase, reason](const error_code& error) {
         if (error || session->connection_closed || generation != session->protocol_timeout_generation) {
             return;
         }
 
         SynchronizedOutput(cout) << "[WARN] [Connection] Session timed out while " << phase << ".\n";
-        session->close_connection();
+        session->close_connection(reason);
     });
 }
 
@@ -278,7 +279,7 @@ void ProxySession::update_protocol_timeout() {
             break;
     }
 
-    arm_protocol_timeout(timeout, phase);
+    arm_protocol_timeout(timeout, phase, protocol_state == ProtocolState::Login ? SessionEnd::LoginTimedOut : SessionEnd::Disconnected);
 }
 
 void ProxySession::set_protocol_state(ProtocolState state) {

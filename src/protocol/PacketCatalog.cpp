@@ -5,6 +5,7 @@
 #include "protocol/HandshakePacket.hpp"
 #include "protocol/HandshakePacketEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
+#include "protocol/PacketDecoderLayout.hpp"
 #include "protocol/PacketValidation.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -44,7 +45,7 @@ public:
     vector<byte> payload;
 
     explicit CatalogSchema(const PacketCatalogEntry& entry) {
-        schema = get_play_packet_schema(entry.context.protocol_version);
+        schema = packet_decoder_layout::play_schema(entry.context.protocol_version);
 
         if (!schema || !is_play_packet(entry.identifier, entry.name, entry.context)) {
             return;

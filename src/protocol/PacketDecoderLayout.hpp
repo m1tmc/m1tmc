@@ -31,6 +31,8 @@ struct DecoderType {
 };
 
 DecoderLayout find_packet_decoder_layout(std::int32_t identifier, const PacketContext& context);
+const json* play_schema(std::int32_t protocol_version);
+void complete_play_layout(json& schema);
 DecoderType decoder_type(const json& definition);
 std::size_t fixed_field_width(std::string_view kind);
 bool has_scalar_encoding(std::string_view kind);

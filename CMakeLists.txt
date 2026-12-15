@@ -196,6 +196,7 @@ add_library(m1tmc_core STATIC
     src/protocol/PacketValidation.cpp
     src/protocol/ProtocolCoverage.cpp
     src/protocol/ProtocolCoverageCommand.cpp
+    src/protocol/PlayPacketLayouts.cpp
     src/protocol/ProtocolVersion.cpp
     src/protocol/StructuredPacketDecoder.cpp
     src/protocol/WorldRegistryDecoder.cpp

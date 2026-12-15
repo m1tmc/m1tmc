@@ -945,7 +945,7 @@ void test_home_session_states_and_layouts() {
     );
 
     click(connection, "Capture", 79, 24);
-    click(connection, "Record Play packets", 79, 24);
+    click(connection, "Record packets", 79, 24);
     frame = connection.render(79, 24);
 
     require(
@@ -1099,7 +1099,7 @@ void test_settings_discard_defaults_and_logging() {
     require(!connection.render(119, 28).contains("Output file") && starts == 0, "Defaults must stage capture defaults without recording or starting.");
 
     click(connection, "Discard");
-    click(connection, "Record Play packets");
+    click(connection, "Record packets");
 
     require(connection.render(119, 28).contains("remembered.jsonl"), "Discard must retain disabled capture options too.");
 
@@ -1141,7 +1141,7 @@ void test_settings_keyboard_categories_and_scrolling() {
     connection.escape("\x1b[Z");
     connection.escape("\x1b[C");
 
-    require(connection.render(79, 24).contains("Record Play packets") && !connection.render(79, 24).contains("Server address"), "Shift+Tab must reach category navigation, where arrows select the category without editing a field.");
+    require(connection.render(79, 24).contains("Record packets") && !connection.render(79, 24).contains("Server address"), "Shift+Tab must reach category navigation, where arrows select the category without editing a field.");
 
     connection.key('\t');
     connection.key(' ');
@@ -1419,11 +1419,22 @@ void test_workbench_server_identity() {
                 "Home must distinguish the local join address and waiting listener from the investigated server."
             );
 
+            snapshot.last_session_end = m1tmc::SessionEnd::RegistrationMissing;
+            connection.refresh();
+            require(connection.render(width, 28).contains("No matching agent"), "A missing registration must remain visible after disconnect.");
+
             m1tmc::SessionSnapshot session{7, m1tmc::ProtocolState::Play, 772, true, true};
             connection.refresh(session, 1);
             home = connection.render(width, 28);
 
-            require(home.contains(" | Play") && !home.contains("Waiting for Minecraft"), "Observed Play must replace the waiting state.");
+            require(home.contains(" | Play") && !home.contains("No matching agent"), "Observed Play must replace the previous failure.");
+
+            session.inspecting = false;
+            session.wire_encrypted = true;
+            connection.refresh(session, 1);
+            home = connection.render(width, 28);
+            require(home.contains("Last observed") && home.contains("encrypted traffic"), "Opaque relay must distinguish the last observed phase from current traffic.");
+            snapshot.last_session_end = m1tmc::SessionEnd::None;
 
             connection.key('?');
             const auto help = connection.render(width, 28);

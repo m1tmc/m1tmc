@@ -22,6 +22,10 @@ constexpr size_t MAXIMUM_SNAPSHOT_PAYLOAD_BYTES = 1024 * 1024;
 
 }
 
+string PacketHistoryEntry::name() const {
+    return observed_name.empty() ? packet_name(packet, context) : observed_name;
+}
+
 PacketHistory::PacketHistory(size_t maximum_entries, size_t maximum_bytes) : maximum_entries(maximum_entries), maximum_bytes(maximum_bytes) {
 }
 
@@ -43,7 +47,8 @@ void PacketHistory::record(const PlayPacketEvent& event) {
         ++evicted;
     }
 
-    entries.push_back({event.sequence, event.original.context, {event.original.identifier, event.original.payload}, event.injected});
+    const auto& original = event.original;
+    entries.push_back({event.sequence, original.context, {original.identifier, original.payload}, event.injected, string(original.name.value_or(""))});
     retained_bytes += payload_bytes;
 }
 
@@ -78,8 +83,14 @@ optional<PacketHistoryEntry> PacketHistory::find(uint64_t sequence) const {
 }
 
 bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistoryFilter& filter) {
+    if (filter.state && *filter.state != entry.context.state) {
+        return false;
+    }
+
     for (const auto& excluded : filter.excluded) {
-        if (entry.packet.identifier == excluded.identifier && (!excluded.direction || entry.context.direction == *excluded.direction)) {
+        if (entry.context.state == ProtocolState::Play &&
+            entry.packet.identifier == excluded.identifier &&
+            (!excluded.direction || entry.context.direction == *excluded.direction)) {
             return false;
         }
     }
@@ -105,7 +116,7 @@ bool matches_history_filter(const PacketHistoryEntry& entry, const PacketHistory
     }
 
     if (!filter.name.empty()) {
-        auto name = packet_name(entry.packet, entry.context);
+        auto name = entry.name();
         auto query = filter.name;
         const auto lower = [](unsigned char value) {
             if (value >= 'A' && value <= 'Z') {

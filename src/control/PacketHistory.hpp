@@ -16,6 +16,9 @@ struct PacketHistoryEntry {
     PacketContext context;
     MinecraftPacket packet;
     bool injected;
+    std::string observed_name = {};
+
+    std::string name() const;
 };
 
 struct PacketHistoryExclusion {
@@ -32,6 +35,7 @@ struct PacketHistoryFilter {
     std::optional<std::size_t> minimum_bytes = {};
     std::optional<std::size_t> maximum_bytes = {};
     std::vector<PacketHistoryExclusion> excluded = {};
+    std::optional<ProtocolState> state = {};
 };
 
 struct PacketHistorySnapshot {

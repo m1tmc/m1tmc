@@ -92,16 +92,13 @@ void ProxySession::process_client_data(span<const byte> received_data) {
         return;
     }
 
-    const bool encryption_was_enabled = agent_encryption_enabled;
     inspect_received_data(received_data, PacketDirection::ClientToServer);
 
     if (connection_closed) {
         return;
     }
 
-    if (proxy_mode == ProxyMode::AgentIntercept &&
-        !encryption_was_enabled &&
-        agent_encryption_enabled) {
+    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
         auto forwarded_data = process_client_encryption_boundary(received_data);
 
         if (forwarded_data) {
@@ -145,43 +142,32 @@ optional<vector<byte>> ProxySession::process_client_encryption_boundary(span<con
 }
 
 void ProxySession::process_server_data(span<const byte> received_data) {
-    if (proxy_mode == ProxyMode::AgentIntercept && agent_encryption_enabled) {
-        auto transformed_data = process_agent_encrypted_data(received_data, PacketDirection::ServerToClient);
+    constexpr auto direction = PacketDirection::ServerToClient;
+    const bool offline_session = proxy_mode == ProxyMode::OfflineIntercept &&
+        protocol_state != ProtocolState::Handshake &&
+        protocol_state != ProtocolState::Status;
 
-        if (!transformed_data) {
-            return;
+    if (!agent_encryption_enabled && !offline_session) {
+        inspect_received_data(received_data, direction);
+        if (!connection_closed) {
+            forward(direction, vector<byte>(received_data.begin(), received_data.end()));
         }
-
-        if (transformed_data->empty()) {
-            read_from_source(PacketDirection::ServerToClient);
-            return;
-        }
-
-        forward(PacketDirection::ServerToClient, std::move(*transformed_data));
         return;
     }
 
-    const bool relay_plaintext = proxy_mode == ProxyMode::Relay || proxy_mode == ProxyMode::AgentIntercept;
+    auto forwarded_data = agent_encryption_enabled ?
+        process_agent_encrypted_data(received_data, direction) :
+        process_intercepted_data(received_data, direction);
 
-    if (!relay_plaintext &&
-        (protocol_state == ProtocolState::Login || protocol_state == ProtocolState::Configuration)) {
-        auto forwarded_data = process_intercepted_data(received_data, PacketDirection::ServerToClient);
-
-        if (!forwarded_data) {
-            return;
-        }
-
-        if (forwarded_data->empty()) {
-            read_from_source(PacketDirection::ServerToClient);
-        } else {
-            forward(PacketDirection::ServerToClient, std::move(*forwarded_data));
-        }
-
+    if (!forwarded_data) {
         return;
     }
 
-    inspect_received_data(received_data, PacketDirection::ServerToClient);
-    forward(PacketDirection::ServerToClient, vector<byte>(received_data.begin(), received_data.end()));
+    if (forwarded_data->empty()) {
+        read_from_source(direction);
+    } else {
+        forward(direction, std::move(*forwarded_data));
+    }
 }
 
 void ProxySession::forward(PacketDirection direction, vector<byte> data) {

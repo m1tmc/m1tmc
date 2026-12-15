@@ -124,8 +124,12 @@ void ConnectionService::initialize_runners() {
         }
     });
 
-    proxy->set_session_closed_observer([this, generation, script = program_runner->closed_observer(), cases = test_run->closed_observer()](uint64_t number) {
+    proxy->set_session_end_observer([this, generation, script = program_runner->closed_observer(), cases = test_run->closed_observer()](uint64_t number, SessionEnd reason) {
         if (generation == startup_generation) {
+            if (reason != SessionEnd::None) {
+                connection_status.last_session_end = reason;
+            }
+
             script(number);
             cases(number);
 

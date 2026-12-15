@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/PacketDecoderLayout.hpp"
 
 #include "ProtocolCatalogData.hpp"
 
@@ -143,7 +144,7 @@ bool is_play_state_transition_packet(int32_t identifier, const PacketContext& co
     return is_play_packet(identifier, "configuration_acknowledged", context);
 }
 
-const json* get_play_packet_schema(int32_t protocol_version) {
+static const json* load_schema(int32_t protocol_version, bool for_decoder) {
     const auto definition = get_protocol_definition(protocol_version);
 
     if (!definition) {
@@ -151,15 +152,28 @@ const json* get_play_packet_schema(int32_t protocol_version) {
     }
 
     static mutex schema_mutex;
-    static map<int32_t, json> schemas;
+    static map<std::pair<int32_t, bool>, json> schemas;
     const lock_guard lock(schema_mutex);
 
-    auto found = schemas.find(definition->schema_version);
+    const std::pair key{definition->schema_version, for_decoder};
+    auto found = schemas.find(key);
     if (found == schemas.end()) {
-        found = schemas.emplace(definition->schema_version, json::parse(definition->play_schema_json)).first;
+        auto schema = json::parse(definition->play_schema_json);
+        if (for_decoder) {
+            packet_decoder_layout::complete_play_layout(schema);
+        }
+        found = schemas.emplace(key, std::move(schema)).first;
     }
 
     return &found->second;
+}
+
+const json* get_play_packet_schema(int32_t protocol_version) {
+    return load_schema(protocol_version, false);
+}
+
+const json* packet_decoder_layout::play_schema(int32_t protocol_version) {
+    return load_schema(protocol_version, true);
 }
 
 }

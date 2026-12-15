@@ -8,6 +8,7 @@
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketVariation.hpp"
 #include "control/PacketReplacement.hpp"
+#include "control/ProxyConnection.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
 #include "research/EntityTracker.hpp"
@@ -41,6 +42,7 @@ class ProxyServer {
 public:
     using PacketObserver = std::function<void(std::uint64_t, const PlayPacketEvent&)>;
     using SessionClosedObserver = std::function<void(std::uint64_t)>;
+    using SessionEndObserver = std::function<void(std::uint64_t, SessionEnd)>;
 
     ProxyServer(boost::asio::io_context& context, const boost::asio::ip::tcp::endpoint& listen_endpoint, UpstreamTarget target, ProxyMode mode, std::shared_ptr<PlayPacketEventDispatcher> events, std::shared_ptr<AgentKeyStore> keys, ProxyTimeouts timeouts = {});
     ~ProxyServer();
@@ -54,6 +56,7 @@ public:
     void enable_history();
     void set_packet_observer(PacketObserver observer);
     void set_session_closed_observer(SessionClosedObserver observer);
+    void set_session_end_observer(SessionEndObserver observer);
 
     std::vector<SessionSnapshot> session_snapshots() const;
     const std::vector<std::string>& network_delay_errors() const { return *delay_errors; }
@@ -110,7 +113,7 @@ private:
 
     std::shared_ptr<SessionMap> sessions = std::make_shared<SessionMap>();
     std::shared_ptr<PacketObserver> packet_observer = std::make_shared<PacketObserver>();
-    std::shared_ptr<SessionClosedObserver> session_closed_observer = std::make_shared<SessionClosedObserver>();
+    std::shared_ptr<SessionEndObserver> session_closed_observer = std::make_shared<SessionEndObserver>();
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::shared_ptr<std::vector<std::string>> delay_errors = std::make_shared<std::vector<std::string>>();
 

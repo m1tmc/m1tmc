@@ -170,7 +170,7 @@ void ProxySession::enable_agent_encryption(const EncryptionResponsePacket& respo
 
     if (!agent_key) {
         SynchronizedOutput(cout) << "[ERROR] [Protocol] No matching Java-agent key for this login. Check the -javaagent JVM argument and agent socket path in this Minecraft profile, restart Minecraft, then reconnect.\n";
-        close_connection();
+        close_connection(SessionEnd::RegistrationMissing);
         return;
     }
 
@@ -266,8 +266,8 @@ void ProxySession::inspect_server_login_frame(const MinecraftFrame& frame) {
 
 void ProxySession::inspect_encryption_request(const MinecraftFrame& frame) {
     if (proxy_mode == ProxyMode::OfflineIntercept) {
-        SynchronizedOutput(cout) << "[ERROR] [Protocol] Offline interception cannot continue because the server requested online-mode encryption.\n";
-        close_connection();
+        SynchronizedOutput(cout) << "[ERROR] [Protocol] The server requested encryption. Choose Online inspection with the Java agent or Relay.\n";
+        close_connection(SessionEnd::EncryptionRequired);
         return;
     }
 

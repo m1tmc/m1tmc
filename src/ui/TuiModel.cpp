@@ -396,6 +396,7 @@ PacketHistoryFilter TuiModel::display_filter() const {
         PacketHistoryFilter result;
         result.direction = watches[selected_type].direction;
         result.identifier = watches[selected_type].identifier;
+        result.state = ProtocolState::Play;
         return result;
     }
 
@@ -415,6 +416,11 @@ void TuiModel::watch_selected_type() {
     }
 
     const auto& entry = history.entries[selected];
+    if (entry.context.state != ProtocolState::Play) {
+        message = community_messages().text("tui.model.play_type_required");
+        return;
+    }
+
     const PacketHistoryExclusion type{entry.context.direction, entry.packet.identifier};
 
     if (std::find(watches.begin(), watches.end(), type) != watches.end()) {
@@ -477,6 +483,11 @@ void TuiModel::hide_selected_type() {
     }
 
     const auto& entry = history.entries[selected];
+    if (entry.context.state != ProtocolState::Play) {
+        message = community_messages().text("tui.model.play_type_required");
+        return;
+    }
+
     const PacketHistoryExclusion item{entry.context.direction, entry.packet.identifier};
 
     if (std::find(filter.excluded.begin(), filter.excluded.end(), item) == filter.excluded.end()) {

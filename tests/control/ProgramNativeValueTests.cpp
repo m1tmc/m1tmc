@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "ProgramTestSupport.hpp"
+#include "codec/MinecraftCompression.hpp"
 #include "control/ProgramExpression.hpp"
 #include "control/ProgramValue.hpp"
 #include "events/PlayPacketEventSource.hpp"
@@ -471,10 +472,28 @@ void test_packet_input_values() {
     const auto tile_id = m1tmc::test::play_packet_identifier(5, legacy.direction, "tile_entity_data");
     std::vector<std::byte> tile(11);
     tile.insert(tile.end(), {std::byte{0}, std::byte{2}, std::byte{0xa1}, std::byte{0xb2}});
+    const auto invalid_tile = program_packet_value(source.make_received_event({tile_id, tile}, legacy));
+    require(
+        invalid_tile && invalid_tile->at("decodeStatus") == "malformed" &&
+        !invalid_tile->at("fields").contains("nbtData") &&
+        invalid_tile->at("payload").at(13) == 161 &&
+        invalid_tile->at("payload").at(14) == 178,
+        "Malformed gzip must retain raw bytes without claiming a decoded field."
+    );
+
+    const std::vector<std::byte> compound{std::byte{10}, std::byte{0}, std::byte{0}, std::byte{0}};
+    const auto compressed = m1tmc::compress_gzip_payload(compound).value();
+    tile.resize(11);
+    m1tmc::test::append_big_endian(tile, compressed.size(), 2);
+    tile.insert(tile.end(), compressed.begin(), compressed.end());
     const auto tile_value = program_packet_value(source.make_received_event({tile_id, tile}, legacy));
 
-    require(tile_value && tile_value->at("fields").at("nbtData") == json::array({161, 178}),
-        "A bounded compressed NBT range must expose the exact encoded bytes.");
+    require(tile_value && tile_value->at("decodeStatus") == "complete", "Valid compressed NBT must be available to programs.");
+    const auto& encoded = tile_value->at("fields").at("nbtData");
+    require(encoded.size() == compressed.size(), "A compressed range must exclude its length prefix.");
+    for (std::size_t index = 0; index < compressed.size(); ++index) {
+        require(encoded[index] == std::to_integer<unsigned int>(compressed[index]), "Programs must receive the exact gzip bytes.");
+    }
 
     tile.resize(11);
     tile.insert(tile.end(), {std::byte{0xff}, std::byte{0xff}});

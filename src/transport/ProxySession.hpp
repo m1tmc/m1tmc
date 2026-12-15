@@ -11,6 +11,7 @@
 #include "control/PacketHistory.hpp"
 #include "control/PacketInterception.hpp"
 #include "control/PacketReplacement.hpp"
+#include "control/ProxyConnection.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "crypto/Crypto.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
@@ -55,6 +56,7 @@ public:
     void connect_to_server();
     void stop();
     bool is_closed() const;
+    SessionEnd close_reason() const { return session_end; }
     void set_closed_callback(std::function<void()> callback);
 
     void enable_history();
@@ -135,11 +137,11 @@ private:
     void start_relay();
     void begin_disconnect();
     void finish_disconnect();
-    void close_connection();
+    void close_connection(SessionEnd reason = SessionEnd::Disconnected);
 
     static void cancel_timer(boost::asio::steady_timer& timer);
     void cancel_protocol_timeout();
-    void arm_protocol_timeout(std::chrono::milliseconds timeout, std::string_view phase);
+    void arm_protocol_timeout(std::chrono::milliseconds timeout, std::string_view phase, SessionEnd reason = SessionEnd::Disconnected);
     void update_protocol_timeout();
     void set_protocol_state(ProtocolState state);
     void schedule_inactivity_timeout();
@@ -260,6 +262,7 @@ private:
     bool server_frame_inspection_enabled = true;
 
     bool connection_closed = false;
+    SessionEnd session_end = SessionEnd::None;
     bool connection_closing = false;
     bool connection_started = false;
     std::vector<std::byte> initial_client_data_buffer;

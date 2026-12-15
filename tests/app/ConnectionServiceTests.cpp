@@ -523,6 +523,7 @@ void test_errors_and_cancelled_startup() {
 
     require(service.snapshot().state == ProxyConnectionState::Stopped, "Cancelled DNS callbacks must not resurrect a stopped proxy.");
 
+    settings.server_port = settings.listen_port;
     settings.listen_port = to_string(occupied.local_endpoint().port());
 
     require(service.begin_start(settings).has_value(), "Occupied ports must be reported by asynchronous startup.");
@@ -541,7 +542,22 @@ void test_automatic_loopback_port() {
     settings.server_address += ':' + settings.server_port;
     settings.listen_port.clear();
 
+    auto local_server = settings;
+    local_server.server_address = "127.0.0.1:25565";
+    require(service.begin_start(local_server).has_value(), "An unavailable local server must allow automatic port selection.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(service.snapshot().state == ProxyConnectionState::Listening && service.snapshot().listen != local_server.server_address, "The proxy must leave the server endpoint free for a restart.");
+
     tcp::acceptor occupied(context, {loopback, 25565});
+    service.stop_proxy();
+    occupied.close();
+
+    local_server.listen_port = "25565";
+    require(service.begin_start(local_server).has_value(), "Explicit addresses must be compared after resolution.");
+    wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
+    require(service.snapshot().state == ProxyConnectionState::Stopped && service.snapshot().message.contains("matches the server address"), "An explicit listener must not forward to itself.");
+
+    occupied = tcp::acceptor(context, {loopback, 25565});
     require(service.begin_start(settings).has_value(), "An automatic port must allow startup with a busy default port.");
     wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
 
@@ -687,7 +703,7 @@ void test_partial_start_cleanup_and_recovery() {
 
     wait_until(service, [&] { return service.snapshot().state != ProxyConnectionState::Starting; });
 
-    require(service.snapshot().message.contains("Could not open Play packet capture file") && service.resources_stopped(), "Capture initialization failure must retain its error and leave no active startup resources.");
+    require(service.snapshot().message.contains("Could not open packet capture file") && service.resources_stopped(), "Capture initialization failure must retain its error and leave no active startup resources.");
 
     const auto failed_capture = directory.root / "failed.jsonl";
     const auto socket = directory.root / "agent.sock";
@@ -758,7 +774,7 @@ void test_listener_preparation_capture_policy() {
     try {
         service.prepare_listener(target, true);
     } catch (const std::runtime_error& error) {
-        rejected = string(error.what()).contains("Could not open Play packet capture file");
+        rejected = string(error.what()).contains("Could not open packet capture file");
     }
 
     std::ifstream input(file);

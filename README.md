@@ -95,7 +95,7 @@ There's more under the other tabs:
 - **F7 Runs:** review packet variants and compare saved test results.
 - **F8 Status and F9 Logs:** inspect connection and capture health, diagnostics and operational events.
 
-You can also record Play traffic as JSONL, reopen captures later, inspect individual packets and compare recordings. Enable recording under **Settings → Capture**, then use **Home → Open capture** when you want to browse a saved session.
+Use **Settings → Capture** to record observed packets as JSONL. This includes connection setup and Play. Login records contain metadata only. Stop the connection to finish the file, then choose **Home → Open capture** to inspect and compare packets.
 
 ## Inspecting encrypted traffic
 

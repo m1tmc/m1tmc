@@ -116,7 +116,7 @@ void test_cli() {
         "Filters and totals must agree."
     );
     require(
-        output.str().contains("not observed decode results") &&
+        output.str().contains("It cannot verify packet bytes") &&
         output.str().contains("128 array/NBT collection entries"),
         "Static audit must disclose runtime limits."
     );

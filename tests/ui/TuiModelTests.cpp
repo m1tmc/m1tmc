@@ -604,6 +604,33 @@ void test_packet_type_views() {
     model.refresh(sessions, read);
 
     require(model.history.entries.size() == 100, "Bare watched IDs must use the bounded matching history in both directions.");
+
+    PacketHistory mixed;
+    auto play = packet(1, PacketDirection::ClientToServer, 0);
+    auto login = packet(2, PacketDirection::ClientToServer, 0);
+    login.original.context.state = ProtocolState::Login;
+    login.original.name = "login_start";
+    mixed.record(play);
+    mixed.record(login);
+    auto read_mixed = [&mixed](auto, const auto& filter) {
+        return mixed.snapshot(filter);
+    };
+
+    model.select_packet_view(TuiPacketView::Live);
+    model.clear_filters();
+    require(model.set_watches("") && model.set_exclusions("c2s:0"), "The setup test must hide only the matching Play type.");
+    model.refresh(sessions, read_mixed);
+    require(model.history.entries.size() == 1 && contains_line(model.render(120, 30).primary.lines, "login_start"), "Live history must retain the observed login name despite a hidden Play ID.");
+
+    model.watch_selected_type();
+    model.hide_selected_type();
+    require(model.watches_text().empty() && model.exclusions_text() == "c2s:0x0", "Selecting a setup packet must not create a Play rule.");
+
+    require(model.set_watches("c2s:0"), "A Play type with a reused ID must remain watchable.");
+    model.select_packet_view(TuiPacketView::Watchlist);
+    model.open_watched_type();
+    model.refresh(sessions, read_mixed);
+    require(model.history.entries.size() == 1 && model.history.entries.front().sequence == 1, "A watched Play ID must exclude setup packets with the same ID.");
 }
 
 void test_structured_inspection_view() {

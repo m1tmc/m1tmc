@@ -4,6 +4,7 @@
 
 #include "codec/PacketReader.hpp"
 #include "codec/MinecraftCompression.hpp"
+#include "codec/VarInt.hpp"
 #include "protocol/WorldPacketReader.hpp"
 
 #include <algorithm>
@@ -28,6 +29,8 @@ using std::vector;
 namespace {
 
 using world_packet::maximum_world_packet_bytes;
+using world_packet::maximum_bulk_chunks;
+using world_packet::light_section_bytes;
 using world_packet::read_bytes;
 using world_packet::read_integer;
 using world_packet::read_nbt;
@@ -35,7 +38,6 @@ using world_packet::read_registry_name;
 using world_packet::read_dimension_integer;
 using world_packet::supported_dimension_bounds;
 
-constexpr size_t maximum_bulk_chunks = 64;
 constexpr size_t maximum_array_bytes = 16 * 1024 * 1024;
 
 struct ArrayChunkHeader {
@@ -297,23 +299,13 @@ int32_t signed_bits(uint64_t value, unsigned int bits) {
 }
 
 uint64_t variable_long(PacketReader& input) {
-    uint64_t result = 0;
-
-    for (unsigned int index = 0; index < 10; ++index) {
-        const auto part = read_fixed(input, 1);
-
-        if (index == 9 && part > 1) {
-            throw std::runtime_error("Invalid block update VarLong");
-        }
-
-        result |= (part & 127) << (index * 7);
-
-        if (!(part & 128)) {
-            return result;
-        }
+    const auto decoded = decode_varlong(input.remaining());
+    if (!decoded || !*decoded) {
+        throw std::runtime_error("Invalid block update VarLong");
     }
 
-    throw std::runtime_error("Invalid block update VarLong");
+    read_bytes(input, (*decoded)->encoded_byte_count);
+    return static_cast<uint64_t>((*decoded)->value);
 }
 
 ArrayChunkHeader array_header(PacketReader& input, bool separate_metadata, bool bulk) {
@@ -348,10 +340,7 @@ ArrayChunkHeader array_header(PacketReader& input, bool separate_metadata, bool 
 }
 
 size_t array_size(const ArrayChunkHeader& header, bool separate_metadata, bool skylight) {
-    const auto sections = static_cast<size_t>(std::popcount(header.mask));
-
-    return sections * ((separate_metadata ? 8192 : 10240) + (skylight ? 2048 : 0)) +
-        static_cast<size_t>(std::popcount(header.additional)) * 2048 + (header.full ? 256 : 0);
+    return world_packet::chunk_array_size(header.mask, header.additional, header.full, separate_metadata, skylight);
 }
 
 WorldChunk array_chunk(span<const byte> payload, const ArrayChunkHeader& header, const WorldDimension& dimension, bool separate_metadata, bool skylight, bool unload, const WorldChunk* previous) {
@@ -870,7 +859,7 @@ std::expected<void, string> validate_world_light_packet(span<const byte> payload
             if (layout.sections == ChunkSectionLayout::MaskedBitSet) {
                 mask = read_integer(input, 1) ? read_fixed(input, 8) : 0;
             } else {
-                mask = read_integer(input, (1 << 18) - 1);
+                mask = read_integer(input, world_packet::legacy_light_mask);
             }
 
             if (mask >> (dimension.height / 16 + 2)) {
@@ -890,11 +879,11 @@ std::expected<void, string> validate_world_light_packet(span<const byte> payload
             }
 
             for (int32_t index = 0; index < count; ++index) {
-                if (read_integer(input, 2048) != 2048) {
+                if (read_integer(input, light_section_bytes) != light_section_bytes) {
                     throw std::runtime_error("Invalid separate light array length");
                 }
 
-                read_bytes(input, 2048);
+                read_bytes(input, light_section_bytes);
             }
         }
 

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "protocol/ProtocolCoverage.hpp"
+#include "protocol/PacketDecoderLayout.hpp"
+#include "protocol/StructuredPacketDecoder.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -21,6 +24,8 @@ using std::vector;
 
 namespace {
 
+using namespace packet_decoder_layout;
+
 class SchemaAudit {
 public:
     set<string> gaps;
@@ -30,44 +35,62 @@ public:
 
     void read(const json& definition, size_t depth = 0) {
         ++visited_nodes;
-        if (visited_nodes > MAXIMUM_NODES || depth > MAXIMUM_DEPTH) {
+        if (visited_nodes > MAXIMUM_NODES) {
             gaps.insert("schema traversal limit");
             return;
         }
+        if (depth > MAXIMUM_DEPTH) {
+            gaps.insert("branch exceeds the default inspection depth");
+            return;
+        }
 
-        string kind;
-        const json* parameters = nullptr;
-
-        if (definition.is_string()) {
-            kind = definition.get<string>();
-        } else if (definition.is_array() && definition.size() == 2 && definition[0].is_string()) {
-            kind = definition[0].get<string>();
-            parameters = &definition[1];
-        } else {
+        const auto [name, parameters] = decoder_type(definition);
+        if (!name) {
             gaps.insert("unsupported schema shape");
             return;
         }
 
-        const json* alias = find_alias(kind);
+        const auto& kind = *name;
+        const auto* alias = decoder_alias(kind, direction_types, common_types);
 
         if (alias && *alias != "native") {
-            const bool first_visit = active_types.insert(kind).second;
-
-            if (!first_visit) {
-                gaps.insert("recursive type: " + kind);
+            if (const auto active = active_types.find(kind); active != active_types.end()) {
+                if (active->second == branches) {
+                    gaps.insert("unconditional recursive type: " + kind);
+                } else {
+                    conditions.insert("recursive branch subject to runtime limits");
+                }
                 return;
             }
 
-            read(*alias, depth + 1);
+            if (!parameters && completed_types.contains({kind, depth})) {
+                return;
+            }
+
+            active_types.emplace(kind, branches);
+            if (parameters) {
+                auto expanded = *alias;
+                substitute_parameters(expanded, *parameters);
+                read(expanded, depth + 1);
+            } else {
+                read(*alias, depth + 1);
+                completed_types.emplace(kind, depth);
+            }
             active_types.erase(kind);
 
             return;
         }
 
         if (kind == "container" && parameters) {
+            auto parent = std::exchange(counts, {});
             for (const auto& field : *parameters) {
                 read(field.at("type"), depth + 1);
+                const auto type = decoder_type(field.at("type"));
+                if (type.name && (*type.name == "count" || integer_type(*type.name))) {
+                    counts.insert(field.value("name", string{}));
+                }
             }
+            counts = std::move(parent);
 
             return;
         }
@@ -80,6 +103,7 @@ public:
         if (kind == "switch" && parameters) {
             conditions.insert("switch selector requires runtime resolution");
 
+            ++branches;
             for (const auto& branch : parameters->at("fields")) {
                 read(branch, depth + 1);
             }
@@ -87,30 +111,47 @@ public:
             if (parameters->contains("default")) {
                 read(parameters->at("default"), depth + 1);
             }
+            --branches;
 
             return;
         }
 
         if (kind == "option" && parameters) {
+            ++branches;
             read(*parameters, depth + 1);
+            --branches;
             return;
         }
 
         if ((kind == "registryEntryHolder" || kind == "registryEntryHolderSet") && parameters) {
             conditions.insert("registry holder branch requires runtime resolution");
 
+            ++branches;
             if (kind == "registryEntryHolderSet") {
                 read(parameters->at("base").at("type"), depth + 1);
             }
 
             read(parameters->at("otherwise").at("type"), depth + 1);
+            --branches;
 
             return;
         }
 
-        if (kind == "entityMetadataLoop" && parameters) {
-            conditions.insert("metadata entries require runtime resolution");
+        if ((kind == "entityMetadataLoop" || kind == "topBitSetTerminatedArray") && parameters) {
+            conditions.insert(kind == "entityMetadataLoop" ? "metadata entries require runtime resolution" : "equipment continuation bit controls the list");
+            ++branches;
             read(parameters->at("type"), depth + 1);
+            --branches;
+            return;
+        }
+
+        if (kind == "count" && parameters) {
+            read(parameters->at("type"), depth + 1);
+            return;
+        }
+
+        if (kind == "bulkChunkData") {
+            conditions.insert("column sizes depend on section masks and skylight");
             return;
         }
 
@@ -118,7 +159,9 @@ public:
             read_length(*parameters, depth);
 
             if (kind == "array") {
+                ++branches;
                 read(parameters->at("type"), depth + 1);
+                --branches;
             }
 
             return;
@@ -127,10 +170,10 @@ public:
         if (kind == "bitflags" && parameters) {
             read(parameters->at("type"), depth + 1);
 
-            if (!parameters->at("flags").is_array()) {
+            const auto& flags = parameters->at("flags");
+            const auto width = fixed_field_width(parameters->at("type").get<string>());
+            if (!flags.is_array() || flags.size() > width * 8) {
                 gaps.insert("unsupported flag mapping");
-            } else {
-                conditions.insert("flag width requires runtime resolution");
             }
 
             return;
@@ -146,49 +189,29 @@ public:
             return;
         }
 
-        static const set<string> primitive_types{
-            "varint",
-            "varlong",
-            "bool",
-            "UUID",
+        static const set<string> other_types{
             "void",
             "lpVec3",
             "entityDelta",
-            "i8",
-            "u8",
-            "i16",
-            "u16",
-            "i32",
-            "u32",
-            "i64",
-            "u64",
-            "f32",
-            "f64",
+            "compressedNbt",
             "anonymousNbt",
             "anonOptionalNbt",
             "nbt",
             "optionalNbt"
         };
 
-        if (!primitive_types.contains(kind)) {
+        if (!has_scalar_encoding(kind) && !other_types.contains(kind)) {
             gaps.insert("unsupported type: " + kind);
         }
     }
 
 private:
     static constexpr size_t MAXIMUM_NODES = 10'000;
-    static constexpr size_t MAXIMUM_DEPTH = 32;
+    static constexpr size_t MAXIMUM_DEPTH = StructuredDecodeLimits{}.depth;
 
-    const json* find_alias(const string& name) const {
-        if (direction_types.contains(name)) {
-            return &direction_types.at(name);
-        }
-
-        if (common_types.contains(name)) {
-            return &common_types.at(name);
-        }
-
-        return nullptr;
+    static bool integer_type(string_view kind) {
+        return kind == "varint" || kind == "varlong" ||
+            (fixed_field_width(kind) != 0 && (kind.starts_with('i') || kind.starts_with('u')));
     }
 
     void read_length(const json& parameters, size_t depth) {
@@ -197,13 +220,18 @@ private:
             return;
         }
 
-        if (!parameters.contains("count") || !parameters.at("count").is_number_integer()) {
-            gaps.insert("dependent or unsupported length");
+        if (parameters.contains("count") && parameters.at("count").is_string()) {
+            const auto name = parameters.at("count").get<string>();
+            if (counts.contains(name)) {
+                conditions.insert("length references a preceding integer");
+            } else {
+                gaps.insert("unresolved dependent length: " + name);
+            }
             return;
         }
 
-        if (parameters.at("count").get<int64_t>() < 0) {
-            gaps.insert("dependent or unsupported length");
+        if (!parameters.contains("count") || !parameters.at("count").is_number_integer() || parameters.at("count").get<int64_t>() < 0) {
+            gaps.insert("unsupported length");
         }
     }
 
@@ -227,7 +255,10 @@ private:
 
     const json& direction_types;
     const json& common_types;
-    set<string> active_types;
+    std::map<string, size_t> active_types;
+    set<std::pair<string, size_t>> completed_types;
+    set<string> counts;
+    size_t branches = 0;
     size_t visited_nodes = 0;
 };
 
@@ -235,7 +266,7 @@ private:
 
 vector<PacketSchemaCoverage> audit_play_schema(int32_t protocol_version) {
     vector<PacketSchemaCoverage> result;
-    const auto schema = get_play_packet_schema(protocol_version);
+    const auto schema = packet_decoder_layout::play_schema(protocol_version);
 
     if (!schema) {
         return result;
@@ -262,6 +293,11 @@ vector<PacketSchemaCoverage> audit_play_schema(int32_t protocol_version) {
             } else {
                 SchemaAudit audit(schema->at("directions").at(direction_key), schema->at("types"));
                 audit.read(packets.at(item.name));
+
+                if (item.name == "custom_payload") {
+                    audit.gaps.erase("opaque restBuffer content");
+                    audit.gaps.insert("unregistered custom payload channels are opaque");
+                }
 
                 if (!audit.gaps.empty()) {
                     item.status = SchemaCoverage::Gaps;

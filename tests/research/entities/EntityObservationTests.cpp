@@ -310,10 +310,10 @@ void test_dropped_item_versions() {
     const auto framed = m1tmc::decode_packet_structure({encoded.original.identifier, encoded.original.payload}, encoded.original.context);
 
     require(
-        framed.status == m1tmc::StructuredDecodeStatus::Complete &&
-        framed.consumed == encoded.original.payload.size() &&
-        m1tmc::describe_packet_structure(framed, encoded.original.payload.size()).find("1 compressed NBT bytes (uninterpreted): 00") != string::npos,
-        "Compressed NBT must retain its exact framed bytes as uninterpreted content rather than being mistaken for an empty tag."
+        framed.status == m1tmc::StructuredDecodeStatus::Malformed &&
+        framed.consumed == encoded.original.payload.size() - 1 &&
+        framed.message.contains("compressed NBT stream"),
+        "A corrupt gzip stream must stop inspection before the metadata terminator."
     );
 
     compressed.erase(compressed.end() - 1);

@@ -105,7 +105,7 @@ ConnectionObservations::ConnectionObservations(boost::asio::io_context& context,
             if (written.error() == PlayPacketCaptureError::SizeLimitReached) {
                 m1tmc::SynchronizedOutput(std::cout) << "[WARN] [Capture] Capture size limit reached; file capture stopped. Proxy remains active.\n";
             } else {
-                m1tmc::SynchronizedOutput(std::cout) << "[ERROR] [Capture] Play packet capture failed; file capture has been disabled.\n";
+                m1tmc::SynchronizedOutput(std::cout) << "[ERROR] [Capture] Packet capture failed; file capture has been disabled.\n";
             }
 
             writer.reset();

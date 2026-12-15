@@ -161,12 +161,17 @@ void test_status_and_login_deadlines() {
         ProxyTimeouts timeouts;
         timeouts.status = milliseconds(100);
         timeouts.login = milliseconds(100);
+        auto reason = m1tmc::SessionEnd::Disconnected;
         Fixture fixture(ProxyMode::Relay, {}, 772, timeouts);
+        fixture.server.set_session_end_observer([&](uint64_t, m1tmc::SessionEnd end) { reason = end; });
         send_handshake(fixture, intent);
         const auto packet = framed({127, {byte{1}}});
+        const auto started = steady_clock::now();
         pump(fixture.context, milliseconds(60));
 
         if (intent == HandshakeIntent::Login) {
+            const auto elapsed = std::chrono::duration_cast<milliseconds>(steady_clock::now() - started);
+            require(elapsed < timeouts.login, "The fixture must dispatch its Login activity before expiry. Wait ms=" + std::to_string(elapsed.count()));
             write(fixture.client, buffer(packet));
 
             require(fixture.receive(fixture.peer, packet.size()) == packet, "An unrelated Login packet must still pass unchanged.");
@@ -175,6 +180,8 @@ void test_status_and_login_deadlines() {
         pump(fixture.context, milliseconds(60));
 
         require(fixture.server.session_snapshots().empty(), "Status and Login must finish within their own absolute deadlines.");
+        const auto expected = intent == HandshakeIntent::Status ? m1tmc::SessionEnd::None : m1tmc::SessionEnd::LoginTimedOut;
+        require(reason == expected, "Only a Login timeout should replace the last join diagnostic.");
     }
 }
 
@@ -237,7 +244,7 @@ void test_inactivity_tracks_both_directions() {
             const auto start = steady_clock::now();
             pump(fixture.context, milliseconds(110));
             const auto elapsed = std::chrono::duration_cast<milliseconds>(steady_clock::now() - start);
-            require(fixture.server.session_snapshots().size() == 1, "Recent traffic must keep the session alive. Relay=" +
+            require(elapsed < timeouts.inactivity && fixture.server.session_snapshots().size() == 1, "Recent traffic must keep the session alive. Relay=" +
                 std::to_string(mode == ProxyMode::Relay) + " interval=" + std::to_string(index) + " wait ms=" + std::to_string(elapsed.count()));
 
             sent = steady_clock::now();
@@ -388,13 +395,14 @@ void test_disconnect_drains_queued_writes() {
 void test_disconnect_has_absolute_deadline() {
     ProxyTimeouts timeouts;
 
+    constexpr size_t packet_count = 96;
+    size_t successful = 0;
+    size_t failed = 0;
     timeouts.write = milliseconds(500);
     Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
     constexpr int compression_threshold = 128 * 1024;
     fixture.enter_play(compression_threshold);
 
-    size_t successful = 0;
-    size_t failed = 0;
     fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
         if (event.delivery) {
             if (event.delivery->written) {
@@ -407,7 +415,7 @@ void test_disconnect_has_absolute_deadline() {
     const MinecraftPacket packet{32767, incompressible_payload(64 * 1024)};
 
     const auto queue_started = steady_clock::now();
-    for (size_t index = 0; index < 96; ++index) {
+    for (size_t index = 0; index < packet_count; ++index) {
         require(fixture.server.script_send(1, packet, C2S).has_value(), "The drain deadline fixture must queue valid packets before EOF.");
     }
 
@@ -429,16 +437,26 @@ void test_disconnect_has_absolute_deadline() {
     const size_t completed_before_drain = successful;
     fixture.peer.non_blocking(true);
     array<byte, 128 * 1024> discarded{};
-    const auto deadline = steady_clock::now() + milliseconds(800);
+    const auto drain_started = steady_clock::now();
+    const auto deadline = drain_started + milliseconds(800);
+    size_t read_bytes = 0;
+    size_t intervals = 0;
 
     while (!fixture.server.session_snapshots().empty() && steady_clock::now() < deadline) {
-        pump(fixture.context, milliseconds(40));
         error_code error;
-        fixture.peer.read_some(buffer(discarded), error);
+        read_bytes += fixture.peer.read_some(buffer(discarded), error);
+        require(!error || error == boost::asio::error::would_block || error == boost::asio::error::try_again, "The draining peer must remain readable. " + error.message());
+        pump(fixture.context, milliseconds(40));
+        ++intervals;
     }
 
-    require(successful > completed_before_drain, "Individual writes must keep making progress during the drain deadline test.");
-    require(fixture.server.session_snapshots().empty() && failed != 0, "The complete disconnect drain must have a deadline even while individual writes keep completing.");
+    const auto elapsed = std::chrono::duration_cast<milliseconds>(steady_clock::now() - drain_started);
+    const auto evidence = " Drain ms=" + std::to_string(elapsed.count()) + " intervals=" + std::to_string(intervals) +
+        " read bytes=" + std::to_string(read_bytes) + " initial=" + std::to_string(completed_before_drain) +
+        " written=" + std::to_string(successful) + " failed=" + std::to_string(failed);
+    require(successful > completed_before_drain, "Individual writes must keep making progress during the drain deadline test." + evidence);
+    require(fixture.server.session_snapshots().empty() && failed != 0, "The complete disconnect drain must have a deadline even while individual writes keep completing." + evidence);
+    require(successful + failed == packet_count, "Every queued write must settle exactly once." + evidence);
 }
 
 void test_quiet_replacement_timeout_and_cancel() {
@@ -751,6 +769,7 @@ void test_connect_timeout_and_refusal() {
 
         require(!stalled || connect_elapsed >= timeouts.connect, "The stalled fixture must exercise the connect deadline rather than immediate refusal. connected=" + std::to_string(connected) + " completed=" + std::to_string(completed) + " pending=" + std::to_string(waiting.size() - completed) + " last_error=" + (last_connect_error.empty() ? "none" : last_connect_error));
         require(session->is_closed() && closures == 1, "Refused and stalled upstream connections must close the session within its connect deadline.");
+        require(session->close_reason() == m1tmc::SessionEnd::DestinationUnavailable, "A failed upstream connection must identify the unavailable destination.");
 
         session.reset();
 

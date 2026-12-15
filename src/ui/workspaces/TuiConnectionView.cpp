@@ -70,6 +70,35 @@ constexpr int LABEL_COLUMNS = 20;
 constexpr size_t MINIMUM_CONNECTION_COLUMNS = 60;
 constexpr size_t MINIMUM_CONNECTION_ROWS = 18;
 
+string waiting_status(SessionEnd reason) {
+    switch (reason) {
+        case SessionEnd::DestinationUnavailable:
+            return community_messages().text("tui.connection.server_unavailable");
+        case SessionEnd::UnsupportedVersion:
+            return community_messages().text("tui.connection.unsupported_version");
+        case SessionEnd::RegistrationMissing:
+            return community_messages().text("tui.connection.missing_registration");
+        case SessionEnd::EncryptionRequired:
+            return community_messages().text("tui.connection.encryption_required");
+        case SessionEnd::LoginTimedOut:
+            return community_messages().text("tui.connection.login_timeout");
+        case SessionEnd::Disconnected:
+            return community_messages().text("tui.connection.disconnected");
+        case SessionEnd::None:
+            return community_messages().text("tui.connection.listening_waiting_for_minecraft");
+    }
+
+    return {};
+}
+
+string session_label(const SessionSnapshot& session) {
+    if (session.inspecting) {
+        return session.connection_label();
+    }
+
+    return community_messages().text("tui.model.last_observed_connection", {{"connection", session.connection_label()}});
+}
+
 Element field(string label, const Component& component) {
     auto name = paragraph(std::move(label)) | size(ftxui::WIDTH, ftxui::EQUAL, LABEL_COLUMNS) |
                 color(tui_tone_color(component->Focused() ? TuiTone::Accent : TuiTone::Muted));
@@ -605,15 +634,19 @@ Element TuiConnection::home_view() {
     }
 
     if (running && session) {
-        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), "#" + std::to_string(session->number) + " | " + session->connection_label(), session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified));
+        const auto tone = session->inspecting && session->state == ProtocolState::Play ? TuiTone::Value : TuiTone::Modified;
+        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), "#" + std::to_string(session->number) + " | " + session_label(*session), tone));
 
         if (!session->inspecting) {
-            lines.push_back(value(community_messages().text("tui.connection.inspection"), community_messages().text("tui.connection.forward_only_encrypted_traffic_is_opaque"), TuiTone::Muted));
+            const auto relay = session->wire_encrypted ? community_messages().text("tui.connection.forward_only_encrypted_traffic_is_opaque") : community_messages().text("tui.model.relay_only_current_phase_unavailable");
+            lines.push_back(value(community_messages().text("tui.connection.inspection"), relay, TuiTone::Muted));
         }
     } else {
         const bool waiting = current.state == ProxyConnectionState::Listening && !connections;
-        const auto status = waiting ? community_messages().text("tui.connection.listening_waiting_for_minecraft") : community_messages().text("tui.no_client");
-        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), connections ? community_messages().text("tui.connection.tab_selects_in_workbench", {{"connections", community_messages().text("tui.clients", {}, connections)}}) : status, TuiTone::Muted));
+        const auto status = waiting ? waiting_status(current.last_session_end) : community_messages().text("tui.no_client");
+        const bool failed = waiting && current.last_session_end != SessionEnd::None && current.last_session_end != SessionEnd::Disconnected;
+        const auto label = connections ? community_messages().text("tui.connection.tab_selects_in_workbench", {{"connections", community_messages().text("tui.clients", {}, connections)}}) : status;
+        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), label, failed ? TuiTone::Error : TuiTone::Muted));
     }
 
     lines.push_back(value(community_messages().text("tui.connection.capture"), capture, current.state == ProxyConnectionState::Listening && capture != community_messages().text("tui.connection.off") ? TuiTone::Value : TuiTone::Muted));
@@ -679,7 +712,7 @@ Element TuiConnection::help_view() {
 
     lines.push_back(group(community_messages().text("tui.connection.3_start_then_join_minecraft")));
     lines.push_back(value(community_messages().text("tui.connection.direct_connection"), join_address(), TuiTone::Accent));
-    lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && session ? session->connection_label() : community_messages().text("tui.connection.no_selected_client_session")));
+    lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && session ? session_label(*session) : community_messages().text("tui.connection.no_selected_client_session")));
     lines.push_back(setup_controls->Render());
     lines.push_back(text(community_messages().text("tui.connection.f9_logs_failures_f8_status_readme_md_launcher_socket")) | color(tui_tone_color(TuiTone::Muted)));
 

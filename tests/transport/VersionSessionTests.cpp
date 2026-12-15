@@ -13,6 +13,8 @@
 
 namespace {
 
+using boost::asio::buffer;
+using boost::asio::write;
 using m1tmc::CaptureRecord;
 using m1tmc::create_play_packet_capture_writer;
 using m1tmc::decode_packet_structure;
@@ -34,6 +36,7 @@ using m1tmc::test::encode_minecraft_string;
 using m1tmc::test::play_packet_identifier;
 using m1tmc::test::require;
 using m1tmc::test::proxy::C2S;
+using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::Fixture;
 using m1tmc::test::proxy::framed;
 using m1tmc::test::proxy::joined;
@@ -48,6 +51,7 @@ using std::make_shared;
 using std::nullopt;
 using std::optional;
 using std::size_t;
+using std::span;
 using std::string;
 using std::string_view;
 using std::to_string;
@@ -234,11 +238,73 @@ void exercise_encrypted_session(const ProtocolDefinition& definition, optional<i
     verify_capture(capture_file, captured, definition.version);
 }
 
+void exercise_offline_session(const ProtocolDefinition& definition) {
+    Fixture fixture(ProxyMode::OfflineIntercept, {}, definition.version);
+    fixture.begin_login();
+
+    optional<int32_t> compression;
+    vector<byte> login;
+    if (definition.login.set_compression) {
+        compression = COMPRESSION;
+        login = framed({*definition.login.set_compression, {byte{COMPRESSION}}});
+    }
+
+    const auto success = framed({definition.login.success, fixture.success_payload()}, compression);
+    login = joined(login, success);
+    const auto server_brand = framed(brand_packet(definition, S2C, "vanilla"), compression);
+    const auto first_part = span(server_brand).first(2);
+    if (definition.login.acknowledged) {
+        write(fixture.peer, buffer(login));
+        require(fixture.receive(fixture.client, login.size()) == login, "Offline Login Success must reach the client.");
+
+        const auto acknowledged = framed({*definition.login.acknowledged, {}}, compression);
+        write(fixture.client, buffer(acknowledged));
+        require(fixture.receive(fixture.peer, acknowledged.size()) == acknowledged, "Login Acknowledged must reach the server.");
+
+        const auto finish = framed({*definition.finish_configuration, {}}, compression);
+        write(fixture.peer, buffer(finish));
+        require(fixture.receive(fixture.client, finish.size()) == finish, "The client must receive Finish Configuration.");
+        write(fixture.client, buffer(finish));
+        require(fixture.receive(fixture.peer, finish.size()) == finish, "The server must receive the Configuration acknowledgement.");
+        write(fixture.peer, buffer(first_part.data(), first_part.size()));
+    } else {
+        write(fixture.peer, buffer(joined(login, first_part)));
+        require(fixture.receive(fixture.client, login.size()) == login, "Login Success must reach the client before the first Play frame is complete.");
+    }
+
+    const auto opaque = framed({OPAQUE_PACKET_IDENTIFIER, {byte{0xff}, byte{0}}}, compression);
+    write(fixture.peer, buffer(joined(span(server_brand).subspan(first_part.size()), opaque)));
+    require(fixture.receive(fixture.client, server_brand.size()) == server_brand, "The first offline Play packet must retain its prefix across the Login boundary.");
+    require(fixture.receive(fixture.client, opaque.size()) == opaque, "The next unknown packet must retain every byte.");
+
+    const auto client_brand = framed(brand_packet(definition, C2S, "vanilla"), compression);
+    write(fixture.client, buffer(client_brand));
+    require(fixture.receive(fixture.peer, client_brand.size()) == client_brand, "Offline Play must preserve client traffic.");
+
+    const auto session = fixture.server.session_snapshots().front();
+    require(
+        session.protocol == definition.version &&
+        session.state == ProtocolState::Play &&
+        session.compression_threshold == compression &&
+        session.inspecting &&
+        !session.wire_encrypted &&
+        !session.ready,
+        "Offline Play must permit inspection without encrypted sending privileges."
+    );
+    require(!fixture.server.script_send(session.number, brand_packet(definition, C2S, "vanilla"), C2S), "Offline inspection must reject injection.");
+
+    m1tmc::PacketHistoryFilter login_filter;
+    login_filter.name = "LOGIN_SUCCESS";
+    const auto history = fixture.server.history_snapshot(session.number, login_filter);
+    require(history.entries.size() == 1 && history.entries.front().context.state == ProtocolState::Login, "Live name search must find the same Login Success as the recorded event.");
+}
+
 void test_registered_version_sessions() {
     CaptureDirectory captures;
     size_t sessions = 0;
 
     for (const auto& definition : supported_protocols()) {
+        exercise_offline_session(definition);
         for (const auto compression : COMPRESSION_SETTINGS) {
             if (!definition.login.set_compression && compression) {
                 continue;
@@ -320,6 +386,9 @@ void test_configuration_restarts_cancel_replacements() {
 }
 
 int main() {
-    test_registered_version_sessions();
-    test_configuration_restarts_cancel_replacements();
+    return m1tmc::test::run([] {
+        test_registered_version_sessions();
+        test_configuration_restarts_cancel_replacements();
+        return 0;
+    });
 }

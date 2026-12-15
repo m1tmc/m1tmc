@@ -37,6 +37,16 @@ enum class ProxyConnectionState {
     Listening
 };
 
+enum class SessionEnd {
+    None,
+    Disconnected,
+    DestinationUnavailable,
+    UnsupportedVersion,
+    RegistrationMissing,
+    EncryptionRequired,
+    LoginTimedOut
+};
+
 struct ConnectionStatusLine {
     std::string text;
     bool diagnostic = false;
@@ -51,6 +61,7 @@ struct ProxyConnectionSnapshot {
     std::string mode;
     std::string agent_socket;
     std::string capture;
+    SessionEnd last_session_end = SessionEnd::None;
 };
 
 struct ProxyConnectionAccess {

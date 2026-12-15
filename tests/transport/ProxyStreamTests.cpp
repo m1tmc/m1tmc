@@ -104,6 +104,20 @@ void test_status_passthrough() {
     require(fixture.receive(fixture.client, expected.size()) == expected, "Offline interception must preserve original Status JSON, whitespace and Pong bytes without a demo MOTD.");
 }
 
+void test_offline_encryption_request() {
+    auto reason = SessionEnd::None;
+    Fixture fixture(ProxyMode::OfflineIntercept);
+    fixture.server.set_session_end_observer([&](uint64_t, SessionEnd end) { reason = end; });
+    fixture.begin_login();
+
+    const auto request = framed({1, {byte{0}, byte{1}, byte{42}, byte{1}, byte{43}, byte{1}}});
+    write(fixture.peer, buffer(request));
+    fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+
+    require(reason == SessionEnd::EncryptionRequired, "Offline mode must explain why the server's encryption request ended the session.");
+    require(fixture.client.available() == 0, "Offline mode must stop before forwarding the encryption request.");
+}
+
 void test_duplicate_compression_closes_session() {
     Fixture fixture;
     fixture.begin_encryption();
@@ -327,6 +341,7 @@ int main() {
     test_encrypted_test_run();
     test_raw_relay_bidirectional();
     test_status_passthrough();
+    test_offline_encryption_request();
     test_encrypted_stream_and_interception();
     test_duplicate_compression_closes_session();
     test_encryption_response_before_request_closes_session();

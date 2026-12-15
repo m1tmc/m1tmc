@@ -6,11 +6,21 @@
 #include "protocol/ChunkPacketDecoder.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
+#include <bit>
 #include <stdexcept>
 
 namespace m1tmc::world_packet {
 
 inline constexpr std::size_t maximum_world_packet_bytes = 2 * 1024 * 1024;
+inline constexpr std::size_t maximum_bulk_chunks = 64;
+inline constexpr std::size_t light_section_bytes = 2048;
+inline constexpr std::uint32_t legacy_light_mask = (1 << 18) - 1;
+
+inline std::size_t chunk_array_size(std::uint16_t mask, std::uint16_t additional, bool full, bool separate_metadata, bool skylight) {
+    const auto sections = static_cast<std::size_t>(std::popcount(mask));
+    const auto section_size = (separate_metadata ? 8192 : 10240) + (skylight ? light_section_bytes : 0);
+    return sections * section_size + static_cast<std::size_t>(std::popcount(additional)) * light_section_bytes + (full ? 256 : 0);
+}
 
 inline std::span<const std::byte> read_bytes(PacketReader& input, std::size_t count) {
     const auto result = input.read_span(count);

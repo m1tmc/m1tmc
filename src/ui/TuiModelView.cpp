@@ -216,7 +216,7 @@ vector<string> TuiModel::status_lines() const {
 string TuiModel::packet_row(const PacketHistoryEntry& entry, bool current, size_t sequence_width, size_t identifier_width, size_t size_width) const {
     ostringstream row;
     row << (current ? "> " : "  ") << std::setw(static_cast<int>(sequence_width)) << entry.sequence << ' '
-        << (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << ' ' << std::left << std::setw(static_cast<int>(identifier_width)) << identifier_text(entry.packet.identifier) << ' ' << std::right << std::setw(static_cast<int>(size_width)) << entry.packet.payload.size() << "B " << packet_name(entry.packet, entry.context);
+        << (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") << ' ' << std::left << std::setw(static_cast<int>(identifier_width)) << identifier_text(entry.packet.identifier) << ' ' << std::right << std::setw(static_cast<int>(size_width)) << entry.packet.payload.size() << "B " << entry.name();
 
     if (is_bookmarked(entry.sequence)) {
         row << community_messages().text("tui.model.pin");
@@ -303,7 +303,7 @@ TuiPanel TuiModel::packet_details() const {
 
     const auto& entry = history.entries[selected];
     auto& detail = panel.lines;
-    detail.push_back(community_messages().text("tui.model.name", {{"entry_context", packet_name(entry.packet, entry.context)}}));
+    detail.push_back(community_messages().text("tui.model.name", {{"entry_context", entry.name()}}));
     detail.push_back("#" + to_string(entry.sequence) + " | " + (entry.context.direction == PacketDirection::ClientToServer ? "c2s" : "s2c") + " | " + identifier_text(entry.packet.identifier));
     const char* origin_key = "tui.model.bytes_received_traffic_to_client";
 
@@ -326,7 +326,7 @@ TuiPanel TuiModel::packet_details() const {
         panel.styles[row] = tui_packet_field_styles(detail[row]);
     }
 
-    const auto name = packet_name(entry.packet, entry.context);
+    const auto name = entry.name();
     const auto name_offset = detail.front().find(name);
 
     if (name_offset != string::npos) {
@@ -630,7 +630,7 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
             page.primary.styles.back().push_back({0, 2, TuiTone::Accent});
         }
 
-        tui_highlight_packet(page.primary, index, packet_name(history.entries[index].packet, history.entries[index].context));
+        tui_highlight_packet(page.primary, index, history.entries[index].name());
     }
 
     if (history.entries.empty()) {

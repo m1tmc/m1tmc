@@ -2,6 +2,7 @@
 
 #include "protocol/PacketValidation.hpp"
 
+#include "protocol/PacketDecoderLayout.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "protocol/play/PlayPacketName.hpp"
@@ -15,9 +16,12 @@ using std::unexpected;
 
 expected<void, PacketValidationError> validate_play_packet(const MinecraftPacket& packet, const PacketContext& context) {
     const auto name = get_play_packet_name(packet.identifier, context);
-    const auto schema = get_play_packet_schema(context.protocol_version);
+    if (!name) {
+        return {};
+    }
 
-    if (!name || !schema || !schema->contains("validation")) {
+    const auto schema = packet_decoder_layout::play_schema(context.protocol_version);
+    if (!schema || !schema->contains("validation")) {
         return {};
     }
 

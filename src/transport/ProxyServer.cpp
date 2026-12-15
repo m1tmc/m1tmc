@@ -34,6 +34,13 @@ ProxyServer::ProxyServer(io_context& context, const tcp::endpoint& listen_endpoi
     acceptor.set_option(tcp::acceptor::reuse_address(true));
 #endif
     acceptor.bind(listen_endpoint);
+
+    const auto local = acceptor.local_endpoint();
+    const auto& remote = this->target.endpoint;
+    if (local == remote || (local.port() == remote.port() && local.address().is_unspecified() && remote.address().is_loopback())) {
+        throw boost::system::system_error(boost::asio::error::address_in_use, "The local address matches the server address. Choose a different local port");
+    }
+
     acceptor.listen();
 
     if (!timeouts.valid()) {
@@ -70,7 +77,7 @@ void ProxyServer::stop() {
     SessionMap closing_sessions = std::move(*sessions);
     sessions->clear();
     packet_observer.reset();
-    const shared_ptr<SessionClosedObserver> observer_lifetime = session_closed_observer;
+    const auto observer_lifetime = session_closed_observer;
 
     for (const auto& [number, session] : closing_sessions) {
         session->stop();
@@ -104,6 +111,14 @@ void ProxyServer::set_packet_observer(PacketObserver observer) {
 }
 
 void ProxyServer::set_session_closed_observer(SessionClosedObserver observer) {
+    set_session_end_observer([observer = std::move(observer)](uint64_t number, SessionEnd) {
+        if (observer) {
+            observer(number);
+        }
+    });
+}
+
+void ProxyServer::set_session_end_observer(SessionEndObserver observer) {
     *session_closed_observer = std::move(observer);
 }
 
@@ -165,9 +180,10 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
     sessions->emplace(number, session);
 
     const weak_ptr<SessionMap> registry = sessions;
-    const weak_ptr<SessionClosedObserver> closed_observer = session_closed_observer;
+    const weak_ptr<SessionEndObserver> closed_observer = session_closed_observer;
     session->set_closed_callback([registry, closed_observer, number, source = weak_ptr<ProxySession>(session), failures = delay_errors] {
-        if (const auto closed = source.lock(); closed && !closed->network_delay_error().empty()) {
+        const auto closed = source.lock();
+        if (closed && !closed->network_delay_error().empty()) {
             if (failures->size() == 16) {
                 failures->erase(failures->begin());
             }
@@ -182,8 +198,8 @@ void ProxyServer::handle_client_accept(tcp::socket client, const error_code& err
         const auto observer = closed_observer.lock();
 
         if (observer && *observer) {
-            const SessionClosedObserver callback = *observer;
-            callback(number);
+            const SessionEndObserver callback = *observer;
+            callback(number, closed ? closed->close_reason() : SessionEnd::Disconnected);
         }
     });
     observe_session(number, session);

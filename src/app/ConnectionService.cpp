@@ -168,6 +168,10 @@ void ConnectionService::start_interactive_listener(const UpstreamTarget& target)
             throw;
         }
 
+        if (options.listen == target.endpoint) {
+            throw runtime_error("The local address matches the server address. Choose a different local port in Advanced settings.");
+        }
+
         throw runtime_error("Local port " + to_string(options.listen.port()) + " is already in use. Change the local port in Advanced settings.");
     }
 
@@ -207,13 +211,13 @@ void ConnectionService::start_capture(bool exclusive) {
     const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture, exclusive);
 
     if (!opened) {
-        throw runtime_error("Could not open Play packet capture file: " + options.capture_path->string());
+        throw runtime_error("Could not open packet capture file: " + options.capture_path->string());
     }
 
     capture = *opened;
 
     const auto payload = options.capture.payload_mode == CapturePayloadMode::Full ? "full" : "metadata";
-    cout << "Capturing Play packets to " << options.capture_path->string() << ".\n";
+    cout << "Capturing packets to " << options.capture_path->string() << ".\n";
     cout << "Capture schema 3, payload=" << payload << ", max bytes=" << options.capture.maximum_bytes << " (0=unlimited).\n";
 }
 
@@ -328,7 +332,7 @@ void ConnectionService::stop_proxy() {
 
 
     if (capture && !capture->flush()) {
-        SynchronizedOutput(cout) << "[ERROR] [Capture] Play packet capture flush failed; the capture may be incomplete.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Capture] Packet capture flush failed; the capture may be incomplete.\n";
         if (!summary.empty()) {
             summary += ' ';
         }

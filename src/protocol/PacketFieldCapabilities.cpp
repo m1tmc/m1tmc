@@ -7,6 +7,7 @@
 #include "protocol/PacketDecoderLayout.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/WorldPacketReader.hpp"
 #include "protocol/status/StatusPacketDecoder.hpp"
 
 #include <nlohmann/json.hpp>
@@ -131,7 +132,7 @@ DecoderLayout find_packet_decoder_layout(int32_t identifier, const PacketContext
     string name;
 
     if (context.state == ProtocolState::Play) {
-        const auto schema = get_play_packet_schema(context.protocol_version);
+        const auto schema = play_schema(context.protocol_version);
 
         if (supports_play_context(context) && schema) {
             const char* direction = context.direction == PacketDirection::ClientToServer ? "toServer" : "toClient";
@@ -412,7 +413,14 @@ private:
 
             const bool may_be_empty = kind == "entityMetadataLoop" || (kind == "array" && !fixed_count(parameters));
             if (!may_be_empty) {
-                return child(parameters.at("type"), {}, false, *count);
+                const auto start = result.fields.size();
+                const auto decodable = child(parameters.at("type"), {}, false, *count);
+                if (kind == "topBitSetTerminatedArray" && start < result.fields.size()) {
+                    auto& slot = result.fields[start];
+                    slot.encoding = "packed_u";
+                    slot.editing = PacketFieldEncoding{"packed_u", 0, 1, 7, 0, {}};
+                }
+                return decodable;
             }
 
             availability.push_back(pattern(path) + " contains the selected index");
@@ -429,6 +437,11 @@ private:
             }
 
             return bits(kind, parameters, path, conditional);
+        } else if (kind == "count" && parameterized) {
+            const auto start = result.fields.size();
+            const auto decodable = read(parameters.at("type"), path, conditional, depth + 1);
+            clear_member_editing(start, path.size());
+            return decodable;
         } else if (has_scalar_encoding(kind)) {
             add_encoded(path, kind, conditional);
         } else if ((kind == "pstring" || kind == "buffer") && parameterized) {
@@ -445,7 +458,9 @@ private:
                 return false;
             }
 
-            if (!rest && fixed_count(parameters)) {
+            if (parameters.contains("size")) {
+                count = parameters.at("size").get<size_t>();
+            } else if (!rest && fixed_count(parameters)) {
                 const auto size = parameters.at("count").get<std::int64_t>();
 
                 if (size < 0 || static_cast<std::uint64_t>(size) > inspection_limits.packet_bytes) {
@@ -461,6 +476,10 @@ private:
             } else {
                 add(path, kind == "buffer" ? "bytes" : "string", kind, conditional, count);
             }
+        } else if (kind == "bulkChunkData") {
+            path.push_back({{}, world_packet::maximum_bulk_chunks});
+            add(path, "bytes", "buffer", true);
+            path.pop_back();
         } else if (kind == "entityDelta") {
             entity_delta(path, conditional, depth);
         } else if (kind == "anonymousNbt" || kind == "anonOptionalNbt" || kind == "nbt" || kind == "optionalNbt") {
@@ -479,7 +498,7 @@ private:
             add(path, "bytes", kind, true);
             availability.pop_back();
             path.push_back({"compressedLength"});
-            add_encoded(path, "i16", conditional);
+            add(path, "number", "i16", conditional);
             path.pop_back();
         } else if (kind != "void") {
             result.unavailable_encodings.insert(kind);
@@ -538,6 +557,9 @@ private:
 
     void registry_holder(const string& kind, const json& parameters, vector<PacketFieldPathPart>& path, std::size_t depth) {
         const auto& alternative = parameters.at("otherwise");
+        path.push_back({"wireTag"});
+        add(path, "number", "varint", true);
+        path.pop_back();
 
         if (kind == "registryEntryHolder") {
             path.push_back({parameters.at("baseName").get<string>()});

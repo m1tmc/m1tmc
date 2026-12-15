@@ -261,7 +261,7 @@ void ProxySession::inspect_handshake_frame(const MinecraftFrame& frame) {
         SynchronizedOutput(cout) << "[WARN] [Protocol] Unsupported Minecraft protocol for interception: " << handshake_packet.protocol_version << '\n'
                           << "  Use m1tmc protocol-coverage --list-protocols to list supported versions.\n";
 
-        close_connection();
+        close_connection(SessionEnd::UnsupportedVersion);
         return;
     }
 
