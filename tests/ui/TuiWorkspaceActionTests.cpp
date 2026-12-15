@@ -9,10 +9,10 @@ namespace m1tmc::test::navigation {
 void test_nested_byte_navigation() {
     WorkspaceFixture fixture;
     FileDirectory directory;
-    m1tmc::MutationWorkspace variants;
+    m1tmc::PacketVariationWorkspace variants;
 
     unsigned stops = 0;
-    m1tmc::MutationWorkspaceAccess access;
+    m1tmc::PacketVariationWorkspaceAccess access;
     access.generate = [&](auto, auto id, const auto& recipe) { return variants.generate(fixture.drafts, id, recipe); };
     access.stop = [&](auto) {
         ++stops;
@@ -20,7 +20,7 @@ void test_nested_byte_navigation() {
         return string("No active experiment.");
     };
     auto ui = fixture.workspace(directory.root / "scripts");
-    ui.set_mutations(access, directory.root / "scripts");
+    ui.set_packet_testing(access, directory.root / "scripts");
     ui.refresh();
     ui.key('n');
     ui.key('M');
@@ -57,12 +57,12 @@ void test_nested_byte_navigation() {
         ui.mouse(byte_pointer(frame, 1, 0));
         frame = ui.render(columns, 36);
 
-        require(contains_line(screen_lines(frame), "Payload offset 1 | selected 1/1 bytes"), "Mouse selection in a nested inspector must select the clicked byte, using its actual column.");
+        require(contains_line(screen_lines(frame), "Payload offset 1 | selected 1 of 1 B"), "Mouse selection in a nested inspector must select the clicked byte, using its actual column.");
 
         ui.mouse(byte_pointer(frame, 0, 4));
         frame = ui.render(columns, 36);
 
-        require(contains_line(screen_lines(frame), "Payload offset 0 | selected 2/2 bytes"), "Nested inspectors must preserve Shift-click range selection.");
+        require(contains_line(screen_lines(frame), "Payload offset 0 | selected 2 of 2 B"), "Nested inspectors must preserve Shift-click range selection.");
 
         ui.key('?');
         frame = ui.render(columns, 36);
@@ -95,19 +95,19 @@ void test_nested_byte_navigation() {
 
     require(contains_line(screen_lines(ui.render(120, 36)), "Repeater") && stops == 0, "Leaving a local preview must restore Repeater without stopping an unrelated or absent run.");
 
-    m1tmc::PacketCampaignSnapshot saved;
+    m1tmc::PacketTestRunSnapshot saved;
     saved.run_id = 9;
     saved.session = 2;
     saved.batch_id = variants.snapshot()->id;
     saved.context = variants.snapshot()->source.context;
     saved.source_sequence = 1;
-    saved.status = m1tmc::PacketCampaignStatus::Stopped;
+    saved.status = m1tmc::PacketTestRunStatus::Stopped;
     saved.options.last_case = 2;
 
     for (const auto& item : variants.snapshot()->cases) {
-        saved.cases.push_back({item.index, m1tmc::PacketCampaignCaseStatus::Pending, {}, {}, item.packet});
+        saved.cases.push_back({item.index, m1tmc::PacketTestRunCaseStatus::Pending, {}, {}, item.packet});
     }
-    require(m1tmc::save_packet_campaign_evidence(directory.root / "campaigns" / "bytes.json", saved).has_value(), "Saved byte-navigation fixture must persist.");
+    require(m1tmc::save_packet_test_run_evidence(directory.root / "campaigns" / "bytes.json", saved).has_value(), "Saved byte-navigation fixture must persist.");
 
     ui.escape(keys[8]);
     ui.key('\r');
@@ -127,38 +127,38 @@ void test_nested_byte_navigation() {
     );
 }
 
-void test_packet_experiment_journey() {
+void test_packet_program_journey() {
     WorkspaceFixture fixture;
     FileDirectory directory;
-    m1tmc::MutationWorkspace variants;
+    m1tmc::PacketVariationWorkspace variants;
     boost::asio::io_context context;
 
     unsigned queued = 0;
-    m1tmc::PacketCampaignRunner runner(context, [&](uint64_t session, const auto&, auto, uint64_t) -> expected<uint64_t, string> {
+    m1tmc::PacketTestRunRunner runner(context, [&](uint64_t session, const auto&, auto, uint64_t) -> expected<uint64_t, string> {
             require(session == 2, "Experiment writes must retain the source session.");
             return 700 + ++queued; }, [&](uint64_t number) -> std::optional<SessionSnapshot> {
             const auto session = std::ranges::find(fixture.sessions, number, &SessionSnapshot::number);
             return session == fixture.sessions.end() ? std::nullopt : std::optional<SessionSnapshot>(*session); });
-    m1tmc::MutationWorkspaceAccess access;
+    m1tmc::PacketVariationWorkspaceAccess access;
     access.generate = [&](auto, auto draft, const auto& recipe) { return variants.generate(fixture.drafts, draft, recipe); };
     access.run = [&](auto number, auto batch, const auto& options) {
         require(variants.snapshot() && variants.snapshot()->id == batch, "A run must use the reviewed variant batch.");
 
         return runner.start(number, *variants.snapshot(), options);
     };
-    access.campaign = [&] { return runner.snapshot(); };
+    access.test_run = [&] { return runner.snapshot(); };
     access.stop = [&](auto) { return runner.stop(); };
 
     auto ui = fixture.workspace(directory.root / "scripts");
-    ui.set_mutations(access, directory.root / "scripts");
+    ui.set_packet_testing(access, directory.root / "scripts");
     ui.refresh();
     ui.key('n');
 
     auto frame = ui.render(120, 36);
-    click(ui, frame, "M Packet experiments");
+    click(ui, frame, "M Packet variation testing");
     frame = ui.render(120, 36);
 
-    require(contains_line(screen_lines(frame), "Create variants") && !contains_line(screen_lines(frame), "Recipe:"), "Repeater must open a compact, structured variation form without requiring recipe syntax.");
+    require(contains_line(screen_lines(frame), "Create variants") && !contains_line(screen_lines(frame), "Variation settings:"), "Repeater must open a compact, structured variation form without requiring recipe syntax.");
 
     click(ui, frame, "Field          slotId");
     frame = ui.render(120, 36);
@@ -213,11 +213,11 @@ void test_packet_experiment_journey() {
     frame = ui.render(120, 36);
     click(ui, frame, "c Review run");
 
-    require(queued == 0 && contains_line(screen_lines(ui.render(120, 36)), "Confirm experiment"), "Reviewing an experiment must not start it.");
+    require(queued == 0 && contains_line(screen_lines(ui.render(120, 36)), "Confirm test run"), "Reviewing an experiment must not start it.");
 
     ui.key(m1tmc::TERMINAL_KEY_ESCAPE);
 
-    require(queued == 0 && contains_line(screen_lines(ui.render(120, 36)), "Run experiment | settings"), "Cancelling confirmation must retain editable settings.");
+    require(queued == 0 && contains_line(screen_lines(ui.render(120, 36)), "Test settings"), "Cancelling confirmation must retain editable settings.");
 
     ui.key('c');
     ui.paste('\r');
@@ -238,11 +238,11 @@ void test_packet_experiment_journey() {
     frame = ui.render(120, 36);
 
     require(
-        runner.snapshot().status == m1tmc::PacketCampaignStatus::Completed &&
+        runner.snapshot().status == m1tmc::PacketTestRunStatus::Completed &&
         queued == 1 &&
         contains_line(screen_lines(frame), "Selected: 2") &&
         contains_line(screen_lines(frame), "skipped: 1") &&
-        contains_line(screen_lines(frame), "not selected: 1") &&
+        contains_line(screen_lines(frame), "not selected 1") &&
         contains_line(screen_lines(frame), "Socket writes: 1"),
         "Completed lifecycle must keep invalid and unselected generated cases distinct from confirmed socket writes."
     );
@@ -261,7 +261,7 @@ void test_packet_experiment_journey() {
     frame = ui.render(120, 36);
 
     require(
-        contains_line(screen_lines(frame), "Saved experiment 1") &&
+        contains_line(screen_lines(frame), "Saved test run 1") &&
         contains_line(screen_lines(frame), "read-only") &&
         contains_line(screen_lines(frame), "Socket written") &&
         !contains_line(screen_lines(frame), variants.snapshot()->id),
@@ -425,7 +425,7 @@ void test_interception_browser_mouse_selection() {
 
     require(fixture.interception_commands == 0, "The visible Arm action must first review the selected rule.");
 
-    click(ui, frame, "Enter Arm once");
+    click(ui, frame, "Enter Hold next matching packet");
 
     require(fixture.interception_commands == 1 && fixture.intercept.armed, "Confirming the visible Arm action must invoke the existing control layer once.");
 }
@@ -443,7 +443,7 @@ void test_held_field_mouse_selection() {
     ui.navigate(4);
     frame = ui.render(120, 40);
 
-    const auto toolbar_position = mouse_at(frame, "f Forward unchanged", 0);
+    const auto toolbar_position = mouse_at(frame, "f Forward original", 0);
     const auto position = mouse_at(frame, "y = 0", 0);
     ui.mouse(position);
     frame = ui.render(120, 40);
@@ -454,7 +454,7 @@ void test_held_field_mouse_selection() {
         fixture.interception_commands == 0,
         "Mouse field selection must preserve the viewport, update context and issue no control command."
     );
-    require(mouse_at(frame, "f Forward unchanged", 0) == toolbar_position, "Changing the selected field must keep the action toolbar anchored.");
+    require(mouse_at(frame, "f Forward original", 0) == toolbar_position, "Changing the selected field must keep the action toolbar anchored.");
 
     ui.key('\r');
     frame = ui.render(80, 24);
@@ -534,7 +534,7 @@ void test_interception_toolbar_focus() {
 
     auto frame = ui.render(120, 30);
 
-    require(contains_line(screen_lines(frame), "[f Forward unchanged]") && contains_line(screen_lines(frame), "[r Reset]"), "Primary release and disabled Reset must appear as recognizable compact controls.");
+    require(contains_line(screen_lines(frame), "[f Forward original]") && contains_line(screen_lines(frame), "[r Reset]"), "Primary release and disabled Reset must appear as recognizable compact controls.");
 
     const auto before = frame;
     ui.mouse(mouse_at(frame, "e Edit hex", 35));
@@ -562,12 +562,12 @@ void test_interception_toolbar_focus() {
     ui.refresh();
     frame = ui.render(120, 30);
 
-    require(contains_line(screen_lines(frame), "[f Forward edited]"), "Local modifications must give Forward contextual wording.");
+    require(contains_line(screen_lines(frame), "[f Forward modified packet]"), "Local modifications must give Forward contextual wording.");
 
-    click(ui, frame, "f Forward edited");
+    click(ui, frame, "f Forward modified packet");
     frame = ui.render(120, 30);
 
-    require(contains_line(screen_lines(frame), "FORWARD EDITED") && fixture.interception_commands == 0, "Edited Forward must retain its explicit confirmation.");
+    require(contains_line(screen_lines(frame), "FORWARD MODIFIED PACKET") && fixture.interception_commands == 0, "Edited Forward must retain its explicit confirmation.");
 
     ui.key(27);
     ui.render(120, 30);
@@ -580,7 +580,7 @@ void test_interception_toolbar_focus() {
     require(
         fixture.interception_commands == 0 &&
         fixture.intercept.held &&
-        contains_line(screen_lines(ui.render(120, 30)), "FORWARD EDITED"),
+        contains_line(screen_lines(ui.render(120, 30)), "FORWARD MODIFIED PACKET"),
         "Keyboard toolbar activation must open the existing release confirmation without sending."
     );
 }

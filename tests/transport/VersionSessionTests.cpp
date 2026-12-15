@@ -199,7 +199,7 @@ void exercise_encrypted_session(const ProtocolDefinition& definition, optional<i
 
     fixture.expect_upstream(framed(brand_packet(definition, C2S, "modded"), compression));
 
-    require(fixture.server.interception_command(fixture.session_number, {InterceptionAction::Arm, S2C, server_brand.identifier}).contains("armed"), "Every profile must arm an ordinary server-to-client observation hold.");
+    require(fixture.server.interception_command(fixture.session_number, {InterceptionAction::Arm, S2C, server_brand.identifier}).contains("enabled"), "Every profile must arm an ordinary server-to-client observation hold.");
 
     const auto follower = framed({OPAQUE_PACKET_IDENTIFIER, vector<byte>(OPAQUE_PAYLOAD_BYTES, byte{0xa5})}, compression);
 

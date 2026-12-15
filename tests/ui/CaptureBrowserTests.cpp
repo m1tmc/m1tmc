@@ -466,14 +466,14 @@ void test_pinned_comparison() {
     browser.navigate(1);
     browser.key('c');
 
-    require(contains_line(screen_lines(browser.render(160, 40)), "1 changed fields") && contains_line(screen_lines(browser.render(160, 40)), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
+    require(contains_line(screen_lines(browser.render(160, 40)), "1 changed field") && contains_line(screen_lines(browser.render(160, 40)), "offset 1: 05 -> 08"), "Pinned baseline must compare against another session's packet.");
 
     browser.back();
     browser.key('	');
     browser.key('	');
     browser.key('c');
 
-    require(contains_line(screen_lines(browser.render(160, 40)), "baseline L1 original") && contains_line(screen_lines(browser.render(160, 40)), "1 changed fields"), "Session filtering must preserve the pinned snapshot.");
+    require(contains_line(screen_lines(browser.render(160, 40)), "baseline L1 original") && contains_line(screen_lines(browser.render(160, 40)), "1 changed field"), "Session filtering must preserve the pinned snapshot.");
 
     browser.back();
     browser.key('a');
@@ -655,7 +655,7 @@ void test_byte_viewport_mouse() {
 
     click(browser, frame, "AAAAAAAA");
 
-    require(contains_line(screen_lines(browser.render(120, 40)), "Payload offset 0 | selected 1/1 bytes"), "ASCII clicks in capture inspection must select the corresponding byte.");
+    require(contains_line(screen_lines(browser.render(120, 40)), "Payload offset 0 | selected 1 of 1 B"), "ASCII clicks in capture inspection must select the corresponding byte.");
 }
 
 }

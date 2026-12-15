@@ -2,7 +2,7 @@
 
 #include "control/PacketReplacement.hpp"
 
-#include "control/ExperimentValue.hpp"
+#include "control/ProgramValue.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
@@ -24,11 +24,11 @@ using std::chrono::milliseconds;
 
 expected<void, string> PacketReplacement::arm(const PacketReplacementRequest& selected, const PacketContext& context, uint64_t timeout_ms, Clock::time_point now, ExecutionPermission allowed) {
     if (allowed && !allowed->load()) {
-        return unexpected("Replacement was cancelled before arming.");
+        return unexpected("Replacement was cancelled before activation.");
     }
 
     if (request) {
-        return unexpected("A script replacement is already armed.");
+        return unexpected("A script replacement is already enabled.");
     }
 
     if (timeout_ms < MINIMUM_PACKET_REPLACEMENT_TIMEOUT_MS || timeout_ms > MAXIMUM_PACKET_REPLACEMENT_TIMEOUT_MS) {
@@ -169,10 +169,10 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             return result;
         }
 
-        ExperimentInputs inputs;
+        ProgramInputs inputs;
 
         if (rule.reads_packet) {
-            auto packet = experiment_packet_value(*event);
+            auto packet = program_packet_value(*event);
 
             if (!packet) {
                 fail(packet.error());
@@ -183,7 +183,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             inputs.emplace(rule.input, std::move(*packet));
         }
 
-        const auto condition = evaluate_experiment_input(rule.condition, inputs, false);
+        const auto condition = evaluate_program_input(rule.condition, inputs, false);
 
         if (!condition || !condition->is_boolean()) {
             fail(condition ? "Interception condition must be boolean" : condition.error());
@@ -199,9 +199,9 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
         }
 
         if (decision == "modify" && rule.payload) {
-            const auto payload = evaluate_experiment_input(*rule.payload, inputs, false);
+            const auto payload = evaluate_program_input(*rule.payload, inputs, false);
 
-            if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_PAYLOAD_BYTES) {
+            if (!payload || !program_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_PAYLOAD_BYTES) {
                 fail(payload ? "Raw Modify requires Bytes within 4 KiB" : payload.error());
 
                 return result;
@@ -217,7 +217,7 @@ PacketReplacementResult PacketReplacement::offer(const MinecraftPacket& outgoing
             vector<PacketFieldAssignment> assignments;
 
             for (const auto& edit : rule.edits) {
-                auto value = evaluate_experiment_input(edit.value, inputs, false);
+                auto value = evaluate_program_input(edit.value, inputs, false);
 
                 if (!value) {
                     fail(value.error());

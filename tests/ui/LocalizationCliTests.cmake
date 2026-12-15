@@ -88,7 +88,9 @@ file(WRITE "${TEST_DIRECTORY}/one.m1script" "protocol 772\nsend c2s 52 0000\n")
 file(WRITE "${TEST_DIRECTORY}/many.m1script" "protocol 772\nsend c2s 52 0000\nsend c2s 52 0001\n")
 check_cli(test 0 "Une étape: 772, 1, 1, 100 café.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 check_cli(test 0 "Plusieurs étapes: 200, 2, 2, 772 世界.\n" "" script-check "${TEST_DIRECTORY}/many.m1script")
-check_cli(en 0 "Script syntax valid: protocol 772, 1 steps, 1 send/replacement steps, 100 ms maximum waits/timeouts including send spacing. Runtime values are checked when executed. Nothing sent.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
+check_cli(en 0 "Usage: m1tmc script-check <file.m1t>\nCheck the script without running it, opening datasets or sending packets.\n" "" script-check --help)
+check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\nRun a local script. Supply execution inputs as a JSON object.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
+check_cli(en 0 "Valid script for protocol 772 with 1 step.\nSend or replacement steps: 1. Maximum wait including send spacing: 100 ms.\nValues are checked at runtime. Nothing sent.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 
 file(WRITE "${TEST_DIRECTORY}/settings.json" [=[
 {"schema_version":1,"kind":"m1tmc_campaign_settings","recipe":"field slotId 0,1","options":{"first_case":1,"last_case":2,"delay_ms":250,"write_timeout_ms":7500,"response_ms":500}}

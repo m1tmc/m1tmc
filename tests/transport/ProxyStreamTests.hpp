@@ -4,7 +4,7 @@
 
 namespace m1tmc::test::stream {
 
-void test_encrypted_campaign();
+void test_encrypted_test_run();
 void test_encrypted_stream_and_interception();
 void test_script_replacement_callback_binding();
 void test_observer_stop_during_hold(bool stop_on_decision);

@@ -56,11 +56,11 @@ void test_comparison() {
 
     require(
         changed.contains("offset 1: 05 -> 08") &&
-        changed.contains("1 changed fields") &&
+        changed.contains("1 changed field.") &&
         changed.contains("slotId"),
         "Same-context packet comparison must expose byte and named-field changes."
     );
-    require(changed.contains("left=2 bytes, right=2 bytes") && changed.contains("variant=result"), "Comparison must identify both sides and variants.");
+    require(changed.contains("left=2 B, right=2 B") && changed.contains("variant=result"), "Comparison must identify both sides and variants.");
 
     const auto equal = compare_captured_packets(*left, *left);
 
@@ -127,7 +127,7 @@ void test_variable_fields() {
 
     const auto text = compare_captured_packets(left, right);
 
-    require(text.contains("1 changed fields") && text.contains("encoding changed"), "String changes beyond the displayed preview must remain visible.");
+    require(text.contains("1 changed field.") && text.contains("encoding changed"), "String changes beyond the displayed preview must remain visible.");
 
     left.context.direction = m1tmc::PacketDirection::ServerToClient;
     left.packet.identifier = 0x46;
@@ -140,7 +140,7 @@ void test_variable_fields() {
     const auto shifted = compare_captured_packets(left, right);
 
     require(
-        shifted.contains("1 changed fields") &&
+        shifted.contains("1 changed field.") &&
         shifted.contains("entityIds[0]") &&
         !shifted.contains("entityIds[1]"),
         "Variable-width values must not mark shifted unchanged fields as changed."
@@ -197,7 +197,7 @@ void test_command() {
     require(
         run_capture_comparison(args, output, errors) == 0 &&
         errors.str().empty() &&
-        output.str().contains("1 changed fields"),
+        output.str().contains("1 changed field."),
         "CLI comparison must select and decode physical records."
     );
 
@@ -215,8 +215,11 @@ void test_command() {
 }
 
 int main() {
-    test_comparison();
-    test_variable_fields();
-    test_selected_lines();
-    test_command();
+    return m1tmc::test::run([&] {
+        test_comparison();
+        test_variable_fields();
+        test_selected_lines();
+        test_command();
+        return 0;
+    });
 }

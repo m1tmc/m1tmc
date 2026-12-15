@@ -122,7 +122,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns, const TuiPaneSize& b
     page.primary_columns = min(columns * 60 / 100, size_t{100});
 
     if (view == View::Findings) {
-        const size_t field_width = columns < 110 ? 22 : 16;
+        const size_t field_width = min(size_t{24}, (page.stacked ? columns : page.primary_columns) / 3);
         page.primary.heading = tui_pad_columns(community_messages().text("tui.table.kind"), 9) + tui_pad_columns(community_messages().text("tui.table.source"), 9) + tui_pad_columns(community_messages().text("tui.table.finding"), field_width + 1) + community_messages().text("tui.table.value");
 
         for (const auto row : finding_rows) {
@@ -180,7 +180,7 @@ TuiPage TuiFingerprint::render(size_t rows, size_t columns, const TuiPaneSize& b
     page.secondary.title = view == View::Findings ? community_messages().text("tui.fingerprint.finding_details") : community_messages().text("tui.fingerprint.evidence_details");
     page.secondary.lines = details();
 
-    if (view != View::Findings || technical_details || !selected_finding()) {
+    if (view != View::Findings || technical_details || (!selected_finding() && (archive || !access.target.empty()))) {
         page.secondary.lines.push_back(source_label());
     }
 
@@ -340,6 +340,9 @@ void TuiFingerprint::render_footer(TuiPage& page, size_t width) const {
             page.actions.push_back({paused ? community_messages().text("tui.terminallog.space_resume_live") : community_messages().text("tui.terminallog.space_pause_view"), ' '});
         }
 
+        std::erase_if(page.actions, [&](const TuiAction& action) {
+            return !action.enabled || (action.key == 'l' && !archive && !paused && view == View::Findings);
+        });
         return;
     }
 
@@ -404,9 +407,19 @@ vector<string> TuiFingerprint::details() const {
             empty_message = community_messages().text("tui.fingerprint.fingerprint_collection_is_unavailable_start_with_tui_on_before");
         }
 
-        return {std::move(empty_message), category_description(), community_messages().text("tui.fingerprint.1_shows_all_categories_x_clears_the_text_filter"),
-                community_messages().text("tui.fingerprint.missing_evidence_does_not_prove_that_software_is_absent"),
-                community_messages().text("tui.fingerprint.this_view_is_passive_it_sends_no_probes")};
+        if (!snapshot.enabled && !archive) {
+            return {empty_message};
+        }
+
+        vector<string> result{empty_message};
+        if (!filter.empty() || category != Category::All) {
+            result.push_back(community_messages().text("tui.fingerprint.1_shows_all_categories_x_clears_the_text_filter"));
+        }
+        result.push_back(community_messages().text("tui.fingerprint.missing_evidence_does_not_prove_that_software_is_absent"));
+        if (technical_details) {
+            result.push_back(category_description());
+        }
+        return result;
     }
 
     if (const auto* group = selected_group()) {

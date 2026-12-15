@@ -55,7 +55,7 @@ void check(bool condition, string_view message) {
 uint64_t unsigned_number(const json& value, uint64_t maximum = std::numeric_limits<uint64_t>::max()) {
     check(value.is_number_integer() && (value.is_number_unsigned() || value.get<int64_t>() >= 0), "Expected a nonnegative integer.");
     const auto result = value.get<uint64_t>();
-    check(result <= maximum, "Integer exceeds the fingerprint format limit.");
+    check(result <= maximum, "Integer exceeds the server profile format limit.");
 
     return result;
 }
@@ -76,7 +76,7 @@ int32_t protocol_number(const json& value) {
 const string& text_value(const json& value, size_t maximum) {
     check(value.is_string(), "Expected a string.");
     const auto& result = value.get_ref<const string&>();
-    check(result.size() <= maximum, "String exceeds the fingerprint format limit.");
+    check(result.size() <= maximum, "String exceeds the server profile format limit.");
 
     return result;
 }
@@ -90,7 +90,7 @@ string_view state_name(ProtocolState state) {
         case ProtocolState::Play:
             return "play";
         default:
-            throw runtime_error("Fingerprint provenance must be Status, Configuration or Play.");
+            throw runtime_error("Server profile data source must be Status, Configuration or Play.");
     }
 }
 
@@ -117,7 +117,7 @@ FingerprintSource read_source(const json& value, bool request = false) {
     source.session = unsigned_number(value.at("session"));
     source.context.protocol_version = protocol_number(value.at("protocol"));
     const auto state = text_value(value.at("state"), MAXIMUM_ARCHIVE_STATE_CHARACTERS);
-    check(state == "status" || state == "configuration" || state == "play", "Unknown fingerprint protocol state.");
+    check(state == "status" || state == "configuration" || state == "play", "Unknown server profile protocol state.");
 
     if (state == "status") {
         source.context.state = ProtocolState::Status;
@@ -128,7 +128,7 @@ FingerprintSource read_source(const json& value, bool request = false) {
     }
 
     const string_view direction = request ? "client_to_server" : "server_to_client";
-    check(text_value(value.at("direction"), direction.size()) == direction, "Fingerprint packet direction disagrees with its provenance role.");
+    check(text_value(value.at("direction"), direction.size()) == direction, "Server profile packet direction disagrees with its provenance role.");
     source.context.direction = request ? PacketDirection::ClientToServer : PacketDirection::ServerToClient;
     source.packet_id = static_cast<int32_t>(unsigned_number(value.at("packet_id"), std::numeric_limits<int32_t>::max()));
 
@@ -249,7 +249,7 @@ json report_json(const FingerprintSnapshot& snapshot, uint64_t version = 5) {
     limits.contextual = version >= 4;
 
     const auto report = analyze_fingerprint(snapshot, limits);
-    check(report.omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
+    check(report.omitted_evidence == 0, "Supporting observations contain unsupported provenance.");
 
     json findings = json::array();
 
@@ -284,7 +284,7 @@ void validate_provenance(const FingerprintEvidence& entry, uint64_t session) {
         (!session || first.session == session),
         "Evidence belongs to a different source session."
     );
-    check(first.context.direction == PacketDirection::ServerToClient && last.context.direction == PacketDirection::ServerToClient, "Fingerprint evidence must come from the server.");
+    check(first.context.direction == PacketDirection::ServerToClient && last.context.direction == PacketDirection::ServerToClient, "Supporting observations must come from the server.");
     check(
         first.context.state == last.context.state &&
         first.context.protocol_version == last.context.protocol_version &&
@@ -328,22 +328,22 @@ void validate_sample(const FingerprintEvidence& entry) {
 void validate_archive(const FingerprintArchive& archive) {
     const auto& snapshot = archive.snapshot;
 
-    check(snapshot.enabled, "Fingerprint collection is disabled.");
-    check(archive.target.size() <= MAXIMUM_TARGET_CHARACTERS && archive.saved_at_unix_us >= 0, "Invalid fingerprint archive metadata.");
+    check(snapshot.enabled, "Server profile collection is disabled.");
+    check(archive.target.size() <= MAXIMUM_TARGET_CHARACTERS && archive.saved_at_unix_us >= 0, "Invalid server profile archive metadata.");
     check(
         snapshot.entries.size() <= MAXIMUM_ARCHIVE_EVIDENCE &&
         snapshot.stats.evidence <= MAXIMUM_ARCHIVE_EVIDENCE &&
         snapshot.stats.evidence >= snapshot.entries.size(),
-        "Invalid fingerprint evidence count."
+        "Invalid observation count."
     );
-    check(snapshot.stats.payload_bytes <= MAXIMUM_ARCHIVE_PAYLOAD_BYTES, "Fingerprint sample budget exceeds 1 MiB.");
+    check(snapshot.stats.payload_bytes <= MAXIMUM_ARCHIVE_PAYLOAD_BYTES, "Server profile sample budget exceeds 1 MiB.");
     check(!archive.session || !snapshot.entries.empty(), "No retained evidence matches the selected session.");
 
     std::set<uint64_t> ids;
     size_t bytes = 0;
 
     for (const auto& entry : snapshot.entries) {
-        check(entry.id && entry.observations && ids.insert(entry.id).second, "Fingerprint evidence IDs must be positive and unique.");
+        check(entry.id && entry.observations && ids.insert(entry.id).second, "Supporting observations IDs must be positive and unique.");
         check(
             !entry.value.empty() &&
             entry.value.size() <= MAXIMUM_EVIDENCE_VALUE_BYTES &&
@@ -404,7 +404,7 @@ FingerprintSignal read_signal(const json& value) {
         }
     }
 
-    throw runtime_error("Unknown fingerprint signal.");
+    throw runtime_error("Unknown server profile signal.");
 }
 
 FingerprintEvidence read_evidence(const json& row, uint64_t analysis_version) {
@@ -444,7 +444,7 @@ json parse_document(string_view text) {
 
     return json::parse(text, [&](int depth, json::parse_event_t event, json& value) {
         if (event == json::parse_event_t::object_start || event == json::parse_event_t::array_start) {
-            check(depth < MAXIMUM_ARCHIVE_JSON_DEPTH, "Fingerprint file exceeds 16 JSON nesting levels.");
+            check(depth < MAXIMUM_ARCHIVE_JSON_DEPTH, "Server profile file exceeds 16 JSON nesting levels.");
         }
 
         if (event == json::parse_event_t::object_start) {
@@ -488,7 +488,7 @@ expected<FingerprintArchive, string> make_fingerprint_archive(const FingerprintS
 
     try {
         validate_archive(archive);
-        check(analyze_fingerprint(archive.snapshot).omitted_evidence == 0, "Fingerprint evidence contains unsupported provenance.");
+        check(analyze_fingerprint(archive.snapshot).omitted_evidence == 0, "Supporting observations contain unsupported provenance.");
 
         return archive;
     } catch (const std::exception& error) {
@@ -519,21 +519,21 @@ expected<string, string> encode_fingerprint_archive(const FingerprintArchive& ar
         };
 
         auto result = document.dump(2, ' ', true) + '\n';
-        check(result.size() <= MAXIMUM_FILE_BYTES, "Fingerprint export exceeds the 4 MiB file limit.");
+        check(result.size() <= MAXIMUM_FILE_BYTES, "Server profile export exceeds the 4 MiB file limit.");
 
         return result;
     } catch (const std::exception& error) {
-        return unexpected(string("Cannot export fingerprint: ") + error.what());
+        return unexpected(string("Cannot export server profile: ") + error.what());
     }
 }
 
 expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text) {
     if (text.size() > MAXIMUM_FILE_BYTES) {
-        return unexpected("Fingerprint file exceeds 4 MiB.");
+        return unexpected("Server profile file exceeds 4 MiB.");
     }
 
     if (text.find('\0') != string_view::npos) {
-        return unexpected("Fingerprint file contains a null byte.");
+        return unexpected("Server profile file contains a null byte.");
     }
 
     try {
@@ -544,7 +544,7 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
             unsigned_number(document.at("schema_version")) == 1 &&
             analysis_version >= 1 &&
             analysis_version <= 5,
-            "Unsupported fingerprint schema or analysis version."
+            "Unsupported server profile schema or analysis version."
         );
 
         FingerprintArchive archive;
@@ -555,7 +555,7 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
         archive.snapshot.stats = read_stats(document.at("collector_totals"));
 
         const auto& evidence = document.at("evidence");
-        check(evidence.is_array() && evidence.size() <= MAXIMUM_ARCHIVE_EVIDENCE, "Fingerprint file contains too many evidence rows.");
+        check(evidence.is_array() && evidence.size() <= MAXIMUM_ARCHIVE_EVIDENCE, "Server profile file contains too many evidence rows.");
 
         for (const auto& row : evidence) {
             archive.snapshot.entries.push_back(read_evidence(row, analysis_version));
@@ -566,12 +566,12 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
 
         return archive;
     } catch (const std::exception& error) {
-        return unexpected(string("Invalid fingerprint file: ") + error.what());
+        return unexpected(string("Invalid server profile file: ") + error.what());
     }
 }
 
 expected<FingerprintArchive, string> load_fingerprint_archive(const path& file) {
-    const auto text = read_bounded_file(file, MAXIMUM_FILE_BYTES, "Fingerprint path must be a readable regular file.");
+    const auto text = read_bounded_file(file, MAXIMUM_FILE_BYTES, "Server profile path must be a readable regular file.");
 
     return text ? decode_fingerprint_archive(*text) : unexpected(text.error());
 }
@@ -583,7 +583,7 @@ expected<void, string> save_fingerprint_archive(const path& file, const Fingerpr
         return unexpected(text.error());
     }
 
-    return save_new_file(file, *text, "Cannot create fingerprint file; choose a writable new path. Existing files are never overwritten.");
+    return save_new_file(file, *text, "Cannot create server profile file; choose a writable new path. Existing files are never overwritten.");
 }
 
 }

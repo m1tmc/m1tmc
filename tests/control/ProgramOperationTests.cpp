@@ -1,4 +1,4 @@
-#include "ExperimentTestSupport.hpp"
+#include "ProgramTestSupport.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
 #include <sqlite3.h>
@@ -28,7 +28,7 @@ show rows
 )";
 
     boost::asio::io_context context;
-    ExperimentRunner runner(context, {}, {});
+    ProgramRunner runner(context, {}, {});
     ProgramAccess access;
     access.datasets["samples"] = file;
     runner.run(0, 772, source);
@@ -44,7 +44,7 @@ show rows
     };
 
     auto result = execute();
-    require(result.phase == ExperimentPhase::Completed && result.datasets.committed == 2, result.message);
+    require(result.phase == ProgramPhase::Completed && result.datasets.committed == 2, result.message);
     const auto& rows = result.shown_values->at(12)->value;
 
     require(rows.size() == 2 && rows[1]["x"] == 9007199254740993LL && rows[1]["name"].is_null(), "Queries must see earlier writes without rounding.");
@@ -58,11 +58,11 @@ show rows
         require(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK, "Hold the database writer.");
 
         const auto busy = execute();
-        require(busy.phase == ExperimentPhase::Failed && busy.datasets.committed == 0, "Contention must fail within the worker deadline.");
+        require(busy.phase == ProgramPhase::Failed && busy.datasets.committed == 0, "Contention must fail within the worker deadline.");
         sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
 
         result = execute();
-        require(result.phase == ExperimentPhase::Completed && result.datasets.committed == 2, result.message);
+        require(result.phase == ProgramPhase::Completed && result.datasets.committed == 2, result.message);
         sqlite3_stmt* statement = nullptr;
         sqlite3_prepare_v2(db, "PRAGMA journal_mode", -1, &statement, nullptr);
         require(sqlite3_step(statement) == SQLITE_ROW && mode == reinterpret_cast<const char*>(sqlite3_column_text(statement, 0)), "Preserve the journal mode.");
@@ -70,10 +70,10 @@ show rows
     }
 
     sqlite3_close(db);
-    require(!parse_experiment_script("dataset a table \"t\" (\"ID\": number, \"id\": string)\ninsert a {}"), "Column names must be distinct.");
-    require(!parse_experiment_script("dataset a table \"t\" (\"x\": number)\ninsert a {x: 1, y: 2}"), "Literal rows cannot silently discard undeclared columns.");
-    require(!parse_experiment_script("dataset a table \"t\" (\"x\": number)\nquery rows from a limit 201"), "Queries must be bounded.");
-    require(!parse_experiment_script("dataset a table \"t\" (\"x\": number)\nintercept c2s 52 500 as p pass"), "Inline rules must stay isolated.");
+    require(!parse_program("dataset a table \"t\" (\"ID\": number, \"id\": string)\ninsert a {}"), "Column names must be distinct.");
+    require(!parse_program("dataset a table \"t\" (\"x\": number)\ninsert a {x: 1, y: 2}"), "Literal rows cannot silently discard undeclared columns.");
+    require(!parse_program("dataset a table \"t\" (\"x\": number)\nquery rows from a limit 201"), "Queries must be bounded.");
+    require(!parse_program("dataset a table \"t\" (\"x\": number)\nintercept c2s 52 500 as p pass"), "Inline rules must stay isolated.");
 }
 
 void query_functions(const std::filesystem::path& file) {
@@ -101,11 +101,11 @@ show rows
 )";
 
     boost::asio::io_context context;
-    ExperimentRunner runner(context, {}, {});
+    ProgramRunner runner(context, {}, {});
     ProgramAccess access;
     access.datasets["samples"] = file;
 
-    const auto program = parse_experiment_script(source);
+    const auto program = parse_program(source);
     require(program && !std::filesystem::exists(file), program ? "Checking a program cannot open storage." : program.error());
 
     const auto denied = runner.run(0, 772, source);
@@ -116,7 +116,7 @@ show rows
     context.run_for(3s);
     const auto result = runner.snapshot();
 
-    require(result.phase == ExperimentPhase::Completed && !result.outputs_pending() && result.datasets.committed == 7, result.message);
+    require(result.phase == ProgramPhase::Completed && !result.outputs_pending() && result.datasets.committed == 7, result.message);
     const auto& shown = *result.shown_values;
     require(shown.at(20)->value == json{{"z", {{"counts", {1, 2}}}}, {"a", 3}}, "Object fields must run in source order across nested queries.");
 
@@ -133,7 +133,7 @@ show rows
 
 void preparation(const std::filesystem::path& file) {
     boost::asio::io_context context;
-    ExperimentRunner runner(context, {}, {});
+    ProgramRunner runner(context, {}, {});
     ProgramAccess access;
     access.datasets["samples"] = file;
     const string source = R"(input amount number
@@ -143,7 +143,7 @@ every 20ms limit 1
 end
 )";
     auto permission = std::make_shared<std::atomic<bool>>(true);
-    const auto message = runner.run(0, 772, source, nullptr, permission, {{"amount", 7}}, access, ExperimentStart::Prepare);
+    const auto message = runner.run(0, 772, source, nullptr, permission, {{"amount", 7}}, access, ProgramStart::Prepare);
     require(runner.snapshot().preparing, message);
 
     const auto deadline = std::chrono::steady_clock::now() + 3s;
@@ -160,29 +160,29 @@ end
     require(runner.activate().value_or(false) && !runner.activate(), "A prepared definition can activate only once.");
     context.run_for(1s);
     const auto done = runner.snapshot();
-    require(done.phase == ExperimentPhase::Completed && done.datasets.committed == 1 && !done.outputs_pending(), done.message);
+    require(done.phase == ProgramPhase::Completed && done.datasets.committed == 1 && !done.outputs_pending(), done.message);
 
-    runner.run(0, 772, "show 1", nullptr, permission, {}, {}, ExperimentStart::Prepare);
+    runner.run(0, 772, "show 1", nullptr, permission, {}, {}, ProgramStart::Prepare);
     permission->store(false);
     require(!runner.activate(), "Revocation must win over deferred activation.");
     runner.stop();
 
-    require(!parse_experiment_script("on packet any\nwebhook \"out\" http event\nend"), "Whole packets cannot be posted directly.");
+    require(!parse_program("on packet any\nwebhook \"out\" http event\nend"), "Whole packets cannot be posted directly.");
     const std::string result = "await-result r c2s 52 100\nwebhook \"out\" http ";
-    require(parse_experiment_script(result + "{outcome: r.status, count: r.candidates, missing: r.lost}").has_value(), "Wait outcomes can be reported separately from the packet.");
-    require(!parse_experiment_script(result + "{value: r.packet}"), "A wait result cannot expose a whole packet to a webhook.");
-    require(!parse_experiment_script(result + "{value: r.packet.payload}"), "A wait result cannot expose raw packet bytes to a webhook.");
+    require(parse_program(result + "{outcome: r.status, count: r.candidates, missing: r.lost}").has_value(), "Wait outcomes can be reported separately from the packet.");
+    require(!parse_program(result + "{value: r.packet}"), "A wait result cannot expose a whole packet to a webhook.");
+    require(!parse_program(result + "{value: r.packet.payload}"), "A wait result cannot expose raw packet bytes to a webhook.");
 
-    require(!parse_experiment_script("on packet any\nwebhook \"out\" http {v: event.payload}\nend"), "Packet payloads require protection in textual programs.");
-    require(!parse_experiment_script("on packet any\nlet copy = event\nwebhook \"out\" http copy\nend"), "Aliasing a whole packet must preserve the outbound check.");
-    require(parse_experiment_script("every 1s\nwebhook \"out\" http {n: event.tick}\nend").has_value(), "Timer metadata is available to output programs.");
-    require(parse_experiment_script("on packet any\nwebhook \"out\" http {v: event.payloadSize}\nend").has_value(), "Packet size is selectable metadata.");
+    require(!parse_program("on packet any\nwebhook \"out\" http {v: event.payload}\nend"), "Packet payloads require protection in textual programs.");
+    require(!parse_program("on packet any\nlet copy = event\nwebhook \"out\" http copy\nend"), "Aliasing a whole packet must preserve the outbound check.");
+    require(parse_program("every 1s\nwebhook \"out\" http {n: event.tick}\nend").has_value(), "Timer metadata is available to output programs.");
+    require(parse_program("on packet any\nwebhook \"out\" http {v: event.payloadSize}\nend").has_value(), "Packet size is selectable metadata.");
 }
 
 void delivery() {
     boost::asio::io_context context;
-    ExperimentRunner first(context, {}, {});
-    ExperimentRunner second(context, {}, {});
+    ProgramRunner first(context, {}, {});
+    ProgramRunner second(context, {}, {});
     ProgramAccess access;
     access.delivery = std::make_shared<DeliveryQueue>();
     const string program = "webhook \"updates\" http {text: \"test\"}";
@@ -212,7 +212,7 @@ void delivery() {
     second.run(0, 772, program, nullptr, {}, {}, access);
     context.run_for(100ms);
     const auto limited = second.snapshot();
-    require(limited.phase == ExperimentPhase::Failed && limited.deliveries.throttled == 1 && first.snapshot().active(), "Independent programs share destination rate limits.");
+    require(limited.phase == ProgramPhase::Failed && limited.deliveries.throttled == 1 && first.snapshot().active(), "Independent programs share destination rate limits.");
 
     first.stop();
     const auto stopping = first.snapshot();
@@ -238,7 +238,7 @@ void delivery() {
     second.run(0, 772, "webhook \"other\" http {text: \"test\"}", nullptr, {}, {}, access);
     context.run_for(1s);
     const auto failed = second.snapshot();
-    require(failed.phase == ExperimentPhase::Completed && failed.deliveries.failed == 1, "Completed evaluation must report a failed HTTP response separately.");
+    require(failed.phase == ProgramPhase::Completed && failed.deliveries.failed == 1, "Completed evaluation must report a failed HTTP response separately.");
 }
 
 void notify_once() {
@@ -258,7 +258,7 @@ show summarize()
 )";
 
     boost::asio::io_context context;
-    ExperimentRunner runner(context, {}, {});
+    ProgramRunner runner(context, {}, {});
     ProgramAccess access;
     access.delivery = std::make_shared<DeliveryQueue>();
     std::vector<json> messages;
@@ -267,7 +267,7 @@ show summarize()
         return WebhookResponse{204};
     }};
 
-    const auto checked = parse_experiment_script(source);
+    const auto checked = parse_program(source);
     require(checked && checked->webhooks.at("notice") == WebhookKind::Discord, "Reachable nested calls must require their actual destination kind.");
     runner.run(0, 772, source, nullptr, {}, {}, access);
     require(!runner.snapshot().run_id && messages.empty(), "An HTTP grant cannot authorize a Discord operation.");
@@ -280,7 +280,7 @@ show summarize()
 
     const auto result = runner.snapshot();
     require(
-        result.phase == ExperimentPhase::Completed &&
+        result.phase == ProgramPhase::Completed &&
         result.shown_values->begin()->second->value == 42 &&
         result.deliveries.succeeded == 1 &&
         !result.outputs_pending() &&
@@ -326,7 +326,7 @@ end
         return WebhookResponse{204};
     }};
 
-    ExperimentRunner runner(context, {}, {}, {}, {}, [&](auto) { return session; });
+    ProgramRunner runner(context, {}, {}, {}, {}, [&](auto) { return session; });
     const auto enabled = runner.run(7, 772, source, nullptr, {}, {}, access);
     require(runner.snapshot().active(), enabled);
 

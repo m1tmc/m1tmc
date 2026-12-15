@@ -168,33 +168,33 @@ void test_scrolled_file_mouse_opening() {
     require(contains_line(screen_lines(frame), "# opened " + target.substr(7, 3)) && fixture.script_runs == 0, "Double-click opening must survive refreshes, scrolling and the application header offset.");
 }
 
-void test_campaign_file_mouse_opening() {
+void test_test_run_file_mouse_opening() {
     FileDirectory directory;
-    const auto recipe = m1tmc::parse_packet_mutation_recipe("field slotId 0,1");
+    const auto recipe = m1tmc::parse_packet_variation_settings("field slotId 0,1");
 
     require(recipe.has_value(), "The saved settings fixture must parse.");
 
-    const m1tmc::PacketCampaignSettings settings{*recipe, {1, 2, 250, 7500, 500}};
+    const m1tmc::PacketTestRunSettings settings{*recipe, {1, 2, 250, 7500, 500}};
 
-    require(m1tmc::save_packet_campaign_settings(directory.root / "campaigns/settings.json", settings).has_value(), "The saved settings fixture must be written.");
+    require(m1tmc::save_packet_test_run_settings(directory.root / "campaigns/settings.json", settings).has_value(), "The saved settings fixture must be written.");
 
-    m1tmc::PacketCampaignSnapshot saved;
+    m1tmc::PacketTestRunSnapshot saved;
     saved.run_id = 9;
     saved.session = 2;
     saved.batch_id = "saved-mouse-run";
     saved.context = packet(1, 0).original.context;
     saved.source_sequence = 1;
-    saved.status = m1tmc::PacketCampaignStatus::Stopped;
+    saved.status = m1tmc::PacketTestRunStatus::Stopped;
     saved.cases.resize(1);
     saved.cases.front().index = 1;
 
-    require(m1tmc::save_packet_campaign_evidence(directory.root / "campaigns/run.json", saved).has_value(), "The saved run fixture must be written.");
+    require(m1tmc::save_packet_test_run_evidence(directory.root / "campaigns/run.json", saved).has_value(), "The saved run fixture must be written.");
 
     std::ofstream(directory.root / "campaigns/invalid.json") << "invalid json";
 
     WorkspaceFixture fixture;
     auto ui = fixture.workspace(directory.root / "scripts");
-    ui.set_mutations({}, directory.root / "scripts");
+    ui.set_packet_testing({}, directory.root / "scripts");
     ui.refresh();
     ui.escape(keys[8]);
 
@@ -202,12 +202,12 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
 
-    require(contains_line(screen_lines(frame), "Saved files") && !contains_line(screen_lines(frame), "Runs | experiment settings"), "A single click in Runs must only select a saved file.");
+    require(contains_line(screen_lines(frame), "Saved files") && !contains_line(screen_lines(frame), "Runs | test settings"), "A single click in Runs must only select a saved file.");
 
     click(ui, frame, "settings.json");
     frame = ui.render(120, 40);
 
-    require(contains_line(screen_lines(frame), "Runs | experiment settings") && contains_line(screen_lines(frame), "field slotId 0,1"), "Double-clicking Runs settings must open the saved content read-only.");
+    require(contains_line(screen_lines(frame), "Runs | test settings") && contains_line(screen_lines(frame), "field slotId 0,1"), "Double-clicking Runs settings must open the saved content read-only.");
 
     ui.key('l');
     frame = ui.render(120, 40);
@@ -215,12 +215,12 @@ void test_campaign_file_mouse_opening() {
     click(ui, frame, "run.json");
     frame = ui.render(120, 40);
 
-    require(contains_line(screen_lines(frame), "Saved experiment 9") && contains_line(screen_lines(frame), "1     Not attempted"), "Double-clicking a saved run must open its retained cases.");
+    require(contains_line(screen_lines(frame), "Saved test run 9") && contains_line(screen_lines(frame), "1     Not attempted"), "Double-clicking a saved run must open its retained cases.");
 
     click(ui, frame, "1     Not attempted");
     click(ui, frame, "1     Not attempted");
 
-    require(contains_line(screen_lines(ui.render(120, 40)), "Saved experiment 9"), "Campaign case rows must not act as file-opening targets.");
+    require(contains_line(screen_lines(ui.render(120, 40)), "Saved test run 9"), "Test case rows must not act as file-opening targets.");
 
     ui.key('l');
     frame = ui.render(80, 24);

@@ -2,7 +2,7 @@
 
 #include "PlayPacketEventTests.hpp"
 #include "ProxyTestSupport.hpp"
-#include "control/ExperimentValue.hpp"
+#include "control/ProgramValue.hpp"
 #include "transport/ProxySession.hpp"
 
 #include <atomic>
@@ -192,7 +192,7 @@ void test_login_transport_observation() {
 
         for (const auto& event : events) {
             if (event.original.context.state == ProtocolState::Login) {
-                const auto value = m1tmc::experiment_packet_value(event);
+                const auto value = m1tmc::program_packet_value(event);
                 const bool compression = event.original.name == "set_compression";
 
                 require(
@@ -295,7 +295,7 @@ void test_early_transport_observation() {
             "Both Status directions must publish validated ping/pong observations without changing bytes."
         );
 
-        const auto value = m1tmc::experiment_packet_value(direct.back());
+        const auto value = m1tmc::program_packet_value(direct.back());
 
         require(
             value &&
@@ -320,7 +320,7 @@ void test_early_transport_observation() {
         !m1tmc::ProxySessionTestAccess::receive(*session, malformed, PacketDirection::ServerToClient) &&
         session->is_closed() &&
         direct.back().decode_error &&
-        m1tmc::experiment_packet_value(direct.back())->at("decodeStatus") == "malformed",
+        m1tmc::program_packet_value(direct.back())->at("decodeStatus") == "malformed",
         "Malformed known Status packets must be observed as invalid and retain the existing fatal inspection policy."
     );
 
@@ -386,7 +386,7 @@ void test_configuration_transport_observation() {
         );
 
         for (const auto& event : direct) {
-            const auto value = m1tmc::experiment_packet_value(event);
+            const auto value = m1tmc::program_packet_value(event);
 
             require(
                 event.origin == m1tmc::PlayPacketOrigin::Received &&
@@ -417,7 +417,7 @@ void test_configuration_transport_observation() {
         custom_payload.insert(custom_payload.end(), payload.begin(), payload.end());
         const auto custom = framed({*m1tmc::get_configuration_custom_payload_identifier(clientbound), custom_payload}, compression);
         const auto custom_output = m1tmc::ProxySessionTestAccess::receive(*session, custom, PacketDirection::ServerToClient);
-        const auto custom_value = m1tmc::experiment_packet_value(direct.back());
+        const auto custom_value = m1tmc::program_packet_value(direct.back());
 
         require(
             custom_output &&
@@ -478,7 +478,7 @@ void test_configuration_transport_observation() {
             session->is_closed() &&
             events.size() == 1 &&
             events[0].decode_error &&
-            m1tmc::experiment_packet_value(events[0])->at("decodeStatus") == "malformed",
+            m1tmc::program_packet_value(events[0])->at("decodeStatus") == "malformed",
             "Malformed and out-of-order Configuration completion must remain ineligible and retain the existing fatal inspection policy."
         );
     }

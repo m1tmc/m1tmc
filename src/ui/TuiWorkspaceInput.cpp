@@ -50,7 +50,7 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
     if (
         help ||
         layout_controls ||
-        mutations.visible ||
+        packet_testing.visible ||
         byte_inspector_visible() ||
         !view.prompt.empty() ||
         !tui_selectable_list(view.primary) ||
@@ -120,7 +120,7 @@ vector<TuiAction> TuiWorkspace::context_actions(const TuiPage& view) const {
         case Page::Logs:
             keys = "y";
             break;
-        case Page::Campaigns:
+        case Page::TestResults:
             keys = "\ruvbcy";
             break;
         default:
@@ -323,8 +323,8 @@ void TuiWorkspace::back() {
         return;
     }
 
-    if (mutations.visible && mutations.input_active()) {
-        mutations.key(TERMINAL_KEY_ESCAPE);
+    if (packet_testing.visible && packet_testing.input_active()) {
+        packet_testing.key(TERMINAL_KEY_ESCAPE);
         return;
     }
 
@@ -354,8 +354,8 @@ void TuiWorkspace::back() {
         return;
     }
 
-    if (page == Page::Campaigns && campaigns.input_active()) {
-        campaigns.cancel_input();
+    if (page == Page::TestResults && test_results.input_active()) {
+        test_results.cancel_input();
         return;
     }
 
@@ -369,13 +369,13 @@ void TuiWorkspace::back() {
         return;
     }
 
-    if (mutations.visible) {
-        mutations.key(TERMINAL_KEY_ESCAPE);
+    if (packet_testing.visible) {
+        packet_testing.key(TERMINAL_KEY_ESCAPE);
         return;
     }
 
-    if (page == Page::Campaigns && campaigns.inspecting_bytes()) {
-        campaigns.key(TERMINAL_KEY_ESCAPE);
+    if (page == Page::TestResults && test_results.inspecting_bytes()) {
+        test_results.key(TERMINAL_KEY_ESCAPE);
         return;
     }
 
@@ -392,7 +392,7 @@ void TuiWorkspace::back() {
     if (
         (page == Page::Entities && entities.go_back()) ||
         (page == Page::Server && fingerprint.go_back()) ||
-        (page == Page::Campaigns && campaigns.go_back())
+        (page == Page::TestResults && test_results.go_back())
     ) {
         return;
     }
@@ -417,8 +417,8 @@ void TuiWorkspace::navigate(int offset) {
         return;
     }
 
-    if (mutations.visible) {
-        mutations.navigate(offset);
+    if (packet_testing.visible) {
+        packet_testing.navigate(offset);
         return;
     }
 
@@ -451,8 +451,8 @@ void TuiWorkspace::navigate(int offset) {
         case Page::Server:
             fingerprint.navigate(offset);
             break;
-        case Page::Campaigns:
-            campaigns.navigate(offset);
+        case Page::TestResults:
+            test_results.navigate(offset);
             break;
         case Page::Logs:
             log_view.navigate(offset, logs);
@@ -486,7 +486,7 @@ void TuiWorkspace::escape(string_view sequence) {
     file_click.reset();
     view_dirty = true;
 
-    if (displayed.action_toolbar && (help || (!input_active() && !mutations.visible))) {
+    if (displayed.action_toolbar && (help || (!input_active() && !packet_testing.visible))) {
         if (sequence == "\x1b[Z" || (toolbar_focused && (sequence == "\x1b[C" || sequence == "\x1b[D"))) {
             action_bar.focus_next(toolbar_focused && sequence != "\x1b[C", !toolbar_focused);
             toolbar_focused = true;
@@ -528,8 +528,8 @@ void TuiWorkspace::escape(string_view sequence) {
         return;
     }
 
-    if (mutations.visible) {
-        mutations.escape(sequence);
+    if (packet_testing.visible) {
+        packet_testing.escape(sequence);
         return;
     }
 
@@ -548,8 +548,8 @@ void TuiWorkspace::escape(string_view sequence) {
         case Page::Server:
             fingerprint.escape(sequence);
             return;
-        case Page::Campaigns:
-            campaigns.escape(sequence);
+        case Page::TestResults:
+            test_results.escape(sequence);
             return;
         case Page::Intercept:
             if (intercept.input_active()) {
@@ -579,8 +579,8 @@ void TuiWorkspace::paste(unsigned char value) {
     file_click.reset();
     view_dirty = true;
 
-    if (mutations.visible) {
-        mutations.paste(value);
+    if (packet_testing.visible) {
+        packet_testing.paste(value);
         return;
     }
 
@@ -619,8 +619,8 @@ void TuiWorkspace::paste(unsigned char value) {
         case Page::Server:
             fingerprint.paste_character(value);
             break;
-        case Page::Campaigns:
-            campaigns.paste(value);
+        case Page::TestResults:
+            test_results.paste(value);
             break;
         default:
             break;
@@ -705,8 +705,8 @@ void TuiWorkspace::edit_filter(unsigned char value) {
 void TuiWorkspace::edit_active_input(unsigned char value) {
     if (filter_kind) {
         edit_filter(value);
-    } else if (mutations.visible) {
-        mutations.key(value);
+    } else if (packet_testing.visible) {
+        packet_testing.key(value);
     } else if (inspector.visible) {
         inspector.key(value);
     } else {
@@ -726,8 +726,8 @@ void TuiWorkspace::edit_active_input(unsigned char value) {
             case Page::Server:
                 fingerprint.key(value);
                 break;
-            case Page::Campaigns:
-                campaigns.key(value);
+            case Page::TestResults:
+                test_results.key(value);
                 break;
             default:
                 break;
@@ -871,7 +871,7 @@ void TuiWorkspace::handle_page_key(unsigned char value) {
             const auto draft = repeater.inspection_draft();
 
             if (model.session && draft) {
-                mutations.open(*model.session, *draft);
+                packet_testing.open(*model.session, *draft);
             } else {
                 repeater.message = community_messages().text("tui.workspace.select_a_draft_first");
             }
@@ -1051,7 +1051,7 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
 
-    if (value == TERMINAL_KEY_LAYOUT && (!mutations.visible || byte_inspector_visible())) {
+    if (value == TERMINAL_KEY_LAYOUT && (!packet_testing.visible || byte_inspector_visible())) {
         help = false;
         layout_controls = !layout_controls;
         return false;
@@ -1109,13 +1109,13 @@ bool TuiWorkspace::key(unsigned char value) {
     if (
         value == '\t' &&
         page != Page::Server &&
-        page != Page::Campaigns &&
+        page != Page::TestResults &&
         page != Page::Logs
     ) {
         list_viewports.clear();
         model.next_session();
         inspector.close();
-        mutations.close();
+        packet_testing.close();
         refresh();
         return false;
     }
@@ -1135,8 +1135,8 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
 
-    if (mutations.visible) {
-        mutations.key(value);
+    if (packet_testing.visible) {
+        packet_testing.key(value);
         return false;
     }
 
@@ -1207,9 +1207,9 @@ bool TuiWorkspace::key(unsigned char value) {
         return false;
     }
 
-    if (page == Page::Campaigns) {
-        if (value == 'y' && !campaigns.inspecting_bytes()) {
-            const auto contents = campaigns.copy_selection();
+    if (page == Page::TestResults) {
+        if (value == 'y' && !test_results.inspecting_bytes()) {
+            const auto contents = test_results.copy_selection();
 
             if (!contents.empty() && contents.size() <= MAXIMUM_CLIPBOARD_BYTES) {
                 clipboard_request = clipboard_sequence(contents);
@@ -1218,7 +1218,7 @@ bool TuiWorkspace::key(unsigned char value) {
                 notice = community_messages().text("tui.workspace.details_exceed_the_clipboard_limit_copy_an_individual_case");
             }
         } else {
-            campaigns.key(value);
+            test_results.key(value);
         }
 
         return false;

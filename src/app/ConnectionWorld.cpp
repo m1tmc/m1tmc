@@ -35,7 +35,7 @@ void ConnectionService::configure_block_observer() {
         return;
     }
 
-    if (!block_observer && !experiment) {
+    if (!block_observer && !program_runner) {
         observations->set_block_observer({});
         return;
     }
@@ -43,8 +43,8 @@ void ConnectionService::configure_block_observer() {
     observations->set_block_observer([this](const WorldBlockObservation& observed) {
         for (const auto& session : session_snapshots()) {
             if (session.identity == observed.session) {
-                if (experiment) {
-                    experiment->observe_blocks(session.number, observed);
+                if (program_runner) {
+                    program_runner->observe_blocks(session.number, observed);
                 }
 
                 if (block_observer) {

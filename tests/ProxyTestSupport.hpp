@@ -248,19 +248,19 @@ struct Fixture {
     void until(const function<bool()>& ready) {
         const auto deadline = steady_clock::now() + milliseconds(2000);
 
-        while (!ready() && steady_clock::now() < deadline) {
-            context.restart();
-            context.run_for(milliseconds(5));
+        context.restart();
+        while (!ready() && context.run_one_until(deadline)) {
+            context.poll();
         }
 
-        require(ready(), "Proxy stream operation did not complete.");
+        require(ready(), "Proxy stream operation did not complete.", scenario);
     }
 
     vector<byte> receive(tcp::socket& socket, size_t count) {
         vector<byte> data(count);
         bool complete = false;
         async_read(socket, buffer(data), [&](const error_code& error, size_t size) {
-            require(!error && size == count, "Proxy must forward the complete expected byte stream.");
+            require(!error && size == count, "Proxy must forward the complete expected byte stream. Received " + std::to_string(size) + " of " + std::to_string(count) + " bytes. " + error.message(), scenario);
 
             complete = true;
         });

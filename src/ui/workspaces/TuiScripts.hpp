@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "control/ExperimentRunner.hpp"
+#include "control/ProgramRunner.hpp"
 #include "ui/components/TuiLayout.hpp"
 #include "ui/components/TuiTextInput.hpp"
 
@@ -19,11 +19,11 @@ namespace m1tmc {
 struct ScriptWorkspaceAccess {
     std::filesystem::path directory;
     std::function<std::string(std::string_view)> check;
-    std::function<std::string(std::uint64_t, std::string_view, const ExperimentInputs&)> run;
+    std::function<std::string(std::uint64_t, std::string_view, const ProgramInputs&)> run;
     std::function<std::string()> stop;
     std::function<std::string()> status;
     std::function<std::vector<std::string>()> trace;
-    std::function<ExperimentSnapshot()> snapshot;
+    std::function<ProgramSnapshot()> snapshot;
 };
 
 class TuiScripts {
@@ -49,9 +49,9 @@ public:
     bool visible = false;
 
 private:
-    const std::expected<ExperimentScript, std::string>& analyze() const;
+    const std::expected<Program, std::string>& analyze() const;
     bool can_run(bool running) const;
-    void run_buffer(bool save_first, const ExperimentInputs* supplied = nullptr);
+    void run_buffer(bool save_first, const ProgramInputs* supplied = nullptr);
     void remove_selected();
     void jump_to_error();
 
@@ -63,6 +63,7 @@ private:
     void edit_key(unsigned char value);
     void name_key(unsigned char value);
 
+    std::vector<std::string> trace_lines(const std::optional<ProgramSnapshot>& run) const;
     void render_buffer(TuiPage& page, std::size_t columns);
 
     static std::expected<std::string, std::string> read_script(const std::filesystem::path& file);
@@ -74,7 +75,7 @@ private:
     std::optional<std::uint64_t> session;
     std::optional<SessionSnapshot> connection;
 
-    mutable std::optional<std::expected<ExperimentScript, std::string>> analysis;
+    mutable std::optional<std::expected<Program, std::string>> analysis;
     mutable std::string analyzed_text;
 
     std::string submitted_text;
@@ -85,6 +86,7 @@ private:
     std::string removing_contents;
     bool removing = false;
     bool pending_run = false;
+    bool run_blocked = false;
     bool binding_inputs = false;
 
     std::vector<std::string> files;

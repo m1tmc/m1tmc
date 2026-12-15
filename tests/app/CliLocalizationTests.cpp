@@ -5,10 +5,10 @@
 #include "capture/CaptureComparison.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "control/FingerprintInspection.hpp"
-#include "control/PacketCampaignWorkspace.hpp"
+#include "control/PacketTestRunWorkspace.hpp"
 #include "control/PacketInspection.hpp"
-#include "control/PacketMutationArchive.hpp"
-#include "control/PacketMutationInspection.hpp"
+#include "control/PacketVariantArchive.hpp"
+#include "control/PacketVariantInspection.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/FingerprintComparison.hpp"
 #include "ui/localization/Localization.hpp"
@@ -50,40 +50,40 @@ void test_cli_reports() {
         })";
     }
 
-    const m1tmc::PacketMutationSource source{
+    const m1tmc::PacketVariationSource source{
         1,
         82,
         {772, m1tmc::ProtocolState::Play, m1tmc::PacketDirection::ClientToServer},
         {52, {std::byte{0}, std::byte{2}}}
     };
-    const auto recipe = m1tmc::parse_packet_mutation_recipe("field slotId 0");
-    const auto batch = m1tmc::generate_packet_mutations(source, *recipe);
+    const auto recipe = m1tmc::parse_packet_variation_settings("field slotId 0");
+    const auto batch = m1tmc::generate_packet_variants(source, *recipe);
     require(batch.has_value(), "The CLI fixture must create one valid mutation case.");
 
-    const m1tmc::PacketCampaignSettings settings{*recipe, {1, 1, 250, 7500, 500}};
-    const auto english_settings = m1tmc::serialize_packet_campaign_settings(settings);
-    const auto english_mutations = m1tmc::serialize_packet_mutations(*batch);
-    const auto english_report = m1tmc::describe_packet_mutations(*batch);
+    const m1tmc::PacketTestRunSettings settings{*recipe, {1, 1, 250, 7500, 500}};
+    const auto english_settings = m1tmc::serialize_packet_test_run_settings(settings);
+    const auto english_variants = m1tmc::serialize_packet_variants(*batch);
+    const auto english_report = m1tmc::describe_packet_variants(*batch);
 
     community_messages() = Localization("test", directory);
     require(community_messages().warning().empty(), "The partial CLI catalog must load successfully.");
-    require(m1tmc::describe_packet_mutations(*batch).contains("Un cas 1, refusés 0. 世界\n"), "CLI reports must choose the translated singular form and substitute counts.");
+    require(m1tmc::describe_packet_variants(*batch).contains("Un cas 1, refusés 0. 世界\n"), "CLI reports must choose the translated singular form and substitute counts.");
 
-    const auto multiple_recipe = m1tmc::parse_packet_mutation_recipe("field slotId 0,1");
-    const auto multiple = m1tmc::generate_packet_mutations(source, *multiple_recipe);
-    require(m1tmc::describe_packet_mutations(*multiple).contains("Cas 2, refusés 0. café\n"), "CLI reports must choose the translated plural form.");
-    require(m1tmc::serialize_packet_campaign_settings(settings) == english_settings, "Locale selection must preserve campaign settings JSON exactly.");
-    require(m1tmc::serialize_packet_mutations(*batch) == english_mutations, "Locale selection must preserve mutation archives and generated case identity exactly.");
+    const auto multiple_recipe = m1tmc::parse_packet_variation_settings("field slotId 0,1");
+    const auto multiple = m1tmc::generate_packet_variants(source, *multiple_recipe);
+    require(m1tmc::describe_packet_variants(*multiple).contains("Cas 2, refusés 0. café\n"), "CLI reports must choose the translated plural form.");
+    require(m1tmc::serialize_packet_test_run_settings(settings) == english_settings, "Locale selection must preserve test settings JSON exactly.");
+    require(m1tmc::serialize_packet_variants(*batch) == english_variants, "Locale selection must preserve packet variant archives and generated case identity exactly.");
 
-    const auto case_report = m1tmc::describe_packet_mutation_case(*batch, 1);
+    const auto case_report = m1tmc::describe_packet_variant_case(*batch, 1);
     require(case_report.contains("Nom: held_item_slot\n") && case_report.contains("offset 1: 02 -> 00"), "Translated labels must preserve packet names and positional byte evidence.");
     require(m1tmc::compare_packet_fields(source.packet, source.context, *batch->cases.front().packet, source.context).contains("1 champ changé.\n"), "Named-field summaries must use the translated plural message.");
 
-    m1tmc::PacketCampaignSnapshot before;
-    m1tmc::PacketCampaignSnapshot after;
+    m1tmc::PacketTestRunSnapshot before;
+    m1tmc::PacketTestRunSnapshot after;
     before.run_id = 7;
     after.run_id = 9;
-    require(m1tmc::describe_packet_campaign_comparison(before, after).starts_with("Après 9, avant 7. 世界\n"), "Campaign reports must allow translated parameter reordering.");
+    require(m1tmc::describe_packet_test_run_comparison(before, after).starts_with("Après 9, avant 7. 世界\n"), "Campaign reports must allow translated parameter reordering.");
 
     m1tmc::StructuredPacket decoded;
     decoded.status = m1tmc::StructuredDecodeStatus::Complete;
@@ -114,7 +114,7 @@ void test_cli_reports() {
     require(output.str().empty() && errors.str() == "Option inconnue: --caf\\xc3\\xa9 世界\nCapture café\n", "CLI errors must preserve translated Unicode while escaping untrusted option bytes exactly once.");
 
     community_messages() = Localization();
-    require(m1tmc::describe_packet_mutations(*batch) == english_report, "Restoring English must restore the exact report bytes.");
+    require(m1tmc::describe_packet_variants(*batch) == english_report, "Restoring English must restore the exact report bytes.");
     std::filesystem::remove_all(directory);
 }
 

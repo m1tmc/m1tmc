@@ -161,7 +161,7 @@ void ProxySession::close_connection() {
     client_frame_decoder.clear();
     server_frame_decoder.clear();
     initial_client_data_buffer = vector<byte>{};
-    mutation_workspace.clear();
+    variation_workspace.clear();
 
     if (fingerprint_collector) {
         fingerprint_collector->close_session(fingerprint_session);

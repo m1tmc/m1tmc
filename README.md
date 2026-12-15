@@ -13,7 +13,7 @@
   <a href="https://github.com/m1tmc/m1tmc/releases">Releases</a>
 </p>
 
-**m1tmc** (pronounced *mit MC*) is an open-source protocol workbench for Minecraft Java Edition. It runs between Minecraft and a server. Use the terminal interface to inspect packet fields and bytes, edit and forward packets and run repeatable experiments.
+**m1tmc** (pronounced *mit MC*) is an open-source protocol workbench for Minecraft Java Edition. It runs between Minecraft and a server. Use the terminal interface to inspect packet fields and bytes, edit and forward packets and run repeatable packet tests.
 
 It runs locally. You don't need a server plugin or a Minecraft mod. To inspect encrypted online-mode traffic, you do need the bundled Java agent in your Minecraft launch configuration. See [agent setup](#inspecting-encrypted-traffic).
 
@@ -52,13 +52,13 @@ Use a modern terminal at least 80×24 characters in size. The native CLI and TUI
 Open **Settings** with **F11**, then select **Connection**.
 
 - **Server address:** enter the address as supplied, such as `mc.example.net`, `mc.example.net:25570` or `[2001:db8::1]:25570`. The usual server port is `25565` when omitted.
-- **Mode:** choose **Inspect (Java agent)** for encrypted online-mode servers, **Inspect (offline server)** for servers without online-mode encryption or **Forward only (no agent)** if you only need a relay.
+- **Mode:** choose **Online inspection** for encrypted online-mode servers, **Offline-mode inspection** for servers without online-mode encryption or **Relay** if you only need a relay.
 
-If you chose **Inspect (Java agent)**, follow [the agent setup](#inspecting-encrypted-traffic) **before launching Minecraft**.
+If you chose **Online inspection**, follow [the agent setup](#inspecting-encrypted-traffic) **before launching Minecraft**.
 
 ### 3. Start listening and join
 
-Return **Home** with **F10**, select **Start** and check the **Join from Minecraft** address shown there.
+Return **Home** with **F10**, select **Start connection** and check the **Local address** shown there.
 
 In Minecraft Java Edition, open **Multiplayer → Direct Connection** and enter, for example:
 
@@ -66,7 +66,7 @@ In Minecraft Java Edition, open **Multiplayer → Direct Connection** and enter,
 127.0.0.1:25565
 ```
 
-Use the address shown after Start. m1tmc tries local port `25565` first and chooses a free loopback port if it is in use. To require a particular local port, set it in **Settings → Advanced**.
+Use the address shown on Home. m1tmc tries local port `25565` first and chooses a free loopback port if it is in use. To require a particular local port, set it in **Settings → Advanced**.
 
 When the session reaches **Play**, open **F1 Packets** to see the live stream. You can select a packet with the arrow keys, inspect its fields and bytes and use **?** for help relevant to the current view.
 
@@ -92,7 +92,7 @@ There's more under the other tabs:
 
 - **F5 Server:** investigate observed server details, commands, channels and supporting packet evidence.
 - **F6 Scripts:** open Scripts from Home to paste and run a local program. Packet scripts need a compatible connection.
-- **F7 Runs:** manage saved experiments, variants, results and comparisons.
+- **F7 Runs:** review packet variants and compare saved test results.
 - **F8 Status and F9 Logs:** inspect connection and capture health, diagnostics and operational events.
 
 You can also record Play traffic as JSONL, reopen captures later, inspect individual packets and compare recordings. Enable recording under **Settings → Capture**, then use **Home → Open capture** when you want to browse a saved session.
@@ -162,7 +162,7 @@ Use the same absolute path in both places. JVM arguments don't expand environmen
 | **Server not found or connection refused** | Check **Server address**, including any port the server requires. |
 | **No matching agent key or unreadable encrypted traffic** | Verify the `-javaagent` path, restart the correct Minecraft profile and run both programs as the same user. Check custom socket paths if applicable. |
 | **Minecraft won't start with the agent** | Check the JAR path, quotation marks and Java runtime selected by your launcher. |
-| **An unsupported Minecraft protocol** | Run `./bin/m1tmc protocol-coverage --list-protocols` (or `bin\m1tmc.exe` on Windows) to see supported releases. Forward-only mode can still relay traffic without encrypted packet inspection. |
+| **An unsupported Minecraft protocol** | Run `./bin/m1tmc protocol-coverage --list-protocols` (or `bin\m1tmc.exe` on Windows) to see supported releases. Relay mode can still relay traffic without encrypted packet inspection. |
 | **Capture file already exists** | Choose a new filename. m1tmc won't overwrite an existing capture. |
 | **The terminal looks broken** | Use a modern terminal and a window of at least 80×24 characters. |
 

@@ -5,9 +5,9 @@
 #include "capture/CaptureComparison.hpp"
 #include "capture/CaptureInspection.hpp"
 #include "control/FingerprintFiles.hpp"
-#include "control/PacketCampaignWorkspace.hpp"
-#include "control/PacketMutationArchive.hpp"
-#include "control/PacketMutationInspection.hpp"
+#include "control/PacketTestRunWorkspace.hpp"
+#include "control/PacketVariantArchive.hpp"
+#include "control/PacketVariantInspection.hpp"
 #include "platform/Files.hpp"
 #include "protocol/ProtocolCoverage.hpp"
 #include "ui/localization/Localization.hpp"
@@ -31,14 +31,14 @@ namespace {
 using m1tmc::community_messages;
 using m1tmc::default_proxy_settings;
 using m1tmc::default_proxy_settings_path;
-using m1tmc::describe_packet_campaign;
-using m1tmc::describe_packet_campaign_comparison;
-using m1tmc::describe_packet_mutation_case;
-using m1tmc::describe_packet_mutations;
-using m1tmc::load_experiment_script;
-using m1tmc::load_packet_campaign_evidence;
-using m1tmc::load_packet_campaign_settings;
-using m1tmc::load_packet_mutations;
+using m1tmc::describe_packet_test_run;
+using m1tmc::describe_packet_test_run_comparison;
+using m1tmc::describe_packet_variant_case;
+using m1tmc::describe_packet_variants;
+using m1tmc::load_program;
+using m1tmc::load_packet_test_run_evidence;
+using m1tmc::load_packet_test_run_settings;
+using m1tmc::load_packet_variants;
 using m1tmc::load_proxy_settings;
 using m1tmc::parse_capture_inspection_options;
 using m1tmc::parse_proxy_options;
@@ -51,7 +51,7 @@ using m1tmc::run_capture_inspection;
 using m1tmc::run_fingerprint_comparison;
 using m1tmc::run_fingerprint_inspection;
 using m1tmc::run_protocol_coverage;
-using m1tmc::serialize_packet_campaign_settings;
+using m1tmc::serialize_packet_test_run_settings;
 using std::cerr;
 using std::cout;
 using std::errc;
@@ -66,7 +66,7 @@ using std::string_view;
 using std::uint64_t;
 using std::vector;
 
-int inspect_mutations(span<const string_view> arguments) {
+int inspect_variants(span<const string_view> arguments) {
     if (arguments.size() == 1 && arguments[0] == "--help") {
         cout << community_messages().text("cli.mutation_usage") << m1tmc::community_messages().text("cli.mutation_help");
         return 0;
@@ -77,7 +77,7 @@ int inspect_mutations(span<const string_view> arguments) {
         return 1;
     }
 
-    const auto batch = load_packet_mutations(arguments[0]);
+    const auto batch = load_packet_variants(arguments[0]);
 
     if (!batch) {
         cerr << batch.error() << '\n';
@@ -85,7 +85,7 @@ int inspect_mutations(span<const string_view> arguments) {
     }
 
     if (arguments.size() == 1) {
-        cout << describe_packet_mutations(*batch);
+        cout << describe_packet_variants(*batch);
         return 0;
     }
 
@@ -102,18 +102,23 @@ int inspect_mutations(span<const string_view> arguments) {
         return 1;
     }
 
-    cout << describe_packet_mutation_case(*batch, static_cast<size_t>(index));
+    cout << describe_packet_variant_case(*batch, static_cast<size_t>(index));
 
     return 0;
 }
 
 int check_script(span<const string_view> arguments) {
+    if (arguments.size() == 1 && arguments[0] == "--help") {
+        cout << community_messages().text("cli.script_usage") << community_messages().text("cli.script_check_help");
+        return 0;
+    }
+
     if (arguments.size() != 1) {
         cerr << community_messages().text("cli.script_usage");
         return 1;
     }
 
-    const auto script = load_experiment_script(arguments[0]);
+    const auto script = load_program(arguments[0]);
 
     if (!script) {
         cerr << script.error() << '\n';
@@ -140,7 +145,7 @@ int inspect_capture(span<const string_view> arguments) {
     return run_capture_inspection(arguments, cout, cerr);
 }
 
-int campaign_files(string_view command, span<const string_view> arguments) {
+int test_result_files(string_view command, span<const string_view> arguments) {
     string usage = community_messages().text("cli.campaign_usage");
 
     if (command == "compare-campaigns") {
@@ -165,14 +170,14 @@ int campaign_files(string_view command, span<const string_view> arguments) {
     }
 
     if (command == "inspect-campaign-settings") {
-        const auto settings = load_packet_campaign_settings(arguments[0]);
+        const auto settings = load_packet_test_run_settings(arguments[0]);
 
         if (!settings) {
             cerr << settings.error() << '\n';
             return 1;
         }
 
-        const auto text = serialize_packet_campaign_settings(*settings);
+        const auto text = serialize_packet_test_run_settings(*settings);
 
         if (!text) {
             cerr << text.error() << '\n';
@@ -183,7 +188,7 @@ int campaign_files(string_view command, span<const string_view> arguments) {
         return 0;
     }
 
-    const auto before = load_packet_campaign_evidence(arguments[0]);
+    const auto before = load_packet_test_run_evidence(arguments[0]);
 
     if (!before) {
         cerr << before.error() << '\n';
@@ -191,14 +196,14 @@ int campaign_files(string_view command, span<const string_view> arguments) {
     }
 
     if (command == "compare-campaigns") {
-        const auto after = load_packet_campaign_evidence(arguments[1]);
+        const auto after = load_packet_test_run_evidence(arguments[1]);
 
         if (!after) {
             cerr << after.error() << '\n';
             return 1;
         }
 
-        cout << describe_packet_campaign_comparison(*before, *after);
+        cout << describe_packet_test_run_comparison(*before, *after);
         return 0;
     }
 
@@ -221,7 +226,7 @@ int campaign_files(string_view command, span<const string_view> arguments) {
         index = number;
     }
 
-    cout << describe_packet_campaign(*before, index);
+    cout << describe_packet_test_run(*before, index);
 
     return 0;
 }
@@ -245,7 +250,7 @@ optional<int> run_command(span<const string_view> arguments) {
     }
 
     if (command == "inspect-campaign" || command == "compare-campaigns" || command == "inspect-campaign-settings") {
-        return campaign_files(command, parameters);
+        return test_result_files(command, parameters);
     }
 
     if (command == "inspect-fingerprint") {
@@ -257,15 +262,20 @@ optional<int> run_command(span<const string_view> arguments) {
     }
 
     if (command == "inspect-mutations") {
-        return inspect_mutations(parameters);
+        return inspect_variants(parameters);
     }
 
     if (command == "script-run") {
+        if (parameters.size() == 1 && parameters[0] == "--help") {
+            cout << community_messages().text("cli.script_run_usage") << community_messages().text("cli.script_run_help");
+            return 0;
+        }
+
         const bool outputs = parameters.size() >= 3 && parameters[parameters.size() - 2] == "--allow-outputs";
         const auto count = parameters.size() - (outputs ? 2 : 0);
 
         if (!count || count > 2) {
-            cerr << "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\n";
+            cerr << community_messages().text("cli.script_run_usage");
             return 1;
         }
 

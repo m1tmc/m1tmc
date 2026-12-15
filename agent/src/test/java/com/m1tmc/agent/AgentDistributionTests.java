@@ -25,6 +25,10 @@ public final class AgentDistributionTests {
                 throw new AssertionError("The single agent JAR must include its exact legacy client identities and mapping provenance");
             }
 
+            if (!"m1tmc Java agent".equals(attributes.getValue("Implementation-Title")) || !arguments[2].equals(attributes.getValue("Implementation-Version"))) {
+                throw new AssertionError("The agent must identify its Community version");
+            }
+
             String[] notices = {
                 "META-INF/m1tmc/LICENSE",
                 "META-INF/LICENSE",

@@ -211,17 +211,17 @@ m1tmc_add_test(packet_history_tests control/PacketHistoryTests.cpp m1tmc_workben
 m1tmc_add_test(packet_draft_tests control/PacketDraftTests.cpp m1tmc_workbench)
 m1tmc_add_test(packet_validation_tests control/PacketValidationTests.cpp m1tmc_workbench)
 m1tmc_add_test(packet_interception_tests control/PacketInterceptionTests.cpp m1tmc_workbench)
-m1tmc_add_test(packet_mutation_tests control/PacketMutationTests.cpp m1tmc_workbench)
-m1tmc_add_test(packet_campaign_tests control/PacketCampaignTests.cpp m1tmc_workbench)
-m1tmc_add_test(packet_campaign_analysis_tests control/PacketCampaignAnalysisTests.cpp m1tmc_workbench)
+m1tmc_add_test(packet_variant_tests control/PacketVariationTests.cpp m1tmc_workbench)
+m1tmc_add_test(packet_test_run_tests control/PacketTestRunTests.cpp m1tmc_workbench)
+m1tmc_add_test(packet_test_run_analysis_tests control/PacketTestRunAnalysisTests.cpp m1tmc_workbench)
 
-m1tmc_add_test(packet_campaign_workspace_tests control/PacketCampaignWorkspaceTests.cpp m1tmc_workbench)
+m1tmc_add_test(packet_test_run_workspace_tests control/PacketTestRunWorkspaceTests.cpp m1tmc_workbench)
 if(TARGET m1tmc_ui)
     foreach(name IN ITEMS
-        packet_mutation_tests
-        packet_campaign_tests
-        packet_campaign_analysis_tests
-        packet_campaign_workspace_tests
+        packet_variant_tests
+        packet_test_run_tests
+        packet_test_run_analysis_tests
+        packet_test_run_workspace_tests
     )
         target_link_libraries(m1tmc_${name} PRIVATE m1tmc_ui)
         target_compile_definitions(m1tmc_${name} PRIVATE M1TMC_TEST_TUI)
@@ -231,29 +231,29 @@ endif()
 m1tmc_add_test(player_latency_tests control/PlayerLatencyTests.cpp m1tmc_workbench)
 
 m1tmc_add_test(program_operation_tests control/ProgramOperationTests.cpp m1tmc_workbench SQLite::SQLite3)
-m1tmc_add_test(experiment_tests control/ExperimentTests.cpp m1tmc_workbench)
-if(TARGET m1tmc_experiment_tests)
-    target_sources(m1tmc_experiment_tests PRIVATE
-        control/ExperimentEventTests.cpp
-        control/ExperimentNativeValueTests.cpp
-        control/ExperimentFlowTests.cpp
-        control/ExperimentReplacementTests.cpp
-        control/ExperimentCaptureTests.cpp
-        control/ExperimentRunnerTests.cpp
-        control/ExperimentTestSupport.hpp
+m1tmc_add_test(program_tests control/ProgramTests.cpp m1tmc_workbench)
+if(TARGET m1tmc_program_tests)
+    target_sources(m1tmc_program_tests PRIVATE
+        control/ProgramEventTests.cpp
+        control/ProgramNativeValueTests.cpp
+        control/ProgramFlowTests.cpp
+        control/ProgramReplacementTests.cpp
+        control/ProgramCaptureTests.cpp
+        control/ProgramRunnerTests.cpp
+        control/ProgramTestSupport.hpp
     )
 endif()
 
-m1tmc_add_test(experiment_wait_tests control/ExperimentWaitTests.cpp m1tmc_workbench)
-target_compile_definitions(m1tmc_experiment_wait_tests PRIVATE M1TMC_SESSION_MONITOR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/session-monitor.m1t")
+m1tmc_add_test(program_wait_tests control/ProgramWaitTests.cpp m1tmc_workbench)
+target_compile_definitions(m1tmc_program_wait_tests PRIVATE M1TMC_SESSION_MONITOR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/session-monitor.m1t")
 
-m1tmc_add_test(experiment_dispatch_tests control/ExperimentDispatchTests.cpp m1tmc_workbench)
+m1tmc_add_test(program_dispatch_tests control/ProgramDispatchTests.cpp m1tmc_workbench)
 
-m1tmc_add_test(experiment_library_tests control/ExperimentLibraryTests.cpp m1tmc_workbench)
-m1tmc_add_test(experiment_input_tests control/ExperimentInputTests.cpp m1tmc_workbench)
-m1tmc_add_test(experiment_evidence_tests control/ExperimentEvidenceTests.cpp m1tmc_workbench)
-m1tmc_add_test(experiment_trace_tests control/ExperimentTraceTests.cpp m1tmc_workbench)
-m1tmc_add_test(experiment_snapshot_tests control/ExperimentSnapshotTests.cpp m1tmc_workbench)
+m1tmc_add_test(native_library_tests control/NativeLibraryTests.cpp m1tmc_workbench)
+m1tmc_add_test(program_input_tests control/ProgramInputTests.cpp m1tmc_workbench)
+m1tmc_add_test(program_evidence_tests control/ProgramEvidenceTests.cpp m1tmc_workbench)
+m1tmc_add_test(program_trace_tests control/ProgramTraceTests.cpp m1tmc_workbench)
+m1tmc_add_test(program_snapshot_tests control/ProgramSnapshotTests.cpp m1tmc_workbench)
 
 m1tmc_add_test(packet_logging_tests app/PacketLoggingTests.cpp m1tmc_connection)
 m1tmc_add_test(connection_service_tests app/ConnectionServiceTests.cpp m1tmc_connection)
@@ -309,8 +309,8 @@ foreach(name IN ITEMS
     agent_session_tests
     application_tests
     proxy_stream_tests
-    packet_campaign_tests
-    packet_campaign_analysis_tests
+    packet_test_run_tests
+    packet_test_run_analysis_tests
 )
     if(TEST ${name})
         set_tests_properties(${name} PROPERTIES TIMEOUT 15)

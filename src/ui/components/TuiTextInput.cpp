@@ -388,6 +388,24 @@ string tui_text_tail(string_view text, size_t columns) {
     return string(text.substr(first));
 }
 
+string tui_input_prompt(string label, string_view text, size_t cursor, size_t columns) {
+    const auto width = tui_character_column(label, label.size());
+    if (width >= columns) {
+        return label;
+    }
+
+    const auto available = columns - width - 1;
+    const auto after = text.substr(cursor);
+    const auto following = after.substr(0, tui_character_at_column(after, available / 2));
+    const auto before = tui_text_tail(text.substr(0, cursor), available - tui_character_column(following, following.size()));
+    const auto remaining = available - tui_character_column(before, before.size());
+
+    label += before;
+    label += '_';
+    label += after.substr(0, tui_character_at_column(after, remaining));
+    return label;
+}
+
 string tui_editor_line(string_view text) {
     string result;
     size_t width = 0;

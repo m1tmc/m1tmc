@@ -226,7 +226,16 @@ add_library(m1tmc_events STATIC
 )
 target_link_libraries(m1tmc_events PUBLIC m1tmc_core Threads::Threads)
 
+function(m1tmc_windows_version target product)
+    set(resource "${CMAKE_CURRENT_BINARY_DIR}/${target}-version.rc")
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/Version.rc.in" "${resource}" @ONLY)
+    target_sources(${target} PRIVATE "${resource}")
+endfunction()
+
 add_executable(m1tmc-geometry data-generation/GeometryTool.cpp)
+if(WIN32)
+    m1tmc_windows_version(m1tmc-geometry "m1tmc Geometry")
+endif()
 target_link_libraries(m1tmc-geometry PRIVATE m1tmc_core)
 set_target_properties(m1tmc-geometry PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 foreach(geometry_source IN ITEMS GeometrySetup.java ExtractGeometry.java LegacyGeometryMappings.json)
@@ -281,34 +290,34 @@ add_library(m1tmc_workbench STATIC
     src/control/EntityAliases.cpp
     src/control/PacketInjection.cpp
     src/control/ProxyConnection.cpp
-    src/control/campaigns/PacketCampaign.cpp
-    src/control/campaigns/PacketCampaignAnalysis.cpp
-    src/control/campaigns/PacketCampaignDescription.cpp
-    src/control/campaigns/PacketCampaignFiles.cpp
+    src/control/testing/PacketTestRun.cpp
+    src/control/testing/PacketTestRunAnalysis.cpp
+    src/control/testing/PacketTestRunDescription.cpp
+    src/control/testing/PacketTestRunFiles.cpp
     src/control/drafts/DraftWorkspace.cpp
     src/control/drafts/PacketDraftStore.cpp
-    src/control/experiments/ExperimentEntityValue.cpp
-    src/control/experiments/ExperimentExpression.cpp
-    src/control/experiments/ExperimentLibrary.cpp
-    src/control/experiments/NativeBinary.cpp
-    src/control/experiments/NativeCollections.cpp
-    src/control/experiments/NativeEncoding.cpp
-    src/control/experiments/NativeNumbers.cpp
-    src/control/experiments/NativeText.cpp
-    src/control/experiments/NativeTime.cpp
-    src/control/experiments/ExperimentFlow.cpp
-    src/control/experiments/ExperimentRegion.cpp
-    src/control/experiments/ExperimentEvents.cpp
-    src/control/experiments/ProgramStorage.cpp
-    src/control/experiments/ProgramOperations.cpp
-    src/control/experiments/TemporalHistory.cpp
-    src/control/experiments/DeliveryQueue.cpp
-    src/control/experiments/Webhook.cpp
-    src/control/experiments/ExperimentRunner.cpp
-    src/control/experiments/ExperimentScript.cpp
-    src/control/experiments/ExperimentTrace.cpp
-    src/control/experiments/ExperimentValue.cpp
-    src/control/experiments/PacketFieldObservations.cpp
+    src/control/programs/ProgramEntityValue.cpp
+    src/control/programs/ProgramExpression.cpp
+    src/control/programs/NativeLibrary.cpp
+    src/control/programs/NativeBinary.cpp
+    src/control/programs/NativeCollections.cpp
+    src/control/programs/NativeEncoding.cpp
+    src/control/programs/NativeNumbers.cpp
+    src/control/programs/NativeText.cpp
+    src/control/programs/NativeTime.cpp
+    src/control/programs/ProgramFlow.cpp
+    src/control/programs/ProgramRegion.cpp
+    src/control/programs/ProgramEvents.cpp
+    src/control/programs/ProgramStorage.cpp
+    src/control/programs/ProgramOperations.cpp
+    src/control/programs/TemporalHistory.cpp
+    src/control/programs/DeliveryQueue.cpp
+    src/control/programs/Webhook.cpp
+    src/control/programs/ProgramRunner.cpp
+    src/control/programs/Program.cpp
+    src/control/programs/ProgramTrace.cpp
+    src/control/programs/ProgramValue.cpp
+    src/control/programs/PacketFieldObservations.cpp
     src/control/fingerprints/FingerprintCommands.cpp
     src/control/fingerprints/FingerprintInspection.cpp
     src/control/inspection/PacketByteInspection.cpp
@@ -319,10 +328,10 @@ add_library(m1tmc_workbench STATIC
     src/control/interception/PacketInterception.cpp
     src/control/interception/PacketReplacement.cpp
     src/control/interception/PacketReplacementRules.cpp
-    src/control/mutations/MutationWorkspace.cpp
-    src/control/mutations/PacketMutation.cpp
-    src/control/mutations/PacketMutationArchive.cpp
-    src/control/mutations/PacketMutationInspection.cpp
+    src/control/variations/PacketVariationWorkspace.cpp
+    src/control/variations/PacketVariation.cpp
+    src/control/variations/PacketVariantArchive.cpp
+    src/control/variations/PacketVariantInspection.cpp
 )
 target_link_libraries(m1tmc_workbench PUBLIC m1tmc_research PRIVATE SQLite::SQLite3 OpenSSL::SSL ZLIB::ZLIB)
 
@@ -377,7 +386,7 @@ if(M1TMC_BUILD_TUI)
         src/ui/components/TuiByteInspector.cpp
         src/ui/components/TuiByteInspectorView.cpp
         src/ui/components/TuiDocumentEditor.cpp
-        src/ui/components/TuiExperimentStyle.cpp
+        src/ui/components/TuiPacketTestStyle.cpp
         src/ui/components/TuiFieldInput.cpp
         src/ui/components/TuiLayout.cpp
         src/ui/components/TuiListViewports.cpp
@@ -388,8 +397,8 @@ if(M1TMC_BUILD_TUI)
         src/ui/terminal/TerminalUi.cpp
         src/ui/workspaces/CaptureBrowser.cpp
         src/ui/workspaces/CaptureBrowserView.cpp
-        src/ui/workspaces/TuiCampaigns.cpp
-        src/ui/workspaces/TuiCampaignsView.cpp
+        src/ui/workspaces/TuiTestResults.cpp
+        src/ui/workspaces/TuiTestResultsView.cpp
         src/ui/workspaces/TuiCaptureFiles.cpp
         src/ui/workspaces/TuiConnection.cpp
         src/ui/workspaces/TuiConnectionView.cpp
@@ -399,9 +408,9 @@ if(M1TMC_BUILD_TUI)
         src/ui/workspaces/TuiFingerprintView.cpp
         src/ui/workspaces/TuiInterception.cpp
         src/ui/workspaces/TuiInterceptionView.cpp
-        src/ui/workspaces/TuiMutations.cpp
-        src/ui/workspaces/TuiMutationsControls.cpp
-        src/ui/workspaces/TuiMutationsView.cpp
+        src/ui/workspaces/TuiPacketTesting.cpp
+        src/ui/workspaces/TuiPacketTestingControls.cpp
+        src/ui/workspaces/TuiPacketTestingView.cpp
         src/ui/workspaces/TuiPacketCatalog.cpp
         src/ui/workspaces/TuiRepeater.cpp
         src/ui/workspaces/TuiRepeaterView.cpp
@@ -419,6 +428,10 @@ if(M1TMC_BUILD_TUI)
 
     add_executable(m1tmc src/main.cpp)
     target_compile_definitions(m1tmc PRIVATE M1TMC_VERSION="${PROJECT_VERSION}")
+    target_compile_definitions(m1tmc_ui PRIVATE M1TMC_VERSION="${PROJECT_VERSION}")
+    if(WIN32)
+        m1tmc_windows_version(m1tmc "m1tmc Community")
+    endif()
     target_link_libraries(m1tmc PRIVATE m1tmc_app)
 
     if(WIN32 AND MSVC)

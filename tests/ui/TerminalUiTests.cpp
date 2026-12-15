@@ -99,7 +99,7 @@ struct InterceptFixture {
     }
 };
 
-void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, bool byte_preview) {
+void run_terminal_fixture(bool disconnect, bool packet_json, bool packet_testing, bool byte_preview) {
     boost::asio::io_context context;
 
     PacketHistory history;
@@ -151,10 +151,10 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
     {
         DraftFixture drafts;
         InterceptFixture interception;
-        m1tmc::MutationWorkspace workspace;
+        m1tmc::PacketVariationWorkspace workspace;
         m1tmc::ScriptWorkspaceAccess scripts;
 
-        if (mutations) {
+        if (packet_testing) {
             scripts.directory = m1tmc::default_script_directory();
         }
 
@@ -162,8 +162,8 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
             context, [&sessions] { return sessions; }, [&history](auto, const auto& filter) { return history.snapshot(filter); }, drafts.access(), {},
             interception.access(), scripts);
 
-        if (mutations) {
-            ui.set_mutation_workspace({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); },
+        if (packet_testing) {
+            ui.set_packet_testing({[&](auto, auto draft, const auto& specification) { return workspace.generate(drafts.store, draft, specification); },
                                        [&](auto, std::string_view batch, auto index) { return workspace.stage(drafts.store, batch, index); }},
                                       scripts.directory);
         }
@@ -175,7 +175,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
         context.run();
         total_sends = drafts.sent;
 
-        if (mutations) {
+        if (packet_testing) {
             require(drafts.sent == 0, "Mutation preview fixture must not send packets.");
         }
     }
@@ -183,7 +183,7 @@ void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, boo
     terminal.verify();
 
     std::cout << "Draft sends: " << total_sends << '\n';
-    std::cout << (mutations ? "Mutation terminal restored. No sends.\n" : "Terminal restored.\n");
+    std::cout << (packet_testing ? "Mutation terminal restored. No sends.\n" : "Terminal restored.\n");
 }
 
 }

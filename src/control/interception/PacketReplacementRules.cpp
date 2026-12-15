@@ -2,9 +2,9 @@
 
 #include "control/PacketReplacement.hpp"
 
-#include "control/ExperimentExpression.hpp"
-#include "control/ExperimentLibrary.hpp"
-#include "control/ExperimentValue.hpp"
+#include "control/ProgramExpression.hpp"
+#include "control/NativeLibrary.hpp"
+#include "control/ProgramValue.hpp"
 
 #include <set>
 
@@ -52,7 +52,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
 
         const bool valid_decision = rule.decision == "pass" || rule.decision == "drop" || rule.decision == "modify";
 
-        if (!experiment_name(rule.input) || !valid_decision) {
+        if (!program_name(rule.input) || !valid_decision) {
             return unexpected("Interception requires a named packet input and Pass, Drop or Modify decision.");
         }
 
@@ -99,7 +99,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
         const auto validate_expression = [&](const auto& self, const json& expression, unsigned depth) -> bool {
             if (expression.contains("operation") &&
                 expression["operation"].is_string() &&
-                ExperimentExpression::requires_live_state(expression["operation"].get_ref<const string&>())) {
+                ProgramExpression::requires_live_state(expression["operation"].get_ref<const string&>())) {
                 live_state = true;
 
                 return false;
@@ -114,7 +114,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
             }
 
             if (expression.size() == 1 && expression.contains("bytes")) {
-                return experiment_input_matches(expression["bytes"], "bytes") && expression["bytes"].size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES;
+                return program_input_matches(expression["bytes"], "bytes") && expression["bytes"].size() <= MAXIMUM_NATIVE_BYTE_VALUE_BYTES;
             }
 
             if (expression.size() == 4 &&
@@ -155,7 +155,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
             if (expression.size() == 2 &&
                 expression.contains("operation") &&
                 expression["operation"].is_string() &&
-                !experiment_library_operation(expression["operation"].get_ref<const string&>()) &&
+                !native_library_operation(expression["operation"].get_ref<const string&>()) &&
                 expression.contains("inputs") &&
                 expression["inputs"].is_array()) {
                 for (const auto& input : expression["inputs"]) {
@@ -178,8 +178,8 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
             return unexpected("Inline interception supports only primitive values, Read value and native Operations, within 64 expressions and depth 8.");
         }
 
-        const ExperimentInputs inputs{{rule.input, json::object()}};
-        const auto condition = evaluate_experiment_input(rule.condition, inputs, true);
+        const ProgramInputs inputs{{rule.input, json::object()}};
+        const auto condition = evaluate_program_input(rule.condition, inputs, true);
 
         if (!condition || !condition->is_boolean()) {
             return unexpected(condition ? "Interception condition must be boolean." : condition.error());
@@ -194,7 +194,7 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
                 return unexpected("Inline assignments share the 64-expression and depth-8 limits.");
             }
 
-            const auto replacement = evaluate_experiment_input(edit.value, inputs, true);
+            const auto replacement = evaluate_program_input(edit.value, inputs, true);
 
             if (!replacement || (!replacement->is_number() && !replacement->is_boolean() && !replacement->is_string())) {
                 return unexpected(replacement ? "Modify requires a number, boolean or string field value." : replacement.error());
@@ -210,9 +210,9 @@ expected<PacketReplacementRule, string> parse_packet_replacement_rule(const json
                 return unexpected("Raw payloads share the 64-expression and depth-8 limits.");
             }
 
-            const auto payload = evaluate_experiment_input(*rule.payload, inputs, true);
+            const auto payload = evaluate_program_input(*rule.payload, inputs, true);
 
-            if (!payload || !experiment_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
+            if (!payload || !program_input_matches(*payload, "bytes") || payload->size() > MAXIMUM_NATIVE_BYTE_VALUE_BYTES) {
                 return unexpected(payload ? "Raw Modify requires Bytes within 4096 bytes." : payload.error());
             }
         }

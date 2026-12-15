@@ -114,11 +114,11 @@ void TuiWorkspace::set_fingerprint(FingerprintWorkspaceAccess access) {
     fingerprint = TuiFingerprint(std::move(access));
 }
 
-void TuiWorkspace::set_mutations(MutationWorkspaceAccess access, std::filesystem::path directory) {
+void TuiWorkspace::set_packet_testing(PacketVariationWorkspaceAccess access, std::filesystem::path directory) {
     file_click.reset();
     view_dirty = true;
-    campaigns = TuiCampaigns(directory.empty() ? std::filesystem::path("m1tmc-campaigns") : directory.parent_path() / "campaigns");
-    mutations = TuiMutations(std::move(access), std::move(directory));
+    test_results = TuiTestResults(directory.empty() ? std::filesystem::path("m1tmc-campaigns") : directory.parent_path() / "campaigns");
+    packet_testing = TuiPacketTesting(std::move(access), std::move(directory));
 }
 
 std::optional<std::uint64_t> TuiWorkspace::selected_session() const {
@@ -165,8 +165,8 @@ bool TuiWorkspace::byte_inspector_visible() const {
     return inspector.visible ||
         (page == Page::Entities && entities.inspecting_bytes()) ||
         (page == Page::Server && fingerprint.inspecting_bytes()) ||
-        (mutations.visible && mutations.inspecting_bytes()) ||
-        (page == Page::Campaigns && campaigns.inspecting_bytes());
+        (packet_testing.visible && packet_testing.inspecting_bytes()) ||
+        (page == Page::TestResults && test_results.inspecting_bytes());
 }
 
 bool TuiWorkspace::input_active() const {
@@ -174,7 +174,7 @@ bool TuiWorkspace::input_active() const {
         return inspector.input_active();
     }
 
-    if (filter_kind || mutations.input_active()) {
+    if (filter_kind || packet_testing.input_active()) {
         return true;
     }
 
@@ -189,8 +189,8 @@ bool TuiWorkspace::input_active() const {
             return entities.input_active();
         case Page::Server:
             return fingerprint.input_active();
-        case Page::Campaigns:
-            return campaigns.input_active();
+        case Page::TestResults:
+            return test_results.input_active();
         default:
             return false;
     }
@@ -217,7 +217,7 @@ void TuiWorkspace::reset_connection() {
     text_input.reset();
 
     inspector.close();
-    mutations.close();
+    packet_testing.close();
     scripts.close();
     scripts.refresh({});
     entities.close();
@@ -290,12 +290,12 @@ void TuiWorkspace::select_page(Page next) {
         fingerprint.open();
     }
 
-    if (next == Page::Campaigns && page != next) {
-        campaigns.open();
+    if (next == Page::TestResults && page != next) {
+        test_results.open();
     }
 
     inspector.close();
-    mutations.close();
+    packet_testing.close();
     repeater.visible = next == Page::Repeater;
 
     if (next != Page::Intercept) {
@@ -314,8 +314,8 @@ void TuiWorkspace::select_page(Page next) {
         fingerprint.close();
     }
 
-    if (next != Page::Campaigns) {
-        campaigns.close();
+    if (next != Page::TestResults) {
+        test_results.close();
     }
 
     if (next == Page::Logs && page != next) {
@@ -467,8 +467,8 @@ bool TuiWorkspace::editing_script() const {
 }
 
 void TuiWorkspace::scroll_details_to(size_t offset) {
-    if (mutations.visible) {
-        mutations.scroll_to(offset);
+    if (packet_testing.visible) {
+        packet_testing.scroll_to(offset);
     } else if (inspector.visible) {
         inspector.scroll_to(offset);
     } else {
@@ -496,8 +496,8 @@ void TuiWorkspace::scroll_details_to(size_t offset) {
             case Page::Logs:
                 log_view.scroll_to(offset);
                 break;
-            case Page::Campaigns:
-                campaigns.scroll_to(offset);
+            case Page::TestResults:
+                test_results.scroll_to(offset);
                 break;
             default:
                 break;

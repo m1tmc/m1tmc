@@ -62,7 +62,7 @@ expected<vector<byte>, string> encode_injected_packet(const MinecraftPacket& pac
     const bool valid_direction = context.direction == PacketDirection::ClientToServer || context.direction == PacketDirection::ServerToClient;
 
     if (context.state != ProtocolState::Play || !supported_protocol || !valid_direction) {
-        return unexpected("Injection requires a supported Play context.");
+        return unexpected("Custom packet transmission requires a supported Play context.");
     }
 
     if (packet.identifier < 0 || packet.payload.size() > MAXIMUM_INJECTED_PAYLOAD_BYTES) {

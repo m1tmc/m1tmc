@@ -39,8 +39,8 @@ void test_byte_inspector() {
 
     auto values = interpret_packet_bytes(bytes);
 
-    require(contains_line(values, "8B integer: unsigned=18446744073709551615 signed=-1"), "Integer interpretation must preserve all 64 bits.");
-    require(contains_line(values, "2B integer: unsigned=65535 signed=-1"), "Short signed integers must be sign-extended.");
+    require(contains_line(values, "8B integer: unsigned=18446744073709551615  signed=-1"), "Integer interpretation must preserve all 64 bits.");
+    require(contains_line(values, "2B integer: unsigned=65535  signed=-1"), "Short signed integers must be sign-extended.");
     require(contains_line(values, "VarInt: invalid"), "Overlong VarInt must be rejected.");
 
     bytes = {byte{0xac}, byte{0x02}};
@@ -87,7 +87,7 @@ void test_byte_inspector() {
 
     auto screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(inspector.offset == 65535 && contains_line(screen, "selected 1/8"), "End navigation must clamp selection to payload boundary.");
+    require(inspector.offset == 65535 && contains_line(screen, "selected 1 of 8 B"), "End navigation must clamp selection to payload boundary.");
     require(contains_line(screen, "[41]"), "Inspector must own a stable copy through the last payload byte.");
 
     inspector.key('l');
@@ -261,7 +261,7 @@ void test_semantic_byte_inspector() {
     inspector.key('i');
     screen = render_test_page(inspector.render(24, 80), 80, 24);
 
-    require(contains_line(screen, "Candidate interpretations") && contains_line(screen, "VarInt:"), "Numeric candidates must remain available explicitly.");
+    require(contains_line(screen, "Byte prefixes") && contains_line(screen, "VarInt:"), "Numeric candidates must remain available explicitly.");
 
     inspector.key('i');
 

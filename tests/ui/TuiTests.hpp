@@ -36,6 +36,6 @@ void test_document_unicode_display();
 void test_document_selection();
 void test_packet_json_repeater();
 void test_nested_document_repeater();
-void run_terminal_fixture(bool disconnect, bool packet_json, bool mutations, bool byte_preview = false);
+void run_terminal_fixture(bool disconnect, bool packet_json, bool packet_testing, bool byte_preview = false);
 
 }

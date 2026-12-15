@@ -172,7 +172,7 @@ void ConnectionService::start_interactive_listener(const UpstreamTarget& target)
     }
 
     proxy->enable_history();
-    start_experiments();
+    initialize_runners();
     on_started();
     proxy->start();
 
@@ -293,13 +293,13 @@ void ConnectionService::stop_proxy() {
     cancel_world_pick(0, "Pick cancelled: proxy stopped");
     cancel_startup();
 
-    if (experiment) {
+    if (program_runner) {
         stop_script();
     }
     observers.clear();
 
-    if (campaign) {
-        campaign->stop();
+    if (test_run) {
+        test_run->stop();
     }
     if (proxy) {
         proxy->stop();
@@ -343,15 +343,15 @@ void ConnectionService::stop_proxy() {
         summary += " Output events dropped: " + to_string(drops) + "; sink failures: " + to_string(failures) + '.';
     }
 
-    if (campaign) {
-        const auto current = campaign->snapshot();
+    if (test_run) {
+        const auto current = test_run->snapshot();
 
         if (current.run_id) {
-            campaign->closed_observer()(current.session);
-            retained_campaign = campaign->snapshot();
+            test_run->closed_observer()(current.session);
+            retained_test_run = test_run->snapshot();
         }
     }
-    campaign.reset();
+    test_run.reset();
 
     if (proxy) {
         SynchronizedOutput(cout) << "[INFO] [Listener] Local listener stopped.\n";
@@ -492,11 +492,11 @@ vector<ConnectionStatusLine> ConnectionService::status_report() const {
     lines.push_back({(options.play_log == PlayLogMode::All ? community_messages().text("tui.connectionservice.packet_logs_all_packets") : (options.play_log == PlayLogMode::Important ? community_messages().text("tui.connectionservice.packet_logs_important_packets") : community_messages().text("tui.connectionservice.packet_logs_no_packet_logs")))});
     lines.push_back({community_messages().text("tui.connectionservice.output_queue_pending_chunk_observations", {{"state", to_string(observations ? observations->pending_chunks() : 0)}}), true});
 
-    if (campaign) {
-        const auto current = campaign->snapshot();
+    if (test_run) {
+        const auto current = test_run->snapshot();
 
         if (current.run_id) {
-            lines.push_back({community_messages().text("tui.connectionservice.campaign_session", {{"current_status", string(packet_campaign_status_name(current.status))}, {"current_session", to_string(current.session)}})});
+            lines.push_back({community_messages().text("tui.connectionservice.campaign_session", {{"current_status", string(packet_test_run_status_name(current.status))}, {"current_session", to_string(current.session)}})});
         } else {
             lines.push_back({community_messages().text("tui.connectionservice.campaign_idle")});
         }

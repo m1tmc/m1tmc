@@ -2,8 +2,8 @@
 
 #include "ProxyStreamTests.hpp"
 #include "ProxyTestSupport.hpp"
-#include "control/PacketCampaign.hpp"
-#include "control/PacketCampaignWorkspace.hpp"
+#include "control/PacketTestRun.hpp"
+#include "control/PacketTestRunWorkspace.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -25,16 +25,16 @@ using m1tmc::DraftAction;
 using m1tmc::encode_varint;
 using m1tmc::InterceptionAction;
 using m1tmc::MinecraftPacket;
-using m1tmc::PacketCampaignOptions;
-using m1tmc::PacketCampaignRunner;
-using m1tmc::PacketCampaignStatus;
-using m1tmc::PacketCampaignWindowStatus;
+using m1tmc::PacketTestRunOptions;
+using m1tmc::PacketTestRunRunner;
+using m1tmc::PacketTestRunStatus;
+using m1tmc::PacketTestRunWindowStatus;
 using m1tmc::PacketDirection;
-using m1tmc::parse_packet_campaign_evidence;
-using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::parse_packet_test_run_evidence;
+using m1tmc::parse_packet_variation_settings;
 using m1tmc::PlayPacketEvent;
 using m1tmc::ProtocolState;
-using m1tmc::serialize_packet_campaign_evidence;
+using m1tmc::serialize_packet_test_run_evidence;
 using m1tmc::test::proxy::C2S;
 using m1tmc::test::proxy::COMPRESSION;
 using m1tmc::test::proxy::encrypted;
@@ -52,7 +52,7 @@ using std::uint64_t;
 using std::vector;
 using std::chrono::milliseconds;
 
-void test_encrypted_campaign() {
+void test_encrypted_test_run() {
     Fixture fixture;
     fixture.enter_play();
 
@@ -74,19 +74,19 @@ void test_encrypted_campaign() {
 
     require(draft.has_value(), draft ? "" : "Campaign source must become a draft: " + draft.error());
 
-    const auto recipe = parse_packet_mutation_recipe("field slotId 0,9,1");
-    const auto generated = fixture.server.generate_mutations(1, *draft, *recipe);
+    const auto recipe = parse_packet_variation_settings("field slotId 0,9,1");
+    const auto generated = fixture.server.generate_variants(1, *draft, *recipe);
 
-    require(generated.has_value(), "The active session must generate campaign cases.");
-    require(!fixture.server.mutation_snapshot(1, "stale"), "Stale batch identities must not select the current batch.");
+    require(generated.has_value(), "The active session must generate test cases.");
+    require(!fixture.server.variant_snapshot(1, "stale"), "Stale batch identities must not select the current batch.");
 
-    const auto batch = fixture.server.mutation_snapshot(1, generated->id);
+    const auto batch = fixture.server.variant_snapshot(1, generated->id);
 
-    require(batch.has_value(), "Campaign execution must use the session's authoritative batch.");
+    require(batch.has_value(), "Test execution must use the session's authoritative batch.");
 
     vector<PlayPacketEvent> events;
 
-    PacketCampaignRunner runner(
+    PacketTestRunRunner runner(
         fixture.context,
         [&](uint64_t number, const MinecraftPacket& packet, PacketDirection direction, uint64_t replay_of) {
             return fixture.server.script_send(number, packet, direction, replay_of);
@@ -107,13 +107,13 @@ void test_encrypted_campaign() {
     fixture.server.set_session_closed_observer(runner.closed_observer());
     const auto zero = framed({0x34, {byte{0}, byte{0}}}, COMPRESSION);
     const auto one = framed({0x34, {byte{0}, byte{1}}}, COMPRESSION);
-    PacketCampaignOptions options{1, 3, 5};
+    PacketTestRunOptions options{1, 3, 5};
     options.response_ms = 100;
 
     require(runner.start(1, *batch, options).has_value(), "The encrypted campaign must start.");
 
     fixture.expect_upstream(zero);
-    fixture.until([&] { return runner.snapshot().cases[0].responses.status == PacketCampaignWindowStatus::Open; });
+    fixture.until([&] { return runner.snapshot().cases[0].responses.status == PacketTestRunWindowStatus::Open; });
     const MinecraftPacket inventory{find_play_packet_identifier(CLIENTBOUND_PLAY_PACKET_NAMES, "set_slot"), {byte{0}, byte{1}, byte{0}, byte{5}, byte{0}}};
     const auto inventory_frame = framed(inventory, COMPRESSION);
 
@@ -122,7 +122,7 @@ void test_encrypted_campaign() {
     fixture.expect_client(inventory_frame);
     fixture.expect_upstream(one);
 
-    fixture.until([&] { return runner.snapshot().cases[2].responses.status == PacketCampaignWindowStatus::Open; });
+    fixture.until([&] { return runner.snapshot().cases[2].responses.status == PacketTestRunWindowStatus::Open; });
     vector<byte> position_payload = encode_varint(1);
 
     for (int component = 0; component < 6; ++component) {
@@ -140,7 +140,7 @@ void test_encrypted_campaign() {
 
     fixture.expect_client(position_frame);
 
-    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Completed; });
+    fixture.until([&] { return runner.snapshot().status == PacketTestRunStatus::Completed; });
     const auto result = runner.snapshot();
 
     require(result.cases[0].responses.inventory_updates == 1 && result.cases[2].responses.player_corrections == 1, "Encrypted replies must remain associated with separate confirmed-write observation windows.");
@@ -150,13 +150,13 @@ void test_encrypted_campaign() {
         "Response analysis must preserve original decoded wire bytes without changing forwarding."
     );
 
-    const auto evidence = serialize_packet_campaign_evidence(result);
+    const auto evidence = serialize_packet_test_run_evidence(result);
 
-    require(evidence.has_value(), "Actual encrypted campaign evidence must be serializable.");
+    require(evidence.has_value(), "Actual encrypted test results must be serializable.");
 
-    const auto reopened = parse_packet_campaign_evidence(*evidence);
+    const auto reopened = parse_packet_test_run_evidence(*evidence);
 
-    require(reopened && serialize_packet_campaign_evidence(*reopened) == evidence, "Actual encrypted campaign evidence, including a skipped case, must reopen with exact candidate and response bytes.");
+    require(reopened && serialize_packet_test_run_evidence(*reopened) == evidence, "Actual encrypted test results, including a skipped case, must reopen with exact candidate and response bytes.");
 
     size_t injections = 0;
 
@@ -172,7 +172,7 @@ void test_encrypted_campaign() {
         if (event.delivery) {
             ++deliveries;
 
-            require(event.delivery->written, "Completed campaign cases must have real socket write receipts.");
+            require(event.delivery->written, "Completed test cases must have real socket write receipts.");
         }
     }
 
@@ -185,7 +185,7 @@ void test_encrypted_campaign() {
     fixture.context.restart();
     fixture.context.run_for(milliseconds(10));
 
-    require(runner.snapshot().status == PacketCampaignStatus::Stopped && fixture.peer.available() == 0, "Cancellation during pacing must leave no extra encrypted traffic.");
+    require(runner.snapshot().status == PacketTestRunStatus::Stopped && fixture.peer.available() == 0, "Cancellation during pacing must leave no extra encrypted traffic.");
 
     const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
     const auto forwarded = original;
@@ -200,7 +200,7 @@ void test_encrypted_campaign() {
 
     require(runner.start(1, *batch, {1, 1, 0}).has_value(), "A campaign must use the ordinary injection validation path.");
 
-    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Failed; });
+    fixture.until([&] { return runner.snapshot().status == PacketTestRunStatus::Failed; });
 
     require(fixture.peer.available() == 0, "A held packet must block campaign injection without adding encrypted bytes.");
 
@@ -214,7 +214,7 @@ void test_encrypted_campaign() {
     fixture.expect_upstream(zero);
 
     fixture.peer.close();
-    fixture.until([&] { return runner.snapshot().status == PacketCampaignStatus::Failed; });
+    fixture.until([&] { return runner.snapshot().status == PacketTestRunStatus::Failed; });
 
     require(fixture.server.session_snapshots().empty(), "A disconnected campaign must not retain or migrate its original session.");
 

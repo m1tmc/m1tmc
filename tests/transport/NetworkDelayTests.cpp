@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "ProxyTestSupport.hpp"
-#include "control/ExperimentRunner.hpp"
+#include "control/ProgramRunner.hpp"
 #include "transport/ProxySession.hpp"
 
 #include <boost/asio/read.hpp>
@@ -63,10 +63,10 @@ void configure(Fixture& fixture, std::optional<std::uint64_t> c2s, std::optional
 }
 
 void runner_validation() {
-    require(m1tmc::parse_experiment_script("protocol 772\nnetwork-delay c2s = 120, s2c = 0\n").has_value(), "Delay-only Workflows must parse without sends.");
-    require(!m1tmc::parse_experiment_script("protocol 772\nnetwork-delay c2s = -1\n"), "Negative fixed values must fail validation.");
-    require(!m1tmc::parse_experiment_script("protocol 772\nnetwork-delay c2s = 1.5\n"), "Fractional milliseconds must fail validation.");
-    require(!m1tmc::parse_experiment_script("protocol 772\nnetwork-delay other = 5\n"), "Unknown directions must fail validation.");
+    require(m1tmc::parse_program("protocol 772\nnetwork-delay c2s = 120, s2c = 0\n").has_value(), "Delay-only Workflows must parse without sends.");
+    require(!m1tmc::parse_program("protocol 772\nnetwork-delay c2s = -1\n"), "Negative fixed values must fail validation.");
+    require(!m1tmc::parse_program("protocol 772\nnetwork-delay c2s = 1.5\n"), "Fractional milliseconds must fail validation.");
+    require(!m1tmc::parse_program("protocol 772\nnetwork-delay other = 5\n"), "Unknown directions must fail validation.");
 }
 
 void queue_bounds() {

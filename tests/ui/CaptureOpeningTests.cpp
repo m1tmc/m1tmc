@@ -128,7 +128,7 @@ void test_reload_resets_selection_and_preserves_a_failed_snapshot() {
 
     auto frame = files.render(120, 40);
 
-    require(contains(frame, "2 matches / 2 records") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
+    require(contains(frame, "Matches 2 | Records 2") && !contains(frame, "baseline L1"), "Reload must index appended data and clear old selection/baseline state.");
 
     files.key('/');
     type_keys(files, "q");
@@ -146,7 +146,7 @@ void test_reload_resets_selection_and_preserves_a_failed_snapshot() {
 
     files.back();
 
-    require(contains(files.render(120, 40), "2 matches / 2 records"), "Escape after a reload failure must restore the old snapshot.");
+    require(contains(files.render(120, 40), "Matches 2 | Records 2"), "Escape after a reload failure must restore the old snapshot.");
 }
 
 void test_empty_and_invalid_captures_report_actionable_diagnostics() {
@@ -164,7 +164,7 @@ void test_empty_and_invalid_captures_report_actionable_diagnostics() {
 
     const auto frame = files.render(120, 40);
 
-    require(contains(frame, "1 invalid records") && contains(frame, "No supported capture records"), "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
+    require(contains(frame, "Invalid 1") && contains(frame, "No supported capture records"), "A file with only invalid records must offer diagnostics rather than claim that filters hid valid data.");
 
     files.key('?');
 
@@ -184,12 +184,12 @@ void test_cancel_and_initial_filters() {
     TuiCaptureFiles files(options);
     settle(files);
 
-    require(contains(files.render(120, 40), "1 matches"), "The first CLI open must preserve supplied filters.");
+    require(contains(files.render(120, 40), "Matches 1"), "The first CLI open must preserve supplied filters.");
 
     files.key('r');
     settle(files);
 
-    require(contains(files.render(120, 40), "2 matches"), "Explicit reload must reset stale file-specific filters.");
+    require(contains(files.render(120, 40), "Matches 2"), "Explicit reload must reset stale file-specific filters.");
 
     files.key('b');
     files.open();
@@ -309,10 +309,13 @@ void test_home_open_has_no_proxy_side_effects() {
 }
 
 int main() {
-    test_open_failures_preserve_the_previous_capture();
-    test_reload_resets_selection_and_preserves_a_failed_snapshot();
-    test_empty_and_invalid_captures_report_actionable_diagnostics();
-    test_cancel_and_initial_filters();
-    test_home_open_has_no_proxy_side_effects();
-    std::cout << "Capture opening tests passed.\n";
+    return m1tmc::test::run([&] {
+        test_open_failures_preserve_the_previous_capture();
+        test_reload_resets_selection_and_preserves_a_failed_snapshot();
+        test_empty_and_invalid_captures_report_actionable_diagnostics();
+        test_cancel_and_initial_filters();
+        test_home_open_has_no_proxy_side_effects();
+        std::cout << "Capture opening tests passed.\n";
+        return 0;
+    });
 }

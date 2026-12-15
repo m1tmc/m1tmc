@@ -175,7 +175,7 @@ void log_play_packet_event(const PlayPacketEvent& event, PlayLogMode log_mode) {
     }
 
     if (event.injected) {
-        SynchronizedOutput(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " injected Play packet queued: id=" << event.original.identifier
+        SynchronizedOutput(cout) << "[INFO] [Forwarding] " << get_direction_name(direction) << " custom Play packet queued: id=" << event.original.identifier
                           << ", payload=" << event.original.payload.size() << " bytes, session=" << event.session_id << ", sequence=" << event.sequence << '\n';
         return;
     }

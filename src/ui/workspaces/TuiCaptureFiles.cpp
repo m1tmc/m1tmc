@@ -481,7 +481,7 @@ string TuiCaptureFiles::render(size_t columns, size_t rows) {
         };
     } else {
         const string label = community_messages().text("tui.capturefiles.capture_path");
-        page.prompt = label + tui_text_tail(input.substr(0, path_cursor) + '_' + input.substr(path_cursor), columns > label.size() ? columns - label.size() - 1 : 0);
+        page.prompt = tui_input_prompt(label, input, path_cursor, columns);
         page.actions = {
             {community_messages().text("tui.capturefiles.enter_open_capture"), '\r'},
             {community_messages().text("tui.capturefiles.ctrl_f_browse_files"), TERMINAL_KEY_FILTERS},

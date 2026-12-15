@@ -2,10 +2,10 @@
 
 #include "TestSupport.hpp"
 #include "ui/TuiTestSupport.hpp"
-#include "control/PacketMutationArchive.hpp"
-#include "ui/workspaces/TuiCampaigns.hpp"
+#include "control/PacketVariantArchive.hpp"
+#include "ui/workspaces/TuiTestResults.hpp"
 #include "ui/workspaces/TuiCaptureFiles.hpp"
-#include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiPacketTesting.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
 
 #include <algorithm>
@@ -40,7 +40,7 @@ string read(const path& file) {
 
 void script_save_run_and_file_lifecycle() {
     Directory directory;
-    ExperimentSnapshot run;
+    ProgramSnapshot run;
     unsigned starts = 0;
     unsigned stops = 0;
     string accepted_source;
@@ -51,14 +51,14 @@ void script_save_run_and_file_lifecycle() {
         ++starts;
         accepted_source = source;
         ++run.run_id;
-        run.phase = ExperimentPhase::Running;
+        run.phase = ProgramPhase::Running;
         run.session = session;
 
         return string("Started");
     };
     access.stop = [&] {
         ++stops;
-        run.phase = ExperimentPhase::Stopped;
+        run.phase = ProgramPhase::Stopped;
 
         return string("Stopped");
     };
@@ -70,7 +70,7 @@ void script_save_run_and_file_lifecycle() {
     const string source = "protocol 772\nshow 42\n";
     paste_text(scripts, source);
 
-    require(contains_line(scripts.render(30, 120).status, "Syntax: valid"), "The current buffer must show engine validation before execution.");
+    require(contains_line(scripts.render(30, 120).status, "Valid script"), "The current buffer must show engine validation before execution.");
 
     scripts.key(TERMINAL_KEY_SAVE);
     paste_text(scripts, "calculation");
@@ -105,7 +105,7 @@ void script_save_run_and_file_lifecycle() {
     require(starts == 2, "Save and run must start the revised script: " + scripts.render(30, 120).message);
     require(read(directory.root / "calculation.m1t") == accepted_source, "The explicit combined action must save the accepted revision before starting it.");
 
-    run.phase = ExperimentPhase::Failed;
+    run.phase = ProgramPhase::Failed;
     run.failure_source_line = 2;
     run.message = "Submitted failure";
     scripts.key('e');
@@ -133,7 +133,7 @@ void script_save_run_and_file_lifecycle() {
     scripts.key('f');
     scripts.key('D');
 
-    require(scripts.render(30, 120).prompt.contains("Remove calculation.m1t"), "Removing a script must confirm its exact selected filename.");
+    require(scripts.render(30, 120).message.empty() && scripts.render(30, 120).prompt.contains("Remove calculation.m1t"), "Removing a script must confirm its exact selected filename.");
 
     std::ofstream(directory.root / "calculation.m1t", std::ios::binary) << "external replacement";
     scripts.key('\r');
@@ -170,11 +170,13 @@ void script_readiness_and_name_editing() {
     scripts.key('n');
     paste_text(scripts, "protocol 772\nsend c2s 0x34 0000\n");
     scripts.refresh(7, SessionSnapshot{7, ProtocolState::Login, 772, false, false});
+    require(contains_line(scripts.render(30, 120).status, "Requires a compatible connection"), "A login connection cannot run this script.");
+
     scripts.key(7);
 
     const auto unavailable = scripts.render(30, 120);
 
-    require(starts == 0 && contains_line(unavailable.status, "execution unavailable"), "Login connections must not appear ready for a network run: " + unavailable.status.front() + " | " + unavailable.message);
+    require(starts == 0 && unavailable.message.contains("requires a ready connection") && !contains_line(unavailable.status, "Requires a compatible connection"), "Rejecting Run must explain the connection requirement once.");
 
     scripts.key(TERMINAL_KEY_SAVE);
     paste_text(scripts, "netx");
@@ -191,6 +193,7 @@ void script_readiness_and_name_editing() {
     require(starts == 0, "A ready connection with a different protocol must remain ineligible.");
 
     scripts.refresh(7, SessionSnapshot{7, ProtocolState::Play, 772, true, true});
+    require(scripts.render(30, 120).message.empty() && starts == 0, "A compatible connection must clear the rejection without resubmitting the script.");
     scripts.key(7);
 
     require(starts == 1, "A matching ready connection must support intentional execution.");
@@ -203,19 +206,19 @@ PacketDraft draft() {
     return {1, 77, context, packet, packet.payload};
 }
 
-void experiment_review_errors_and_ownership() {
+void program_review_errors_and_ownership() {
     Directory directory;
     unsigned generations = 0;
     unsigned starts = 0;
     unsigned stops = 0;
-    PacketCampaignSnapshot active;
-    MutationWorkspaceAccess access;
+    PacketTestRunSnapshot active;
+    PacketVariationWorkspaceAccess access;
     access.generate = [&](auto, auto, const auto& recipe) {
         ++generations;
 
         const auto source = draft();
 
-        return generate_packet_mutations({source.id, source.source_sequence, source.context, source.packet}, recipe);
+        return generate_packet_variants({source.id, source.source_sequence, source.context, source.packet}, recipe);
     };
     access.run = [&](auto session, const auto& batch, const auto& options) -> std::expected<void, string> {
         ++starts;
@@ -223,32 +226,32 @@ void experiment_review_errors_and_ownership() {
         active.session = session;
         active.batch_id = batch;
         active.options = options;
-        active.status = PacketCampaignStatus::Running;
+        active.status = PacketTestRunStatus::Running;
 
         return {};
     };
-    access.campaign = [&] { return active; };
+    access.test_run = [&] { return active; };
     access.stop = [&](auto) {
         ++stops;
-        active.status = PacketCampaignStatus::Stopped;
+        active.status = PacketTestRunStatus::Stopped;
 
         return string("Stopped");
     };
-    TuiMutations experiments(access, directory.root / "scripts");
+    TuiPacketTesting packet_testing(access, directory.root / "scripts");
 
-    experiments.open(7, draft());
-    experiments.key('g');
-    experiments.key(TERMINAL_KEY_CLEAR);
-    paste_text(experiments, "unknown recipe");
-    experiments.key('\r');
+    packet_testing.open(7, draft());
+    packet_testing.key('g');
+    packet_testing.key(TERMINAL_KEY_CLEAR);
+    paste_text(packet_testing, "unknown recipe");
+    packet_testing.key('\r');
 
-    require(experiments.input_active() && generations == 0, "Invalid recipes must retain their editable input and cannot generate cases.");
+    require(packet_testing.input_active() && generations == 0, "Invalid recipes must retain their editable input and cannot generate cases.");
 
-    experiments.key(TERMINAL_KEY_CLEAR);
-    paste_text(experiments, "field slotId 0,9");
-    experiments.key('\r');
+    packet_testing.key(TERMINAL_KEY_CLEAR);
+    paste_text(packet_testing, "field slotId 0,9");
+    packet_testing.key('\r');
 
-    auto page = experiments.render(36, 160);
+    auto page = packet_testing.render(36, 160);
 
     require(
         generations == 1 &&
@@ -258,56 +261,56 @@ void experiment_review_errors_and_ownership() {
         "Candidate generation must remain local and present semantic differences before execution."
     );
 
-    experiments.key('w');
-    experiments.key('\r');
+    packet_testing.key('w');
+    packet_testing.key('\r');
 
-    TuiCampaigns saved(directory.root / "campaigns");
+    TuiTestResults saved(directory.root / "campaigns");
 
     saved.open();
 
     require(starts == 0 && contains_line(saved.render(36, 160).secondary.lines, "Generated variants"), "The suggested variant archive path must be discoverable in Runs and saving cannot execute it.");
 
-    experiments.key('o');
+    packet_testing.key('o');
 
-    require(experiments.render(36, 160).title.contains("Read-only snapshot"), "The original source must remain inspectable through the existing byte inspector.");
+    require(packet_testing.render(36, 160).title.contains("Read-only snapshot"), "The original source must remain inspectable through the existing byte inspector.");
 
-    experiments.key('u');
-    experiments.key('R');
-    experiments.key(TERMINAL_KEY_CLEAR);
-    paste_text(experiments, "1 2 250 0");
-    experiments.key('\r');
+    packet_testing.key('u');
+    packet_testing.key('R');
+    packet_testing.key(TERMINAL_KEY_CLEAR);
+    paste_text(packet_testing, "1 2 250 0");
+    packet_testing.key('\r');
 
-    require(starts == 0 && experiments.render(36, 160).primary.title.contains("Confirm experiment"), "Advanced options must prepare the common confirmation without sending.");
+    require(starts == 0 && packet_testing.render(36, 160).primary.title.contains("Confirm test run"), "Advanced options must prepare the common confirmation without sending.");
 
-    experiments.key('\r');
+    packet_testing.key('\r');
 
     require(starts == 1, "Only confirming the reviewed run may start execution.");
 
-    experiments.close();
+    packet_testing.close();
 
     require(stops == 1, "Closing an owned active experiment must cancel future work.");
 
-    active.status = PacketCampaignStatus::Running;
+    active.status = PacketTestRunStatus::Running;
     active.batch_id = "another-investigation";
-    experiments.open(7, draft());
-    experiments.key('g');
-    experiments.key(TERMINAL_KEY_CLEAR);
-    paste_text(experiments, "field slotId 0,9");
-    experiments.key('\r');
+    packet_testing.open(7, draft());
+    packet_testing.key('g');
+    packet_testing.key(TERMINAL_KEY_CLEAR);
+    paste_text(packet_testing, "field slotId 0,9");
+    packet_testing.key('\r');
 
     const auto preset = directory.root / "other-field.json";
-    const PacketCampaignSettings settings{*parse_packet_mutation_recipe("field unavailable 0"), {}};
+    const PacketTestRunSettings settings{*parse_packet_variation_settings("field unavailable 0"), {}};
 
-    require(save_packet_campaign_settings(preset, settings).has_value(), "A preset can be valid independently of the selected packet context.");
+    require(save_packet_test_run_settings(preset, settings).has_value(), "A preset can be valid independently of the selected packet context.");
 
-    experiments.key('l');
-    paste_text(experiments, preset.string());
-    experiments.key('\r');
+    packet_testing.key('l');
+    paste_text(packet_testing, preset.string());
+    packet_testing.key('\r');
 
-    require(experiments.input_active() && experiments.render(36, 160).message.contains("Saved field is unavailable"), "An incompatible preset must retain the preview and input rather than silently substitute another field.");
+    require(packet_testing.input_active() && packet_testing.render(36, 160).message.contains("Saved field is unavailable"), "An incompatible preset must retain the preview and input rather than silently substitute another field.");
 
-    experiments.cancel_input();
-    experiments.close();
+    packet_testing.cancel_input();
+    packet_testing.close();
 
     require(stops == 1, "Closing a local preview must not stop an unrelated experiment on the same connection.");
 }
@@ -315,23 +318,23 @@ void experiment_review_errors_and_ownership() {
 void saved_variant_investigations() {
     Directory directory;
     const auto source = draft();
-    const auto recipe = parse_packet_mutation_recipe("field slotId 0,9");
+    const auto recipe = parse_packet_variation_settings("field slotId 0,9");
 
     require(recipe.has_value(), "The saved variant fixture must have a valid recipe.");
 
-    const auto variants = generate_packet_mutations({source.id, source.source_sequence, source.context, source.packet}, *recipe);
+    const auto variants = generate_packet_variants({source.id, source.source_sequence, source.context, source.packet}, *recipe);
 
     require(variants.has_value(), "The fixture must produce typed candidates and a rejected value.");
 
     const auto file = directory.root / "variants.json";
 
-    require(save_packet_mutations(file, *variants).has_value(), "The existing variant archive format must be saved unchanged.");
+    require(save_packet_variants(file, *variants).has_value(), "The existing variant archive format must be saved unchanged.");
 
     const auto loaded = load_packet_investigation(file);
 
-    require(loaded && std::holds_alternative<PacketMutationBatch>(*loaded), "Saved investigations must dispatch through existing variant validation.");
+    require(loaded && std::holds_alternative<PacketVariantBatch>(*loaded), "Saved investigations must dispatch through existing variant validation.");
 
-    TuiCampaigns runs(directory.root);
+    TuiTestResults runs(directory.root);
 
     runs.open();
 
@@ -392,6 +395,26 @@ void capture_file_selection() {
     require(!captures.busy() && contains_line(test::screen_lines(captures.render(100, 30)), "This capture file is empty"), "Enter must open the selected file asynchronously without any live connection.");
 }
 
+void test_result_directory_states() {
+    Directory directory;
+    const auto folder = directory.root / "results";
+    TuiTestResults runs(folder);
+    runs.open();
+    const auto missing = runs.render(24, 80);
+    require(contains_line(missing.primary.lines, "does not exist") && !contains_line(missing.primary.lines, "No saved results"), "A missing folder cannot be reported as empty.");
+
+    std::filesystem::create_directory(folder);
+    runs.key('l');
+    const auto empty = runs.render(24, 80);
+    require(contains_line(empty.primary.lines, "No saved results") && empty.message.empty(), "Refreshing an accessible empty folder must clear its previous error.");
+
+    const auto file = folder / "file";
+    std::ofstream(file).close();
+    TuiTestResults invalid(file);
+    invalid.open();
+    require(contains_line(invalid.render(24, 80).primary.lines, "Cannot read"), "A regular file must not masquerade as an empty results directory.");
+}
+
 void saved_history_retention_and_missing_payload() {
     Directory directory;
     const auto now = std::filesystem::file_time_type::clock::now();
@@ -402,21 +425,21 @@ void saved_history_retention_and_missing_payload() {
         std::filesystem::last_write_time(file, now - std::chrono::hours(1));
     }
 
-    PacketCampaignSnapshot run;
+    PacketTestRunSnapshot run;
     run.run_id = 8;
     run.session = 7;
     run.batch_id = "missing-payload";
     run.context = draft().context;
-    run.status = PacketCampaignStatus::Stopped;
-    run.cases.push_back({1, PacketCampaignCaseStatus::Skipped, {}, {}});
+    run.status = PacketTestRunStatus::Stopped;
+    run.cases.push_back({1, PacketTestRunCaseStatus::Skipped, {}, {}});
 
     const auto file = directory.root / "campaign-opaque-id-evidence.json";
 
-    require(save_packet_campaign_evidence(file, run).has_value(), "An old result may legitimately have no candidate payload.");
+    require(save_packet_test_run_evidence(file, run).has_value(), "An old result may legitimately have no candidate payload.");
 
     std::filesystem::last_write_time(file, now);
 
-    TuiCampaigns runs(directory.root);
+    TuiTestResults runs(directory.root);
 
     runs.open();
 
@@ -424,8 +447,8 @@ void saved_history_retention_and_missing_payload() {
 
     require(
         page.primary.lines.size() == 128 &&
-        page.primary.lines.front().starts_with("Experiment results | ") &&
-        contains_line(page.secondary.lines, "Candidate payload unavailable"),
+        page.primary.lines.front().starts_with("Test results | ") &&
+        contains_line(page.secondary.lines, "Variant payload unavailable"),
         "A bounded history must retain the newest result, label generated files, and report missing payload honestly."
     );
 
@@ -446,9 +469,10 @@ int main() {
     return m1tmc::test::run([&] {
         script_save_run_and_file_lifecycle();
         script_readiness_and_name_editing();
-        experiment_review_errors_and_ownership();
+        program_review_errors_and_ownership();
         saved_variant_investigations();
         capture_file_selection();
+        test_result_directory_states();
         saved_history_retention_and_missing_payload();
         return 0;
     });

@@ -53,7 +53,7 @@ void arm_hold(Fixture& fixture, PacketDirection direction, std::int32_t identifi
     command.identifier = identifier;
     command.timeout_ms = 1000;
 
-    require(fixture.server.interception_command(fixture.session_number, command).contains("armed"), "A hold must arm only on the selected live connection.");
+    require(fixture.server.interception_command(fixture.session_number, command).contains("enabled"), "A hold must arm only on the selected live connection.");
 }
 
 void test_encrypted_connections_and_workspaces_are_isolated() {

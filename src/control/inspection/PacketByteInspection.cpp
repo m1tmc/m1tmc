@@ -113,13 +113,13 @@ vector<string> interpret_packet_bytes(span<const byte> bytes, bool little_endian
         ostringstream float_value;
         float_value << setprecision(numeric_limits<double>::max_digits10) << bit_cast<float>(bits);
 
+        lines.push_back(community_messages().text("tui.packetbyteinspection.float_value", {{"float", float_value.str()}}));
+
         if (bytes.size() >= 8) {
             const uint64_t double_bits = read_integer_prefix(bytes.first(8), little_endian);
             ostringstream double_value;
             double_value << setprecision(numeric_limits<double>::max_digits10) << bit_cast<double>(double_bits);
-            lines.push_back(community_messages().text("tui.packetbyteinspection.floating_values", {{"float", float_value.str()}, {"double", double_value.str()}}));
-        } else {
-            lines.push_back(community_messages().text("tui.packetbyteinspection.float_value", {{"float", float_value.str()}}));
+            lines.push_back(community_messages().text("tui.packetbyteinspection.floating_values", {{"double", double_value.str()}}));
         }
     }
 

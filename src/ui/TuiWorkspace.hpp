@@ -7,11 +7,11 @@
 #include "ui/TuiPreferences.hpp"
 #include "ui/components/TuiTextInput.hpp"
 #include "ui/terminal/TerminalLogView.hpp"
-#include "ui/workspaces/TuiCampaigns.hpp"
+#include "ui/workspaces/TuiTestResults.hpp"
 #include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiFingerprint.hpp"
 #include "ui/workspaces/TuiInterception.hpp"
-#include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiPacketTesting.hpp"
 #include "ui/workspaces/TuiPacketCatalog.hpp"
 #include "ui/workspaces/TuiRepeater.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
@@ -31,7 +31,7 @@ public:
 
     void set_entities(EntityWorkspaceAccess access);
     void set_fingerprint(FingerprintWorkspaceAccess access);
-    void set_mutations(MutationWorkspaceAccess access, std::filesystem::path script_directory);
+    void set_packet_testing(PacketVariationWorkspaceAccess access, std::filesystem::path script_directory);
     void set_preferences_file(std::filesystem::path file);
     TuiPreferencesAccess preferences_access();
     void cancel_drag();
@@ -59,7 +59,7 @@ private:
         Entities,
         Server,
         Scripts,
-        Campaigns,
+        TestResults,
         Status,
         Logs
     };
@@ -151,8 +151,8 @@ private:
     TuiScripts scripts;
     TuiEntities entities;
     TuiFingerprint fingerprint;
-    TuiMutations mutations;
-    TuiCampaigns campaigns;
+    TuiPacketTesting packet_testing;
+    TuiTestResults test_results;
     TuiByteInspector inspector;
     TerminalLogView log_view;
 

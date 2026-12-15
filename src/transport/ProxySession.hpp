@@ -6,7 +6,7 @@
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "control/DraftWorkspace.hpp"
 #include "control/InterceptionWorkspace.hpp"
-#include "control/MutationWorkspace.hpp"
+#include "control/PacketVariationWorkspace.hpp"
 #include "control/PacketDraftStore.hpp"
 #include "control/PacketHistory.hpp"
 #include "control/PacketInterception.hpp"
@@ -74,9 +74,9 @@ public:
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
     std::expected<void, std::string> change_draft(const DraftCommand& command);
     std::expected<std::uint64_t, std::string> send_draft(std::uint64_t id);
-    std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t draft, const PacketMutationRecipe& recipe);
-    std::expected<std::uint64_t, std::string> stage_mutation(std::string_view batch_id, std::size_t index);
-    std::expected<PacketMutationBatch, std::string> mutation_snapshot(std::string_view batch_id) const;
+    std::expected<PacketVariantBatch, std::string> generate_variants(std::uint64_t draft, const PacketVariationSettings& recipe);
+    std::expected<std::uint64_t, std::string> stage_variant(std::string_view batch_id, std::size_t index);
+    std::expected<PacketVariantBatch, std::string> variant_snapshot(std::string_view batch_id) const;
     std::expected<std::uint64_t, std::string> queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, std::optional<std::uint64_t> replay_of = std::nullopt, std::optional<std::uint64_t> draft_id = std::nullopt);
 
     InterceptionSnapshot interception_snapshot();
@@ -216,7 +216,7 @@ private:
     std::optional<PacketHistory> packet_history;
     std::optional<EntityTracker> entity_tracker;
     PacketDraftStore packet_drafts;
-    MutationWorkspace mutation_workspace;
+    PacketVariationWorkspace variation_workspace;
     std::deque<DraftSendStatus> draft_sends;
 
     Endpoint client_endpoint;

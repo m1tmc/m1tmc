@@ -448,7 +448,7 @@ void test_pane_scrolling_and_boundaries() {
     frame = ui.render(80, 24);
     click(ui, frame, "n New draft");
     frame = ui.render(80, 24);
-    click(ui, frame, "s Send once");
+    click(ui, frame, "s Send custom packet");
     frame = ui.render(80, 24);
     ui.mouse(mouse_at(frame, "[original]", 65));
 

@@ -167,34 +167,34 @@ expected<uint64_t, string> ProxyServer::send_packet_draft(uint64_t number, const
     return sent;
 }
 
-expected<PacketMutationBatch, string> ProxyServer::generate_mutations(uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) {
+expected<PacketVariantBatch, string> ProxyServer::generate_variants(uint64_t number, uint64_t draft, const PacketVariationSettings& recipe) {
     const auto session = active_session(number);
 
     if (!session) {
         return unexpected("Session is no longer active.");
     }
 
-    return session->generate_mutations(draft, recipe);
+    return session->generate_variants(draft, recipe);
 }
 
-expected<uint64_t, string> ProxyServer::stage_mutation(uint64_t number, string_view batch_id, size_t index) {
+expected<uint64_t, string> ProxyServer::stage_variant(uint64_t number, string_view batch_id, size_t index) {
     const auto session = active_session(number);
 
     if (!session) {
         return unexpected("Session is no longer active.");
     }
 
-    return session->stage_mutation(batch_id, index);
+    return session->stage_variant(batch_id, index);
 }
 
-expected<PacketMutationBatch, string> ProxyServer::mutation_snapshot(uint64_t number, string_view batch_id) const {
+expected<PacketVariantBatch, string> ProxyServer::variant_snapshot(uint64_t number, string_view batch_id) const {
     const auto session = active_session(number);
 
     if (!session) {
         return unexpected("Session is no longer active.");
     }
 
-    return session->mutation_snapshot(batch_id);
+    return session->variant_snapshot(batch_id);
 }
 
 InterceptionSnapshot ProxyServer::interception_snapshot(uint64_t number) {
@@ -249,7 +249,7 @@ expected<uint64_t, string> ProxyServer::arm_interception_rule(const SessionSnaps
     const auto session = active_session(binding);
 
     if (!session) {
-        return unexpected("Session or protocol generation changed; rule not armed.");
+        return unexpected("Session or protocol generation changed; rule not enabled.");
     }
 
     return session->arm_interception_rule(packet, direction, timeout_ms, std::move(name), std::move(permission));

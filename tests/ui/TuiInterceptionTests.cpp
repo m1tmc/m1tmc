@@ -98,7 +98,7 @@ struct HeldPacketFixture {
         if (command.action == InterceptionAction::Arm) {
             const auto result = queue.arm(command.direction, command.identifier, command.hold_mode == m1tmc::InterceptionHoldMode::UntilReleased ? std::nullopt : std::optional<milliseconds>{milliseconds(command.timeout_ms)}, command.policy);
 
-            return result ? "One-shot interception armed. Timeout or queue overflow forwards unchanged and disarms." : result.error();
+            return result ? "One-shot interception enabled. Timeout or queue overflow forwards unchanged and disarms." : result.error();
         }
         if (
             command.action == InterceptionAction::Edit ||
@@ -285,7 +285,7 @@ void test_held_editing() {
 
     view.key('f');
 
-    require(contains_line(render_test_page(view.render(24, 120), 120, 24), "FORWARD EDITED"), "Forward confirmation must explicitly identify edited traffic.");
+    require(contains_line(render_test_page(view.render(24, 120), 120, 24), "FORWARD MODIFIED PACKET"), "Forward confirmation must explicitly identify edited traffic.");
     require(fixture.queue.edit_field(42, "slotId=6").has_value(), "External edit fixture must change revision.");
 
     const auto before = fixture.commands.size();
@@ -648,7 +648,7 @@ void test_arm_and_inspect() {
     view.key('a');
     view.key('\n');
 
-    require(view.render(24, 120).message == "One-shot interception armed.", "Repeated rule feedback must stay operational and concise.");
+    require(view.render(24, 120).message == "One-shot interception enabled.", "Repeated rule feedback must stay operational and concise.");
 
     fixture.queue.offer(SELECTED.packet, C2S, 42, {byte{1}, byte{2}}, fixture.now);
     view.refresh(2);
@@ -737,7 +737,7 @@ void test_catalog_target_selection() {
     const auto review = view.render(30, 120);
 
     require(std::any_of(review.actions.begin(), review.actions.end(), [](const auto& action) {
-                return action.label == "Enter Arm once" && action.dangerous;
+                return action.label == "Enter Hold next matching packet" && action.dangerous;
             }),
             "The actual arming action must carry the consequential-action style.");
 
@@ -756,8 +756,8 @@ void test_catalog_target_selection() {
     page = view.render(30, 120);
 
     require(
-        contains_line(page.secondary.lines, "Armed target: s2c") &&
-        contains_line(page.secondary.lines, "Browsing prepares another target") &&
+        contains_line(page.secondary.lines, "Enabled for s2c") &&
+        contains_line(page.secondary.lines, "Browsing leaves the enabled rule unchanged") &&
         fixture.commands.size() == 1,
         "A newly highlighted target must remain distinct from the unchanged armed rule."
     );
@@ -888,7 +888,7 @@ void test_policy_controls() {
 
     view.key('P');
 
-    require(contains_line(view.render(30, 120).secondary.lines, "Preserve packet order"), "The policy control must offer ordered interception independently of duration.");
+    require(contains_line(view.render(30, 120).secondary.lines, "Hold in order"), "The policy control must offer ordered interception independently of duration.");
 
     view.key('a');
     view.key('\r');
@@ -901,7 +901,7 @@ void test_policy_controls() {
 
     require(
         fixture.queue.policy() == m1tmc::InterceptionPolicy::PreserveOrder &&
-        contains_line(page.status, "Preserve packet order") &&
+        contains_line(page.status, "Hold in order") &&
         contains_line(page.secondary.lines, "Hold selected packet only"),
         "Changing a prepared policy must not alter the active rule."
     );
@@ -1049,7 +1049,7 @@ void test_unchanged_local_payload() {
 
     const auto page = view.render(30, 120);
 
-    require(std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.label == "f Forward unchanged"; }), "Saving identical bytes must not claim that the held payload was modified.");
+    require(std::any_of(page.actions.begin(), page.actions.end(), [](const auto& action) { return action.label == "f Forward original"; }), "Saving identical bytes must not claim that the held payload was modified.");
 
     view.key('f');
 

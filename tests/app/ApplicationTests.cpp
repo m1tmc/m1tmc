@@ -212,7 +212,7 @@ void test_session_ownership() {
 
     require(!server.packet_snapshot(number, 1), "Closed sessions must no longer supply packet bytes.");
     require(closed_sessions == vector<uint64_t>{number}, "An observer installed after accept must receive session closure exactly once.");
-    require(!server.mutation_snapshot(number, "batch"), "Closed sessions must not supply executable mutation batches.");
+    require(!server.variant_snapshot(number, "batch"), "Closed sessions must not supply executable mutation batches.");
 
     const auto draft_send = server.send_draft(number, 1);
 

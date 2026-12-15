@@ -633,7 +633,7 @@ void test_packet_byte_mouse_navigation() {
     ui.mouse(byte_click, 2);
     frame = ui.render(120, 40, 2);
 
-    require(contains_line(screen_lines(frame), "Payload offset 1") && contains_line(screen_lines(frame), "selected 1/1"), "Mouse byte selection must account for the application header and select the clicked payload byte.");
+    require(contains_line(screen_lines(frame), "Payload offset 1") && contains_line(screen_lines(frame), "selected 1 of 1 B"), "Mouse byte selection must account for the application header and select the clicked payload byte.");
 
     fixture.history.record(packet(3, 9));
     ui.refresh();

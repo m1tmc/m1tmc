@@ -115,7 +115,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         workspace_refresh = {};
         workspace->set_entities(entities);
         workspace->set_fingerprint(fingerprints);
-        workspace->set_mutations(mutations, script_directory);
+        workspace->set_packet_testing(packet_testing, script_directory);
     }
 
     void read() {
@@ -446,13 +446,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             return true;
         }
 
+        const bool resized = !entering && (size.columns != last_columns || size.rows != last_rows);
         const bool hide_caret = last_caret.has_value() && !caret;
         last_frame = contents;
         last_caret = caret;
         last_columns = size.columns;
         last_rows = size.rows;
 
-        contents.insert(0, "\x1b[?25l");
+        contents.insert(0, resized ? "\x1b[?25l\x1b[2J" : "\x1b[?25l");
 
         if (caret) {
             contents += "\x1b[5 q\x1b[" + to_string(caret->row + 1) + ';' + to_string(caret->column + 1) + "H\x1b[?25h";
@@ -497,7 +498,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
     EntityWorkspaceAccess entities;
     FingerprintWorkspaceAccess fingerprints;
-    MutationWorkspaceAccess mutations;
+    PacketVariationWorkspaceAccess packet_testing;
     std::filesystem::path script_directory;
     unique_ptr<TuiWorkspace> workspace;
     unique_ptr<TuiConnection> connection;
@@ -580,12 +581,12 @@ void TerminalUi::set_fingerprint_workspace(FingerprintWorkspaceAccess access) {
     }
 }
 
-void TerminalUi::set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory) {
-    state->mutations = access;
+void TerminalUi::set_packet_testing(PacketVariationWorkspaceAccess access, std::filesystem::path script_directory) {
+    state->packet_testing = access;
     state->script_directory = script_directory;
 
     if (state->workspace) {
-        state->workspace->set_mutations(std::move(access), std::move(script_directory));
+        state->workspace->set_packet_testing(std::move(access), std::move(script_directory));
     }
 }
 

@@ -2,10 +2,10 @@
 
 #include "TestSupport.hpp"
 #include "ui/TuiTestSupport.hpp"
-#include "control/ExperimentScript.hpp"
+#include "control/Program.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "ui/workspaces/CaptureBrowser.hpp"
-#include "ui/workspaces/TuiCampaigns.hpp"
+#include "ui/workspaces/TuiTestResults.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
 #include "ui/components/TuiDocumentEditor.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
@@ -32,7 +32,7 @@ using m1tmc::tui_character_column;
 using m1tmc::tui_next_character;
 using m1tmc::tui_previous_character;
 using m1tmc::tui_text_tail;
-using m1tmc::TuiCampaigns;
+using m1tmc::TuiTestResults;
 using m1tmc::TuiConnection;
 using m1tmc::TuiDocumentEditor;
 using m1tmc::TuiScripts;
@@ -290,6 +290,9 @@ void test_newlines_controls_and_display() {
     const auto wrapped = wrap_terminal_lines("é狐😀z", 3);
 
     require(wrapped == vector<string>{"é狐", "😀z"}, "Wrapping must honor wide characters and terminal cell boundaries.");
+    require(m1tmc::tui_input_prompt("X ", "abcdé狐😀", 0, 7) == "X _abcd", "Home must reveal the beginning of a long prompt.");
+    require(m1tmc::tui_input_prompt("X ", "abcdé狐😀", 9, 7) == "X 狐_😀", "A cursor between wide characters must stay visible.");
+    require(m1tmc::tui_input_prompt("X ", "abcdé狐😀", 13, 7) == "X 狐😀_", "End must expose the full trailing glyphs.");
     require(tui_text_tail("abé狐😀", 4) == "狐😀", "Long prompts must expose their tail without cutting a multibyte character.");
     require(tui_previous_character("é狐😀", 9) == 5 && tui_next_character("é狐😀", 2) == 5, "Cursor movement must use full UTF-8 character boundaries.");
     require(tui_character_at_column("é狐😀", 2) == 2 && tui_character_column("é狐😀", 5) == 3, "Vertical movement must land before a wide character when the target column is inside it.");
@@ -831,21 +834,21 @@ void test_unicode_paths_and_live_filters() {
     const auto unicode_directory = directory.root / "captures-é-狐😀";
     std::filesystem::create_directory(unicode_directory);
 
-    TuiCampaigns campaigns;
-    campaigns.open();
-    campaigns.key('D');
-    campaigns.key(21);
+    TuiTestResults test_results;
+    test_results.open();
+    test_results.key('D');
+    test_results.key(21);
 
-    m1tmc::test::paste_text(campaigns, unicode_directory.string());
+    m1tmc::test::paste_text(test_results, unicode_directory.string());
 
-    campaigns.paste('\n');
-    campaigns.key('\r');
+    test_results.paste('\n');
+    test_results.key('\r');
 
-    require(!campaigns.input_active() && campaigns.render(24, 120).status.front().contains(unicode_directory.filename().string()), "Saved-run browsing must open Unicode paths without appending clipboard line endings.");
+    require(!test_results.input_active() && test_results.render(24, 120).status.front().contains(unicode_directory.filename().string()), "Saved-run browsing must open Unicode paths without appending clipboard line endings.");
 
-    campaigns.key('i');
+    test_results.key('i');
 
-    require(campaigns.render(24, 120).secondary.lines.front() == "Directory: " + unicode_directory.string(), "Technical details must preserve the exact Unicode directory after pasting.");
+    require(test_results.render(24, 120).secondary.lines.front() == "Directory: " + unicode_directory.string(), "Technical details must preserve the exact Unicode directory after pasting.");
 
     m1tmc::TerminalLog logs;
     m1tmc::TuiWorkspace workspace({}, {}, {}, {}, {}, {}, logs);

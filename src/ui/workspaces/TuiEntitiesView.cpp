@@ -433,7 +433,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
         string empty = community_messages().text("tui.entities.no_entities_observed_yet");
 
         if (!session) {
-            empty = community_messages().text("tui.entities.no_minecraft_connection_selected");
+            empty = community_messages().text("tui.entities.no_minecraft_connection_selected_entity_snapshots_were_cleared");
         } else if (!enabled) {
             empty = community_messages().text("tui.entities.entity_tracking_unavailable");
         } else if (history_id) {
@@ -463,7 +463,9 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
     } else if (session) {
         page.secondary.lines = {community_messages().text("tui.entities.entity_tracking_unavailable_for_this_session")};
     } else {
-        page.secondary.lines = {community_messages().text("tui.entities.no_minecraft_connection_selected_entity_snapshots_were_cleared")};
+        page.secondary = {};
+        page.primary.compact = true;
+        page.resizable = false;
     }
 
     for (const auto& line : page.secondary.lines) {
@@ -471,7 +473,7 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
         page.secondary.styles.push_back(separator == string::npos ? vector<TuiStyledRange>{} : vector<TuiStyledRange>{{0, separator, TuiTone::Muted}});
     }
 
-    if (technical_details) {
+    if (technical_details && session) {
         page.secondary.lines.push_back(community_messages().text("tui.entities.skipped_packets_partial_id_references_profiles_evicted", {{"stats_skipped_packets", to_string(stats.skipped_packets)}, {"stats_partial_references", to_string(stats.partial_references)}, {"stats_evicted_profiles", to_string(stats.evicted_profiles)}}));
         page.secondary.lines.push_back(community_messages().text("tui.entities.retained_lifetimes_events_evicted", {{"stats_entities", to_string(stats.entities)}, {"stats_history", to_string(stats.history)}, {"stats_evicted_entities", to_string(stats.evicted_entities)}, {"stats_evicted_history", to_string(stats.evicted_history)}}));
     }
@@ -518,7 +520,11 @@ TuiPage TuiEntities::render(size_t rows, size_t columns, const TuiPaneSize& byte
         });
     }
 
-    if (!history_id && !packet_view && !input_active()) {
+    if (!session) {
+        page.status.clear();
+        page.shortcuts.clear();
+        std::erase_if(page.actions, [](const TuiAction& action) { return !action.enabled; });
+    } else if (!history_id && !packet_view && !input_active()) {
         page.sections = {
             {community_messages().text("tui.entities.i_id"), 'i', true, sort == Sort::Id},
             {community_messages().text("tui.entities.t_name_type"), 't', true, sort == Sort::Name},

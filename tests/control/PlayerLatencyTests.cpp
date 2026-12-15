@@ -2,7 +2,7 @@
 
 #include "TestSupport.hpp"
 #include "codec/VarInt.hpp"
-#include "control/ExperimentValue.hpp"
+#include "control/ProgramValue.hpp"
 #include "research/EntityTracker.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 
@@ -135,7 +135,7 @@ void failures_and_typed_values() {
     tracker.record(spawn(1));
     tracker.record(latency(2, 0));
     auto record = current(tracker);
-    auto typed = m1tmc::experiment_entity_value(record);
+    auto typed = m1tmc::program_entity_value(record);
 
     require(
         typed &&
@@ -157,7 +157,7 @@ void failures_and_typed_values() {
 
     require(record.player_latency && record.player_latency->stale, "Malformed updates must invalidate prior latency freshness.");
 
-    typed = m1tmc::experiment_entity_value(record);
+    typed = m1tmc::program_entity_value(record);
 
     require(
         typed &&

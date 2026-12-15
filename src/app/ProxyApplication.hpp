@@ -36,7 +36,7 @@ private:
 
     boost::asio::steady_timer program_timer{context};
     std::string program;
-    ExperimentInputs arguments;
+    ProgramInputs arguments;
     ProtocolState program_state = ProtocolState::Play;
     bool observation_program = false;
     std::uint64_t program_run = 0;

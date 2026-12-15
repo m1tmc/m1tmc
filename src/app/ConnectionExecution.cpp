@@ -26,7 +26,7 @@ constexpr std::size_t MAXIMUM_SCRIPT_TRACE_CHARACTERS = 1024;
 
 }
 
-void ConnectionService::start_experiments() {
+void ConnectionService::initialize_runners() {
     const auto read_session = [this](uint64_t number) -> optional<SessionSnapshot> {
         if (proxy) {
             for (const auto& session : proxy->session_snapshots()) {
@@ -39,7 +39,7 @@ void ConnectionService::start_experiments() {
         return {};
     };
 
-    if (!experiment) {
+    if (!program_runner) {
         const auto send_packet = [this](uint64_t session, const MinecraftPacket& packet, PacketDirection direction) -> expected<uint64_t, string> {
             return proxy ? proxy->script_send(session, packet, direction) : unexpected("Proxy stopped.");
         };
@@ -78,7 +78,7 @@ void ConnectionService::start_experiments() {
             return entity_snapshot(session, filter, false, 2);
         };
 
-        experiment = make_unique<ExperimentRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay, select_entities);
+        program_runner = make_unique<ProgramRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay, select_entities);
     }
 
     if (!proxy) {
@@ -91,25 +91,25 @@ void ConnectionService::start_experiments() {
                 SynchronizedOutput(cout) << "[Session " << number << "] " << line << '\n';
             };
 
-            observers.emplace(number, make_unique<ExperimentRunner>(context, ExperimentRunner::Send{}, report,
-                ExperimentRunner::Replace{}, ExperimentRunner::CancelReplacement{}, read_session));
+            observers.emplace(number, make_unique<ProgramRunner>(context, ProgramRunner::Send{}, report,
+                ProgramRunner::Replace{}, ProgramRunner::CancelReplacement{}, read_session));
         }
     }
 
     configure_block_observer();
     ProxyServer* server = proxy.get();
-    campaign_replay_source = true;
-    retained_campaign = {};
+    test_run_replay_source = true;
+    retained_test_run = {};
 
     const auto send_case = [this, server](uint64_t session, const MinecraftPacket& packet, PacketDirection direction, uint64_t source_sequence) {
-        const auto replay_sequence = campaign_replay_source && source_sequence ? optional<uint64_t>(source_sequence) : std::nullopt;
+        const auto replay_sequence = test_run_replay_source && source_sequence ? optional<uint64_t>(source_sequence) : std::nullopt;
 
         return server->script_send(session, packet, direction, replay_sequence);
     };
-    campaign = make_unique<PacketCampaignRunner>(context, send_case, read_session);
+    test_run = make_unique<PacketTestRunRunner>(context, send_case, read_session);
 
     const auto generation = startup_generation;
-    proxy->set_packet_observer([this, generation, script = experiment->observer(), cases = campaign->observer()](uint64_t number, const PlayPacketEvent& event) {
+    proxy->set_packet_observer([this, generation, script = program_runner->observer(), cases = test_run->observer()](uint64_t number, const PlayPacketEvent& event) {
         if (generation != startup_generation) {
             return;
         }
@@ -124,7 +124,7 @@ void ConnectionService::start_experiments() {
         }
     });
 
-    proxy->set_session_closed_observer([this, generation, script = experiment->closed_observer(), cases = campaign->closed_observer()](uint64_t number) {
+    proxy->set_session_closed_observer([this, generation, script = program_runner->closed_observer(), cases = test_run->closed_observer()](uint64_t number) {
         if (generation == startup_generation) {
             script(number);
             cases(number);
@@ -136,26 +136,26 @@ void ConnectionService::start_experiments() {
     });
 }
 
-expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& inputs) {
+expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std::string_view source, const ProgramEventInvocation* event, ExecutionPermission permission, const ProgramInputs& inputs) {
     if (!number) {
-        const auto parsed = parse_experiment_script(source);
+        const auto parsed = parse_program(source);
 
         if (!parsed) {
             return unexpected(parsed.error());
         }
 
-        if (event || experiment_requires_session(*parsed) || experiment_inputs_require_session(inputs)) {
+        if (event || program_requires_session(*parsed) || program_inputs_require_session(inputs)) {
             return unexpected("This workflow requires a compatible Minecraft connection.");
         }
 
-        if (!experiment) {
-            start_experiments();
+        if (!program_runner) {
+            initialize_runners();
         }
 
         return accept_script({0, ProtocolState::Play, parsed->protocol_version, false, false}, source, event, std::move(permission), inputs);
     }
 
-    if (!proxy || !experiment) {
+    if (!proxy || !program_runner) {
         return unexpected("Start the proxy before running a network workflow.");
     }
 
@@ -168,11 +168,11 @@ expected<uint64_t, string> ConnectionService::start_script(uint64_t number, std:
     return unexpected("Connection is no longer active.");
 }
 
-expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission, const ExperimentInputs& inputs) {
-    const auto current_campaign = campaign_snapshot();
+expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapshot& session, std::string_view source, const ProgramEventInvocation* event, ExecutionPermission permission, const ProgramInputs& inputs) {
+    const auto current_test_run = test_run_snapshot();
 
-    if (current_campaign.status == PacketCampaignStatus::Running || current_campaign.status == PacketCampaignStatus::Stopping) {
-        return unexpected("Stop the active campaign and wait for its queued write before starting a Script or Workflow run.");
+    if (current_test_run.status == PacketTestRunStatus::Running || current_test_run.status == PacketTestRunStatus::Stopping) {
+        return unexpected("Stop the active test run and wait for its queued write before starting a script or workflow.");
     }
 
     bool eligible = session.protocol.has_value();
@@ -195,9 +195,9 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
         program_access = std::move(*access);
     }
 
-    const auto before = experiment->snapshot().run_id;
-    const auto result = experiment->run(session.number, *session.protocol, source, event, std::move(permission), inputs, program_access);
-    const auto after = experiment->snapshot();
+    const auto before = program_runner->snapshot().run_id;
+    const auto result = program_runner->run(session.number, *session.protocol, source, event, std::move(permission), inputs, program_access);
+    const auto after = program_runner->snapshot();
 
     if (after.run_id == before) {
         return unexpected(result);
@@ -210,23 +210,23 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
 }
 
 string ConnectionService::stop_script(uint64_t run_id) {
-    if (!experiment || !experiment->snapshot().active()) {
+    if (!program_runner || !program_runner->snapshot().active()) {
         return "No script is running.";
     }
 
-    if (run_id && experiment->snapshot().run_id != run_id) {
+    if (run_id && program_runner->snapshot().run_id != run_id) {
         return "Run no longer matches. The current script was not stopped.";
     }
 
-    const auto message = experiment->stop();
+    const auto message = program_runner->stop();
     record_script_trace(message);
 
     return message;
 }
 
-ExperimentSnapshot ConnectionService::script_snapshot() const {
-    if (experiment && experiment->snapshot().run_id) {
-        return experiment->snapshot();
+ProgramSnapshot ConnectionService::script_snapshot() const {
+    if (program_runner && program_runner->snapshot().run_id) {
+        return program_runner->snapshot();
     }
 
     return {};
@@ -239,21 +239,21 @@ void ConnectionService::record_script_trace(const string& line) {
 
     script_trace.push_back(line.substr(0, MAXIMUM_SCRIPT_TRACE_CHARACTERS));
 
-    const auto phase = experiment ? experiment->phase() : ExperimentPhase::Idle;
-    const bool failed = phase == ExperimentPhase::Failed || phase == ExperimentPhase::TimedOut;
-    SynchronizedOutput(cout) << (failed ? "[ERROR] [Experiment] " : "[INFO] [Experiment] ") << line << '\n';
+    const auto phase = program_runner ? program_runner->phase() : ProgramPhase::Idle;
+    const bool failed = phase == ProgramPhase::Failed || phase == ProgramPhase::TimedOut;
+    SynchronizedOutput(cout) << (failed ? "[ERROR] [Program] " : "[INFO] [Program] ") << line << '\n';
 }
 
 expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
     if (!proxy) {
-        return unexpected("Proxy stopped; rule not armed.");
+        return unexpected("Proxy stopped; rule not enabled.");
     }
 
-    const auto parsed = parse_experiment_script(source);
+    const auto parsed = parse_program(source);
 
     if (!parsed ||
         parsed->steps.size() != 1 ||
-        parsed->steps.front().action != ExperimentAction::Replace ||
+        parsed->steps.front().action != ProgramAction::Replace ||
         !parsed->steps.front().input ||
         binding.protocol != parsed->protocol_version) {
         return unexpected(parsed ? "Expected one native interception rule matching the session protocol." : parsed.error());
@@ -282,9 +282,9 @@ vector<PacketReplacementSnapshot> ConnectionService::interception_rules(uint64_t
     return proxy ? proxy->interception_rules(session) : vector<PacketReplacementSnapshot>{};
 }
 
-expected<uint64_t, string> ConnectionService::start_campaign(const SessionSnapshot& binding, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission) {
-    if (!proxy || !campaign || !permission || !permission->load()) {
-        return unexpected("Campaign requires an active proxy and explicit execution approval.");
+expected<uint64_t, string> ConnectionService::start_test_run(const SessionSnapshot& binding, const PacketVariantBatch& batch, const PacketTestRunOptions& options, ExecutionPermission permission) {
+    if (!proxy || !test_run || !permission || !permission->load()) {
+        return unexpected("A test run requires an active proxy and explicit execution approval.");
     }
 
     const auto sessions = session_snapshots();
@@ -298,41 +298,41 @@ expected<uint64_t, string> ConnectionService::start_campaign(const SessionSnapsh
     });
 
     if (current == sessions.end()) {
-        return unexpected("The approved campaign connection or protocol generation is no longer current.");
+        return unexpected("The approved test connection or protocol generation is no longer current.");
     }
 
-    return accept_campaign(binding.number, batch, options, std::move(permission), false);
+    return accept_test_run(binding.number, batch, options, std::move(permission), false);
 }
 
-expected<uint64_t, string> ConnectionService::accept_campaign(uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission, bool replay_source) {
-    if (!campaign) {
-        return unexpected("Start the proxy before running a campaign.");
+expected<uint64_t, string> ConnectionService::accept_test_run(uint64_t session, const PacketVariantBatch& batch, const PacketTestRunOptions& options, ExecutionPermission permission, bool replay_source) {
+    if (!test_run) {
+        return unexpected("Start the connection before running a test.");
     }
 
     if (script_snapshot().active()) {
-        return unexpected("Stop the active Script or Workflow run before starting a campaign.");
+        return unexpected("Stop the active script or workflow before starting a test.");
     }
 
-    const auto started = campaign->start(session, batch, options, std::move(permission));
+    const auto started = test_run->start(session, batch, options, std::move(permission));
 
     if (!started) {
         return unexpected(started.error());
     }
 
-    campaign_replay_source = replay_source;
-    return campaign->snapshot().run_id;
+    test_run_replay_source = replay_source;
+    return test_run->snapshot().run_id;
 }
 
-string ConnectionService::stop_campaign(uint64_t run_id) {
-    if (!campaign || !run_id || campaign->snapshot().run_id != run_id) {
-        return "The requested campaign is no longer active.";
+string ConnectionService::stop_test_run(uint64_t run_id) {
+    if (!test_run || !run_id || test_run->snapshot().run_id != run_id) {
+        return "The requested test run is no longer active.";
     }
 
-    return campaign->stop();
+    return test_run->stop();
 }
 
-PacketCampaignSnapshot ConnectionService::campaign_snapshot() const {
-    return campaign ? campaign->snapshot() : retained_campaign;
+PacketTestRunSnapshot ConnectionService::test_run_snapshot() const {
+    return test_run ? test_run->snapshot() : retained_test_run;
 }
 
 }

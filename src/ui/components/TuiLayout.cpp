@@ -87,7 +87,6 @@ std::string tui_timestamp(std::int64_t unix_us, bool include_date) {
 namespace {
 
 constexpr size_t PANEL_BORDER_ROWS = 2;
-constexpr size_t PANEL_BORDER_COLUMNS = 2;
 constexpr int MOUSE_BUTTON_MASK = 0x03;
 constexpr int MOUSE_SHIFT_FLAG = 0x04;
 constexpr int MOUSE_META_FLAG = 0x08;
@@ -517,6 +516,12 @@ TuiTextCursor tui_editor_panel(TuiPanel& panel, string_view text, size_t cursor,
         first_column = column;
     } else if (column - first_column >= columns) {
         first_column = column - columns + 1;
+    }
+
+    if (first_column) {
+        const auto line = text.substr(begin, text.find('\n', begin) - begin);
+        const auto width = tui_character_column(line, line.size());
+        first_column = std::min(first_column, width >= columns ? width - columns + 1 : size_t{0});
     }
 
     panel.lines.clear();

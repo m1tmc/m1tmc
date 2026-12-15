@@ -324,7 +324,7 @@ void test_shutdown_with_pending_writes() {
 int main() {
     using namespace m1tmc::test::stream;
 
-    test_encrypted_campaign();
+    test_encrypted_test_run();
     test_raw_relay_bidirectional();
     test_status_passthrough();
     test_encrypted_stream_and_interception();

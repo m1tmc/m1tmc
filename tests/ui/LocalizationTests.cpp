@@ -24,8 +24,8 @@ void test_localization() {
 
     require(english.language() == "en", "English must be the default.");
     require(english.text("tui.no_client") == "No client connected", "Default wording must remain unchanged.");
-    require(english.text("tui.clients", {}, 1) == "LISTENING | 1 client connected", "English singular must use one.");
-    require(english.text("tui.clients", {}, 0) == "LISTENING | 0 clients connected", "English zero must use other.");
+    require(english.text("tui.clients", {}, 1) == "1 client connected", "English singular must use one.");
+    require(english.text("tui.clients", {}, 0) == "0 clients connected", "English zero must use other.");
     require(english.text("cli.start_failed", {{"reason", "世界 {reason}"}}) == "m1tmc could not start: 世界 {reason}", "Unicode parameters must be inserted once without recursive expansion.");
     require(english.text("cli.start_failed") == "m1tmc could not start: {reason}", "Missing arguments must remain visible.");
     require(english.text("unknown.key") == "unknown.key", "Unknown keys must remain identifiable.");

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "control/TemporalHistory.hpp"
-#include "control/ExperimentEvents.hpp"
+#include "control/ProgramEvents.hpp"
 
 namespace m1tmc {
 
@@ -10,21 +10,21 @@ public:
     using Evaluate = std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&, const std::string&)>;
 
     ~ProgramOperations();
-    std::expected<void, std::string> start(const ExperimentScript& script, std::string_view source, const ProgramAccess& access, std::uint64_t session);
-    void event(const ExperimentEvents::Pending& item, const ExperimentHandler& handler, const nlohmann::json& value);
-    nlohmann::json observe(const ExperimentStep& step, const Evaluate& evaluate);
-    std::expected<std::string, std::string> output(const ExperimentStep& step, const Evaluate& evaluate);
-    void stop(bool cancel, const ExperimentEvents* events = nullptr);
+    std::expected<void, std::string> start(const Program& script, std::string_view source, const ProgramAccess& access, std::uint64_t session);
+    void event(const ProgramEvents::Pending& item, const ProgramHandler& handler, const nlohmann::json& value);
+    nlohmann::json observe(const ProgramStep& step, const Evaluate& evaluate);
+    std::expected<std::string, std::string> output(const ProgramStep& step, const Evaluate& evaluate);
+    void stop(bool cancel, const ProgramEvents* events = nullptr);
     void wait_for_outputs();
     bool pending() const;
     bool authorized() const;
-    void snapshot(ExperimentSnapshot& snapshot) const;
+    void snapshot(ProgramSnapshot& snapshot) const;
     std::unique_ptr<ProgramStorage> storage;
 
 private:
     std::string node(std::size_t line) const;
-    nlohmann::json evidence(const ExperimentStep& step, const nlohmann::json& row, const std::string& warning);
-    std::expected<void, std::string> insert(const ExperimentStep& step, const Evaluate& evaluate);
+    nlohmann::json evidence(const ProgramStep& step, const nlohmann::json& row, const std::string& warning);
+    std::expected<void, std::string> insert(const ProgramStep& step, const Evaluate& evaluate);
 
     DatasetDefinitions datasets;
     WebhookRequirements webhooks;

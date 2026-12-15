@@ -186,7 +186,12 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
                 page.secondary.lines.push_back(label + " (" + number + ")");
             }
 
-            page.secondary.lines.push_back(packet_field_value_type(*field.encoding) == "boolean" ? community_messages().text("tui.interception.values_true_or_false") : community_messages().text("tui.interception.strings_need_no_quotes"));
+            const auto type = packet_field_value_type(*field.encoding);
+            if (type == "boolean") {
+                page.secondary.lines.push_back(community_messages().text("tui.interception.values_true_or_false"));
+            } else if (type == "string") {
+                page.secondary.lines.push_back(community_messages().text("tui.interception.strings_need_no_quotes"));
+            }
         } else {
             page.secondary.lines.push_back(community_messages().text("tui.interception.structural_or_unsupported_encoding_use_raw_hex_editing"));
         }
@@ -290,6 +295,7 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
         }
 
         if (!browser_protocol) {
+            page.primary.title = community_messages().text("tui.help.one_shot_interception");
             page.primary.lines = {community_messages().text("tui.interception.select_a_connection_with_a_known_protocol_to_browse")};
             page.primary.selected.reset();
             page.primary.selectable = false;
@@ -321,6 +327,17 @@ TuiPage TuiInterception::render(size_t rows, size_t columns) const {
                 {community_messages().text("tui.interception.a_manual_rule"), 'a', configure},
                 {community_messages().text("tui.interception.x_disable"), 'x', workspace.ready && workspace.armed}
             };
+        }
+
+        if (!session && !browser_protocol && !workspace.armed && !input_active()) {
+            page.primary.compact = true;
+            page.secondary = {};
+            page.status.clear();
+            page.status_tones.clear();
+            page.shortcuts.clear();
+            page.resizable = false;
+            page.action_focus_hint = false;
+            std::erase_if(page.actions, [](const TuiAction& action) { return !action.enabled; });
         }
 
         if (searching) {

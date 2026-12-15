@@ -50,7 +50,7 @@ vector<string> TuiWorkspace::help_lines() const {
 vector<string> TuiWorkspace::help_reference(bool workflow_only) const {
     vector<string> lines;
 
-    if (mutations.visible && !byte_inspector_visible()) {
+    if (packet_testing.visible && !byte_inspector_visible()) {
         lines.insert(lines.end(), {
             community_messages().text("tui.help.packet_experiments"),
             community_messages().text("tui.help.m_in_repeater_prepares_an_experiment_from_the_current"),
@@ -229,7 +229,7 @@ vector<string> TuiWorkspace::help_reference(bool workflow_only) const {
                     community_messages().text("tui.help.not_observed_in_a_sample_does_not_prove_absence")
                 });
                 break;
-            case Page::Campaigns:
+            case Page::TestResults:
                 lines.insert(lines.end(), {
                     community_messages().text("tui.help.saved_experiment_results"),
                     community_messages().text("tui.help.enter_open_file_o_open_path_d_directory_l"),

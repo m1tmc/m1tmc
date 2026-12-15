@@ -121,7 +121,7 @@ vector<string> TuiModel::connection_status() const {
             lines.push_back(community_messages().text("tui.model.connection_of_session_tab_chooses_another_connection", {{"sessions_data", to_string(static_cast<size_t>(current - sessions.data()) + 1)}, {"sessions_count", to_string(sessions.size())}, {"current_number", to_string(current->number)}}));
         }
     } else {
-        lines.push_back( sessions.empty() ? community_messages().text("tui.model.no_active_connection_join_minecraft_through_the_proxy") : community_messages().text("tui.model.choose_a_connection_with_tab_before_using_packet_actions"));
+        lines.push_back(sessions.empty() ? community_messages().text("tui.model.no_active_connection_join_minecraft_through_the_proxy") : community_messages().text("tui.model.choose_a_connection_with_tab_before_using_packet_actions"));
     }
 
     return lines;
@@ -236,7 +236,7 @@ TuiPanel TuiModel::packet_details() const {
         const auto* current = session ? find_session(*session) : nullptr;
 
         if (!current) {
-            panel.lines = sessions.empty() ? vector<string>{community_messages().text("tui.model.no_connection_selected"), community_messages().text("tui.model.start_on_home_then_connect_minecraft_to_the_join")}
+            panel.lines = sessions.empty() ? vector<string>{community_messages().text("tui.model.start_on_home_then_connect_minecraft_to_the_join")}
                                           : vector<string>{community_messages().text("tui.model.choose_a_connection_with_tab"), community_messages().text("tui.model.packet_actions_use_only_the_chosen_connection")};
 
             return panel;
@@ -574,7 +574,10 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
         page.title += community_messages().text("tui.model.display_filters");
     }
 
-    page.status = connection_status();
+    if (!sessions.empty()) {
+        page.status = connection_status();
+    }
+
     const auto* current = session ? find_session(*session) : nullptr;
     page.status_tones.resize(page.status.size(), TuiTone::Muted);
 
@@ -666,6 +669,19 @@ TuiPage TuiModel::render(size_t columns, size_t rows) const {
 
     page.stacked = columns < 110;
     page.primary_columns = columns * 55 / 100;
+
+    if (sessions.empty() && !filters_visible && history.entries.empty()) {
+        page.primary.heading.clear();
+        page.primary.title = community_messages().text("tui.model.no_active_minecraft_connection");
+        page.primary.lines = packet_details().lines;
+        page.primary.wrap = true;
+        page.primary.compact = true;
+        page.resizable = false;
+        page.stacked = false;
+        page.message = message;
+        page.actions = {{community_messages().text("tui.model.ctrl_f_filters"), TERMINAL_KEY_FILTERS}};
+        return page;
+    }
 
     if (filters_visible) {
         page.secondary.lines = filter_details();

@@ -4,8 +4,8 @@
 
 #include "ui/localization/Localization.hpp"
 
-#include "control/ExperimentEvents.hpp"
-#include "control/ExperimentScript.hpp"
+#include "control/ProgramEvents.hpp"
+#include "control/Program.hpp"
 #include "platform/Files.hpp"
 #include "ui/components/TuiLayout.hpp"
 
@@ -98,13 +98,15 @@ void TuiScripts::cancel_input() {
     input.clear();
     name_input.reset();
     message_error = false;
-    message = text != saved ? community_messages().text("tui.scripts.unsaved_buffer_retained_save_before_running") : community_messages().text("tui.scripts.cancelled");
+    message.clear();
+    run_blocked = false;
 }
 
 void TuiScripts::key(unsigned char value) {
+    run_blocked = false;
     if (binding_inputs) {
         if (value == '\r' || value == '\n') {
-            const auto values = parse_experiment_inputs(input);
+            const auto values = parse_program_inputs(input);
 
             if (!values || !name_input.ready()) {
                 message = !name_input.ready() ? name_input.error() : values.error();
@@ -228,11 +230,15 @@ void TuiScripts::key(unsigned char value) {
             name_cursor = input.size();
             break;
         case 'f':
+            message.clear();
+            message_error = false;
             file_view = !file_view;
             trace_view = false;
             refresh_files();
             break;
         case 't':
+            message.clear();
+            message_error = false;
             trace_view = !trace_view;
             file_view = false;
             trace_offset = 0;
@@ -243,7 +249,10 @@ void TuiScripts::key(unsigned char value) {
         case 'v':
             if (access.check) {
                 message = access.check(text);
-                message_error = !parse_experiment_script(text);
+                message_error = !analyze();
+                if (message_error && !file_view && !trace_view) {
+                    message.clear();
+                }
             }
 
             break;
@@ -270,7 +279,7 @@ void TuiScripts::key(unsigned char value) {
                 const bool active = access.snapshot && access.snapshot().active();
                 message = access.stop();
 
-                if (active && access.snapshot().phase == ExperimentPhase::Stopped) {
+                if (active && access.snapshot().phase == ProgramPhase::Stopped) {
                     message.clear();
                 }
             }
@@ -294,12 +303,18 @@ void TuiScripts::key(unsigned char value) {
 
 void TuiScripts::paste(unsigned char value) {
     if (naming || binding_inputs) {
+        if (message_error && name_input.ready()) {
+            message.clear();
+            message_error = false;
+        }
+
         const auto limit = binding_inputs ? MAXIMUM_SCRIPT_INPUT_BYTES : MAXIMUM_SCRIPT_NAME_CHARACTERS;
         const auto lines = binding_inputs ? TuiTextLines::Whitespace : TuiTextLines::Single;
         name_input.insert(input, name_cursor, value, limit, lines);
 
         if (name_input.failed()) {
             message = name_input.error();
+            message_error = true;
         }
     } else if (editing && !discarding) {
         insert(value);
@@ -319,6 +334,14 @@ void TuiScripts::escape(string_view sequence) {
     if (!editing) {
         if (const auto amount = terminal_vertical_step(sequence)) {
             navigate(*amount);
+        } else if (!file_view && !trace_view) {
+            if (sequence == "\x1b[D" && cursor > tui_line_start(text, cursor)) {
+                cursor = tui_previous_character(text, cursor);
+            } else if (sequence == "\x1b[C" && cursor < text.size() && text[cursor] != '\n') {
+                cursor = tui_next_character(text, cursor);
+            } else if (sequence == "\x1b[H" || sequence == "\x1b[F") {
+                tui_edit_text(text, cursor, sequence, TuiTextLines::Multiple);
+            }
         }
 
         return;
@@ -343,8 +366,7 @@ void TuiScripts::navigate(int amount) {
             selected = static_cast<size_t>(std::clamp(static_cast<long long>(selected) + amount, 0LL, static_cast<long long>(files.size() - 1)));
         }
     } else if (trace_view) {
-        const size_t count = access.trace ? access.trace().size() : 0;
-        trace_offset = static_cast<size_t>(std::clamp(static_cast<long long>(trace_offset) - amount, 0LL, static_cast<long long>(count)));
+        trace_offset = static_cast<size_t>(std::max(0LL, static_cast<long long>(trace_offset) - amount));
     } else {
         cursor = tui_move_text_lines(text, cursor, amount);
     }
@@ -360,15 +382,37 @@ bool TuiScripts::place_cursor(size_t line, size_t column) {
     return true;
 }
 
+std::vector<string> TuiScripts::trace_lines(const optional<ProgramSnapshot>& run) const {
+    auto lines = access.trace ? access.trace() : std::vector<string>{};
+
+    if (!run) {
+        return lines;
+    }
+
+    if (run->run_id == submitted_run && run->shown_values) {
+        for (const auto& [line, entry] : *run->shown_values) {
+            const auto display = entry->error.empty() ? entry->value.dump() : entry->error;
+            lines.push_back("show [" + to_string(line) + "] " + terminal_text(display, 512) + (entry->truncated ? "..." : ""));
+        }
+    }
+
+    if (access.status && (!run->handlers.empty() || run->datasets.ready || run->datasets.accepted || run->datasets.rejected || run->deliveries.accepted)) {
+        lines.push_back(access.status());
+    }
+
+    return lines;
+}
+
 string TuiScripts::copy_selection() const {
     if (file_view && selected < files.size()) {
         return read_script(access.directory / files[selected]).value_or("");
     }
 
-    if (trace_view && access.trace) {
+    if (trace_view) {
+        const auto run = access.snapshot ? optional<ProgramSnapshot>{access.snapshot()} : std::nullopt;
         string result;
 
-        for (const auto& line : access.trace()) {
+        for (const auto& line : trace_lines(run)) {
             result += line + '\n';
         }
 
@@ -563,14 +607,16 @@ void TuiScripts::remove_selected() {
         return;
     }
 
+    message.clear();
+    message_error = false;
     removing_file = files[selected];
     removing_contents = *contents;
     removing = true;
 }
 
-const expected<ExperimentScript, string>& TuiScripts::analyze() const {
+const expected<Program, string>& TuiScripts::analyze() const {
     if (!analysis || analyzed_text != text) {
-        analysis = parse_experiment_script(text);
+        analysis = parse_program(text);
         analyzed_text = text;
     }
 
@@ -588,12 +634,12 @@ bool TuiScripts::can_run(bool running) const {
         return false;
     }
 
-    if (!experiment_requires_session(*script)) {
+    if (!program_requires_session(*script)) {
         return true;
     }
 
     if (!script->handlers.empty() && connection) {
-        const bool observing = experiment_accepts_observation_session(*script);
+        const bool observing = program_accepts_observation_session(*script);
 
         return session &&
             (connection->can_run_packet_handler() || (observing && connection->can_observe_entities())) &&
@@ -610,7 +656,7 @@ bool TuiScripts::can_run(bool running) const {
     ));
 }
 
-void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
+void TuiScripts::run_buffer(bool save_first, const ProgramInputs* supplied) {
     message_error = true;
 
     if (file_view || trace_view) {
@@ -626,18 +672,14 @@ void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
     const auto& script = analyze();
 
     if (!script) {
-        message = script.error();
+        message.clear();
         return;
     }
 
-    const bool running = access.snapshot && access.snapshot().active();
-
-    if (!can_run(running)) {
-        if (access.snapshot && access.snapshot().active()) {
-            message = community_messages().text("tui.scripts.a_script_is_already_running_stop_it_before_starting");
-        } else {
-            message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
-        }
+    const auto run = access.snapshot ? std::optional<ProgramSnapshot>{access.snapshot()} : std::nullopt;
+    if (!can_run(run && (run->active() || run->outputs_pending()))) {
+        message.clear();
+        run_blocked = true;
         return;
     }
 
@@ -681,15 +723,15 @@ void TuiScripts::run_buffer(bool save_first, const ExperimentInputs* supplied) {
         return;
     }
 
-    const ExperimentInputs empty;
+    const ProgramInputs empty;
     const auto& values = supplied ? *supplied : empty;
 
-    if (const auto checked = validate_experiment_inputs(*script, values); !checked) {
+    if (const auto checked = validate_program_inputs(*script, values); !checked) {
         message = checked.error();
         return;
     }
 
-    const bool live = experiment_requires_session(*script) || experiment_inputs_require_session(values);
+    const bool live = program_requires_session(*script) || program_inputs_require_session(values);
 
     if (live && !session) {
         message = community_messages().text("tui.scripts.execution_requires_a_ready_connection_matching_this_script_s");
@@ -727,6 +769,8 @@ void TuiScripts::jump_to_error() {
         return;
     }
 
+    message.clear();
+    message_error = false;
     cursor = tui_text_position(text, line - 1, 0);
     file_view = false;
     trace_view = false;
@@ -735,6 +779,11 @@ void TuiScripts::jump_to_error() {
 }
 
 void TuiScripts::name_key(unsigned char value) {
+    if (message_error && name_input.ready()) {
+        message.clear();
+        message_error = false;
+    }
+
     if (value == '\r' || value == '\n') {
         save();
     } else if (value == TERMINAL_KEY_DELETE || value == TERMINAL_KEY_BACKSPACE) {
@@ -749,6 +798,11 @@ void TuiScripts::name_key(unsigned char value) {
 }
 
 void TuiScripts::edit_key(unsigned char value) {
+    if (text_input.ready() || value == TERMINAL_KEY_CLEAR) {
+        message.clear();
+        message_error = false;
+    }
+
     if (value == TERMINAL_KEY_FINISH) {
         editing = false;
         return;
@@ -803,6 +857,11 @@ void TuiScripts::edit_key(unsigned char value) {
 }
 
 void TuiScripts::insert(unsigned char value) {
+    run_blocked = false;
+    if (text_input.ready()) {
+        message.clear();
+        message_error = false;
+    }
     text_input.insert(text, cursor, value, MAXIMUM_PROGRAM_BYTES, TuiTextLines::Multiple);
 
     if (text_input.failed()) {

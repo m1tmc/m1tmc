@@ -73,7 +73,7 @@ expected<uint64_t, string> ProxySession::send_draft(uint64_t id) {
     return queue_injected_packet(draft->packet, context.direction, draft->source_sequence, draft->id);
 }
 
-expected<PacketMutationBatch, string> ProxySession::generate_mutations(uint64_t id, const PacketMutationRecipe& recipe) {
+expected<PacketVariantBatch, string> ProxySession::generate_variants(uint64_t id, const PacketVariationSettings& recipe) {
     if (connection_closed) {
         return unexpected("Session is no longer active.");
     }
@@ -90,34 +90,34 @@ expected<PacketMutationBatch, string> ProxySession::generate_mutations(uint64_t 
         return unexpected("Draft context no longer matches the active session.");
     }
 
-    return mutation_workspace.generate(packet_drafts, id, recipe);
+    return variation_workspace.generate(packet_drafts, id, recipe);
 }
 
-expected<uint64_t, string> ProxySession::stage_mutation(string_view batch_id, size_t index) {
-    const auto batch = mutation_snapshot(batch_id);
+expected<uint64_t, string> ProxySession::stage_variant(string_view batch_id, size_t index) {
+    const auto batch = variant_snapshot(batch_id);
 
     if (!batch) {
         return unexpected(batch.error());
     }
 
-    return mutation_workspace.stage(packet_drafts, batch_id, index);
+    return variation_workspace.stage(packet_drafts, batch_id, index);
 }
 
-expected<PacketMutationBatch, string> ProxySession::mutation_snapshot(string_view batch_id) const {
+expected<PacketVariantBatch, string> ProxySession::variant_snapshot(string_view batch_id) const {
     if (connection_closed) {
         return unexpected("Session is no longer active.");
     }
 
-    const optional<PacketMutationBatch>& batch = mutation_workspace.snapshot();
+    const optional<PacketVariantBatch>& batch = variation_workspace.snapshot();
 
     if (!batch || batch->id != batch_id) {
-        return unexpected("Mutation batch no longer matches the active session.");
+        return unexpected("Packet variants no longer match the active session.");
     }
 
     const PacketContext& context = batch->source.context;
 
     if (context.protocol_version != client_protocol_version || context.state != protocol_state) {
-        return unexpected("Mutation context no longer matches the active session.");
+        return unexpected("Packet variation context no longer matches the active session.");
     }
 
     return *batch;
@@ -125,11 +125,11 @@ expected<PacketMutationBatch, string> ProxySession::mutation_snapshot(string_vie
 
 expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPacket& packet, PacketDirection direction, optional<uint64_t> replay_of, optional<uint64_t> draft_id) {
     if (!can_inject()) {
-        return unexpected("Injection requires an active encrypted Play session with a supported protocol.");
+        return unexpected("Custom packet transmission requires an active encrypted Play session with a supported protocol.");
     }
 
     if (interception.blocks(direction)) {
-        return unexpected("Injection blocked while a packet is held in this direction; forward or drop it first.");
+        return unexpected("Forward or drop the held packet before sending in this direction.");
     }
 
     const PacketContext context{*client_protocol_version, protocol_state, direction};
@@ -142,7 +142,7 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
     auto& destination = outbound(direction);
 
     if (!destination.queue.can_push(frame->size())) {
-        return unexpected("Injection rejected: output queue is full.");
+        return unexpected("Cannot send a custom packet. The output queue is full.");
     }
 
     auto encrypted = destination.encryptor->process(*frame);
@@ -150,7 +150,7 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
     if (!encrypted) {
         close_connection();
 
-        return unexpected("Injection encryption failed; session closed.");
+        return unexpected("Could not encrypt the custom packet. Session closed.");
     }
 
     auto event = play_event_source.make_injected_event(packet, context);

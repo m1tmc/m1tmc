@@ -124,7 +124,7 @@ void test_filtered_hot_path_and_packet_details() {
     require(!should_log_play_packet(0x7FFFFFFF, {772, ProtocolState::Configuration, PacketDirection::ServerToClient}, PlayLogMode::Important), "Important logs must not flood with unclassified configuration registry packets.");
 }
 
-void test_experiment_failures_have_operational_severity() {
+void test_program_failures_have_operational_severity() {
     m1tmc::ProxyOptions options;
     options.play_log = PlayLogMode::None;
     m1tmc::ConnectionService service(options);
@@ -135,14 +135,14 @@ void test_experiment_failures_have_operational_severity() {
     std::cout.rdbuf(previous);
 
     require(accepted.has_value(), "The local failure fixture must be accepted: " + (accepted ? string{} : accepted.error()));
-    require(service.script_snapshot().phase == m1tmc::ExperimentPhase::Failed, "The local fixture must fail during execution: " + output.str());
-    require(output.str().contains("[ERROR] [Experiment]"), "Local experiment failures must reach operational logs with error severity even when packet logging is disabled: " + output.str());
+    require(service.script_snapshot().phase == m1tmc::ProgramPhase::Failed, "The local fixture must fail during execution: " + output.str());
+    require(output.str().contains("[ERROR] [Program]"), "Local program failures must reach operational logs with error severity even when packet logging is disabled: " + output.str());
 }
 
 }
 
 int main() {
-    test_experiment_failures_have_operational_severity();
+    test_program_failures_have_operational_severity();
     test_operational_events_ignore_packet_verbosity();
     test_filtered_hot_path_and_packet_details();
     test_login_logs_are_metadata_only();

@@ -65,7 +65,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
     expire_script_replacement();
 
     if (script_replacement_active()) {
-        return "A script replacement is armed. Stop the script before manual interception.";
+        return "A script replacement is enabled. Stop the script before manual interception.";
     }
 
     expire_interception();
@@ -105,7 +105,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
 
             cancel_interception_timeout();
 
-            return "One-shot interception armed. A configured timeout or queue overflow forwards unchanged and disarms. Matching uses the outgoing packet before interception.";
+            return "One-shot interception enabled. A timeout or overflow forwards originals and disables the rule. Matching uses the outgoing packet before interception.";
         }
         case InterceptionAction::Disable:
             if (interception.head()) {
@@ -361,25 +361,25 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
 
     if (selective) {
         if (drop) {
-            return "Held packet dropped. Later packets were not held. Interception disarmed.";
+            return "Held packet dropped. Later packets were not held. Interception disabled.";
         }
 
         return edited ? "Edited held packet queued at the current stream position." : "Original held packet queued at the current stream position.";
     }
 
     if (drop && plaintext->empty()) {
-        return "Held packet dropped; no followers to forward. Interception disarmed.";
+        return "Held packet dropped; no followers to forward. Interception disabled.";
     }
 
     if (edited) {
-        return "Edited held packet and unchanged followers queued. Interception disarmed.";
+        return "Edited held packet and unchanged followers queued. Interception disabled.";
     }
 
     if (drop) {
-        return "Held packet dropped; later buffered packets queued unchanged. Interception disarmed.";
+        return "Held packet dropped; later buffered packets queued unchanged. Interception disabled.";
     }
 
-    return "Held packet and buffered followers queued unchanged. Interception disarmed.";
+    return "Held packet and buffered followers queued unchanged. Interception disabled.";
 }
 
 void ProxySession::expire_interception() {

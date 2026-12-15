@@ -50,8 +50,8 @@ void test_navigation_and_help() {
             help = screen_lines(ui.render(80, 24));
             assert_layout(help, 24, 80);
 
-            require(contains_line(help, "Ctrl+C or Ctrl+D exits") && contains_line(help, "F12 stops the proxy"), "Help must distinguish exiting from stopping the proxy.");
-            require(contains_line(help, "q stops to Home") && contains_line(help, "q exits"), "Help must explain both workbench quit contexts.");
+            require(contains_line(help, "Ctrl+C or Ctrl+D exits") && contains_line(help, "F12 stops the connection"), "Help must distinguish exiting from stopping the proxy.");
+            require(contains_line(help, "q stops and returns Home") && contains_line(help, "q exits"), "Help must explain both workbench quit contexts.");
         }
 
         ui.key('?');
@@ -160,7 +160,7 @@ void test_mouse_navigation_and_actions() {
 
     require(contains_line(screen_lines(empty_repeater), "[F2 Repeater]"), "Mouse clicks must open the corresponding workspace.");
 
-    require(!contains_line(screen_lines(empty_repeater), "s Send once"), "An empty Repeater must not offer an unusable send action.");
+    require(!contains_line(screen_lines(empty_repeater), "s Send custom packet"), "An empty Repeater must not offer an unusable send action.");
 
     ui.key('s');
 
@@ -182,27 +182,27 @@ void test_mouse_navigation_and_actions() {
 
     click(ui, ui.render(120, 30), "Esc Cancel");
     click(ui, ui.render(120, 30), "u Back");
-    click(ui, ui.render(120, 30), "s Send once");
+    click(ui, ui.render(120, 30), "s Send custom packet");
 
     auto confirmation = ui.render(120, 30);
 
     require(contains_line(screen_lines(confirmation), "SEND draft 1") && fixture.sends == 0, "The Send button must open the existing confirmation without transmitting.");
 
-    ui.mouse(mouse_at(confirmation, "Enter Send once", 32));
+    ui.mouse(mouse_at(confirmation, "Enter Send custom packet", 32));
 
     require(fixture.sends == 0, "Dragging over a confirmation button must not transmit.");
 
-    click(ui, confirmation, "Enter Send once");
+    click(ui, confirmation, "Enter Send custom packet");
 
     require(fixture.sends == 1 && fixture.last_send_session == fixture.sessions.back().number, "Confirming by mouse must send exactly once to the selected session.");
 
-    ui.mouse(mouse_at(confirmation, "Enter Send once", 0));
+    ui.mouse(mouse_at(confirmation, "Enter Send custom packet", 0));
 
     require(fixture.sends == 1, "An additional press before redraw must not reuse a consumed send confirmation.");
 
     const auto valid = ui.render(120, 30);
     ui.render(40, 10);
-    click(ui, valid, "s Send once");
+    click(ui, valid, "s Send custom packet");
 
     require(fixture.sends == 1, "A resize fallback must invalidate old button hit boxes.");
 }
@@ -528,7 +528,7 @@ void test_script_buffer_and_resize() {
     ui.refresh();
     ui.back();
 
-    require(contains_line(screen_lines(ui.render(80, 24)), "No active connection"), "Session closure must release the displayed packet snapshot.");
+    require(contains_line(screen_lines(ui.render(80, 24)), "No active Minecraft connection"), "Session closure must release the displayed packet snapshot.");
 }
 
 void test_listener_reset_preserves_local_work() {
@@ -662,8 +662,8 @@ int main() {
         test_packet_and_repeater_responsive_layout();
         test_file_mouse_opening();
         test_scrolled_file_mouse_opening();
-        test_campaign_file_mouse_opening();
-        test_packet_experiment_journey();
+        test_test_run_file_mouse_opening();
+        test_packet_program_journey();
         test_nested_byte_navigation();
         test_operational_navigation();
         test_small_terminal_and_row_selection();

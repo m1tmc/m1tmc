@@ -26,8 +26,8 @@ void TuiWorkspace::cancel_drag() {
     inspector.cancel_drag();
     entities.cancel_byte_drag();
     fingerprint.cancel_byte_drag();
-    mutations.cancel_byte_drag();
-    campaigns.cancel_byte_drag();
+    packet_testing.cancel_byte_drag();
+    test_results.cancel_byte_drag();
 
     if (!pane_drag) {
         return;
@@ -202,8 +202,8 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         (inspector.mouse(areas, *mouse) ||
             (page == Page::Entities && entities.byte_mouse(areas, *mouse)) ||
             (page == Page::Server && fingerprint.byte_mouse(areas, *mouse)) ||
-            (mutations.visible && mutations.byte_mouse(areas, *mouse)) ||
-            (page == Page::Campaigns && campaigns.byte_mouse(areas, *mouse)))
+            (packet_testing.visible && packet_testing.byte_mouse(areas, *mouse)) ||
+            (page == Page::TestResults && test_results.byte_mouse(areas, *mouse)))
     ) {
         file_click.reset();
         view_dirty = true;
@@ -316,10 +316,10 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         !mouse->meta &&
         !mouse->control &&
         ((inspector.visible && inspector.select_at(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
-            (mutations.visible && mutations.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
+            (packet_testing.visible && packet_testing.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
             (page == Page::Entities && entities.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
             (page == Page::Server && fingerprint.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)) ||
-            (page == Page::Campaigns && campaigns.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)))
+            (page == Page::TestResults && test_results.select_bytes(displayed, areas, mouse->x, mouse->y, mouse->shift)))
     ) {
         view_dirty = true;
         return;
@@ -355,8 +355,8 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
 
         if (
             row &&
-            ((mutations.visible && mutations.select_control_row(*row)) ||
-                (!mutations.visible &&
+            ((packet_testing.visible && packet_testing.select_control_row(*row)) ||
+                (!packet_testing.visible &&
                     ((page == Page::Repeater && repeater.select_field_row(*row)) ||
                         (page == Page::Intercept && intercept.select_rule_row(*row)))))
         ) {

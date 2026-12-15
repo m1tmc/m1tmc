@@ -4,6 +4,7 @@
 #include "transport/ProxySession.hpp"
 
 #include <boost/asio/error.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include <array>
 #include <chrono>
@@ -54,8 +55,17 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 void pump(io_context& context, milliseconds duration) {
+    bool elapsed = false;
+    boost::asio::steady_timer interval(context, duration);
+    interval.async_wait([&](const error_code& error) {
+        require(!error, "The fixture interval must expire normally.");
+        elapsed = true;
+    });
+
     context.restart();
-    context.run_for(duration);
+    while (!elapsed) {
+        require(context.run_one() == 1, "The event loop must remain active until the fixture interval ends.");
+    }
 }
 
 void send_handshake(Fixture& fixture, HandshakeIntent intent) {
@@ -222,10 +232,15 @@ void test_inactivity_tracks_both_directions() {
 
         const auto packet = framed({32767, {byte{1}, byte{2}}}, COMPRESSION);
 
+        steady_clock::time_point sent;
         for (size_t index = 0; index < 3; ++index) {
+            const auto start = steady_clock::now();
             pump(fixture.context, milliseconds(110));
+            const auto elapsed = std::chrono::duration_cast<milliseconds>(steady_clock::now() - start);
+            require(fixture.server.session_snapshots().size() == 1, "Recent traffic must keep the session alive. Relay=" +
+                std::to_string(mode == ProxyMode::Relay) + " interval=" + std::to_string(index) + " wait ms=" + std::to_string(elapsed.count()));
 
-            require(fixture.server.session_snapshots().size() == 1, "Recent network traffic must keep an opaque relay or encrypted Play session alive.");
+            sent = steady_clock::now();
 
             if (mode == ProxyMode::Relay) {
                 tcp::socket& source = index % 2 == 0 ? fixture.client : fixture.peer;
@@ -245,6 +260,7 @@ void test_inactivity_tracks_both_directions() {
         }
 
         fixture.until([&] { return fixture.server.session_snapshots().empty(); });
+        require(steady_clock::now() - sent >= timeouts.inactivity, "The last forwarded packet must restart the full inactivity interval.");
     }
 }
 
@@ -374,7 +390,8 @@ void test_disconnect_has_absolute_deadline() {
 
     timeouts.write = milliseconds(500);
     Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
-    fixture.enter_play();
+    constexpr int compression_threshold = 128 * 1024;
+    fixture.enter_play(compression_threshold);
 
     size_t successful = 0;
     size_t failed = 0;
@@ -389,10 +406,12 @@ void test_disconnect_has_absolute_deadline() {
     });
     const MinecraftPacket packet{32767, incompressible_payload(64 * 1024)};
 
+    const auto queue_started = steady_clock::now();
     for (size_t index = 0; index < 96; ++index) {
         require(fixture.server.script_send(1, packet, C2S).has_value(), "The drain deadline fixture must queue valid packets before EOF.");
     }
 
+    const auto queued = steady_clock::now();
     fixture.client.shutdown(tcp::socket::shutdown_send);
     fixture.until([&] {
         const auto snapshots = fixture.server.session_snapshots();
@@ -400,7 +419,12 @@ void test_disconnect_has_absolute_deadline() {
         return snapshots.empty() || !snapshots.front().ready;
     });
 
-    require(fixture.server.session_snapshots().size() == 1, "The deadline fixture must still have pending writes when EOF is observed.");
+    if (fixture.server.session_snapshots().size() != 1) {
+        const auto enqueue_ms = std::chrono::duration_cast<milliseconds>(queued - queue_started).count();
+        const auto elapsed_ms = std::chrono::duration_cast<milliseconds>(steady_clock::now() - queue_started).count();
+        require(false, "Expected pending writes at EOF. Enqueue ms=" + std::to_string(enqueue_ms) +
+            " total ms=" + std::to_string(elapsed_ms) + " written=" + std::to_string(successful) + " failed=" + std::to_string(failed));
+    }
 
     const size_t completed_before_drain = successful;
     fixture.peer.non_blocking(true);
@@ -444,7 +468,7 @@ void test_quiet_replacement_timeout_and_cancel() {
     InterceptionCommand command{InterceptionAction::Arm, C2S, 0x34};
     command.timeout_ms = 100;
 
-    require(fixture.server.interception_command(1, command).contains("armed"), "Manual interception must arm after the replacement is canceled.");
+    require(fixture.server.interception_command(1, command).contains("enabled"), "Manual interception must arm after the replacement is canceled.");
 
     const auto original = framed({0x34, {byte{0}, byte{5}}}, COMPRESSION);
 
@@ -707,11 +731,20 @@ void test_connect_timeout_and_refusal() {
         session->set_closed_callback([&] { ++closures; });
         const auto connect_started = steady_clock::now();
         session->connect_to_server();
+        const auto setup = std::chrono::duration_cast<milliseconds>(steady_clock::now() - connect_started);
         const auto completion_deadline = connect_started + milliseconds(140);
         context.restart();
 
+        size_t handlers = 0;
         while (!session->is_closed()) {
-            require(context.run_one_until(completion_deadline) != 0, "The upstream connect must resolve within the original 140 ms observation budget.");
+            if (!context.run_one_until(completion_deadline)) {
+                const auto elapsed_ms = std::chrono::duration_cast<milliseconds>(steady_clock::now() - connect_started).count();
+                require(false, "Upstream connect exceeded 140 ms. Elapsed ms=" + std::to_string(elapsed_ms) +
+                    " setup ms=" + std::to_string(setup.count()) + " stopped=" + std::to_string(context.stopped()) +
+                    " stalled=" + std::to_string(stalled) + " handlers=" + std::to_string(handlers) +
+                    " connected=" + std::to_string(connected) + " completed=" + std::to_string(completed));
+            }
+            ++handlers;
         }
 
         const auto connect_elapsed = steady_clock::now() - connect_started;

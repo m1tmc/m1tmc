@@ -444,7 +444,7 @@ void test_first_connection_help() {
     require(
         help.contains("-javaagent:") &&
         help.contains("Direct Connection") &&
-        help.contains("Shown after Start"),
+        help.contains("Shown when listening"),
         "Setup help must show the agent argument and say when a join address is available."
     );
     require(
@@ -549,11 +549,11 @@ void test_navigation_and_mouse() {
 
     require(connection.render(100, 28) == initial, "Hover highlighting must clear when the pointer leaves the button.");
 
-    connection.escape(mouse_at(initial, "[Start]", 32));
+    connection.escape(mouse_at(initial, "[Start connection]", 32));
 
     require(starts == 0, "Moving with the left button down must not activate Start.");
 
-    const auto start_press = mouse_at(initial, "[Start]", 0);
+    const auto start_press = mouse_at(initial, "[Start connection]", 0);
     auto start_release = start_press;
     start_release.back() = 'm';
     connection.escape(start_press);
@@ -700,7 +700,7 @@ void test_settings_controls_and_lifecycle() {
     replace_host(connection, "next.example.net");
     frame = connection.render(119, 28);
 
-    require(frame.contains("Unsaved changes") && frame.contains("Running settings unchanged"), "Edited settings must be distinct from the active proxy configuration.");
+    require(frame.contains("Unsaved changes") && frame.contains("Stop and start the connection to apply"), "Edited settings must be distinct from the active proxy configuration.");
 
     fail_save = true;
     click(connection, "Save settings");
@@ -718,7 +718,7 @@ void test_settings_controls_and_lifecycle() {
     require(
         starts == 1 &&
         snapshot.server == "mc.example.net:25565" &&
-        connection.render(119, 28).contains("Stop to apply edits"),
+        connection.render(119, 28).contains("Stop and start the connection"),
         "Saving while listening must not restart or reconfigure the running proxy."
     );
 
@@ -763,7 +763,7 @@ void test_compact_mode_selection() {
     };
     TuiConnection connection(access);
 
-    require(!connection.render(79, 24).contains("[F12 Stop]") && stops == 0, "Stopped Home must offer Start without a redundant Stop action.");
+    require(!connection.render(79, 24).contains("[F12 Stop connection]") && stops == 0, "Stopped Home must offer Start without a redundant Stop action.");
 
     connection.configure();
 
@@ -771,16 +771,16 @@ void test_compact_mode_selection() {
         const auto frame = connection.render(width, 24);
 
         require(
-            frame.contains("Inspect (Java agent)") &&
-            frame.contains("Forward only (no agent)") &&
-            frame.contains("Inspect (offline server)"),
+            frame.contains("Online inspection") &&
+            frame.contains("Relay") &&
+            frame.contains("Offline-mode inspection"),
             "All three modes must remain visible without expanding a dropdown."
         );
     }
 
-    click(connection, "Inspect (offline server)");
+    click(connection, "Offline-mode inspection");
 
-    require(connection.render(119, 28).contains("(*) Inspect (offline server)"), "The selected radio option must remain visibly marked.");
+    require(connection.render(119, 28).contains("(*) Offline-mode inspection"), "The selected radio option must remain visibly marked.");
 
     click(connection, "Save settings");
 
@@ -798,15 +798,15 @@ void test_compact_mode_selection() {
     snapshot.state = ProxyConnectionState::Starting;
     connection.refresh();
 
-    require(!connection.render(79, 24).contains("[Start]") && connection.render(79, 24).contains("Save settings"), "Settings must keep configuration editable during startup and leave Start on Home.");
+    require(!connection.render(79, 24).contains("[Start connection]") && connection.render(79, 24).contains("Save settings"), "Settings must keep configuration editable during startup and leave Start on Home.");
     require(starts == 0, "Opening and editing settings during startup must not execute anything.");
 
     connection.home();
 
     require(
         starts == 0 &&
-        !connection.render(79, 24).contains("[Start]") &&
-        connection.render(79, 24).contains("[F12 Stop]"),
+        !connection.render(79, 24).contains("[Start connection]") &&
+        connection.render(79, 24).contains("[F12 Stop connection]"),
         "Starting Home must offer Stop without an unavailable Start action."
     );
 
@@ -821,8 +821,8 @@ void test_compact_mode_selection() {
 
     require(
         stops == 1 &&
-        connection.render(79, 24).contains("[Start]") &&
-        !connection.render(79, 24).contains("[F12 Stop]"),
+        connection.render(79, 24).contains("[Start connection]") &&
+        !connection.render(79, 24).contains("[F12 Stop connection]"),
         "Explicit Stop must restore Start and remove the irrelevant Stop action."
     );
 }
@@ -850,7 +850,7 @@ void test_home_session_states_and_layouts() {
         auto frame = connection.render(width, 24);
 
         require(
-            frame.contains("Minecraft server") &&
+            frame.contains("Server address") &&
             frame.contains("Not configured") &&
             frame.contains("Configure") &&
             frame.contains("Setup help"),
@@ -879,8 +879,8 @@ void test_home_session_states_and_layouts() {
 
         require(
             frame.contains("F12 Stop") &&
-            frame.contains("waiting for Minecraft") &&
-            frame.contains("No client connected") &&
+            frame.contains("Waiting for Minecraft") &&
+            !frame.contains("No client connected") &&
             frame.contains(snapshot.listen),
             "Listening must not claim a Minecraft Play session."
         );
@@ -899,7 +899,8 @@ void test_home_session_states_and_layouts() {
 
         connection.refresh({}, 2);
 
-        require(connection.render(width, 24).contains("2 connections | select in Workbench"), "Multiple unselected clients must not be presented as one invented selected session.");
+        const auto unselected = connection.render(width, 24);
+        require(unselected.contains("2 clients connected") && unselected.contains("Tab in Workbench"), "Multiple unselected clients must not be presented as one invented selected session.");
 
         connection.stop();
     }
@@ -1027,7 +1028,7 @@ void test_capture_controls_and_setup_modes() {
     frame = connection.render(119, 28);
 
     require(
-        frame.contains("No Java agent") &&
+        frame.contains("without a Java agent") &&
         !frame.contains("-javaagent:") &&
         frame.contains("Configure server") &&
         frame.contains("Start"),
@@ -1042,7 +1043,7 @@ void test_capture_controls_and_setup_modes() {
     TuiConnection offline(access);
     offline.key('?');
 
-    require(offline.render(119, 28).contains("offline login") && !offline.render(119, 28).contains("-javaagent:"), "Offline inspection setup must explain its real server prerequisite without an agent.");
+    require(offline.render(119, 28).contains("offline-mode servers") && !offline.render(119, 28).contains("-javaagent:"), "Offline inspection setup must explain its real server prerequisite without an agent.");
 
     offline.key('\t');
     offline.key('\t');
@@ -1327,7 +1328,7 @@ void test_settings_finishing_feedback() {
     connection.configure();
     auto frame = connection.render(119, 28);
 
-    require(frame.contains("[Discard]") && frame.contains("Defaults apply to the current category"), "An unchanged configuration must retain the Discard control and explain the reset scope.");
+    require(frame.contains("[Discard]") && frame.contains("Defaults reset this tab"), "An unchanged configuration must retain the Discard control and explain the reset scope.");
 
     replace_focused_input(connection, "pending.example.net");
     frame = connection.render(119, 28);
@@ -1412,9 +1413,9 @@ void test_workbench_server_identity() {
             auto home = connection.render(width, 28);
 
             require(
-                home.contains("Join from Minecraft") &&
+                home.contains("Local address") &&
                 home.contains(snapshot.listen) &&
-                home.contains("waiting for Minecraft"),
+                home.contains("Waiting for Minecraft"),
                 "Home must distinguish the local join address and waiting listener from the investigated server."
             );
 
@@ -1422,7 +1423,7 @@ void test_workbench_server_identity() {
             connection.refresh(session, 1);
             home = connection.render(width, 28);
 
-            require(home.contains(" | Play") && !home.contains("waiting for Minecraft"), "Observed Play must replace the waiting state.");
+            require(home.contains(" | Play") && !home.contains("Waiting for Minecraft"), "Observed Play must replace the waiting state.");
 
             connection.key('?');
             const auto help = connection.render(width, 28);
@@ -1450,20 +1451,23 @@ void test_workbench_server_identity() {
 }
 
 int main() {
-    ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
-    test_settings_validation();
-    test_settings_files();
-    test_saved_logging_at_start();
-    test_connection_keyboard_and_paste();
-    test_first_connection_help();
-    test_workbench_server_identity();
-    test_navigation_and_mouse();
-    test_settings_controls_and_lifecycle();
-    test_home_session_states_and_layouts();
-    test_compact_mode_selection();
-    test_capture_controls_and_setup_modes();
-    test_settings_discard_defaults_and_logging();
-    test_settings_shared_appearance();
-    test_settings_keyboard_categories_and_scrolling();
-    test_settings_finishing_feedback();
+    return m1tmc::test::run([&] {
+        ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
+        test_settings_validation();
+        test_settings_files();
+        test_saved_logging_at_start();
+        test_connection_keyboard_and_paste();
+        test_first_connection_help();
+        test_workbench_server_identity();
+        test_navigation_and_mouse();
+        test_settings_controls_and_lifecycle();
+        test_home_session_states_and_layouts();
+        test_compact_mode_selection();
+        test_capture_controls_and_setup_modes();
+        test_settings_discard_defaults_and_logging();
+        test_settings_shared_appearance();
+        test_settings_keyboard_categories_and_scrolling();
+        test_settings_finishing_feedback();
+        return 0;
+    });
 }

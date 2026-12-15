@@ -7,8 +7,8 @@
 #include "app/EntityReferencePreparation.hpp"
 #include "app/ProxySettings.hpp"
 #include "capture/PlayPacketCaptureWriter.hpp"
-#include "control/ExperimentRunner.hpp"
-#include "control/PacketCampaign.hpp"
+#include "control/ProgramRunner.hpp"
+#include "control/PacketTestRun.hpp"
 #include "transport/ProxyServer.hpp"
 
 #include <boost/asio/steady_timer.hpp>
@@ -65,13 +65,13 @@ public:
     WorldPickSnapshot world_pick_snapshot();
     WorldInputStatus world_input_status(std::uint64_t session) const;
 
-    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source, const ExperimentEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
+    std::expected<std::uint64_t, std::string> start_script(std::uint64_t session, std::string_view source, const ProgramEventInvocation* event = nullptr, ExecutionPermission permission = {}, const ProgramInputs& inputs = {});
     std::string stop_script(std::uint64_t run_id = 0);
-    ExperimentSnapshot script_snapshot() const;
+    ProgramSnapshot script_snapshot() const;
     std::vector<std::string> script_trace_snapshot() const { return script_trace; }
-    std::expected<std::uint64_t, std::string> start_campaign(const SessionSnapshot& binding, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission);
-    std::string stop_campaign(std::uint64_t run_id);
-    PacketCampaignSnapshot campaign_snapshot() const;
+    std::expected<std::uint64_t, std::string> start_test_run(const SessionSnapshot& binding, const PacketVariantBatch& batch, const PacketTestRunOptions& options, ExecutionPermission permission);
+    std::string stop_test_run(std::uint64_t run_id);
+    PacketTestRunSnapshot test_run_snapshot() const;
 
     std::expected<std::uint64_t, std::string> arm_interception_rule(const SessionSnapshot& binding, std::string_view source, std::string name, ExecutionPermission permission);
     void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
@@ -84,10 +84,10 @@ protected:
     void prepare_listener(const UpstreamTarget& target, bool exclusive_capture);
     void start_agent();
     void start_events();
-    void start_experiments();
+    void initialize_runners();
 
-    std::expected<std::uint64_t, std::string> accept_script(const SessionSnapshot& session, std::string_view source, const ExperimentEventInvocation* event, ExecutionPermission permission = {}, const ExperimentInputs& inputs = {});
-    std::expected<std::uint64_t, std::string> accept_campaign(std::uint64_t session, const PacketMutationBatch& batch, const PacketCampaignOptions& options, ExecutionPermission permission, bool replay_source);
+    std::expected<std::uint64_t, std::string> accept_script(const SessionSnapshot& session, std::string_view source, const ProgramEventInvocation* event, ExecutionPermission permission = {}, const ProgramInputs& inputs = {});
+    std::expected<std::uint64_t, std::string> accept_test_run(std::uint64_t session, const PacketVariantBatch& batch, const PacketTestRunOptions& options, ExecutionPermission permission, bool replay_source);
 
     boost::asio::io_context context;
     ProxyOptions options;
@@ -99,9 +99,9 @@ protected:
     std::unique_ptr<ProxyServer> proxy;
     std::vector<std::string> script_trace;
     ProgramAccess program_access;
-    std::unique_ptr<ExperimentRunner> experiment;
-    std::map<std::uint64_t, std::unique_ptr<ExperimentRunner>> observers;
-    std::unique_ptr<PacketCampaignRunner> campaign;
+    std::unique_ptr<ProgramRunner> program_runner;
+    std::map<std::uint64_t, std::unique_ptr<ProgramRunner>> observers;
+    std::unique_ptr<PacketTestRunRunner> test_run;
     ProxyConnectionSnapshot connection_status;
 
 private:
@@ -128,8 +128,8 @@ private:
     ProxyServer::PacketObserver packet_observer;
     BlockObserver block_observer;
 
-    PacketCampaignSnapshot retained_campaign;
-    bool campaign_replay_source = true;
+    PacketTestRunSnapshot retained_test_run;
+    bool test_run_replay_source = true;
 
 
     std::unique_ptr<boost::asio::ip::tcp::resolver> resolver;

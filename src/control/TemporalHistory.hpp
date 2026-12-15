@@ -1,6 +1,6 @@
 #pragma once
 
-#include "control/ExperimentRunner.hpp"
+#include "control/ProgramRunner.hpp"
 
 #include <deque>
 #include <list>

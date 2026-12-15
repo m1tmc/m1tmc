@@ -621,7 +621,7 @@ void test_packet_columns_and_preview() {
             m1tmc::test::contains_line(page.secondary.lines, "|AAAAAAAA|"),
             "The compact payload preview must keep hexadecimal pairs and ASCII aligned without decoding opaque bytes."
         );
-        require(m1tmc::test::contains_line(page.secondary.lines, "+4064 bytes"), "A truncated preview must identify retained bytes available in the full inspector.");
+        require(m1tmc::test::contains_line(page.secondary.lines, "+4064 B"), "A truncated preview must identify retained bytes available in the full inspector.");
         require(page.secondary.divider_row && page.secondary.lines[*page.secondary.divider_row] == "Payload preview", "The divider must mark the existing preview heading without inserting extra content rows.");
 
         page.secondary.offset = *page.secondary.divider_row;
@@ -786,18 +786,21 @@ void test_divider_geometry() {
 }
 
 int main() {
-    test_shared_list_viewports_and_scrollbars();
-    test_context_menu_opaque_background();
-    test_context_menu_overlay();
-    test_preferences();
-    test_paused_pane_accent();
-    test_action_focus_changes();
-    test_tall_context_menu();
-    test_packet_connection_presentation();
-    test_packet_colors();
-    test_investigation_styles_and_fallbacks();
-    test_packet_columns_and_preview();
-    test_retro_shell_contrast();
-    test_packet_change_summary();
-    test_divider_geometry();
+    return m1tmc::test::run([&] {
+        test_shared_list_viewports_and_scrollbars();
+        test_context_menu_opaque_background();
+        test_context_menu_overlay();
+        test_preferences();
+        test_paused_pane_accent();
+        test_action_focus_changes();
+        test_tall_context_menu();
+        test_packet_connection_presentation();
+        test_packet_colors();
+        test_investigation_styles_and_fallbacks();
+        test_packet_columns_and_preview();
+        test_retro_shell_contrast();
+        test_packet_change_summary();
+        test_divider_geometry();
+        return 0;
+    });
 }

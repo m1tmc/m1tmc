@@ -6,7 +6,7 @@
 #include "control/DraftWorkspace.hpp"
 #include "control/EntityAliases.hpp"
 #include "control/InterceptionWorkspace.hpp"
-#include "control/PacketMutation.hpp"
+#include "control/PacketVariation.hpp"
 #include "control/PacketReplacement.hpp"
 #include "control/SessionSnapshot.hpp"
 #include "events/PlayPacketEventDispatcher.hpp"
@@ -72,9 +72,9 @@ public:
     std::expected<void, std::string> change_draft(std::uint64_t number, const DraftCommand& command);
     std::expected<std::uint64_t, std::string> send_draft(std::uint64_t number, std::uint64_t id);
     std::expected<std::uint64_t, std::string> send_packet_draft(std::uint64_t number, const PacketHistoryEntry& source, const std::vector<std::byte>& payload);
-    std::expected<PacketMutationBatch, std::string> generate_mutations(std::uint64_t number, std::uint64_t draft, const PacketMutationRecipe& recipe);
-    std::expected<std::uint64_t, std::string> stage_mutation(std::uint64_t number, std::string_view batch_id, std::size_t index);
-    std::expected<PacketMutationBatch, std::string> mutation_snapshot(std::uint64_t number, std::string_view batch_id) const;
+    std::expected<PacketVariantBatch, std::string> generate_variants(std::uint64_t number, std::uint64_t draft, const PacketVariationSettings& recipe);
+    std::expected<std::uint64_t, std::string> stage_variant(std::uint64_t number, std::string_view batch_id, std::size_t index);
+    std::expected<PacketVariantBatch, std::string> variant_snapshot(std::uint64_t number, std::string_view batch_id) const;
 
     InterceptionSnapshot interception_snapshot(std::uint64_t number);
     std::string interception_command(std::uint64_t number, const InterceptionCommand& command);

@@ -6,7 +6,7 @@
 #include "ui/localization/Localization.hpp"
 #include "ui/workspaces/TuiConnection.hpp"
 #include "ui/workspaces/TuiEntities.hpp"
-#include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiPacketTesting.hpp"
 #include "ui/workspaces/TuiRepeater.hpp"
 
 #include <nlohmann/json.hpp>
@@ -205,20 +205,20 @@ void test_translated_workspaces() {
     draft.context = {772, ProtocolState::Play, PacketDirection::ClientToServer};
     draft.packet = {0x34, {std::byte{0}, std::byte{1}}};
     draft.original_payload = draft.packet.payload;
-    PacketMutationBatch batch;
+    PacketVariantBatch batch;
     batch.source = {draft.id, 0, draft.context, draft.packet};
 
-    for (const auto status : {PacketMutationStatus::Rejected, PacketMutationStatus::Opaque, PacketMutationStatus::Unchanged}) {
-        PacketMutationCase item{};
+    for (const auto status : {PacketVariantStatus::Rejected, PacketVariantStatus::Opaque, PacketVariantStatus::Unchanged}) {
+        PacketVariant item{};
         item.index = batch.cases.size() + 1;
         item.status = status;
         item.change = "raw evidence {unchanged}";
         batch.cases.push_back(item);
     }
 
-    MutationWorkspaceAccess mutations;
-    mutations.generate = [batch](auto, auto, const auto&) -> std::expected<PacketMutationBatch, string> { return batch; };
-    TuiMutations experiment(mutations, directory.root);
+    PacketVariationWorkspaceAccess packet_testing;
+    packet_testing.generate = [batch](auto, auto, const auto&) -> std::expected<PacketVariantBatch, string> { return batch; };
+    TuiPacketTesting experiment(packet_testing, directory.root);
     experiment.open(2, draft);
     experiment.key('g');
     experiment.key('\r');
@@ -280,16 +280,16 @@ void test_translated_packet_semantics() {
 
     require(fixture.sends == 0, "Translated confirmations must still require explicit send intent.");
 
-    PacketMutationBatch batch;
+    PacketVariantBatch batch;
     batch.id = "raw-batch";
     batch.source = {1, 1, original.context, original.packet};
-    PacketMutationCase item{};
+    PacketVariant item{};
     item.index = 7;
     item.packet = original.packet;
     batch.cases.push_back(item);
-    MutationWorkspaceAccess mutations;
-    mutations.generate = [batch](auto, auto, const auto&) -> std::expected<PacketMutationBatch, string> { return batch; };
-    TuiMutations experiment(mutations, directory.root);
+    PacketVariationWorkspaceAccess packet_testing;
+    packet_testing.generate = [batch](auto, auto, const auto&) -> std::expected<PacketVariantBatch, string> { return batch; };
+    TuiPacketTesting experiment(packet_testing, directory.root);
     PacketDraft draft{};
     draft.id = 1;
     draft.context = original.context;

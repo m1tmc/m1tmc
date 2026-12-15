@@ -23,7 +23,7 @@ using std::chrono::duration_cast;
 using std::chrono::milliseconds;
 
 expected<void, string> ProxySession::arm_script_replacement(const PacketReplacementRequest& packet, PacketDirection direction, uint64_t timeout_ms, ReplacementCompletion completion, ExecutionPermission permission) {
-    const auto armed = add_script_replacement(packet, direction, timeout_ms, "Experiment script", std::move(completion), std::move(permission), false);
+    const auto armed = add_script_replacement(packet, direction, timeout_ms, "Script", std::move(completion), std::move(permission), false);
 
     if (!armed) {
         return unexpected(armed.error());
@@ -62,7 +62,7 @@ void ProxySession::disarm_interception_rule(uint64_t id) {
             rule.view.permission->store(false);
             rule.packet.cancel();
             rule.view.active = false;
-            rule.view.message = "Disarmed explicitly.";
+            rule.view.message = "Disabled explicitly.";
         }
     }
 
@@ -115,7 +115,7 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
         });
 
         if (exclusive) {
-            return unexpected("An experiment replacement is exclusive; stop it before arming native rules.");
+            return unexpected("Stop the script replacement before enabling native rules.");
         }
     }
 
@@ -138,7 +138,7 @@ expected<uint64_t, string> ProxySession::add_script_replacement(const PacketRepl
     entry.view.continuous = packet.rule && packet.rule->continuous;
     entry.view.active = true;
     entry.view.decision = packet.rule ? packet.rule->decision : "modify";
-    entry.view.message = "Armed; first matching predicate decides.";
+    entry.view.message = "Enabled. The first matching predicate decides.";
 
     if (managed) {
         entry.view.permission = allowed;
@@ -182,7 +182,7 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
                 if (*offered.completion) {
                     ++rule.view.accepted;
                     rule.view.accepted_sequence = **offered.completion;
-                    rule.view.message = active ? "Armed; forwarding decision staged." : "Completed; forwarding decision staged.";
+                    rule.view.message = active ? "Enabled. Forwarding decision staged." : "Completed; forwarding decision staged.";
                 } else {
                     rule.view.failed = !rule.view.permission || rule.view.permission->load();
                     rule.view.message = offered.completion->error();

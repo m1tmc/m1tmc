@@ -201,7 +201,7 @@ void test_sorting_and_overview() {
 
     m1tmc::test::type_keys(browser, string("type:zombie\n"));
     require(browser.selected_entity()->generation == generation, "A matching filter must retain the lifetime selection.");
-    require(!contains_line(browser.render(40, 160).secondary.lines, "Position evidence:"), "Overview must keep provenance behind technical disclosure.");
+    require(!contains_line(browser.render(40, 160).secondary.lines, "Position source:"), "Overview must keep provenance behind technical disclosure.");
 
     stale = true;
     browser.refresh(1);
@@ -540,7 +540,7 @@ void test_lifetimes_and_filters() {
 
     auto screen = render_test_page(browser.render(40, 160), 160, 40);
 
-    require(contains_line(screen, "Technical details") && contains_line(screen, "Name evidence: player_info @ sequence 4"), "Identity details must show the source of the name and observation policy.");
+    require(contains_line(screen, "Technical details") && contains_line(screen, "Name source: player_info @ sequence 4"), "Identity details must show the source of the name and observation policy.");
 
     browser.key('a');
 
@@ -633,7 +633,7 @@ void test_types_positions_and_stale_views() {
             contains_line(screen, "XYZ: x=0 y=0 z=0"),
             "Unnamed mobs must display their type and observed coordinates at narrow and wide sizes."
         );
-        require(contains_line(screen, "Server-reported") && contains_line(screen, "Position evidence: spawn_entity"), "Coordinates must expose their packet provenance.");
+        require(contains_line(screen, "Server-reported") && contains_line(screen, "Position source: spawn_entity"), "Coordinates must expose their packet provenance.");
     }
     require(contains_line(render_test_page(browser.render(24, 60), 60, 24), "Resize"), "The Workbench must retain its explicit narrow-terminal fallback.");
 
@@ -651,7 +651,7 @@ void test_types_positions_and_stale_views() {
     auto screen = render_test_page(browser.render(40, 160), 160, 40);
 
     require(
-        contains_line(screen, "Position: stale;") &&
+        contains_line(screen, "Position stale |") &&
         contains_line(screen, "XYZ: x=0 y=0 z=0") &&
         contains_line(screen, "[stale]"),
         "A skipped movement must keep the last-known coordinates visible while marking them stale."
@@ -663,7 +663,7 @@ void test_types_positions_and_stale_views() {
     browser.navigate(-10000);
     screen = render_test_page(browser.render(40, 160), 160, 40);
 
-    require(browser.selected_entity()->id == 99 && contains_line(screen, "Position: stale; lifetime removed"), "Closed lifetime coordinates must never be presented as current positions.");
+    require(browser.selected_entity()->id == 99 && contains_line(screen, "Position stale | lifetime removed"), "Closed lifetime coordinates must never be presented as current positions.");
 
     browser.key('/');
     browser.key(21);
@@ -687,7 +687,7 @@ void test_observed_state_presentation() {
         contains_line(overview.secondary.lines, "Type: Zombie") &&
         contains_line(overview.secondary.lines, "Health: 17.5") &&
         contains_line(overview.secondary.lines, "Helmet: Diamond Helmet x1") &&
-        !contains_line(overview.secondary.lines, "Position evidence:"),
+        !contains_line(overview.secondary.lines, "Position source:"),
         "Unified overview must show identity and available state together, without packet diagnostics."
     );
 
@@ -1153,7 +1153,7 @@ void test_event_identity_and_eviction() {
 
     const auto partial = render_test_page(browser.render(40, 160), 160, 40);
 
-    require(contains_line(partial, "partial ID references: 72") && contains_line(partial, "packet body remains undecoded"), "Partial entity-ID references must not look like fully decoded metadata.");
+    require(contains_line(partial, "partial ID references: 72") && contains_line(partial, "Only the entity ID prefix was validated") && contains_line(partial, "undecoded"), "Partial entity-ID references must not look like fully decoded metadata.");
 
     EntityTracker limited_tracker({1, 2, 10, 65536});
     limited_tracker.record(spawn(1, 42, 1));
@@ -1188,7 +1188,7 @@ void test_bounds_and_terminal_text() {
 
     browser.open(1);
 
-    require(contains_line(render_test_page(browser.render(24, 80), 80, 24), "50/60 matches"), "Capped lists must disclose matches beyond the visible snapshot.");
+    require(contains_line(render_test_page(browser.render(24, 80), 80, 24), "Matches 50 of 60"), "Capped lists must disclose matches beyond the visible snapshot.");
 
     browser.key('/');
     type_keys(browser, "1\n");
@@ -1301,24 +1301,27 @@ void run_terminal_fixture(bool disconnect, std::filesystem::path aliases_file = 
 }
 
 int main(int count, char** arguments) {
-    if (count >= 2) {
-        run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", count >= 3 ? arguments[2] : std::filesystem::path{});
-    } else {
-        test_sorting_and_overview();
-        test_live_selection();
-        test_local_aliases();
-        test_alias_filter_outside_initial_results();
-        test_lifetimes_and_filters();
-        test_types_positions_and_stale_views();
-        test_observed_state_presentation();
-        test_semantic_overview_and_timeline();
-        test_metadata_groups_and_evidence();
-        test_entity_mouse_actions();
-        test_motion_updates_and_retention();
-        test_dropped_item_presentation();
-        test_pause_and_session_changes();
-        test_event_identity_and_eviction();
-        test_bounds_and_terminal_text();
-        std::cout << "Entity browser tests passed.\n";
-    }
+    return m1tmc::test::run([&] {
+        if (count >= 2) {
+            run_terminal_fixture(string_view(arguments[1]) == "--terminal-disconnect", count >= 3 ? arguments[2] : std::filesystem::path{});
+        } else {
+            test_sorting_and_overview();
+            test_live_selection();
+            test_local_aliases();
+            test_alias_filter_outside_initial_results();
+            test_lifetimes_and_filters();
+            test_types_positions_and_stale_views();
+            test_observed_state_presentation();
+            test_semantic_overview_and_timeline();
+            test_metadata_groups_and_evidence();
+            test_entity_mouse_actions();
+            test_motion_updates_and_retention();
+            test_dropped_item_presentation();
+            test_pause_and_session_changes();
+            test_event_identity_and_eviction();
+            test_bounds_and_terminal_text();
+            std::cout << "Entity browser tests passed.\n";
+        }
+        return 0;
+    });
 }

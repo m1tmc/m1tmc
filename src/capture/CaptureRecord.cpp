@@ -204,7 +204,7 @@ void read_processed_record(CaptureRecord& record, bool full) {
 
     if (record.event == "play_packet_injected") {
         if (read_number(fields, "send_sequence") != record.sequence || read_text(fields, "delivery_status") != "queued") {
-            throw runtime_error("Invalid injection identity or status");
+            throw runtime_error("Invalid custom packet identity or status");
         }
     }
 }

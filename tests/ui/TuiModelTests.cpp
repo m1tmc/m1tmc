@@ -204,7 +204,7 @@ void test_packet_empty_states() {
     const auto empty = [](auto, const auto&) { return m1tmc::PacketHistorySnapshot{}; };
     model.refresh({}, empty);
 
-    require(contains_line(model.render(120, 30).primary.lines, "No active Minecraft connection"), "An empty disconnected list must not imply that observation is running.");
+    require(model.render(120, 30).primary.title.contains("No active Minecraft connection"), "An empty disconnected list must not imply that observation is running.");
 
     vector<SessionSnapshot> sessions{{1, ProtocolState::Play, MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8, true, true}};
     model.refresh(sessions, empty);
@@ -347,7 +347,7 @@ void test_packet_status_and_pane_layout() {
     };
     model.refresh({}, empty);
 
-    require(contains_line(model.render(80, 24).secondary.lines, "No connection selected."), "The empty packet view must distinguish a missing connection from filters.");
+    require(contains_line(model.render(80, 24).primary.lines, "join the local address"), "The empty packet view must distinguish a missing connection from filters.");
 
     SessionSnapshot session{1, ProtocolState::Login, {}, false, false};
     model.refresh({session}, empty);

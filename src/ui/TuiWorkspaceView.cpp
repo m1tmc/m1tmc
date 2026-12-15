@@ -89,7 +89,7 @@ void TuiWorkspace::apply_preferences(TuiPage& result, size_t columns, size_t row
     result.resizable = result.resizable &&
         !help &&
         (!input_active() || result.byte_inspector) &&
-        (!mutations.visible || result.byte_inspector) &&
+        (!packet_testing.visible || result.byte_inspector) &&
         !result.primary.text_area &&
         !result.secondary.title.empty();
 
@@ -197,7 +197,7 @@ TuiPage TuiWorkspace::render_info(size_t, size_t) {
         };
         page_view.actions.front().label = community_messages().text("tui.workspace.close_help");
 
-        if (!mutations.visible || byte_inspector_visible()) {
+        if (!packet_testing.visible || byte_inspector_visible()) {
             page_view.actions.push_back({community_messages().text("tui.workspace.ctrl_l_layout"), TERMINAL_KEY_LAYOUT});
         }
     }
@@ -212,8 +212,8 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
 
     if (help || page == Page::Status) {
         result = render_info(rows, columns);
-    } else if (mutations.visible) {
-        result = mutations.render(rows, columns, byte_pane, true);
+    } else if (packet_testing.visible) {
+        result = packet_testing.render(rows, columns, byte_pane, true);
     } else if (inspector.visible) {
         result = inspector.render(rows, columns, byte_pane, true);
     } else {
@@ -256,8 +256,8 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
             case Page::Server:
                 result = fingerprint.render(rows, columns, byte_pane, true);
                 break;
-            case Page::Campaigns:
-                result = campaigns.render(rows, columns, byte_pane, true);
+            case Page::TestResults:
+                result = test_results.render(rows, columns, byte_pane, true);
                 break;
             case Page::Logs:
                 result = log_view.render(rows, logs, columns);
@@ -303,7 +303,7 @@ TuiPage TuiWorkspace::active_view(size_t rows, size_t columns) {
         result.sections.clear();
     }
 
-    const bool layout_available = !help && !input_active() && (!mutations.visible || result.byte_inspector);
+    const bool layout_available = !help && !input_active() && (!packet_testing.visible || result.byte_inspector);
 
     if (layout_controls && layout_available) {
         result.title += community_messages().text("tui.workspace.layout_controls");

@@ -2,8 +2,8 @@
 
 #include "app/ProxyApplication.hpp"
 
-#include "control/ExperimentEvents.hpp"
-#include "control/ExperimentFlow.hpp"
+#include "control/ProgramEvents.hpp"
+#include "control/ProgramFlow.hpp"
 #include "ui/localization/Localization.hpp"
 #include "platform/SynchronizedOutput.hpp"
 #include "platform/Files.hpp"
@@ -56,7 +56,7 @@ void ProxyApplication::run() {
 
     if (options.program_path) {
         proxy->enable_history();
-        start_experiments();
+        initialize_runners();
         run_program();
     }
 
@@ -78,7 +78,7 @@ void ProxyApplication::run_program() {
     }
 
     program = std::move(*source);
-    const auto parsed = parse_experiment_script(program);
+    const auto parsed = parse_program(program);
 
     if (!parsed) {
         throw runtime_error(parsed.error());
@@ -91,7 +91,7 @@ void ProxyApplication::run_program() {
             throw runtime_error(input.error());
         }
 
-        auto values = parse_experiment_inputs(*input);
+        auto values = parse_program_inputs(*input);
 
         if (!values) {
             throw runtime_error(values.error());
@@ -100,28 +100,28 @@ void ProxyApplication::run_program() {
         arguments = std::move(*values);
     }
 
-    if (const auto valid = validate_experiment_inputs(*parsed, arguments); !valid) {
+    if (const auto valid = validate_program_inputs(*parsed, arguments); !valid) {
         throw runtime_error(valid.error());
     }
 
     if (!options.program_sessions.empty()) {
         if (options.program_sessions.size() > 1) {
             const bool packet_handlers = std::ranges::all_of(parsed->handlers, [](const auto& handler) {
-                return handler.kind == ExperimentEventKind::Packet || handler.kind == ExperimentEventKind::Timer;
+                return handler.kind == ProgramEventKind::Packet || handler.kind == ProgramEventKind::Timer;
             });
 
-            const auto requires_host = find_experiment_step(*parsed, [](const auto& step) {
-                return step.action == ExperimentAction::Send ||
-                    step.action == ExperimentAction::Replace ||
-                    step.action == ExperimentAction::NetworkDelay ||
-                    experiment_step_reads_live_state(step);
+            const auto requires_host = find_program_step(*parsed, [](const auto& step) {
+                return step.action == ProgramAction::Send ||
+                    step.action == ProgramAction::Replace ||
+                    step.action == ProgramAction::NetworkDelay ||
+                    program_step_reads_live_state(step);
             });
 
             if (
                 !packet_handlers ||
                 !parsed->datasets.empty() ||
                 !parsed->webhooks.empty() ||
-                experiment_inputs_require_session(arguments) ||
+                program_inputs_require_session(arguments) ||
                 requires_host
             ) {
                 throw runtime_error("Multiple sessions support independent packet observation only. Use one explicit session for live targets, packet changes or external outputs.");
@@ -130,7 +130,7 @@ void ProxyApplication::run_program() {
 
         if (!parsed->handlers.empty()) {
             program_state = parsed->handlers.front().state;
-            observation_program = experiment_accepts_observation_session(*parsed);
+            observation_program = program_accepts_observation_session(*parsed);
         }
 
         set_packet_observer([this](uint64_t number, const PlayPacketEvent& event) {
@@ -157,10 +157,10 @@ void ProxyApplication::run_program() {
     report_program();
     context.run();
 
-    const auto result = experiment->snapshot();
+    const auto result = program_runner->snapshot();
 
-    if (result.phase == ExperimentPhase::Failed || result.phase == ExperimentPhase::TimedOut) {
-        throw runtime_error(experiment->status());
+    if (result.phase == ProgramPhase::Failed || result.phase == ProgramPhase::TimedOut) {
+        throw runtime_error(program_runner->status());
     }
 
     if (result.deliveries.failed || result.deliveries.cancelled || result.deliveries.expired || result.datasets.rejected) {
@@ -174,7 +174,7 @@ void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* firs
         return;
     }
 
-    if (observer != observers.end() && observer->second->phase() != ExperimentPhase::Idle) {
+    if (observer != observers.end() && observer->second->phase() != ProgramPhase::Idle) {
         if (first) {
             observer->second->observer()(number, *first);
         }
@@ -192,7 +192,7 @@ void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* firs
             const auto message = runner.run(number, *session.protocol, program, nullptr, {}, arguments);
             SynchronizedOutput(cout) << "[Session " << number << "] " << message << '\n';
 
-            if (runner.phase() == ExperimentPhase::Idle) {
+            if (runner.phase() == ProgramPhase::Idle) {
                 observers.erase(observer);
             } else if (first) {
                 runner.observer()(number, *first);
@@ -211,7 +211,7 @@ void ProxyApplication::bind_program(uint64_t number, const PlayPacketEvent* firs
         set_packet_observer({});
 
         if (first) {
-            experiment->observer()(number, *first);
+            program_runner->observer()(number, *first);
         }
 
         break;
@@ -228,7 +228,7 @@ void ProxyApplication::report_program() {
         }
 
         for (const auto& [number, runner] : observers) {
-            if (runner->phase() == ExperimentPhase::Idle) {
+            if (runner->phase() == ProgramPhase::Idle) {
                 waiting = true;
             } else {
                 SynchronizedOutput(cout) << "[Session " << number << "] " << runner->status() << '\n';
@@ -252,7 +252,7 @@ void ProxyApplication::report_program() {
             return;
         }
 
-        SynchronizedOutput(cout) << experiment->status() << '\n';
+        SynchronizedOutput(cout) << program_runner->status() << '\n';
         cout.flush();
 
         if (!view.active()) {
@@ -336,7 +336,7 @@ UpstreamTarget ProxyApplication::resolve_target() {
 void ProxyApplication::start_ui(ProxyConnectionAccess connection) {
     if (proxy) {
         proxy->enable_history();
-        start_experiments();
+        initialize_runners();
     }
 
     auto scripts = script_workspace();
@@ -398,6 +398,7 @@ void ProxyApplication::on_stopped() {
     set_packet_observer({});
 
     if (tui) {
+        tui->set_fingerprint_workspace({});
         tui->reset_workspaces();
     }
 }

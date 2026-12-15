@@ -83,6 +83,10 @@ tasks.named<JavaCompile>(compatibilityTest.compileJavaTaskName) {
     options.release.set(8)
 }
 
+val communityVersion = Regex("""project\(m1tmc VERSION (\d+\.\d+\.\d+) LANGUAGES CXX\)""")
+    .find(providers.fileContents(layout.projectDirectory.file("../CMakeLists.txt")).asText.get())
+    ?.groupValues?.get(1) ?: error("Missing Community project version")
+
 tasks.jar {
     dependsOn(compileBootstrap, compileGeometryExtractor)
     from(compileBootstrap.flatMap { it.destinationDirectory })
@@ -93,6 +97,8 @@ tasks.jar {
 
     manifest {
         attributes(
+            "Implementation-Title" to "m1tmc Java agent",
+            "Implementation-Version" to communityVersion,
             "Premain-Class" to "com.m1tmc.agent.AgentBootstrap",
             "Agent-Class" to "com.m1tmc.agent.AgentBootstrap",
             "Can-Retransform-Classes" to "true",
@@ -192,7 +198,7 @@ val agentAttachmentTests = tasks.register<JavaExec>("agentAttachmentTests") {
 
 val agentDistributionTests = tasks.register<JavaExec>("agentDistributionTests") {
     mainClass.set("com.m1tmc.agent.AgentDistributionTests")
-    args(tasks.jar.get().archiveFile.get().asFile.absolutePath, rootProject.file("..").absolutePath)
+    args(tasks.jar.get().archiveFile.get().asFile.absolutePath, rootProject.file("..").absolutePath, communityVersion)
 }
 
 val clientInputTests = tasks.register<JavaExec>("clientInputTests") {

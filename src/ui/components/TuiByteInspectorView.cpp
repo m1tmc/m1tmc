@@ -158,7 +158,7 @@ void TuiByteInspector::render_header(TuiPage& page) const {
 
 TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t selected, size_t screen_rows) {
     TuiPanel panel;
-    panel.title = field_mode ? community_messages().text("tui.byteinspector.decoded_fields") : community_messages().text("tui.byteinspector.selection_details");
+    panel.title = field_mode && !candidates ? community_messages().text("tui.byteinspector.decoded_fields") : community_messages().text("tui.byteinspector.selection_details");
     panel.offset = detail_offset;
     panel.focused = field_mode;
     field_rows.clear();
@@ -209,7 +209,15 @@ TuiPanel TuiByteInspector::detail_panel(const vector<size_t>& overlaps, size_t s
         const auto value = line.find(" = ");
         const auto range = line.rfind(" [@");
 
-        if (value != string::npos && range != string::npos && value < range) {
+        if (show_candidates) {
+            const auto separator = line.find_first_of(":=");
+            if (separator == string::npos) {
+                styles.push_back({0, line.size(), TuiTone::Muted});
+            } else {
+                styles.push_back({0, separator, TuiTone::Field});
+                styles.push_back({separator + 1, line.size() - separator - 1, TuiTone::Value});
+            }
+        } else if (value != string::npos && range != string::npos && value < range) {
             styles.push_back({0, value, TuiTone::Field});
             styles.push_back({value + 3, range - value - 3, TuiTone::Value});
             styles.push_back({range, line.size() - range, line.ends_with(community_messages().text("tui.byteinspector.partial_3")) ? TuiTone::Overlap : TuiTone::Muted});

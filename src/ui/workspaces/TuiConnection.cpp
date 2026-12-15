@@ -190,8 +190,6 @@ string TuiConnection::settings_status() const {
 
     if (checked_settings && settings == *checked_settings) {
         status += validation_error.empty() ? community_messages().text("tui.connection.valid_inputs") : community_messages().text("tui.connection.invalid_inputs");
-    } else {
-        status += community_messages().text("tui.connection.not_checked");
     }
 
     return status;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "TestSupport.hpp"
-#include "control/ExperimentScript.hpp"
+#include "control/Program.hpp"
 #include "control/PacketInjection.hpp"
-#include "control/PacketMutation.hpp"
+#include "control/PacketVariation.hpp"
 #include "events/PlayPacketEventSource.hpp"
 #include "protocol/CustomPayloadSchemas.hpp"
 #include "protocol/PacketFieldEditor.hpp"
@@ -36,7 +36,7 @@ using m1tmc::decode_packet_structure;
 using m1tmc::encode_injected_packet;
 using m1tmc::find_custom_payload_schema;
 using m1tmc::FingerprintCollector;
-using m1tmc::generate_packet_mutations;
+using m1tmc::generate_packet_variants;
 using m1tmc::get_configuration_custom_payload_identifier;
 using m1tmc::get_finish_configuration_identifier;
 using m1tmc::get_play_packet_name;
@@ -49,7 +49,7 @@ using m1tmc::MINECRAFT_PROTOCOL_1_21_7_TO_1_21_8;
 using m1tmc::MinecraftPacket;
 using m1tmc::PacketContext;
 using m1tmc::PacketDirection;
-using m1tmc::parse_packet_mutation_recipe;
+using m1tmc::parse_packet_variation_settings;
 using m1tmc::PlayPacketEventSource;
 using m1tmc::ProtocolState;
 using m1tmc::ProxyMode;
@@ -228,7 +228,7 @@ void test_bulk_catalog_and_workbench() {
         require(!encode_injected_packet({identifier, {byte{0}, byte{9}}}, context, {}), "Shared semantic bounds must reject invalid values across all bundled versions.");
 
         const auto source = "protocol " + std::to_string(definition.version) + "\nsend c2s " + std::to_string(identifier) + " 0004\n";
-        const auto script = m1tmc::parse_experiment_script(source);
+        const auto script = m1tmc::parse_program(source);
 
         require(script && script->protocol_version == definition.version, "Scripts must bind explicitly to every registered version.");
         require(get_play_packet_schema(definition.version) == get_play_packet_schema(definition.schema_version), "Declared schema aliases must share immutable parsed storage.");
@@ -393,7 +393,7 @@ void test_unsupported_versions() {
         );
         require(
             !encode_injected_packet(packet, context, {}) &&
-            !generate_packet_mutations({1, 81, context, packet}, *parse_packet_mutation_recipe("bytes 1 0")),
+            !generate_packet_variants({1, 81, context, packet}, *parse_packet_variation_settings("bytes 1 0")),
             "Injection and mutation previews must retain their supported-protocol guard."
         );
         require(

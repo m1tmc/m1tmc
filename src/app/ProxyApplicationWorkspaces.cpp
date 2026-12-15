@@ -23,7 +23,7 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
     scripts.directory = default_script_directory();
 
     scripts.check = [](string_view source) {
-        const auto parsed = parse_experiment_script(source);
+        const auto parsed = parse_program(source);
 
         if (!parsed) {
             return parsed.error();
@@ -32,7 +32,7 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         return string(community_messages().text("tui.proxyapplicationworkspaces.syntax_valid_runtime_values_checked_during_execution_nothing_sent"));
     };
 
-    scripts.run = [this](uint64_t number, string_view source, const ExperimentInputs& values) {
+    scripts.run = [this](uint64_t number, string_view source, const ProgramInputs& values) {
         const auto started = start_script(number, source, nullptr, {}, values);
 
         if (!started) {
@@ -50,11 +50,11 @@ ScriptWorkspaceAccess ProxyApplication::script_workspace() {
         return stop_script();
     };
     scripts.status = [this] {
-        if (!experiment) {
+        if (!program_runner) {
             return string("Proxy stopped.");
         }
 
-        return experiment->status();
+        return program_runner->status();
     };
 
     scripts.snapshot = [this] {
@@ -174,38 +174,41 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
 
         return proxy->fingerprint_snapshot();
     };
-    fingerprints.target = options.target_host + ':' + to_string(options.target_port);
+    if (proxy) {
+        fingerprints.target = connection_status.server.empty() ? options.target_host + ':' + to_string(options.target_port) : connection_status.server;
+    }
+
     tui->set_fingerprint_workspace(std::move(fingerprints));
 
-    MutationWorkspaceAccess mutations;
-    mutations.generate = [this](uint64_t number, uint64_t draft, const PacketMutationRecipe& recipe) -> expected<PacketMutationBatch, string> {
+    PacketVariationWorkspaceAccess packet_testing;
+    packet_testing.generate = [this](uint64_t number, uint64_t draft, const PacketVariationSettings& recipe) -> expected<PacketVariantBatch, string> {
         if (!proxy) {
             return unexpected("Proxy stopped.");
         }
 
-        return proxy->generate_mutations(number, draft, recipe);
+        return proxy->generate_variants(number, draft, recipe);
     };
 
-    mutations.stage = [this](uint64_t number, string_view batch, size_t index) -> expected<uint64_t, string> {
+    packet_testing.stage = [this](uint64_t number, string_view batch, size_t index) -> expected<uint64_t, string> {
         if (!proxy) {
             return unexpected("Proxy stopped.");
         }
 
-        return proxy->stage_mutation(number, batch, index);
+        return proxy->stage_variant(number, batch, index);
     };
 
-    mutations.run = [this](uint64_t number, string_view batch_id, const PacketCampaignOptions& options) -> expected<void, string> {
-        if (!proxy || !campaign) {
+    packet_testing.run = [this](uint64_t number, string_view batch_id, const PacketTestRunOptions& options) -> expected<void, string> {
+        if (!proxy || !test_run) {
             return unexpected(community_messages().text("tui.proxyapplicationworkspaces.start_the_proxy_before_running_a_campaign"));
         }
 
-        const auto batch = proxy->mutation_snapshot(number, batch_id);
+        const auto batch = proxy->variant_snapshot(number, batch_id);
 
         if (!batch) {
             return unexpected(batch.error());
         }
 
-        const auto started = accept_campaign(number, *batch, options, {}, true);
+        const auto started = accept_test_run(number, *batch, options, {}, true);
 
         if (!started) {
             return unexpected(started.error());
@@ -214,22 +217,22 @@ void ProxyApplication::configure_research_workspaces(const path& script_director
         return {};
     };
 
-    mutations.stop = [this](uint64_t number) {
-        if (!campaign || campaign->snapshot().session != number) {
+    packet_testing.stop = [this](uint64_t number) {
+        if (!test_run || test_run->snapshot().session != number) {
             return string(community_messages().text("tui.proxyapplicationworkspaces.no_campaign_is_running_for_this_session"));
         }
 
-        return campaign->stop();
+        return test_run->stop();
     };
-    mutations.campaign = [this] {
-        if (!campaign) {
-            return PacketCampaignSnapshot{};
+    packet_testing.test_run = [this] {
+        if (!test_run) {
+            return PacketTestRunSnapshot{};
         }
 
-        return campaign->snapshot();
+        return test_run->snapshot();
     };
 
-    tui->set_mutation_workspace(std::move(mutations), script_directory);
+    tui->set_packet_testing(std::move(packet_testing), script_directory);
 }
 
 }

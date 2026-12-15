@@ -7,7 +7,7 @@
 #include "ui/workspaces/TuiEntities.hpp"
 #include "ui/workspaces/TuiFingerprint.hpp"
 #include "ui/workspaces/TuiInterception.hpp"
-#include "ui/workspaces/TuiMutations.hpp"
+#include "ui/workspaces/TuiPacketTesting.hpp"
 #include "ui/workspaces/TuiRepeater.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
 
@@ -48,7 +48,7 @@ public:
 
     void set_entity_workspace(EntityWorkspaceAccess access);
     void set_fingerprint_workspace(FingerprintWorkspaceAccess access);
-    void set_mutation_workspace(MutationWorkspaceAccess access, std::filesystem::path script_directory = {});
+    void set_packet_testing(PacketVariationWorkspaceAccess access, std::filesystem::path script_directory = {});
     void reset_workspaces();
 
 private:

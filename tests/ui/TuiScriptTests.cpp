@@ -19,17 +19,19 @@ using std::vector;
 
 void test_script_editing_and_run_feedback() {
     const auto directory = m1tmc::test::temporary_directory("m1tmc-script-edit-");
-    m1tmc::ExperimentSnapshot run;
+    m1tmc::ProgramSnapshot run;
     m1tmc::ScriptWorkspaceAccess access;
     access.directory = directory;
     access.snapshot = [&] {
         return run;
     };
+    const string details = string(120, 'a') + " HTTP acknowledged=1";
+    access.status = [&] { return details; };
     string submitted;
     access.run = [&](auto, std::string_view source, const auto&) {
         submitted = source;
         ++run.run_id;
-        run.phase = m1tmc::ExperimentPhase::Running;
+        run.phase = m1tmc::ProgramPhase::Running;
 
         return string("Submitted");
     };
@@ -63,29 +65,54 @@ void test_script_editing_and_run_feedback() {
     scripts.key(5);
     scripts.key('r');
 
-    require(submitted == expected && contains_line(scripts.render(24, 120).status, "Runner: Running"), "Run must submit the exact saved buffer and expose engine state.");
+    require(submitted == expected && contains_line(scripts.render(24, 120).status, "Running"), "Run must submit the exact saved buffer and expose engine state.");
 
-    run.phase = m1tmc::ExperimentPhase::AwaitingPacket;
+    run.phase = m1tmc::ProgramPhase::AwaitingPacket;
 
     require(contains_line(scripts.render(24, 120).status, "Waiting for packet"), "Packet waits must remain distinct from execution.");
 
-    run.phase = m1tmc::ExperimentPhase::AwaitingReplacement;
+    run.phase = m1tmc::ProgramPhase::AwaitingReplacement;
 
-    require(contains_line(scripts.render(24, 120).status, "Interception armed"), "Replacement arming must use the actual runner phase.");
+    require(contains_line(scripts.render(24, 120).status, "Interception enabled"), "Replacement arming must use the actual runner phase.");
 
-    run.phase = m1tmc::ExperimentPhase::Completed;
+    run.phase = m1tmc::ProgramPhase::Completed;
     run.queued = 1;
 
     require(contains_line(scripts.render(24, 120).status, "acceptance unknown"), "Completed steps must not imply socket writes or Minecraft acceptance.");
 
-    run.phase = m1tmc::ExperimentPhase::Failed;
+    run.storage_open = true;
+    const auto previous = run.run_id;
+    scripts.key('r');
+    require(run.run_id == previous && contains_line(scripts.render(24, 120).status, "Completing pending outputs"), "Pending outputs must remain visible and prevent a new submission.");
+    require(scripts.render(24, 80).message.contains("Run blocked"), "A blocked submission needs distinct feedback.");
+    run.storage_open = false;
+    run.datasets.accepted = 3;
+    run.datasets.committed = 2;
+    run.deliveries.accepted = 1;
+
+    const auto pending = scripts.render(24, 80);
+    require(contains_line(pending.status, "Rows | committed 2 | pending 1"), "A queued row must remain distinct from a commit.");
+    require(contains_line(pending.status, "HTTP | acknowledged 0 | pending 1"), "A pending request must fit the compact view.");
+
+    run.datasets.committed = 3;
+    run.deliveries.succeeded = 1;
+    require(scripts.render(24, 80).message.empty(), "A settled run must clear the blocked submission warning.");
+    require(contains_line(scripts.render(24, 80).status, "HTTP | acknowledged 1 | pending 0"), "Completion must update the visible HTTP outcome.");
+
+    scripts.key('t');
+    const auto trace = scripts.render(24, 80);
+    require(contains_line(trace.primary.lines, "HTTP acknowledged=1"), "A long trace entry must wrap at the terminal width.");
+    require(scripts.copy_selection() == details + '\n', "Copying the trace must preserve the original line breaks.");
+    scripts.key('t');
+
+    run.phase = m1tmc::ProgramPhase::Failed;
     run.failure_source_line = 2;
     run.message = "helpers.m1t:8: test error";
 
     for (const size_t width : {80, 120, 160}) {
         const auto page = scripts.render(40, width);
 
-        require(contains_line(page.status, "Submitted run error at line 2"), "Failure feedback must identify the submitted source line.");
+        require(page.secondary.title == "Run #1 error" && !contains_line(page.status, "helpers.m1t"), "The error panel must identify the run without duplicating its diagnostic.");
         require(contains_line(page.secondary.lines, "helpers.m1t:8"), "Detailed runtime errors must remain visible outside the trace log.");
     }
 
@@ -125,11 +152,11 @@ void test_script_editing_and_run_feedback() {
 
     scripts.escape("\x1b[6~");
 
-    require(contains_line(scripts.render(24, 80).status, "line 11, column 1"), "Page Down must move through the editable buffer.");
+    require(scripts.render(24, 80).primary.title.contains("line 11, column 1"), "Page Down must move through the editable buffer.");
 
     scripts.escape("\x1b[5~");
 
-    require(contains_line(scripts.render(24, 80).status, "line 1, column 1"), "Page Up must preserve the editing column.");
+    require(scripts.render(24, 80).primary.title.contains("line 1, column 1"), "Page Up must preserve the editing column.");
 
     std::filesystem::remove_all(directory);
 }
@@ -142,11 +169,11 @@ void test_script_workspace() {
         ProgramAccess permissions;
         permissions.datasets["samples"] = directory / "samples.sqlite";
 
-        ExperimentRunner runner(context, {}, {});
+        ProgramRunner runner(context, {}, {});
         ScriptWorkspaceAccess access;
         access.directory = directory;
         access.snapshot = [&] { return runner.snapshot(); };
-        access.run = [&](auto session, string_view source, const ExperimentInputs& values) {
+        access.run = [&](auto session, string_view source, const ProgramInputs& values) {
             return runner.run(session, 772, source, nullptr, {}, values, permissions);
         };
         access.stop = [&] { return runner.stop(); };
@@ -182,7 +209,7 @@ void test_script_workspace() {
         scripts.key('\r');
         context.run_for(std::chrono::milliseconds(200));
         const auto result = runner.snapshot();
-        require(result.phase == ExperimentPhase::Completed && result.shown_values->at(6)->value == 8,
+        require(result.phase == ProgramPhase::Completed && result.shown_values->at(6)->value == 8,
             "The TUI must run the saved program with the supplied JSON inputs.");
 
         scripts.key('n');
@@ -209,7 +236,7 @@ void test_script_workspace() {
         const auto visual = runner.snapshot();
         require(
             visual.run_id != result.run_id &&
-            visual.phase == ExperimentPhase::Completed &&
+            visual.phase == ProgramPhase::Completed &&
             visual.shown_values->at(4)->value == 3,
             "The TUI must run the complete exported timer counter unchanged."
         );
@@ -246,7 +273,7 @@ show result_call2 + result_call3 as number
 
         const auto calculated = runner.snapshot();
         require(
-            calculated.phase == ExperimentPhase::Completed &&
+            calculated.phase == ProgramPhase::Completed &&
             calculated.shown_values &&
             calculated.shown_values->at(15)->value == 42,
             "Both native calls must resume once and display their combined result."
@@ -275,7 +302,7 @@ call printAmount(-1)
 
         const auto printed = runner.snapshot();
         require(
-            printed.phase == ExperimentPhase::Completed &&
+            printed.phase == ProgramPhase::Completed &&
             printed.shown_values &&
             printed.shown_values->size() == 1 &&
             printed.shown_values->at(6)->value == 9007199254740993ULL,
@@ -293,7 +320,7 @@ call printAmount(-1)
         context.run_for(std::chrono::milliseconds(500));
 
         const auto stored = runner.snapshot();
-        require(stored.phase == ExperimentPhase::Completed && stored.datasets.committed == 1, "Save and run must commit the authorized row.");
+        require(stored.phase == ProgramPhase::Completed && stored.datasets.committed == 1, "Save and run must commit the authorized row.");
 
         const string timer = R"(dataset samples table "totals" ("total": integer)
 every 20ms as a_tick policy queue limit 1
@@ -328,7 +355,7 @@ end
 
         const auto delivered = runner.snapshot();
         require(
-            delivered.phase == ExperimentPhase::Completed &&
+            delivered.phase == ProgramPhase::Completed &&
             delivered.datasets.committed == 1 &&
             delivered.deliveries.succeeded == 1 &&
             !delivered.outputs_pending() &&
@@ -355,9 +382,9 @@ end
         return source.empty() ? "Empty" : "Valid";
     };
     access.run = [&](auto session, std::string_view source, const auto&) {
-        const auto parsed = m1tmc::parse_experiment_script(source);
+        const auto parsed = m1tmc::parse_program(source);
 
-        require(session == (parsed && !m1tmc::experiment_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");
+        require(session == (parsed && !m1tmc::program_requires_session(*parsed) ? 0 : 7), "TUI network runs must retain the selected connection; local calculations must use no session.");
 
         ++runs;
         executed = source;
@@ -463,7 +490,7 @@ end
 
         const auto screen = render_test_page(reopened.render(24, 120), 120, 24);
 
-        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Name: 1..64") != std::string::npos; }), "Save must reject path traversal.");
+        require(std::any_of(screen.begin(), screen.end(), [](const auto& line) { return line.find("Use 1 to 64 ASCII letters") != std::string::npos; }), "Save must reject path traversal.");
 
         reopened.close();
         reopened.open(std::nullopt);
@@ -526,6 +553,10 @@ end
             !page.primary.lines.front().starts_with("..."),
             "Long-line editing must keep a terminal caret visible without adding copyable markers."
         );
+
+        const auto wider = scripts.render(40, 150);
+        require(wider.primary.first_column < page.primary.first_column && wider.primary.caret && wider.primary.caret->column < 150, "Widening the terminal must reveal more source while retaining the caret.");
+        require(scripts.render(40, 360).primary.first_column == 0, "A line that fits must become fully visible after resizing.");
 
         scripts.key(19);
 

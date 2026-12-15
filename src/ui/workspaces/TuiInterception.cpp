@@ -773,6 +773,7 @@ void TuiInterception::confirm(InterceptionAction action) {
     confirmed_rule->policy = workspace.policy;
     confirmed_rule->hold_mode = workspace.hold_mode;
 
+    message.clear();
     confirmation = action;
 }
 

@@ -328,7 +328,7 @@ void test_categories_and_readable_findings() {
         contains_line(page.primary.lines, "Paper") &&
         contains_line(page.primary.lines, "Hint~") &&
         contains_line(page.primary.lines, "#1") &&
-        contains_line(page.secondary.lines, "Hint strength: Weak (still unverified)") &&
+        contains_line(page.secondary.lines, "Hint strength: Weak | Still unverified") &&
         contains_line(page.secondary.lines, "not a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language."
     );
@@ -336,7 +336,7 @@ void test_categories_and_readable_findings() {
     browser.navigate(-2147483647);
     select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
-    require(contains_line(browser.render(40, 180).secondary.lines, "Hint strength: Moderate (stronger hint; still unverified)"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
+    require(contains_line(browser.render(40, 180).secondary.lines, "Hint strength: Moderate | Stronger hint, still unverified"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
 
     browser.key('3');
     select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
@@ -357,7 +357,7 @@ void test_categories_and_readable_findings() {
 
     browser.key('4');
 
-    require(!browser.selected_finding() && contains_line(browser.render(40, 180).secondary.lines, "Missing evidence does not prove"), "A category with no filtered match must explain missing coverage instead of claiming software absence.");
+    require(!browser.selected_finding() && contains_line(browser.render(40, 180).secondary.lines, "Missing data cannot rule out"), "A category with no filtered match must explain missing coverage instead of claiming software absence.");
 
     browser.key('x');
     browser.key('/');
@@ -547,7 +547,7 @@ void test_owned_packets_and_read_only_bytes() {
     browser.key('b');
     browser.key(' ');
 
-    require(!browser.selected_evidence() && contains_line(render_test_page(browser.render(40, 180), 180, 40), "Supporting evidence was evicted"), "Resuming must explain eviction and drop stale finding/evidence selection.");
+    require(!browser.selected_evidence() && contains_line(render_test_page(browser.render(40, 180), 180, 40), "Supporting observations were evicted"), "Resuming must explain eviction and drop stale finding/evidence selection.");
 }
 
 void test_filters_and_live_updates() {
@@ -678,7 +678,7 @@ void test_limits_and_safe_rendering() {
     TuiFingerprint disabled;
     disabled.open();
 
-    require(!disabled.selected_finding() && contains_line(render_test_page(disabled.render(40, 180), 180, 40), "unavailable"), "Missing workspace access must not invent findings.");
+    require(!disabled.selected_finding() && contains_line(render_test_page(disabled.render(40, 180), 180, 40), "Start a connection"), "Missing workspace access must not invent findings.");
 
     fixture.overridden = fixture.collector.snapshot();
 
@@ -753,7 +753,7 @@ void test_saved_snapshots_and_comparison() {
     type_keys(browser, "software.family\n");
     browser.key('s');
 
-    require(browser.render(40, 180).message.contains("filters do not limit"), "Export must explain that view filters do not limit the saved session evidence.");
+    require(browser.render(40, 180).message.contains("even when filtered"), "Export must explain that view filters do not limit the saved session evidence.");
 
     type_keys(browser, baseline + '\n');
 

@@ -553,7 +553,7 @@ Element TuiConnection::navigation_view() {
         state += community_messages().text("tui.connection.server", {{"server_endpoint", server_endpoint()}});
     }
 
-    auto brand = text(" m1tmc ") | bold | color(tui_tone_color(TuiTone::Accent));
+    auto brand = text(" m1tmc " M1TMC_VERSION " ") | bold | color(tui_tone_color(TuiTone::Accent));
     TuiTone status_tone = TuiTone::Muted;
 
     if (current.state == ProxyConnectionState::Listening) {
@@ -592,31 +592,16 @@ Element TuiConnection::home_view() {
         }
     }
 
-    string listener = community_messages().text("tui.connection.stopped");
-    TuiTone listener_tone = TuiTone::Muted;
-
-    if (current.state == ProxyConnectionState::Starting) {
-        listener = community_messages().text("tui.connection.starting_2");
-        listener_tone = TuiTone::Modified;
-    } else if (current.state == ProxyConnectionState::Listening) {
-        listener = community_messages().text("tui.connection.listening_waiting_for_minecraft");
-        listener_tone = TuiTone::Value;
-
-        if (connections != 0) {
-            listener = community_messages().text("tui.clients", {}, connections);
-        }
-    }
-
     Elements connection_lines{
         group(community_messages().text("tui.connection.connection")),
         value(community_messages().text("tui.connection.minecraft_server"), server, TuiTone::Field),
         value(community_messages().text("tui.connection.join_from_minecraft"), join_address(), TuiTone::Accent),
         value(community_messages().text("tui.connection.mode"), mode_label(active_mode), TuiTone::Type)
     };
-    Elements lines{group(community_messages().text("tui.connection.session")), value(community_messages().text("tui.connection.listener"), listener, listener_tone)};
+    Elements lines{group(community_messages().text("tui.connection.session"))};
 
-    if (running && connections > 1) {
-        lines.push_back(value(community_messages().text("tui.connection.active_connections"), community_messages().text("tui.connection.tab_selects_in_workbench", {{"connections", std::to_string(connections)}}), TuiTone::Value));
+    if (running && session && connections > 1) {
+        lines.push_back(value(community_messages().text("tui.connection.active_connections"), community_messages().text("tui.clients", {}, connections), TuiTone::Value));
     }
 
     if (running && session) {
@@ -626,7 +611,9 @@ Element TuiConnection::home_view() {
             lines.push_back(value(community_messages().text("tui.connection.inspection"), community_messages().text("tui.connection.forward_only_encrypted_traffic_is_opaque"), TuiTone::Muted));
         }
     } else {
-        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && connections != 0 ? community_messages().text("tui.connection.connections_select_in_workbench", {{"connections", std::to_string(connections)}}) : community_messages().text("tui.no_client"), TuiTone::Muted));
+        const bool waiting = current.state == ProxyConnectionState::Listening && !connections;
+        const auto status = waiting ? community_messages().text("tui.connection.listening_waiting_for_minecraft") : community_messages().text("tui.no_client");
+        lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), connections ? community_messages().text("tui.connection.tab_selects_in_workbench", {{"connections", community_messages().text("tui.clients", {}, connections)}}) : status, TuiTone::Muted));
     }
 
     lines.push_back(value(community_messages().text("tui.connection.capture"), capture, current.state == ProxyConnectionState::Listening && capture != community_messages().text("tui.connection.off") ? TuiTone::Value : TuiTone::Muted));
@@ -634,10 +621,6 @@ Element TuiConnection::home_view() {
 
     if (running && applied_settings) {
         configuration += active_settings_match(settings, *applied_settings) ? community_messages().text("tui.connection.active") : community_messages().text("tui.connection.restart_required");
-    }
-
-    if (!running && (!saved_settings || settings != *saved_settings)) {
-        configuration += community_messages().text("tui.connection.start_uses_edits");
     }
 
     connection_lines.push_back(value(community_messages().text("tui.connection.settings"), configuration, TuiTone::Muted));
@@ -696,7 +679,6 @@ Element TuiConnection::help_view() {
 
     lines.push_back(group(community_messages().text("tui.connection.3_start_then_join_minecraft")));
     lines.push_back(value(community_messages().text("tui.connection.direct_connection"), join_address(), TuiTone::Accent));
-    lines.push_back(value(community_messages().text("tui.connection.connection_status"), current.state == ProxyConnectionState::Listening ? community_messages().text("tui.connection.listening_2") : running ? community_messages().text("tui.connection.starting_3") : community_messages().text("tui.connection.stopped_2")));
     lines.push_back(value(community_messages().text("tui.connection.minecraft_session"), running && session ? session->connection_label() : community_messages().text("tui.connection.no_selected_client_session")));
     lines.push_back(setup_controls->Render());
     lines.push_back(text(community_messages().text("tui.connection.f9_logs_failures_f8_status_readme_md_launcher_socket")) | color(tui_tone_color(TuiTone::Muted)));
@@ -774,10 +756,14 @@ Element TuiConnection::settings_view() {
         lines.push_back(text(""));
 
         if (category == Connection) {
-            lines.push_back(group(community_messages().text("tui.connection.minecraft_server")));
             lines.push_back(field(community_messages().text("tui.connection.server_address"), server_input));
             lines.push_back(text(""));
             lines.push_back(field(community_messages().text("tui.connection.mode"), mode_input));
+            lines.push_back(text(""));
+            const auto description = mode == AgentIntercept ? community_messages().text("tui.connection.online_help") :
+                mode == Relay ? community_messages().text("tui.connection.no_java_agent_encrypted_traffic_is_forwarded_not_inspected") :
+                community_messages().text("tui.connection.no_java_agent_use_a_server_configured_for_offline");
+            lines.push_back(paragraph(description) | color(tui_tone_color(TuiTone::Field)));
         } else if (category == Advanced) {
             lines.push_back(field(community_messages().text("tui.connection.server_port"), server_port_input));
             lines.push_back(text(""));
