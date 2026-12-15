@@ -430,11 +430,25 @@ WorldInputStatus ConnectionService::world_input_status(uint64_t number) const {
     const auto& state = found->second;
     const auto& report = state.report;
     const auto now = std::chrono::steady_clock::now();
-    const auto detail = "Agent input: release " + report.release + " | capabilities " + to_string(report.flags) + " | failure " +
-        to_string(report.failure) + " | status sequence " + to_string(report.sequence);
+    auto detail = "Agent input: release " + (report.release.empty() ? "unknown" : report.release) + " | capabilities " + to_string(report.flags) +
+        " | failure " + to_string(report.failure) + " | status sequence " + to_string(report.sequence);
+
+    if (report.failure == 1) {
+        detail += "\nMinecraft input mappings unavailable. Check the client release and the agent setup log.";
+    } else if (report.failure == 2) {
+        detail += "\nMinecraft input hook installation failed. Restart Minecraft and check the agent setup log.";
+    } else if (report.failure == 3) {
+        detail += "\nThe agent could not access mapped Minecraft input. Check the client release and the agent setup log.";
+    }
 
     if (report.failure) {
         return {WorldInputReadiness::HookUnavailable, detail};
+    }
+
+    if (report.flags & AgentInputConfigured) {
+        detail += "\nMinecraft input mappings loaded.";
+    } else if (report.sequence) {
+        detail += "\nWaiting for Minecraft input mappings.";
     }
 
     if (now - state.contact >= AGENT_INPUT_LEASE) {

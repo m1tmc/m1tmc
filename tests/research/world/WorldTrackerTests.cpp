@@ -79,6 +79,89 @@ void check_world_identity_agreement() {
             entities.history(initial.local_player->id, initial.local_player->generation).lifetimes.front().state == m1tmc::EntityState::WorldReset,
             "Repeated dimension changes must retain closed entity lifetimes for protocol " + label
         );
+
+        const auto previous = entities.snapshot().local_player;
+        auto reconnect = event(definition.version, "login", 1, payload(source, "login"), "replacement-connection");
+        entities.record(reconnect);
+        const auto joined = entities.snapshot();
+
+        require(
+            previous && joined.local_player &&
+            previous->id == joined.local_player->id &&
+            previous->generation != joined.local_player->generation &&
+            joined.session == reconnect.session_id,
+            "Rejoining after a server restart must not transfer the previous lifetime to the same numeric ID for protocol " + label
+        );
+    }
+}
+
+void check_interaction_layouts() {
+    for (const auto& definition : supported_protocols()) {
+        const auto protocol = definition.version;
+        const auto label = "Protocol " + std::to_string(protocol);
+        const auto source = fixture(protocol);
+        std::optional<WorldBlockAction> observed;
+        WorldTracker terrain({}, [&](const WorldBlockObservation& observation) {
+            observed = observation.action;
+        });
+        seed(terrain, source);
+        const WorldBlockPosition position{-48, 64, 80};
+
+        terrain.record(world::block_action(protocol, "block_place", 3, position));
+        require(observed && observed->kind == "interact" && observed->position == position, label + " must decode the observed block interaction.");
+        const auto& details = observed->details;
+        require(
+            details.contains("hand") == (protocol > 47) &&
+            details.contains("insideBlock") == (protocol >= 477) &&
+            details.contains("worldBorderHit") == (protocol >= 768) &&
+            details.contains("actionSequence") == (protocol >= 759) &&
+            details.at(protocol <= 210 ? "cursorBytes" : "hitLocation").size() == 3,
+            label + " must distinguish absent interaction fields from observed zero values."
+        );
+
+        terrain.record(world::block_action(protocol, "block_dig", 4, position));
+        require(observed && observed->kind == "dig" && observed->position == position && observed->details.at("status") == 0, label + " must retain the first dig phase.");
+
+        EntityTracker entities;
+        entities.record(event(protocol, "login", 2, payload(source, "login")));
+        for (const bool attack : {false, true}) {
+            const bool separate = protocol >= 775;
+            PlayPacketEvent action;
+            action.session_id = "world-connection";
+            action.protocol_generation = 5;
+            action.sequence = attack ? 6 : 5;
+            action.origin = PlayPacketOrigin::Received;
+            action.original.context = {protocol, ProtocolState::Play, PacketDirection::ClientToServer};
+            action.original.identifier = play_packet_identifier(protocol, PacketDirection::ClientToServer, separate && attack ? "attack" : "use_entity");
+            auto& data = action.original.payload;
+            fixed(data, 43, protocol <= 5 ? 4 : 1);
+
+            if (!separate) {
+                integer(data, attack ? 1 : 0);
+            }
+            if (!attack && protocol > 47) {
+                integer(data, 0);
+            }
+            if (separate && !attack) {
+                data.push_back(byte{0});
+            }
+            if (protocol >= 735 && (!separate || !attack)) {
+                data.push_back(byte{0});
+            }
+
+            const auto batch = entities.record_spatial(action);
+            require(batch && !batch->activity.empty(), label + " must retain the entity interaction.");
+            const auto& entry = batch->activity.front();
+            require(
+                entry.id == 43 &&
+                entry.action_details.at("action") == (attack ? "attack" : "interact") &&
+                entry.action_details.contains("hand") == (!attack && protocol > 47) &&
+                entry.action_details.contains("sneaking") == (protocol >= 735 && (!separate || !attack)) &&
+                entry.action_details.contains("hitLocation") == (separate && !attack) &&
+                !entry.lifetime,
+                label + " must retain the actual entity action without inventing fields or a lifetime."
+            );
+        }
     }
 }
 
@@ -258,6 +341,14 @@ void check_block_observations(int protocol) {
     require(observations.back().changes.size() == 1, "Updates after reload must use the newly decoded baseline.");
 
     const auto fresh = observations.back();
+    WorldTracker damaged;
+    seed(damaged, source);
+    damaged.record(event(protocol, "map_chunk", 3, payload(source, "chunk")));
+    require(damaged.snapshot("world-connection")->block(-48, 64, 80).has_value(), "The replacement fixture needs an observed baseline.");
+
+    damaged.record(event(protocol, "map_chunk", 4, {byte{0}}));
+    require(damaged.snapshot("world-connection")->chunks.empty(), "A replacement with missing coordinates must not leave stale terrain.");
+
     tracker.record_loss();
 
     require(!m1tmc::current_world_block_observation(*tracker.snapshot("world-connection"), fresh, fresh.changes.front()), "Loss must immediately invalidate owned evidence before the next packet or GUI refresh.");
@@ -607,6 +698,7 @@ int main(int argc, char** argv) {
         }
 
         check_world_identity_agreement();
+        check_interaction_layouts();
         check_missing_world_identity();
         check_packet_routing_and_publication();
 

@@ -470,6 +470,21 @@ void check_block_search_updates_filters_and_cancellation() {
     }
 
     std::cout << "Synthetic 300-column search: " << result.scanned << " states in " << elapsed << " ms\n";
+    const auto previous = std::make_shared<const m1tmc::WorldBlockSearch>(std::move(result));
+    auto larger = std::make_shared<m1tmc::WorldSnapshot>(*snapshot);
+    m1tmc::WorldChunks::Storage expanded(snapshot->chunks.begin(), snapshot->chunks.end());
+
+    while (expanded.size() * changed->blocks.size() <= m1tmc::WorldBlockSearch::maximum_positions) {
+        auto extra = std::make_shared<WorldChunk>(*changed);
+        extra->x = static_cast<int>(expanded.size());
+        expanded.push_back(std::move(extra));
+    }
+
+    larger->chunks = std::move(expanded);
+    const auto limited = m1tmc::search_world_blocks(larger, {}, query, previous);
+
+    require(limited.limited && limited.chunks.empty(), "Reused and newly scanned positions must share the limit without publishing a partial selection.");
+
     std::stop_source running;
     auto pending = std::async(std::launch::async, [snapshot, query, token = running.get_token()] {
         return m1tmc::search_world_blocks(snapshot, {}, query, {}, token);

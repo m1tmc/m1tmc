@@ -2,6 +2,8 @@
 
 #include "CaptureEntityTestSupport.hpp"
 #include "TestSupport.hpp"
+#include "WorldFixtureSupport.hpp"
+#include "research/WorldTracker.hpp"
 #include "capture/CaptureEntities.hpp"
 #include "capture/PlayPacketCaptureSerializer.hpp"
 
@@ -251,6 +253,52 @@ void check_cancellation_mutation_and_order() {
     }
 }
 
+void check_recorded_terrain() {
+    using namespace m1tmc::test::world;
+    CaptureFileFixture directory;
+    for (const auto& definition : m1tmc::supported_protocols()) {
+        const auto protocol = definition.version;
+        const auto source = fixture(protocol);
+        string data;
+        uint64_t sequence = 0;
+
+        const auto append = [&](PlayPacketEvent packet) {
+            packet.sequence = ++sequence;
+            data += line(packet);
+        };
+
+        if (!definition.chunks->numeric_dimension && !definition.chunks->login_registry) {
+            if (source.contains("biomes")) {
+                append(registry(protocol, payload(source, "biomes")));
+            }
+            append(registry(protocol, payload(source, "registry")));
+        }
+
+        append(event(protocol, "login", 0, payload(source, "login")));
+        append(event(protocol, "map_chunk", 0, payload(source, "chunk")));
+        const auto row = sequence - 1;
+        append(event(protocol, "respawn", 0, payload(source, "respawn_nether")));
+        write(directory.file, data);
+
+        CaptureIndex index(directory.file);
+        require(index.open().has_value(), "Recorded world packets must index.");
+        const auto replay = reconstruct_capture_entities(index, row);
+        const auto label = "Protocol " + std::to_string(protocol);
+        require(replay && !replay->gaps && replay->terrain && replay->terrain->retained_chunks == 1, label + " must reconstruct a complete recorded column without an entity gap.");
+        const auto& terrain = *replay->terrain;
+        const auto* chunk = terrain.chunk(-3, 5);
+        require(chunk && chunk->mesh && !terrain.pending_meshes, label + " must supply renderable recorded terrain.");
+
+        for (const auto& sample : source.at("samples")) {
+            const auto state = terrain.block(-48 + sample[0].get<int>(), sample[1].get<int>(), 80 + sample[2].get<int>());
+            require(state == sample[3].get<int>(), label + " must preserve exact recorded states at negative coordinates.");
+        }
+
+        const auto moved = reconstruct_capture_entities(index, row + 1);
+        require(moved && moved->terrain && moved->terrain->chunks.empty() && terrain.retained_chunks == 1, label + " must isolate earlier recorded terrain from a later dimension.");
+    }
+}
+
 void check_recorded_latency() {
     CaptureFileFixture directory;
     vector<byte> payload{byte{16}, byte{1}};
@@ -281,6 +329,7 @@ int main() {
     check_prefix_and_original_policy();
     check_gaps_and_payload_limits();
     check_cancellation_mutation_and_order();
+    check_recorded_terrain();
     check_recorded_latency();
     std::cout << "Capture entity tests passed.\n";
 }

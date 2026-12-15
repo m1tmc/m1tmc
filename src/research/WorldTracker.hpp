@@ -109,12 +109,15 @@ struct WorldChunkMatches {
 };
 
 struct WorldBlockSearch {
+    static constexpr std::size_t maximum_positions = 32 * 1024 * 1024;
+
     std::shared_ptr<const WorldSnapshot> source;
     std::shared_ptr<const BlockStateMapping> mapping;
     WorldBlockQuery query;
     std::vector<std::shared_ptr<const WorldChunkMatches>> chunks;
     std::size_t scanned = 0;
     bool cancelled = false;
+    bool limited = false;
 };
 
 bool same_world_source(const WorldSnapshot& left, const WorldSnapshot& right);

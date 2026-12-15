@@ -324,7 +324,7 @@ private:
 
     void record_partial_reference(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void record_references(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
-    void record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet);
+    void record_interaction(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
 
     void record_world_change(const PlayPacketEvent& event, std::string_view packet_name, const StructuredPacket& packet);
     void reset_world(const PlayPacketEvent& event, std::string_view packet_name);

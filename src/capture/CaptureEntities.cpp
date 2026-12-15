@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "capture/CaptureEntities.hpp"
+#include "protocol/play/PlayPacketName.hpp"
+#include "research/WorldTracker.hpp"
+#include "research/entities/EntityPackets.hpp"
 
 #include <limits>
 #include <utility>
@@ -31,6 +34,9 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
     if (!input) {
         return unexpected(input.error());
     }
+
+    WorldTracker world({.sessions = 1, .bytes = 64 * 1024 * 1024, .mesh_bytes = 32 * 1024 * 1024});
+    std::stop_callback stop_world(cancellation, [&world] { world.stop(); });
 
     CaptureEntityReplay result;
     result.row = row;
@@ -97,13 +103,19 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         const bool metadata = observed && (!record->original || !record->original->payload);
         const bool oversized = observed &&
             record->original &&
-            record->original->payload_size > EntityTrackerLimits{}.packet_bytes;
+            record->original->payload_size > EntityTrackerLimits{}.packet_bytes &&
+            entity_packets::is_relevant_packet(get_play_packet_name(record->original->identifier, record->context).value_or(""), record->context.direction);
 
         result.metadata += metadata;
         result.oversized += oversized;
         result.drop_records += dropped;
 
-        if (invalid_pending || missing || dropped || metadata || oversized) {
+        const bool loss = invalid_pending || missing || dropped || metadata;
+        if (loss) {
+            world.record_loss();
+        }
+
+        if (loss || oversized) {
             const auto reason = metadata || oversized ? "original payload unavailable or oversized" : "missing, filtered or malformed records";
             result.tracker.record_gap(record->sequence, reason);
             ++result.gaps;
@@ -121,7 +133,7 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
 
         ++result.observed;
 
-        if (metadata || oversized) {
+        if (metadata) {
             continue;
         }
 
@@ -133,7 +145,17 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         event.timestamp_unix_us = static_cast<int64_t>(timestamp);
         event.original = {record->context, record->original->identifier, {}, std::move(*record->original->payload)};
 
-        result.tracker.record(event);
+        world.record(event);
+        if (!oversized) {
+            result.tracker.record(event);
+        }
+    }
+
+    result.terrain = world.snapshot(result.session_id);
+    const auto pending = result.terrain ? result.terrain->pending_meshes : 0;
+    for (size_t pass = 0; pass < pending && result.terrain && result.terrain->pending_meshes; ++pass) {
+        world.poll();
+        result.terrain = world.snapshot(result.session_id);
     }
 
     if (cancellation.stop_requested()) {

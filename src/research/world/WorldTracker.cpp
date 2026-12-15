@@ -63,18 +63,17 @@ std::expected<std::optional<WorldBlockAction>, string> block_action(const PlayPa
         !face ||
         *face < 0 ||
         *face > 5 ||
-        !sequence ||
-        *sequence < 0
+        (sequence && *sequence < 0)
     ) {
         return std::unexpected("Block action target, face or sequence is unavailable");
     }
 
     WorldBlockAction action;
     action.kind = digging ? "dig" : "interact";
-    action.details = {
-        {"face", *face},
-        {"actionSequence", *sequence}
-    };
+    action.details["face"] = *face;
+    if (sequence) {
+        action.details["actionSequence"] = *sequence;
+    }
 
     for (size_t axis = 0; axis < 3; ++axis) {
         const auto* coordinate = world_detail::field(location->children, string(1, "xyz"[axis]));
@@ -96,18 +95,22 @@ std::expected<std::optional<WorldBlockAction>, string> block_action(const PlayPa
         action.phase = phases[*status];
         action.details["status"] = *status;
     } else {
-        const auto hand = integer("hand");
+        if (const auto hand = integer("hand")) {
+            if (*hand != 0 && *hand != 1) {
+                return std::unexpected("Invalid block interaction hand");
+            }
 
-        if (!hand || (*hand != 0 && *hand != 1)) {
-            return std::unexpected("Block interaction hand is unavailable");
+            action.details["hand"] = *hand;
+            action.details["handName"] = *hand == 0 ? "main_hand" : "off_hand";
         }
-
-        action.details["hand"] = *hand;
-        action.details["handName"] = *hand == 0 ? "main_hand" : "off_hand";
-        action.details["hitLocation"] = nlohmann::json::array();
 
         for (const auto* name : {"cursorX", "cursorY", "cursorZ"}) {
             const auto* value = world_detail::field(decoded.fields, name);
+
+            if (value && value->encoding && value->encoding->kind == "i8" && value->integer) {
+                action.details["cursorBytes"].push_back(*value->integer);
+                continue;
+            }
 
             if (!value || !value->encoding || value->encoding->kind != "f32") {
                 return std::unexpected("Block hit location is unavailable");
@@ -125,12 +128,11 @@ std::expected<std::optional<WorldBlockAction>, string> block_action(const PlayPa
         for (const auto* name : {"insideBlock", "worldBorderHit"}) {
             const auto* value = world_detail::field(decoded.fields, name);
 
-            if (
-                !value ||
-                !value->encoding ||
-                value->encoding->kind != "bool" ||
-                !value->integer
-            ) {
+            if (!value) {
+                continue;
+            }
+
+            if (!value->encoding || value->encoding->kind != "bool" || !value->integer) {
                 return std::unexpected("Block interaction flags are unavailable");
             }
 
@@ -561,6 +563,8 @@ void WorldTracker::record_play(State& state, const PlayPacketEvent& event, const
                 unavailable.height = state.view.dimension.height;
                 unavailable.sequence = event.sequence;
                 replace(state, std::move(unavailable));
+            } else {
+                reset(state, "Missing chunk coordinates. Terrain cleared.", false);
             }
         }
     } else if (name == "map_chunk_bulk") {

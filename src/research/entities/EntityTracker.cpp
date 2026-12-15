@@ -21,18 +21,10 @@ using std::to_string;
 using std::uint64_t;
 using std::vector;
 
-namespace {
-
-using entity_packets::is_position_packet;
-using entity_packets::nonnegative_integer;
-using entity_packets::is_spawn_packet;
-using entity_packets::summarize_packet;
-
-constexpr StructuredDecodeLimits ENTITY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 1024};
-
-bool is_relevant_packet(string_view name, PacketDirection direction) {
+bool entity_packets::is_relevant_packet(string_view name, PacketDirection direction) {
     if (direction == PacketDirection::ClientToServer) {
         return name == "use_entity" ||
+            name == "attack" ||
             name == "entity_action" ||
             name == "query_entity_nbt" ||
             name == "pick_item_from_entity" ||
@@ -82,6 +74,16 @@ bool is_relevant_packet(string_view name, PacketDirection direction) {
     };
     return std::ranges::find(names, name) != std::end(names);
 }
+
+namespace {
+
+using entity_packets::is_relevant_packet;
+using entity_packets::is_position_packet;
+using entity_packets::nonnegative_integer;
+using entity_packets::is_spawn_packet;
+using entity_packets::summarize_packet;
+
+constexpr StructuredDecodeLimits ENTITY_PACKET_LIMITS{.nodes = 8192, .depth = 32, .entries = 1024};
 
 bool is_lifecycle_packet(string_view name) {
     return is_spawn_packet(name) ||
@@ -520,8 +522,8 @@ void EntityTracker::record_partial_reference(const PlayPacketEvent& event, strin
 }
 
 void EntityTracker::record_references(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
-    if (packet_name == "use_entity") {
-        record_interaction(event, packet);
+    if (packet_name == "use_entity" || packet_name == "attack") {
+        record_interaction(event, packet_name, packet);
     }
 
     const bool removed = packet_name == "entity_destroy" || packet_name == "destroy_entity";
@@ -567,7 +569,7 @@ void EntityTracker::record_references(const PlayPacketEvent& event, string_view 
     }
 }
 
-void EntityTracker::record_interaction(const PlayPacketEvent& event, const StructuredPacket& packet) {
+void EntityTracker::record_interaction(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {
     const auto protocol = event.original.context.protocol_version;
 
     if (
@@ -582,37 +584,45 @@ void EntityTracker::record_interaction(const PlayPacketEvent& event, const Struc
         return;
     }
 
-    const auto id = nonnegative_integer(find_field_in_anonymous_groups(packet.fields, "target"));
+    const bool attack = packet_name == "attack";
+    const auto id = nonnegative_integer(find_field_in_anonymous_groups(packet.fields, attack ? "entityId" : "target"));
     const auto* mouse = find_field_in_anonymous_groups(packet.fields, "mouse");
-    const auto* sneaking = find_field_in_anonymous_groups(packet.fields, "sneaking");
+    const auto* location = find_field_in_anonymous_groups(packet.fields, "location");
 
-    if (
-        !id ||
-        !mouse ||
-        !mouse->integer ||
-        *mouse->integer < 0 ||
-        *mouse->integer > 2 ||
-        !sneaking ||
-        !sneaking->integer ||
-        (*sneaking->integer != 0 && *sneaking->integer != 1)
-    ) {
+    if (!id || (mouse && (!mouse->integer || *mouse->integer < 0 || *mouse->integer > 2))) {
         return;
     }
 
-    const string actions[]{"interact", "attack", "interact_at"};
-    nlohmann::json details{{"action", actions[*mouse->integer]}, {"sneaking", *sneaking->integer != 0}};
+    nlohmann::json details;
+    if (attack) {
+        details["action"] = "attack";
+    } else if (mouse) {
+        const string actions[]{"interact", "attack", "interact_at"};
+        details["action"] = actions[*mouse->integer];
+    } else if (location && location->vector_value) {
+        details["action"] = "interact";
+        details["hitLocation"] = *location->vector_value;
+    } else {
+        return;
+    }
 
-    if (*mouse->integer != 1) {
-        const auto* hand = find_field_in_anonymous_groups(packet.fields, "hand");
+    if (const auto* sneaking = find_field_in_anonymous_groups(packet.fields, "sneaking")) {
+        if (!sneaking->integer || (*sneaking->integer != 0 && *sneaking->integer != 1)) {
+            return;
+        }
 
-        if (!hand || !hand->integer || (*hand->integer != 0 && *hand->integer != 1)) {
+        details["sneaking"] = *sneaking->integer != 0;
+    }
+
+    if (const auto* hand = find_field_in_anonymous_groups(packet.fields, "hand"); hand && hand->length) {
+        if (!hand->integer || (*hand->integer != 0 && *hand->integer != 1)) {
             return;
         }
 
         details["hand"] = *hand->integer;
     }
 
-    if (*mouse->integer == 2) {
+    if (mouse && *mouse->integer == 2) {
         details["hitLocation"] = nlohmann::json::array();
 
         for (const auto* name : {"x", "y", "z"}) {

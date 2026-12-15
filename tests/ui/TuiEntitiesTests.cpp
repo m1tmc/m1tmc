@@ -417,6 +417,11 @@ void test_local_aliases() {
     reconnected.refresh(1);
 
     require(!contains_line(reconnected.render(40, 160).primary.lines, "Lifetime label [local]"), "Numeric ID reuse with a new UUID must not reuse a local alias.");
+    reconnected.refresh(1);
+    require(!reconnected.selected_entity() && !reconnected.render(40, 160).primary.selected, "Refreshing a reused ID must not select or highlight the new lifetime.");
+
+    reconnected.navigate(1);
+    require(reconnected.selected_entity() && reconnected.selected_entity()->id == 99, "Navigation must allow deliberate selection of the replacement.");
 
     fixture.first.record(spawn(9, 100, 2));
     reconnected.refresh(1);

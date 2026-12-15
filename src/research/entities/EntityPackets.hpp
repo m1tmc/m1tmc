@@ -12,6 +12,8 @@
 
 namespace m1tmc::entity_packets {
 
+bool is_relevant_packet(std::string_view name, PacketDirection direction);
+
 inline constexpr std::size_t MAXIMUM_ENTITY_SUMMARY_CHARACTERS = 384;
 
 inline std::optional<std::int32_t> nonnegative_integer(const PacketField* field) {

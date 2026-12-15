@@ -7,6 +7,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.net.ProtocolFamily;
 import java.net.StandardProtocolFamily;
 import java.nio.ByteBuffer;
+import java.util.function.LongPredicate;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
@@ -85,6 +86,10 @@ public final class TestSockets {
     }
 
     public static boolean readInput(SocketChannel channel, ByteBuffer input) throws IOException {
+        return readInput(channel, input, flags -> true);
+    }
+
+    public static boolean readInput(SocketChannel channel, ByteBuffer input, LongPredicate acceptStatus) throws IOException {
         ByteBuffer header = ByteBuffer.allocate(4);
 
         while (header.hasRemaining() && channel.read(header) >= 0) {
@@ -105,7 +110,7 @@ public final class TestSockets {
                 throw new IOException("Incomplete fixture capability status");
             }
 
-            ByteBuffer accepted = ByteBuffer.wrap(new byte[] {1});
+            ByteBuffer accepted = ByteBuffer.wrap(new byte[] {(byte)(acceptStatus.test(status.getLong(76)) ? 1 : 0)});
 
             while (accepted.hasRemaining()) {
                 channel.write(accepted);

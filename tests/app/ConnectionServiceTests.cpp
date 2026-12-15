@@ -338,8 +338,10 @@ void test_late_input_readiness() {
         require(service.world_pick_snapshot().phase == m1tmc::WorldPickPhase::Cancelled, "Stop must receive the current disarm acknowledgement.");
     }
 
-    require(report(6, 3, 2) && service.world_input_status(1).readiness == WorldInputReadiness::HookUnavailable, "Failed hooks must be reported distinctly from a preparing agent.");
-    require(report(7, 127) && service.world_input_status(1).readiness == WorldInputReadiness::Ready, "A newer successful initialization must replace an earlier failure automatically.");
+    require(report(6, 0, 1) && service.world_input_status(1).diagnostic.contains("mappings unavailable"), "Missing mappings must be distinct from missing hooks.");
+    require(report(7, 3, 2) && service.world_input_status(1).readiness == WorldInputReadiness::HookUnavailable, "Failed hooks must be reported distinctly from a preparing agent.");
+    require(report(8, 31, 3) && service.world_input_status(1).diagnostic.contains("could not access"), "A mapping access error must remain visible.");
+    require(report(9, 127) && service.world_input_status(1).readiness == WorldInputReadiness::Ready, "A newer successful initialization must replace an earlier failure automatically.");
     require(preparation_requests == 1, "Agent heartbeat and capability changes must not repeat extraction.");
 
     service.stop_proxy();

@@ -258,6 +258,7 @@ std::expected<void, string> WorldActivity::capture_look_corner(uint64_t request,
         !request ||
         request != pick.binding.request ||
         !pick.binding.region ||
+        pick.binding.persistent_input ||
         pick.phase != WorldPickPhase::Waiting ||
         pick.client_input ||
         pick.capture_pending
@@ -379,7 +380,7 @@ void WorldActivity::consider_pick(const WorldActivityEntry& entry) {
         return;
     }
 
-    if (pick.client_input || pick.capture_pending || pick.binding.queues_targets()) {
+    if (pick.binding.persistent_input) {
         return;
     }
 

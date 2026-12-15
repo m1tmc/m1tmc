@@ -36,6 +36,7 @@ public final class ClientInputTests {
 
         AtomicBoolean enabled = new AtomicBoolean(false);
         AtomicLong revision = new AtomicLong(0);
+        AtomicLong readyReports = new AtomicLong();
         AtomicLong maximumDropped = new AtomicLong();
         AtomicLong acknowledgedRevision = new AtomicLong();
         AtomicLong acknowledgedRequest = new AtomicLong();
@@ -57,7 +58,7 @@ public final class ClientInputTests {
                     try (SocketChannel channel = server.accept()) {
                         ByteBuffer message = ByteBuffer.allocate(196);
 
-                        if (!TestSockets.readInput(channel, message)) {
+                        if (!TestSockets.readInput(channel, message, flags -> flags != 127 || readyReports.incrementAndGet() > 1)) {
                             continue;
                         }
 
@@ -120,6 +121,11 @@ public final class ClientInputTests {
                 mouse.turn(0);
                 return responses.contains(0L);
             }, "The real agent worker must contact the local channel.");
+
+            await(() -> {
+                mouse.turn(0);
+                return readyReports.get() >= 2;
+            }, "A rejected readiness report must retry even when the hooks have not changed.");
 
             revision.set(1);
             enabled.set(true);
@@ -191,6 +197,11 @@ public final class ClientInputTests {
             mouse.press(42, 0, 1, 0);
 
             require(mouse.gameplayPresses == 9, "Disabling must restore gameplay and stop input observations.");
+
+            await(() -> {
+                mouse.turn(0);
+                return readyReports.get() >= 2;
+            }, "A rejected readiness report must retry even when the hooks have not changed.");
 
             revision.set(1);
             enabled.set(true);

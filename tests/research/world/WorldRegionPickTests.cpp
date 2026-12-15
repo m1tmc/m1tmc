@@ -268,6 +268,36 @@ void check_cancellation() {
     require(!service.pick().corners[0] && service.pick().phase == WorldPickPhase::Cancelled, "Cancellation after one corner must clear pending coordinates without completing a region.");
 }
 
+void check_pending_mouse_region() {
+    m1tmc::WorldActivity activity;
+    m1tmc::WorldTracker tracker({}, [&](const m1tmc::WorldBlockObservation& observed) {
+        activity.record(observed);
+    });
+    const auto fixture = m1tmc::test::world::fixture(772);
+    tracker.record(m1tmc::test::world::registry(772, m1tmc::test::world::payload(fixture, "registry")));
+    tracker.record(m1tmc::test::world::event(772, "login", 2, m1tmc::test::world::payload(fixture, "login")));
+    const auto source = tracker.snapshot("world-connection");
+
+    require(source && source->dimension.available, "The mouse fixture must decode its actual world identity.");
+
+    m1tmc::WorldPickBinding binding{1, source->session, source->protocol, source->protocol_generation, source->world_name, source->dimension_sequence, source->loss_epoch, source->observation_sequence};
+    binding.region = true;
+
+    binding.persistent_input = true;
+
+    require(activity.arm_pick(binding).has_value(), "Arm persistent region input before the first heartbeat.");
+    tracker.record(block_action(772, "block_place", 3, {0, 70, 0}));
+    require(!activity.pick_snapshot().corners[0], "Gameplay before confirmation must not supply a mouse corner.");
+
+    activity.set_client_input(binding.request, true);
+    activity.set_client_input(binding.request, false);
+    tracker.record(block_action(772, "block_dig", 4, {0, 70, 0}));
+    tracker.record(block_action(772, "block_place", 5, {1, 70, 0}));
+
+    const auto waiting = activity.pick_snapshot();
+    require(!waiting.corners[0] && waiting.phase == WorldPickPhase::Waiting, "Normal gameplay during lease loss must never complete a persistent selection.");
+}
+
 void check_identical_interaction_timestamps() {
     for (const std::int64_t pause : {249999, 250000, 260000}) {
         m1tmc::WorldActivity activity;
@@ -296,6 +326,7 @@ void check_identical_interaction_timestamps() {
 
             require(history && history->entries.back().sequence == sequence && history->entries.back().elapsed_us == elapsed, "Decoded interactions must retain their exact observation time and input order.");
         };
+
         record(0);
         record(1000, "block_dig");
 
@@ -462,6 +493,7 @@ int main() {
         check_persistent_mouse_regions();
         check_region_backpressure();
         check_cancellation();
+        check_pending_mouse_region();
         check_identical_interaction_timestamps();
         check_look_and_mixed();
         check_unloaded_corner();

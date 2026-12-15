@@ -189,7 +189,7 @@ void TuiEntities::refresh(optional<uint64_t> next_session) {
     }
 
     if (!paused && !input_active()) {
-        reload();
+        reload(true);
     }
 }
 
@@ -292,7 +292,7 @@ void TuiEntities::sort_entities() {
     }
 }
 
-void TuiEntities::reload() {
+void TuiEntities::reload(bool live_refresh) {
     if (!session) {
         clear_selection();
 
@@ -307,26 +307,44 @@ void TuiEntities::reload() {
 
     const auto* previous = selected_entity();
     const auto generation = previous ? previous->generation : 0;
+    const auto id = previous ? previous->id : 0;
+    EntitySnapshot next;
 
     if (access.named_snapshot && server) {
         const auto named = aliases.matching_uuids(*server, filter);
-        entities = access.named_snapshot(*session, filter, include_closed, named);
-    } else {
-        entities = access.snapshot ? access.snapshot(*session, filter, include_closed) : EntitySnapshot{};
+        next = access.named_snapshot(*session, filter, include_closed, named);
+    } else if (access.snapshot) {
+        next = access.snapshot(*session, filter, include_closed);
+    }
+
+    const bool same_source = next.session == entities.session &&
+        next.protocol_generation == entities.protocol_generation &&
+        next.world_sequence == entities.world_sequence;
+    const bool awaiting_selection = live_refresh && !selected;
+    entities = std::move(next);
+    selected.reset();
+    sort_entities();
+
+    if (awaiting_selection) {
+        return;
     }
 
     selected = 0;
-    sort_entities();
-    selected = 0;
+    if (!generation) {
+        return;
+    }
 
-    if (generation) {
-        const auto found = std::ranges::find(entities.entries, generation, &EntityRecord::generation);
+    const auto found = std::ranges::find_if(entities.entries, [id, generation](const auto& entry) {
+        return entry.id == id && entry.generation == generation;
+    });
 
-        if (found != entities.entries.end()) {
-            selected = static_cast<size_t>(found - entities.entries.begin());
-        } else {
-            message = entities.entries.empty() ? community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_no_entity_selected") : community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_selected_lifetime", {{"front_id", to_string(entities.entries.front().id)}, {"front_generation", to_string(entities.entries.front().generation)}});
-        }
+    if (same_source && found != entities.entries.end()) {
+        selected = static_cast<size_t>(found - entities.entries.begin());
+    } else if (entities.entries.empty() || (live_refresh && (!same_source || entities.entries.front().id == id))) {
+        selected.reset();
+        message = community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_no_entity_selected");
+    } else {
+        message = community_messages().text("tui.entities.previous_lifetime_is_outside_these_results_selected_lifetime", {{"front_id", to_string(entities.entries.front().id)}, {"front_generation", to_string(entities.entries.front().generation)}});
     }
 }
 
@@ -409,7 +427,7 @@ const EntityRecord* TuiEntities::selected_entity() const {
         return timeline.lifetimes.empty() ? nullptr : &timeline.lifetimes.front();
     }
 
-    return selected < entities.entries.size() ? &entities.entries[selected] : nullptr;
+    return selected && *selected < entities.entries.size() ? &entities.entries[*selected] : nullptr;
 }
 
 const EntityHistoryEntry* TuiEntities::selected_event() const {
@@ -438,7 +456,7 @@ void TuiEntities::navigate(int offset) {
     if (history_id) {
         event_index = shifted(event_index, offset, timeline.entries.size());
     } else {
-        selected = shifted(selected, offset, entities.entries.size());
+        selected = selected ? shifted(*selected, offset, entities.entries.size()) : 0;
     }
 
     detail_offset = 0;

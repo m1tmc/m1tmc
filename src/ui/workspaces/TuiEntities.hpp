@@ -65,7 +65,7 @@ private:
     std::optional<std::string> alias(const EntityRecord& entity) const;
     void packet_key(unsigned char value);
 
-    void reload();
+    void reload(bool live_refresh = false);
     void sort_entities();
     std::optional<double> distance(const EntityRecord& entity) const;
 
@@ -97,7 +97,7 @@ private:
     EntityHistorySnapshot timeline;
     std::vector<EntityRecord> lifetimes;
     std::size_t matching_lifetimes = 0;
-    std::size_t selected = 0;
+    std::optional<std::size_t> selected = 0;
     std::size_t lifetime_index = 0;
     std::size_t event_index = 0;
     std::size_t detail_offset = 0;

@@ -46,6 +46,7 @@ public final class ClientInputCapture {
     private static Credentials reportedCredentials;
     private static long reportedFlags = -1;
     private static long reportedFailure = -1;
+    private static boolean statusAccepted;
 
     private ClientInputCapture() {
     }
@@ -495,23 +496,24 @@ public final class ClientInputCapture {
     }
 
     private static void reportStatus(Credentials login, long flags, boolean heartbeat) {
-        boolean changed = reportedCredentials != login || reportedFlags != flags || reportedFailure != failureCode;
+        long failure = failureCode;
+        boolean changed = reportedCredentials != login || reportedFlags != flags || reportedFailure != failure;
 
-        if (!changed && !heartbeat) {
+        if (!changed && !heartbeat && statusAccepted) {
             return;
         }
 
-        if (reportedCredentials != login || (reportedFlags & 31) != (flags & 31) || reportedFailure != failureCode) {
-            System.err.println("[m1tmc-agent] Input capabilities for " + release + ": flags=" + flags + ", failure=" + failureCode);
+        if (reportedCredentials != login || (reportedFlags & 31) != (flags & 31) || reportedFailure != failure) {
+            System.err.println("[m1tmc-agent] Input capabilities for " + release + ": flags=" + flags + ", failure=" + failure);
         }
 
         reportedCredentials = login;
         reportedFlags = flags;
-        reportedFailure = failureCode;
+        reportedFailure = failure;
 
         ByteBuffer message = ByteBuffer.allocate(124);
         message.put(new byte[]{'M', '1', 'S', '1'}).put(login.fingerprint).put(login.token);
-        message.putLong(statusSequence.incrementAndGet()).putLong(flags).putLong(failureCode);
+        message.putLong(statusSequence.incrementAndGet()).putLong(flags).putLong(failure);
 
         if (release != null) {
             message.put(release.getBytes(StandardCharsets.US_ASCII));
@@ -521,8 +523,9 @@ public final class ClientInputCapture {
         message.flip();
 
         try {
-            LocalSocket.exchange(login.socket, message, 1, 100);
+            statusAccepted = LocalSocket.exchange(login.socket, message, 1, 100).get() == 1;
         } catch (IOException unavailable) {
+            statusAccepted = false;
         }
     }
 

@@ -226,6 +226,9 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
     }
 
     const auto& layout = *protocol->chunks;
+    const bool numeric = query.state && query.name.empty() && query.properties.empty();
+    const bool searchable = numeric && *query.state <= layout.maximum_state && !world_air(*query.state, layout);
+    size_t remaining = WorldBlockSearch::maximum_positions;
     std::vector<bool> accepted;
     const auto prepare_filter = [&] {
         accepted.resize(static_cast<size_t>(layout.maximum_state) + 1, false);
@@ -286,11 +289,19 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
         const auto cached = reusable.find({chunk->x, chunk->z});
 
         if (cached != reusable.end() && cached->second->sequence == chunk->sequence && cached->second->loaded_sequence == chunk->loaded_sequence) {
+            if (cached->second->count > remaining) {
+                result.limited = true;
+                result.chunks.clear();
+
+                return result;
+            }
+
+            remaining -= cached->second->count;
             result.chunks.push_back(cached->second);
             continue;
         }
 
-        if (accepted.empty() && !prepare_filter()) {
+        if (!numeric && accepted.empty() && !prepare_filter()) {
             return result;
         }
 
@@ -334,8 +345,23 @@ WorldBlockSearch search_world_blocks(shared_ptr<const WorldSnapshot> source, sha
             ++result.scanned;
             const auto state = chunk->blocks[index];
 
-            if (state < accepted.size() && accepted[state]) {
+            const bool match = numeric ? searchable && state == *query.state : state < accepted.size() && accepted[state];
+
+            if (match) {
+                if (!remaining) {
+                    result.limited = true;
+                    result.chunks.clear();
+
+                    return result;
+                }
+
+                --remaining;
                 ++matches->count;
+
+                if (matches->count == 4096 && index - first < 8192) {
+                    matches->positions.reserve(last - first);
+                }
+
                 const auto x = static_cast<int>(index % 16);
                 const auto z = static_cast<int>(index / 16 % 16);
 
