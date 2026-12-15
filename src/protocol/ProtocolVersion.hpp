@@ -75,6 +75,7 @@ struct ChunkPacketLayout {
     bool numeric_dimension = false;
     bool spanning = false;
     bool block_entity_array = true;
+    bool byte_light_masks = false;
 
     bool legacy_numeric_states() const {
         return sections == ChunkSectionLayout::LegacyEmbeddedLight ||

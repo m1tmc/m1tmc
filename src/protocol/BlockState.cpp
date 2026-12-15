@@ -46,92 +46,110 @@ const BlockStateIdentity* BlockStateMapping::find(std::int32_t protocol, std::ui
     return &(*values)[state];
 }
 
+namespace {
+
+std::shared_ptr<const BlockStateMapping::States> decode_table(nlohmann::json& states, std::size_t& total_states) {
+    if (
+        !states.is_array() ||
+        states.empty() ||
+        states.size() > 65536 ||
+        states.size() > maximum_catalog_states - total_states
+    ) {
+        throw std::runtime_error("Block-state tables exceed the catalog limits.");
+    }
+
+    total_states += states.size();
+    auto target = std::make_shared<BlockStateMapping::States>();
+    target->reserve(states.size());
+
+    for (auto& state : states) {
+        if (state.is_null()) {
+            target->emplace_back();
+            continue;
+        }
+
+        if (
+            !state.is_array() ||
+            state.size() != 2 ||
+            !state[1].is_object() ||
+            state[1].size() > 32
+        ) {
+            throw std::runtime_error("A block state has invalid properties.");
+        }
+
+        BlockStateIdentity identity{std::move(state[0].get_ref<std::string&>()), {}};
+
+        if (
+            !identity.name.starts_with("minecraft:") ||
+            identity.name.size() <= 10 ||
+            identity.name.size() > 128 ||
+            identity.name.substr(10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos
+        ) {
+            throw std::runtime_error("A block state has an invalid Minecraft name.");
+        }
+
+        for (auto& [name, value] : state[1].items()) {
+            auto& property = value.get_ref<std::string&>();
+
+            if (
+                name.empty() ||
+                name.size() > 64 ||
+                property.empty() ||
+                property.size() > 64 ||
+                name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
+                property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos
+            ) {
+                throw std::runtime_error("A block state has an invalid property name or value.");
+            }
+
+            identity.properties.emplace(name, std::move(property));
+        }
+
+        target->push_back(std::move(identity));
+    }
+
+    if (target->front().name != "minecraft:air") {
+        throw std::runtime_error("The block-state table must identify air at state zero.");
+    }
+
+    return target;
+}
+
+}
+
 std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::string_view text) {
     if (text.size() > maximum_block_metadata_bytes) {
         return std::unexpected("Block metadata exceeds the 64 MiB limit.");
     }
 
     try {
-        const auto document = nlohmann::json::parse(text, [](int depth, auto, auto&) {
+        using Event = nlohmann::json::parse_event_t;
+        std::vector<std::shared_ptr<const BlockStateMapping::States>> tables;
+        std::size_t total_states = 0;
+        bool reading_tables = false;
+
+        const auto document = nlohmann::json::parse(text, [&](int depth, Event event, nlohmann::json& value) {
             if (depth > 12) {
-                throw std::runtime_error("Block metadata nesting exceeds the limit.");
+                throw std::runtime_error("Geometry nesting exceeds the limit.");
+            }
+
+            if (depth == 1 && event == Event::key) {
+                reading_tables = value == "tables";
+            } else if (reading_tables && depth == 2 && event == Event::array_end) {
+                tables.push_back(decode_table(value, total_states));
+                value = nullptr;
             }
 
             return true;
         });
 
-        if (document.at("format") != 2 || !document.at("tables").is_array() || !document.at("releases").is_array()) {
+        if (
+            document.at("format") != 2 ||
+            !document.at("tables").is_array() ||
+            document.at("tables").size() != tables.size() ||
+            !document.at("releases").is_array()
+        ) {
             return std::unexpected("The block-state metadata format is unsupported.");
-        }
-
-        std::vector<std::shared_ptr<const BlockStateMapping::States>> tables;
-        std::size_t total_states = 0;
-
-        for (const auto& states : document.at("tables")) {
-            if (
-                !states.is_array() ||
-                states.empty() ||
-                states.size() > 65536 ||
-                states.size() > maximum_catalog_states - total_states
-            ) {
-                return std::unexpected("Block-state tables exceed the catalog limits.");
-            }
-
-            total_states += states.size();
-            auto target = std::make_shared<BlockStateMapping::States>();
-            target->reserve(states.size());
-
-            for (const auto& state : states) {
-                if (state.is_null()) {
-                    target->emplace_back();
-                    continue;
-                }
-
-                if (
-                    !state.is_array() ||
-                    state.size() != 2 ||
-                    !state[1].is_object() ||
-                    state[1].size() > 32
-                ) {
-                    return std::unexpected("A block state has invalid properties.");
-                }
-
-                BlockStateIdentity identity{state[0].get<std::string>(), {}};
-
-                if (
-                    !identity.name.starts_with("minecraft:") ||
-                    identity.name.size() <= 10 ||
-                    identity.name.size() > 128 ||
-                    identity.name.substr(10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos
-                ) {
-                    return std::unexpected("A block state has an invalid Minecraft name.");
-                }
-
-                for (const auto& [name, value] : state[1].items()) {
-                    const auto property = value.get<std::string>();
-
-                    if (
-                        name.empty() ||
-                        name.size() > 64 ||
-                        property.empty() ||
-                        property.size() > 64 ||
-                        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
-                        property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos
-                    ) {
-                        return std::unexpected("A block state has an invalid property name or value.");
-                    }
-
-                    identity.properties.emplace(name, property);
-                }
-
-                target->push_back(std::move(identity));
-            }
-
-            if (target->front().name != "minecraft:air") {
-                return std::unexpected("The block-state table must identify air at state zero.");
-            }
-
-            tables.push_back(std::move(target));
         }
 
         BlockStateMapping result;
@@ -232,6 +250,8 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
         }
 
         return result;
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(error.what());
     } catch (const std::exception&) {
         return std::unexpected("Invalid block-state metadata.");
     }

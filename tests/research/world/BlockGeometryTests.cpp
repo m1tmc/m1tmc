@@ -43,7 +43,7 @@ void shapes() {
     const auto table = m1tmc::load_local_block_geometry(772, "1.21.8");
 
     require(table && table->states.size() == mapping->states(772)->size(), "Vanilla shape tables must match every verified state identity.");
-    require(!m1tmc::load_local_block_geometry(769, {}) && !m1tmc::load_local_block_geometry(772, "1.21.7"), "Unverified releases must not borrow geometry silently.");
+    require(!m1tmc::load_local_block_geometry(769, {}), "Unknown releases must not borrow geometry silently.");
 
     const auto bottom = state(*mapping, "minecraft:oak_slab", {{"type", "bottom"}, {"waterlogged", "false"}});
     const auto top = state(*mapping, "minecraft:oak_slab", {{"type", "top"}, {"waterlogged", "false"}});
@@ -128,7 +128,9 @@ void dataset_versions() {
         "Geometry availability must identify the exact recorded dataset release."
     );
     require(m1tmc::get_entity_type_dimensions(772, "player", "1.21.8") == detailed->entities.at("player"), "Entity lookup must prefer matching detailed measurements.");
-    require(!m1tmc::load_local_block_geometry(772, {}) && !m1tmc::load_local_block_geometry(772, "1.21.7"), "Detailed blocks require their exact release.");
+    const auto adjacent = m1tmc::load_local_block_geometry(772, "1.21.7");
+    require(!m1tmc::load_local_block_geometry(772, {}), "Detailed blocks require their exact release.");
+    require(!adjacent || (adjacent->version.matches(772, "1.21.7") && adjacent->runtime_sha256 != blocks->runtime_sha256), "Same-protocol caches must have their own runtime identity.");
 
     for (const auto release : {"1.21.9", "unknown"}) {
         require(!m1tmc::load_local_block_geometry(772, release) && !m1tmc::get_entity_type_dimensions(772, "player", release), "An incompatible or unknown release must not borrow geometry.");

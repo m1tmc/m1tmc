@@ -261,9 +261,11 @@ void check_recorded_terrain() {
         const auto source = fixture(protocol);
         string data;
         uint64_t sequence = 0;
+        m1tmc::WorldTracker live;
 
         const auto append = [&](PlayPacketEvent packet) {
             packet.sequence = ++sequence;
+            live.record(packet);
             data += line(packet);
         };
 
@@ -277,6 +279,7 @@ void check_recorded_terrain() {
         append(event(protocol, "login", 0, payload(source, "login")));
         append(event(protocol, "map_chunk", 0, payload(source, "chunk")));
         const auto row = sequence - 1;
+        const auto current = live.snapshot("world-connection");
         append(event(protocol, "respawn", 0, payload(source, "respawn_nether")));
         write(directory.file, data);
 
@@ -289,6 +292,28 @@ void check_recorded_terrain() {
         const auto* chunk = terrain.chunk(-3, 5);
         require(chunk && chunk->mesh && !terrain.pending_meshes, label + " must supply renderable recorded terrain.");
 
+        require(current && current->retained_chunks == 1, label + " must have an equivalent live column.");
+        const auto live_data = current->environment(-46, 63, 83);
+        const auto recorded = terrain.environment(-46, 63, 83);
+
+        require(
+            recorded.biome &&
+            recorded.biome == live_data.biome &&
+            recorded.sky_light == live_data.sky_light &&
+            recorded.block_light == live_data.block_light &&
+            recorded.block_entity.has_value() == definition.chunks->block_entity_array,
+            label + " must retain only observed biome, lighting and block entity data."
+        );
+        if (recorded.block_entity) {
+            require(
+                live_data.block_entity &&
+                recorded.block_entity->sequence == row + 1 &&
+                recorded.block_entity->summary == live_data.block_entity->summary &&
+                recorded.block_entity->summary.find("Items") != string::npos,
+                label + " must reconstruct the original block entity at the reported position."
+            );
+        }
+
         for (const auto& sample : source.at("samples")) {
             const auto state = terrain.block(-48 + sample[0].get<int>(), sample[1].get<int>(), 80 + sample[2].get<int>());
             require(state == sample[3].get<int>(), label + " must preserve exact recorded states at negative coordinates.");
@@ -297,6 +322,135 @@ void check_recorded_terrain() {
         const auto moved = reconstruct_capture_entities(index, row + 1);
         require(moved && moved->terrain && moved->terrain->chunks.empty() && terrain.retained_chunks == 1, label + " must isolate earlier recorded terrain from a later dimension.");
     }
+}
+
+void check_environment_updates(int protocol) {
+    using namespace m1tmc::test::world;
+    const auto source = fixture(protocol);
+    m1tmc::WorldTracker live;
+    CaptureFileFixture directory;
+    string data;
+    uint64_t sequence = 0;
+
+    const auto append = [&](PlayPacketEvent entry) {
+        entry.sequence = ++sequence;
+        live.record(entry);
+        data += line(entry);
+
+        return sequence - 1;
+    };
+
+    if (source.contains("biomes")) {
+        append(registry(protocol, payload(source, "biomes")));
+    }
+    append(registry(protocol, payload(source, "registry")));
+    append(event(protocol, "login", 0, payload(source, "login")));
+    const auto column = event(protocol, "map_chunk", 0, payload(source, "chunk"));
+    const auto initial = append(column);
+    live.poll();
+
+    const auto observed = [&] { return live.snapshot("world-connection"); };
+    const auto mesh = observed()->chunk(-3, 5)->mesh;
+    vector<byte> light;
+    integer(light, -3);
+    integer(light, 5);
+    integer(light, 0);
+    for (int layer = 0; layer < 2; ++layer) {
+        integer(light, 1);
+        fixed(light, 2, protocol == 777 ? 1 : 8);
+    }
+    integer(light, 0);
+    integer(light, 0);
+    integer(light, 1);
+    integer(light, 2048);
+    light.insert(light.end(), 2048, byte{0xa3});
+    append(event(protocol, "update_light", 0, light));
+
+    vector<byte> biomes;
+    integer(biomes, 1);
+    fixed(biomes, 5, 4);
+    fixed(biomes, static_cast<uint64_t>(-3), 4);
+    integer(biomes, 48);
+    for (int section = 0; section < 24; ++section) {
+        integer(biomes, 0);
+        integer(biomes, 7);
+    }
+    append(event(protocol, "chunk_biomes", 0, biomes));
+
+    const auto current = observed();
+    const auto sample = current->environment(-48, -64, 80);
+    require(
+        current->rejected == 0 &&
+        current->chunk(-3, 5)->mesh == mesh &&
+        sample.biome == 7 &&
+        sample.sky_light == 0 &&
+        sample.block_light == 3 &&
+        current->environment(-47, -64, 80).block_light == 10,
+        "An empty mask means zero. Updates must preserve both light nibbles, biome order and unchanged surfaces."
+    );
+
+    const auto change = [&](int type) {
+        vector<byte> result;
+        fixed(result, (static_cast<uint64_t>(-48) & 0x3ffffff) << 38 | uint64_t{80} << 12 | 4032, 8);
+        integer(result, type);
+
+        return result;
+    };
+    append(event(protocol, "block_change", 0, change(9)));
+    auto update = change(1);
+    update.insert(update.end(), {byte{10}, byte{3}, byte{0}, byte{1}, byte{'v'}});
+    fixed(update, 42, 4);
+    update.push_back(byte{0});
+    const auto first = append(event(protocol, "tile_entity_data", 0, update));
+    update[update.size() - 2] = byte{43};
+    const auto second = append(event(protocol, "tile_entity_data", 0, update));
+    const auto changed = observed()->environment(-48, -64, 80);
+    require(changed.block_entity && changed.block_entity->summary.find("43") != string::npos, "A new block entity observation must replace earlier values.");
+
+    auto removed = change(1);
+    removed.push_back(byte{0});
+    append(event(protocol, "tile_entity_data", 0, removed));
+    require(!observed()->rejected && !observed()->environment(-48, -64, 80).block_entity, "An empty update must retire the previous block entity observation.");
+    append(event(protocol, "tile_entity_data", 0, update));
+    const auto replaced = append(event(protocol, "block_change", 0, change(0)));
+    live.record(event(protocol, "block_change", second, change(9)));
+    live.record(event(protocol, "tile_entity_data", second, update));
+    require(observed()->block(-48, -64, 80) == 0 && !observed()->environment(-48, -64, 80).block_entity, "Older observations must not revive replaced blocks.");
+
+    const auto reloaded = append(column);
+    vector<byte> unload;
+    fixed(unload, 5, 4);
+    fixed(unload, static_cast<uint64_t>(-3), 4);
+    const auto unloaded = append(event(protocol, "unload_chunk", 0, unload));
+    live.record(event(protocol, "map_chunk", second, payload(source, "chunk")));
+    require(!observed()->environment(-48, -64, 80).biome, "A late column must not repopulate unloaded terrain.");
+    data += line(event(protocol, "map_chunk", 1, payload(source, "chunk"), "another-session"));
+    write(directory.file, data);
+
+    CaptureIndex index(directory.file);
+    require(index.open().has_value(), "Environmental evidence must be replayable.");
+    const auto at = [&](uint64_t row) {
+        const auto replay = reconstruct_capture_entities(index, row);
+        require(replay && !replay->gaps && replay->terrain, "Reopen each selected prefix independently.");
+        return replay->terrain->environment(-48, -64, 80);
+    };
+
+    require(!at(unloaded).biome && !at(unloaded + 1).biome, "Unload and missing login in a different session must both leave the biome unavailable.");
+    require(at(reloaded).biome == at(initial).biome && at(initial).biome == 0, "A new column must replace the biome patch. ID zero is an observed value.");
+    require(!at(replaced).block_entity, "A block change must retire a recorded block entity.");
+    const auto later = at(second);
+    const auto earlier = at(first);
+    require(
+        later.block_entity &&
+        later.block_entity->summary == changed.block_entity->summary &&
+        earlier.block_entity &&
+        earlier.block_entity->summary.find("42") != string::npos &&
+        earlier.block_entity->sequence == first + 1 &&
+        earlier.block_light == 3 &&
+        earlier.sky_light == 0 &&
+        earlier.biome == 7,
+        "Backward seeks must recover the earlier entity value with the lighting and biome observations available at that point."
+    );
 }
 
 void check_recorded_latency() {
@@ -325,11 +479,16 @@ void check_recorded_latency() {
 
 }
 
-int main() {
+int main() try {
     check_prefix_and_original_policy();
     check_gaps_and_payload_limits();
     check_cancellation_mutation_and_order();
     check_recorded_terrain();
+    check_environment_updates(772);
+    check_environment_updates(777);
     check_recorded_latency();
     std::cout << "Capture entity tests passed.\n";
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }

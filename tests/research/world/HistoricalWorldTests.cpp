@@ -869,6 +869,32 @@ void check_masked_chunk_families() {
         WorldTracker tracker;
         seed(tracker, source);
 
+        WorldTracker lighting;
+        seed(lighting, source);
+        auto before_column = light;
+        before_column.erase(before_column.begin());
+        vector<byte> coordinate;
+        integer(coordinate, -3);
+        before_column.insert(before_column.begin(), coordinate.begin(), coordinate.end());
+
+        lighting.record(event(protocol, "update_light", 3, before_column));
+        require(lighting.snapshot("world-connection")->chunks.empty(), "Light arriving first must not invent a column.");
+        lighting.record(event(protocol, "map_chunk", 4, raw));
+        const auto lit = lighting.snapshot("world-connection");
+        const auto minimum = lit->dimension.min_y;
+
+        require(
+            lit->environment(-48, minimum, 80).sky_light == 15 &&
+            lit->environment(-48, minimum + 16, 80).block_light == 0 &&
+            !lit->environment(-48, minimum + 32, 80).block_light,
+            "An earlier separate light packet must distinguish received values, explicit zero and omitted sections."
+        );
+
+        unload(lighting, protocol, -3, 5, 5);
+        lighting.record(event(protocol, "update_light", 3, before_column));
+        lighting.record(event(protocol, "map_chunk", 6, raw));
+        require(!lighting.snapshot("world-connection")->environment(-48, minimum, 80).sky_light, "A new column must not inherit light from before the unload.");
+
         tracker.record(event(protocol, "map_chunk", 3, raw));
 
         const auto original = tracker.snapshot("world-connection");

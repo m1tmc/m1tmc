@@ -2445,10 +2445,8 @@
         "net.minecraft.world.level.material.FluidState/getType()": "c",
         "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
         "net.minecraft.world.level.material.FluidState/getOwnHeight()": "f",
-        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
         "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "e",
         "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
-        "net.minecraft.core.Registry/ENTITY_TYPE": "r",
         "net.minecraft.world.phys.AABB/minX": "a",
         "net.minecraft.world.phys.AABB/minY": "b",
         "net.minecraft.world.phys.AABB/minZ": "c",
@@ -2457,7 +2455,9 @@
         "net.minecraft.world.phys.AABB/maxZ": "f",
         "net.minecraft.world.phys.Vec3/x": "b",
         "net.minecraft.world.phys.Vec3/y": "c",
-        "net.minecraft.world.phys.Vec3/z": "d"
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "r"
       },
       "structural_glfw": true,
       "client_targets": true,
@@ -2674,7 +2674,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ban",
@@ -2819,7 +2818,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.6/0.15.11/profile/json",
         "profile_sha256": "bfb8df047171678cb64625de0b44807dc77d3883414b21808f4ed4b940284550"
-      }
+      },
+      "server_sha1": "41ea7757d4d7f74b95fc1ac20f919a8e521e910c",
+      "classes": {
+        "block": "ajh",
+        "entity": "rz",
+        "world": "aha",
+        "view": "ahk",
+        "box": "azs",
+        "texture": "re",
+        "texture_registry": "rf"
+      },
+      "methods": {
+        "bootstrap": [
+          "kl",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ajh",
+          "e",
+          "(I)Lajh;"
+        ],
+        "block_id": [
+          "ajh",
+          "b",
+          "(Lajh;)I"
+        ],
+        "bounds": [
+          "ajh",
+          "a",
+          "(Lahk;III)V"
+        ],
+        "render_type": [
+          "ajh",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ajh",
+          "g",
+          "(Laha;III)Lazs;"
+        ],
+        "ray": [
+          "ajh",
+          "a",
+          "(Laha;IIILazv;Lazv;)Lazt;"
+        ],
+        "append_collision": [
+          "ajh",
+          "a",
+          "(Laha;IIILazs;Ljava/util/List;Lrz;)V"
+        ],
+        "register_icons": [
+          "ajh",
+          "a",
+          "(Lrf;)V"
+        ],
+        "get_icon": [
+          "ajh",
+          "a",
+          "(II)Lre;"
+        ],
+        "texture_name": [
+          "re",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "ahk",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "sf",
+          "a",
+          "(ILaha;)Lrz;"
+        ],
+        "entity_name": [
+          "sf",
+          "b",
+          "(Lrz;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "alv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ajh",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "azs",
+          "a",
+          "(DDDDDD)Lazs;"
+        ],
+        "cross_geometry": [
+          "bnw",
+          "a",
+          "(Lre;DDDF)V"
+        ],
+        "cross_render": [
+          "bnw",
+          "l",
+          "(Lajh;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ajh",
+          "B"
+        ],
+        "min_x": [
+          "azs",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ajh",
+          "C"
+        ],
+        "min_y": [
+          "azs",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ajh",
+          "D"
+        ],
+        "min_z": [
+          "azs",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ajh",
+          "E"
+        ],
+        "max_x": [
+          "azs",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ajh",
+          "F"
+        ],
+        "max_y": [
+          "azs",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ajh",
+          "G"
+        ],
+        "max_z": [
+          "azs",
+          "f"
+        ],
+        "width": [
+          "rz",
+          "M"
+        ],
+        "height": [
+          "rz",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ajh",
+        "ajp",
+        "ajv"
+      ]
     },
     "1.7.7": {
       "protocol": 5,
@@ -2845,7 +3024,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ban",
@@ -2990,7 +3168,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.7/0.15.11/profile/json",
         "profile_sha256": "08cd1c1e54bcbaec8b2ea9200f8a79962afbc7e792e420d98aa8266c68681800"
-      }
+      },
+      "server_sha1": "a6ffc1624da980986c6cc12a1ddc79ab1b025c62",
+      "classes": {
+        "block": "ajh",
+        "entity": "rz",
+        "world": "aha",
+        "view": "ahk",
+        "box": "azs",
+        "texture": "re",
+        "texture_registry": "rf"
+      },
+      "methods": {
+        "bootstrap": [
+          "kl",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ajh",
+          "e",
+          "(I)Lajh;"
+        ],
+        "block_id": [
+          "ajh",
+          "b",
+          "(Lajh;)I"
+        ],
+        "bounds": [
+          "ajh",
+          "a",
+          "(Lahk;III)V"
+        ],
+        "render_type": [
+          "ajh",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ajh",
+          "g",
+          "(Laha;III)Lazs;"
+        ],
+        "ray": [
+          "ajh",
+          "a",
+          "(Laha;IIILazv;Lazv;)Lazt;"
+        ],
+        "append_collision": [
+          "ajh",
+          "a",
+          "(Laha;IIILazs;Ljava/util/List;Lrz;)V"
+        ],
+        "register_icons": [
+          "ajh",
+          "a",
+          "(Lrf;)V"
+        ],
+        "get_icon": [
+          "ajh",
+          "a",
+          "(II)Lre;"
+        ],
+        "texture_name": [
+          "re",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "ahk",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "sf",
+          "a",
+          "(ILaha;)Lrz;"
+        ],
+        "entity_name": [
+          "sf",
+          "b",
+          "(Lrz;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "alv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ajh",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "azs",
+          "a",
+          "(DDDDDD)Lazs;"
+        ],
+        "cross_geometry": [
+          "bnw",
+          "a",
+          "(Lre;DDDF)V"
+        ],
+        "cross_render": [
+          "bnw",
+          "l",
+          "(Lajh;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ajh",
+          "B"
+        ],
+        "min_x": [
+          "azs",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ajh",
+          "C"
+        ],
+        "min_y": [
+          "azs",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ajh",
+          "D"
+        ],
+        "min_z": [
+          "azs",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ajh",
+          "E"
+        ],
+        "max_x": [
+          "azs",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ajh",
+          "F"
+        ],
+        "max_y": [
+          "azs",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ajh",
+          "G"
+        ],
+        "max_z": [
+          "azs",
+          "f"
+        ],
+        "width": [
+          "rz",
+          "M"
+        ],
+        "height": [
+          "rz",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ajh",
+        "ajp",
+        "ajv"
+      ]
     },
     "1.7.8": {
       "protocol": 5,
@@ -3016,7 +3374,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ban",
@@ -3161,7 +3518,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.8/0.15.11/profile/json",
         "profile_sha256": "3504d00168dda18e0260f3fd692efeffd1a7883322f18a0b160999b93590167e"
-      }
+      },
+      "server_sha1": "c69ebfb84c2577661770371c4accdd5f87b8b21d",
+      "classes": {
+        "block": "ajh",
+        "entity": "rz",
+        "world": "aha",
+        "view": "ahk",
+        "box": "azs",
+        "texture": "re",
+        "texture_registry": "rf"
+      },
+      "methods": {
+        "bootstrap": [
+          "kl",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ajh",
+          "e",
+          "(I)Lajh;"
+        ],
+        "block_id": [
+          "ajh",
+          "b",
+          "(Lajh;)I"
+        ],
+        "bounds": [
+          "ajh",
+          "a",
+          "(Lahk;III)V"
+        ],
+        "render_type": [
+          "ajh",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ajh",
+          "g",
+          "(Laha;III)Lazs;"
+        ],
+        "ray": [
+          "ajh",
+          "a",
+          "(Laha;IIILazv;Lazv;)Lazt;"
+        ],
+        "append_collision": [
+          "ajh",
+          "a",
+          "(Laha;IIILazs;Ljava/util/List;Lrz;)V"
+        ],
+        "register_icons": [
+          "ajh",
+          "a",
+          "(Lrf;)V"
+        ],
+        "get_icon": [
+          "ajh",
+          "a",
+          "(II)Lre;"
+        ],
+        "texture_name": [
+          "re",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "ahk",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "sf",
+          "a",
+          "(ILaha;)Lrz;"
+        ],
+        "entity_name": [
+          "sf",
+          "b",
+          "(Lrz;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "alv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ajh",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "azs",
+          "a",
+          "(DDDDDD)Lazs;"
+        ],
+        "cross_geometry": [
+          "bny",
+          "a",
+          "(Lre;DDDF)V"
+        ],
+        "cross_render": [
+          "bny",
+          "l",
+          "(Lajh;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ajh",
+          "B"
+        ],
+        "min_x": [
+          "azs",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ajh",
+          "C"
+        ],
+        "min_y": [
+          "azs",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ajh",
+          "D"
+        ],
+        "min_z": [
+          "azs",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ajh",
+          "E"
+        ],
+        "max_x": [
+          "azs",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ajh",
+          "F"
+        ],
+        "max_y": [
+          "azs",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ajh",
+          "G"
+        ],
+        "max_z": [
+          "azs",
+          "f"
+        ],
+        "width": [
+          "rz",
+          "M"
+        ],
+        "height": [
+          "rz",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ajh",
+        "ajp",
+        "ajv"
+      ]
     },
     "1.7.9": {
       "protocol": 5,
@@ -3179,7 +3716,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ban",
@@ -3337,7 +3873,187 @@
         },
         "alternate_metadata_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.9/0.19.5",
         "alternate_metadata_sha256": "59d07822f66c4c7e442580602344eb1e1c90ac16c7800b3753137a8c742bdd7f"
-      }
+      },
+      "server_sha1": "4cec86a928ec171fdc0c6b40de2de102f21601b5",
+      "classes": {
+        "block": "ajh",
+        "entity": "rz",
+        "world": "aha",
+        "view": "ahk",
+        "box": "azs",
+        "texture": "re",
+        "texture_registry": "rf"
+      },
+      "methods": {
+        "bootstrap": [
+          "kl",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ajh",
+          "e",
+          "(I)Lajh;"
+        ],
+        "block_id": [
+          "ajh",
+          "b",
+          "(Lajh;)I"
+        ],
+        "bounds": [
+          "ajh",
+          "a",
+          "(Lahk;III)V"
+        ],
+        "render_type": [
+          "ajh",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ajh",
+          "g",
+          "(Laha;III)Lazs;"
+        ],
+        "ray": [
+          "ajh",
+          "a",
+          "(Laha;IIILazv;Lazv;)Lazt;"
+        ],
+        "append_collision": [
+          "ajh",
+          "a",
+          "(Laha;IIILazs;Ljava/util/List;Lrz;)V"
+        ],
+        "register_icons": [
+          "ajh",
+          "a",
+          "(Lrf;)V"
+        ],
+        "get_icon": [
+          "ajh",
+          "a",
+          "(II)Lre;"
+        ],
+        "texture_name": [
+          "re",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "ahk",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "sf",
+          "a",
+          "(ILaha;)Lrz;"
+        ],
+        "entity_name": [
+          "sf",
+          "b",
+          "(Lrz;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "alv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ajh",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "azs",
+          "a",
+          "(DDDDDD)Lazs;"
+        ],
+        "cross_geometry": [
+          "bny",
+          "a",
+          "(Lre;DDDF)V"
+        ],
+        "cross_render": [
+          "bny",
+          "l",
+          "(Lajh;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ajh",
+          "B"
+        ],
+        "min_x": [
+          "azs",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ajh",
+          "C"
+        ],
+        "min_y": [
+          "azs",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ajh",
+          "D"
+        ],
+        "min_z": [
+          "azs",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ajh",
+          "E"
+        ],
+        "max_x": [
+          "azs",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ajh",
+          "F"
+        ],
+        "max_y": [
+          "azs",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ajh",
+          "G"
+        ],
+        "max_z": [
+          "azs",
+          "f"
+        ],
+        "width": [
+          "rz",
+          "M"
+        ],
+        "height": [
+          "rz",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ajh",
+        "ajp",
+        "ajv"
+      ]
     },
     "1.8": {
       "protocol": 47,
@@ -3363,7 +4079,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bsu",
@@ -3513,7 +4228,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8/0.15.11/profile/json",
         "profile_sha256": "33c1c84acbae23926a6319dcbded521f8aea4742a6770c1981db67e0a9ee7532"
-      }
+      },
+      "server_sha1": "a028f00e678ee5c6aef0e29656dca091b5df11c7",
+      "classes": {
+        "block": "atr",
+        "state": "bec",
+        "model_shapes": "clc",
+        "entity": "wv",
+        "world": "aqu",
+        "view": "ard",
+        "position": "dt",
+        "box": "brt"
+      },
+      "methods": {
+        "bootstrap": [
+          "od",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "atr",
+          "a",
+          "(I)Lbec;"
+        ],
+        "encode_state": [
+          "atr",
+          "f",
+          "(Lbec;)I"
+        ],
+        "actual_state": [
+          "atr",
+          "a",
+          "(Lbec;Lard;Ldt;)Lbec;"
+        ],
+        "get_block": [
+          "atr",
+          "c",
+          "(I)Latr;"
+        ],
+        "mapper": [
+          "clc",
+          "a",
+          "()Lcnd;"
+        ],
+        "models": [
+          "cnd",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "xb",
+          "a",
+          "(ILaqu;)Lwv;"
+        ],
+        "entity_name": [
+          "xb",
+          "b",
+          "(Lwv;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "axl",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "atr",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "atr",
+          "t",
+          "()Z"
+        ],
+        "bounds": [
+          "atr",
+          "a",
+          "(Lard;Ldt;)V"
+        ],
+        "outline": [
+          "atr",
+          "a",
+          "(Laqu;Ldt;)Lbrt;"
+        ],
+        "collision": [
+          "atr",
+          "a",
+          "(Laqu;Ldt;Lbec;)Lbrt;"
+        ],
+        "ray": [
+          "atr",
+          "a",
+          "(Laqu;Ldt;Lbrw;Lbrw;)Lbru;"
+        ],
+        "append_collision": [
+          "atr",
+          "a",
+          "(Laqu;Ldt;Lbec;Lbrt;Ljava/util/List;Lwv;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "wv",
+          "J"
+        ],
+        "height": [
+          "wv",
+          "K"
+        ],
+        "bounds_min_x": [
+          "atr",
+          "B"
+        ],
+        "min_x": [
+          "brt",
+          "a"
+        ],
+        "bounds_min_y": [
+          "atr",
+          "C"
+        ],
+        "min_y": [
+          "brt",
+          "b"
+        ],
+        "bounds_min_z": [
+          "atr",
+          "D"
+        ],
+        "min_z": [
+          "brt",
+          "c"
+        ],
+        "bounds_max_x": [
+          "atr",
+          "E"
+        ],
+        "max_x": [
+          "brt",
+          "d"
+        ],
+        "bounds_max_y": [
+          "atr",
+          "F"
+        ],
+        "max_y": [
+          "brt",
+          "e"
+        ],
+        "bounds_max_z": [
+          "atr",
+          "G"
+        ],
+        "max_z": [
+          "brt",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "atr",
+        "aub",
+        "aui"
+      ],
+      "selection_from_bounds": [
+        "atr",
+        "bbp"
+      ],
+      "collision_from_bounds": [
+        "atr",
+        "bbp"
+      ],
+      "prepared_append": [
+        "awq"
+      ],
+      "collision_getters": [
+        "atr",
+        "asy",
+        "auc",
+        "atb",
+        "ath",
+        "ati",
+        "aud",
+        "auf",
+        "avu",
+        "avw",
+        "avx",
+        "axi",
+        "axl",
+        "ayy",
+        "azt",
+        "azy",
+        "bai",
+        "bao",
+        "bap",
+        "bbl",
+        "bbs",
+        "bbt",
+        "bbv",
+        "bcc",
+        "aug"
+      ]
     },
     "1.8.1": {
       "protocol": 47,
@@ -3539,7 +4454,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bss",
@@ -3689,7 +4603,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.1/0.15.11/profile/json",
         "profile_sha256": "cafb0a6ef2205450726723acbc1ef615b74e43f5bae167cc5661e5496c689ac4"
-      }
+      },
+      "server_sha1": "68bfb524888f7c0ab939025e07e5de08843dac0f",
+      "classes": {
+        "block": "ato",
+        "state": "bea",
+        "model_shapes": "clc",
+        "entity": "wx",
+        "world": "aqr",
+        "view": "ara",
+        "position": "dt",
+        "box": "brr"
+      },
+      "methods": {
+        "bootstrap": [
+          "oe",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ato",
+          "a",
+          "(I)Lbea;"
+        ],
+        "encode_state": [
+          "ato",
+          "f",
+          "(Lbea;)I"
+        ],
+        "actual_state": [
+          "ato",
+          "a",
+          "(Lbea;Lara;Ldt;)Lbea;"
+        ],
+        "get_block": [
+          "ato",
+          "c",
+          "(I)Lato;"
+        ],
+        "mapper": [
+          "clc",
+          "a",
+          "()Lcnd;"
+        ],
+        "models": [
+          "cnd",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "xd",
+          "a",
+          "(ILaqr;)Lwx;"
+        ],
+        "entity_name": [
+          "xd",
+          "b",
+          "(Lwx;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "axj",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ato",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ato",
+          "u",
+          "()Z"
+        ],
+        "bounds": [
+          "ato",
+          "a",
+          "(Lara;Ldt;)V"
+        ],
+        "outline": [
+          "ato",
+          "b",
+          "(Laqr;Ldt;)Lbrr;"
+        ],
+        "collision": [
+          "ato",
+          "a",
+          "(Laqr;Ldt;Lbea;)Lbrr;"
+        ],
+        "ray": [
+          "ato",
+          "a",
+          "(Laqr;Ldt;Lbru;Lbru;)Lbrs;"
+        ],
+        "append_collision": [
+          "ato",
+          "a",
+          "(Laqr;Ldt;Lbea;Lbrr;Ljava/util/List;Lwx;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "wx",
+          "J"
+        ],
+        "height": [
+          "wx",
+          "K"
+        ],
+        "bounds_min_x": [
+          "ato",
+          "B"
+        ],
+        "min_x": [
+          "brr",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ato",
+          "C"
+        ],
+        "min_y": [
+          "brr",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ato",
+          "D"
+        ],
+        "min_z": [
+          "brr",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ato",
+          "E"
+        ],
+        "max_x": [
+          "brr",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ato",
+          "F"
+        ],
+        "max_y": [
+          "brr",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ato",
+          "G"
+        ],
+        "max_z": [
+          "brr",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ato",
+        "aty",
+        "auf"
+      ],
+      "selection_from_bounds": [
+        "ato",
+        "bbn"
+      ],
+      "collision_from_bounds": [
+        "ato",
+        "bbn"
+      ],
+      "prepared_append": [
+        "awn"
+      ],
+      "collision_getters": [
+        "ato",
+        "asv",
+        "atz",
+        "asy",
+        "ate",
+        "atf",
+        "aua",
+        "auc",
+        "avr",
+        "avt",
+        "avu",
+        "axg",
+        "axj",
+        "ayv",
+        "azr",
+        "azw",
+        "bag",
+        "bam",
+        "ban",
+        "bbj",
+        "bbq",
+        "bbr",
+        "bbt",
+        "bca",
+        "aud"
+      ]
     },
     "1.8.2": {
       "protocol": 47,
@@ -3715,7 +4829,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "avf",
@@ -3865,7 +4978,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.2/0.15.11/profile/json",
         "profile_sha256": "166a911afbf1ed5e642f445c749972ecac225c3764896da1d198c3661cb87d11"
-      }
+      },
+      "server_sha1": "a37bdd5210137354ed1bfe3dac0a5b77fe08fe2e",
+      "classes": {
+        "block": "afi",
+        "state": "ama",
+        "model_shapes": "bgd",
+        "entity": "pl",
+        "world": "adn",
+        "view": "adr",
+        "position": "ck",
+        "box": "auh"
+      },
+      "methods": {
+        "bootstrap": [
+          "kc",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afi",
+          "a",
+          "(I)Lama;"
+        ],
+        "encode_state": [
+          "afi",
+          "f",
+          "(Lama;)I"
+        ],
+        "actual_state": [
+          "afi",
+          "a",
+          "(Lama;Ladr;Lck;)Lama;"
+        ],
+        "get_block": [
+          "afi",
+          "c",
+          "(I)Lafi;"
+        ],
+        "mapper": [
+          "bgd",
+          "a",
+          "()Lbgw;"
+        ],
+        "models": [
+          "bgw",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pn",
+          "a",
+          "(ILadn;)Lpl;"
+        ],
+        "entity_name": [
+          "pn",
+          "b",
+          "(Lpl;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahw",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afi",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afi",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afi",
+          "a",
+          "(Ladr;Lck;)V"
+        ],
+        "outline": [
+          "afi",
+          "b",
+          "(Ladn;Lck;)Lauh;"
+        ],
+        "collision": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lama;)Lauh;"
+        ],
+        "ray": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lauj;Lauj;)Laui;"
+        ],
+        "append_collision": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lama;Lauh;Ljava/util/List;Lpl;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pl",
+          "J"
+        ],
+        "height": [
+          "pl",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afi",
+          "B"
+        ],
+        "min_x": [
+          "auh",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afi",
+          "C"
+        ],
+        "min_y": [
+          "auh",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afi",
+          "D"
+        ],
+        "min_z": [
+          "auh",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afi",
+          "E"
+        ],
+        "max_x": [
+          "auh",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afi",
+          "F"
+        ],
+        "max_y": [
+          "auh",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afi",
+          "G"
+        ],
+        "max_z": [
+          "auh",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afi",
+        "afm",
+        "afs"
+      ],
+      "selection_from_bounds": [
+        "afi",
+        "aki"
+      ],
+      "collision_from_bounds": [
+        "afi",
+        "aki"
+      ],
+      "prepared_append": [
+        "ahi"
+      ],
+      "collision_getters": [
+        "afi",
+        "aez",
+        "afn",
+        "afb",
+        "afe",
+        "aff",
+        "afo",
+        "afp",
+        "agt",
+        "agv",
+        "agw",
+        "ahv",
+        "ahw",
+        "aiq",
+        "ajc",
+        "ajf",
+        "ajm",
+        "ajq",
+        "ajr",
+        "akg",
+        "akj",
+        "akk",
+        "akl",
+        "akp",
+        "afq"
+      ]
     },
     "1.8.3": {
       "protocol": 47,
@@ -3891,7 +5204,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "avf",
@@ -4041,7 +5353,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.3/0.15.11/profile/json",
         "profile_sha256": "118b2455b3dae0846834d0c64fad65a36ac39207d16f14ebe85f9bfa262fb918"
-      }
+      },
+      "server_sha1": "163ba351cb86f6390450bb2a67fafeb92b6c0f2f",
+      "classes": {
+        "block": "afi",
+        "state": "ama",
+        "model_shapes": "bgd",
+        "entity": "pl",
+        "world": "adn",
+        "view": "adr",
+        "position": "ck",
+        "box": "auh"
+      },
+      "methods": {
+        "bootstrap": [
+          "kc",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afi",
+          "a",
+          "(I)Lama;"
+        ],
+        "encode_state": [
+          "afi",
+          "f",
+          "(Lama;)I"
+        ],
+        "actual_state": [
+          "afi",
+          "a",
+          "(Lama;Ladr;Lck;)Lama;"
+        ],
+        "get_block": [
+          "afi",
+          "c",
+          "(I)Lafi;"
+        ],
+        "mapper": [
+          "bgd",
+          "a",
+          "()Lbgw;"
+        ],
+        "models": [
+          "bgw",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pn",
+          "a",
+          "(ILadn;)Lpl;"
+        ],
+        "entity_name": [
+          "pn",
+          "b",
+          "(Lpl;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahw",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afi",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afi",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afi",
+          "a",
+          "(Ladr;Lck;)V"
+        ],
+        "outline": [
+          "afi",
+          "b",
+          "(Ladn;Lck;)Lauh;"
+        ],
+        "collision": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lama;)Lauh;"
+        ],
+        "ray": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lauj;Lauj;)Laui;"
+        ],
+        "append_collision": [
+          "afi",
+          "a",
+          "(Ladn;Lck;Lama;Lauh;Ljava/util/List;Lpl;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pl",
+          "J"
+        ],
+        "height": [
+          "pl",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afi",
+          "B"
+        ],
+        "min_x": [
+          "auh",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afi",
+          "C"
+        ],
+        "min_y": [
+          "auh",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afi",
+          "D"
+        ],
+        "min_z": [
+          "auh",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afi",
+          "E"
+        ],
+        "max_x": [
+          "auh",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afi",
+          "F"
+        ],
+        "max_y": [
+          "auh",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afi",
+          "G"
+        ],
+        "max_z": [
+          "auh",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afi",
+        "afm",
+        "afs"
+      ],
+      "selection_from_bounds": [
+        "afi",
+        "aki"
+      ],
+      "collision_from_bounds": [
+        "afi",
+        "aki"
+      ],
+      "prepared_append": [
+        "ahi"
+      ],
+      "collision_getters": [
+        "afi",
+        "aez",
+        "afn",
+        "afb",
+        "afe",
+        "aff",
+        "afo",
+        "afp",
+        "agt",
+        "agv",
+        "agw",
+        "ahv",
+        "ahw",
+        "aiq",
+        "ajc",
+        "ajf",
+        "ajm",
+        "ajq",
+        "ajr",
+        "akg",
+        "akj",
+        "akk",
+        "akl",
+        "akp",
+        "afq"
+      ]
     },
     "1.8.4": {
       "protocol": 47,
@@ -4067,7 +5579,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ave",
@@ -4217,7 +5728,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.4/0.15.11/profile/json",
         "profile_sha256": "3ee04b2af626d66b524b5aa3ac6cf7e944cffc301710bb02e8fe3ec6053a087e"
-      }
+      },
+      "server_sha1": "dd4b5eba1c79500390e0b0f45162fa70d38f8a3d",
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.8.5": {
       "protocol": 47,
@@ -4243,7 +5954,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ave",
@@ -4393,7 +6103,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.5/0.15.11/profile/json",
         "profile_sha256": "8f02b22c2230fb39e6d1ef66a70e9d79d583299f85440dd9fc9582b29bafe932"
-      }
+      },
+      "server_sha1": "ea6dd23658b167dbc0877015d1072cac21ab6eee",
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.8.6": {
       "protocol": 47,
@@ -4419,7 +6329,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ave",
@@ -4569,7 +6478,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.6/0.15.11/profile/json",
         "profile_sha256": "81b3015b964b8f59ff91385aee553e5729dd111e723ff0272a9292cd8fd060bf"
-      }
+      },
+      "server_sha1": "2bd44b53198f143fb278f8bec3a505dad0beacd2",
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.8.7": {
       "protocol": 47,
@@ -4595,7 +6704,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ave",
@@ -4745,7 +6853,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.7/0.15.11/profile/json",
         "profile_sha256": "e459a54bba70030b83f8d07cff8c6ede941e43f3e157573da79bee46d1b75880"
-      }
+      },
+      "server_sha1": "35c59e16d1f3b751cd20b76b9b8a19045de363a9",
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.8.8": {
       "protocol": 47,
@@ -4771,7 +7079,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "ave",
@@ -4921,7 +7228,207 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.8.8/0.15.11/profile/json",
         "profile_sha256": "627c5eef90c7d8679fba576a4de6895f224f2755ab29df7017e13b93a02a9047"
-      }
+      },
+      "server_sha1": "5fafba3f58c40dc51b5c3ca72a98f62dfdae1db7",
+      "classes": {
+        "block": "afh",
+        "state": "alz",
+        "model_shapes": "bgc",
+        "entity": "pk",
+        "world": "adm",
+        "view": "adq",
+        "position": "cj",
+        "box": "aug"
+      },
+      "methods": {
+        "bootstrap": [
+          "kb",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "afh",
+          "a",
+          "(I)Lalz;"
+        ],
+        "encode_state": [
+          "afh",
+          "f",
+          "(Lalz;)I"
+        ],
+        "actual_state": [
+          "afh",
+          "a",
+          "(Lalz;Ladq;Lcj;)Lalz;"
+        ],
+        "get_block": [
+          "afh",
+          "c",
+          "(I)Lafh;"
+        ],
+        "mapper": [
+          "bgc",
+          "a",
+          "()Lbgv;"
+        ],
+        "models": [
+          "bgv",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "pm",
+          "a",
+          "(ILadm;)Lpk;"
+        ],
+        "entity_name": [
+          "pm",
+          "b",
+          "(Lpk;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "ahv",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "afh",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "afh",
+          "v",
+          "()Z"
+        ],
+        "bounds": [
+          "afh",
+          "a",
+          "(Ladq;Lcj;)V"
+        ],
+        "outline": [
+          "afh",
+          "b",
+          "(Ladm;Lcj;)Laug;"
+        ],
+        "collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;)Laug;"
+        ],
+        "ray": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Laui;Laui;)Lauh;"
+        ],
+        "append_collision": [
+          "afh",
+          "a",
+          "(Ladm;Lcj;Lalz;Laug;Ljava/util/List;Lpk;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "pk",
+          "J"
+        ],
+        "height": [
+          "pk",
+          "K"
+        ],
+        "bounds_min_x": [
+          "afh",
+          "B"
+        ],
+        "min_x": [
+          "aug",
+          "a"
+        ],
+        "bounds_min_y": [
+          "afh",
+          "C"
+        ],
+        "min_y": [
+          "aug",
+          "b"
+        ],
+        "bounds_min_z": [
+          "afh",
+          "D"
+        ],
+        "min_z": [
+          "aug",
+          "c"
+        ],
+        "bounds_max_x": [
+          "afh",
+          "E"
+        ],
+        "max_x": [
+          "aug",
+          "d"
+        ],
+        "bounds_max_y": [
+          "afh",
+          "F"
+        ],
+        "max_y": [
+          "aug",
+          "e"
+        ],
+        "bounds_max_z": [
+          "afh",
+          "G"
+        ],
+        "max_z": [
+          "aug",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "afh",
+        "afl",
+        "afr"
+      ],
+      "selection_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "collision_from_bounds": [
+        "afh",
+        "akh"
+      ],
+      "prepared_append": [
+        "ahh"
+      ],
+      "collision_getters": [
+        "afh",
+        "aey",
+        "afm",
+        "afa",
+        "afd",
+        "afe",
+        "afn",
+        "afo",
+        "ags",
+        "agu",
+        "agv",
+        "ahu",
+        "ahv",
+        "aip",
+        "ajb",
+        "aje",
+        "ajl",
+        "ajp",
+        "ajq",
+        "akf",
+        "aki",
+        "akj",
+        "akk",
+        "ako",
+        "afp"
+      ]
     },
     "1.9": {
       "protocol": 107,
@@ -4950,7 +7457,6 @@
         }
       ],
       "selection_bridge": "1.9.4",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcf",
@@ -5087,7 +7593,171 @@
         "metadata_sha256": "dcea47e94fc98e508dd0406c38deee05af7c9693845766b525317f4c53931377",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "b4d449cf2918e0f3bd8aa18954b916a4d1880f0d",
+      "classes": {
+        "block": "ajt",
+        "state": "arc",
+        "model_shapes": "bob",
+        "entity": "rr",
+        "world": "aht",
+        "view": "ahx",
+        "position": "cj",
+        "box": "bbh"
+      },
+      "methods": {
+        "bootstrap": [
+          "kn",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ajt",
+          "a",
+          "(I)Larc;"
+        ],
+        "encode_state": [
+          "ajt",
+          "j",
+          "(Larc;)I"
+        ],
+        "actual_state": [
+          "ajt",
+          "b",
+          "(Larc;Lahx;Lcj;)Larc;"
+        ],
+        "get_block": [
+          "ajt",
+          "b",
+          "(I)Lajt;"
+        ],
+        "mapper": [
+          "bob",
+          "a",
+          "()Lbpf;"
+        ],
+        "models": [
+          "bpf",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "rt",
+          "a",
+          "(ILaht;)Lrr;"
+        ],
+        "entity_name": [
+          "rt",
+          "b",
+          "(Lrr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "amo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajt",
+          "c",
+          "(Larc;)Z"
+        ],
+        "full_cube": [
+          "ajt",
+          "b",
+          "(Larc;)Z"
+        ],
+        "outline": [
+          "ajt",
+          "a",
+          "(Larc;Lahx;Lcj;)Lbbh;"
+        ],
+        "collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;)Lbbh;"
+        ],
+        "ray": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbj;Lbbj;)Lbbi;"
+        ],
+        "append_collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbh;Ljava/util/List;Lrr;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rr",
+          "G"
+        ],
+        "height": [
+          "rr",
+          "H"
+        ],
+        "min_x": [
+          "bbh",
+          "a"
+        ],
+        "min_y": [
+          "bbh",
+          "b"
+        ],
+        "min_z": [
+          "bbh",
+          "c"
+        ],
+        "max_x": [
+          "bbh",
+          "d"
+        ],
+        "max_y": [
+          "bbh",
+          "e"
+        ],
+        "max_z": [
+          "bbh",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ajt",
+        "ajx",
+        "akd"
+      ],
+      "collision_uses_outline": [
+        "ajt",
+        "aon"
+      ],
+      "collision_getters": [
+        "ajt",
+        "ajj",
+        "ajy",
+        "ajl",
+        "ajo",
+        "ajp",
+        "ajz",
+        "aka",
+        "ali",
+        "alk",
+        "all",
+        "amn",
+        "amo",
+        "ank",
+        "anx",
+        "aoa",
+        "aoj",
+        "aon",
+        "aoo",
+        "apf",
+        "aph",
+        "api",
+        "apj",
+        "apn",
+        "alb"
+      ]
     },
     "1.9.2": {
       "protocol": 109,
@@ -5116,7 +7786,6 @@
         }
       ],
       "selection_bridge": "1.9.4",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcc",
@@ -5253,7 +7922,171 @@
         "metadata_sha256": "fe29df5430547914b24508f931a610f1eaaf29280c7e19ab5129c82d30f068ed",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "2b95cc7b136017e064c46d04a5825fe4cfa1be30",
+      "classes": {
+        "block": "ajt",
+        "state": "arc",
+        "model_shapes": "bny",
+        "entity": "rr",
+        "world": "aht",
+        "view": "ahx",
+        "position": "cj",
+        "box": "bbe"
+      },
+      "methods": {
+        "bootstrap": [
+          "kn",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ajt",
+          "a",
+          "(I)Larc;"
+        ],
+        "encode_state": [
+          "ajt",
+          "j",
+          "(Larc;)I"
+        ],
+        "actual_state": [
+          "ajt",
+          "b",
+          "(Larc;Lahx;Lcj;)Larc;"
+        ],
+        "get_block": [
+          "ajt",
+          "b",
+          "(I)Lajt;"
+        ],
+        "mapper": [
+          "bny",
+          "a",
+          "()Lbpc;"
+        ],
+        "models": [
+          "bpc",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "rt",
+          "a",
+          "(ILaht;)Lrr;"
+        ],
+        "entity_name": [
+          "rt",
+          "b",
+          "(Lrr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "amo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajt",
+          "c",
+          "(Larc;)Z"
+        ],
+        "full_cube": [
+          "ajt",
+          "b",
+          "(Larc;)Z"
+        ],
+        "outline": [
+          "ajt",
+          "a",
+          "(Larc;Lahx;Lcj;)Lbbe;"
+        ],
+        "collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;)Lbbe;"
+        ],
+        "ray": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbg;Lbbg;)Lbbf;"
+        ],
+        "append_collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbe;Ljava/util/List;Lrr;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rr",
+          "G"
+        ],
+        "height": [
+          "rr",
+          "H"
+        ],
+        "min_x": [
+          "bbe",
+          "a"
+        ],
+        "min_y": [
+          "bbe",
+          "b"
+        ],
+        "min_z": [
+          "bbe",
+          "c"
+        ],
+        "max_x": [
+          "bbe",
+          "d"
+        ],
+        "max_y": [
+          "bbe",
+          "e"
+        ],
+        "max_z": [
+          "bbe",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ajt",
+        "ajx",
+        "akd"
+      ],
+      "collision_uses_outline": [
+        "ajt",
+        "aon"
+      ],
+      "collision_getters": [
+        "ajt",
+        "ajj",
+        "ajy",
+        "ajl",
+        "ajo",
+        "ajp",
+        "ajz",
+        "aka",
+        "ali",
+        "alk",
+        "all",
+        "amn",
+        "amo",
+        "ank",
+        "anx",
+        "aoa",
+        "aoj",
+        "aon",
+        "aoo",
+        "apf",
+        "aph",
+        "api",
+        "apj",
+        "apn",
+        "alb"
+      ]
     },
     "1.9.3": {
       "protocol": 110,
@@ -5282,7 +8115,6 @@
         }
       ],
       "selection_bridge": "1.9.4",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcd",
@@ -5419,7 +8251,171 @@
         "metadata_sha256": "f492d743bc043dbe49132e0c55da5ac1b22f54b6402d7145b6b3f639dc3531aa",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "8e897b6b6d784f745332644f4d104f7a6e737ccf",
+      "classes": {
+        "block": "ajt",
+        "state": "ard",
+        "model_shapes": "bny",
+        "entity": "rr",
+        "world": "aht",
+        "view": "ahx",
+        "position": "cl",
+        "box": "bbf"
+      },
+      "methods": {
+        "bootstrap": [
+          "ko",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ajt",
+          "a",
+          "(I)Lard;"
+        ],
+        "encode_state": [
+          "ajt",
+          "j",
+          "(Lard;)I"
+        ],
+        "actual_state": [
+          "ajt",
+          "b",
+          "(Lard;Lahx;Lcl;)Lard;"
+        ],
+        "get_block": [
+          "ajt",
+          "b",
+          "(I)Lajt;"
+        ],
+        "mapper": [
+          "bny",
+          "a",
+          "()Lbpc;"
+        ],
+        "models": [
+          "bpc",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "rt",
+          "a",
+          "(ILaht;)Lrr;"
+        ],
+        "entity_name": [
+          "rt",
+          "b",
+          "(Lrr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "amo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajt",
+          "c",
+          "(Lard;)Z"
+        ],
+        "full_cube": [
+          "ajt",
+          "b",
+          "(Lard;)Z"
+        ],
+        "outline": [
+          "ajt",
+          "a",
+          "(Lard;Lahx;Lcl;)Lbbf;"
+        ],
+        "collision": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;)Lbbf;"
+        ],
+        "ray": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;Lbbh;Lbbh;)Lbbg;"
+        ],
+        "append_collision": [
+          "ajt",
+          "a",
+          "(Lard;Laht;Lcl;Lbbf;Ljava/util/List;Lrr;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rr",
+          "G"
+        ],
+        "height": [
+          "rr",
+          "H"
+        ],
+        "min_x": [
+          "bbf",
+          "a"
+        ],
+        "min_y": [
+          "bbf",
+          "b"
+        ],
+        "min_z": [
+          "bbf",
+          "c"
+        ],
+        "max_x": [
+          "bbf",
+          "d"
+        ],
+        "max_y": [
+          "bbf",
+          "e"
+        ],
+        "max_z": [
+          "bbf",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ajt",
+        "ajx",
+        "akd"
+      ],
+      "collision_uses_outline": [
+        "ajt",
+        "aon"
+      ],
+      "collision_getters": [
+        "ajt",
+        "ajj",
+        "ajy",
+        "ajl",
+        "ajo",
+        "ajp",
+        "ajz",
+        "aka",
+        "ali",
+        "alk",
+        "all",
+        "amn",
+        "amo",
+        "ank",
+        "anx",
+        "aoa",
+        "aoj",
+        "aon",
+        "aoo",
+        "apf",
+        "aph",
+        "api",
+        "apj",
+        "apn",
+        "alb"
+      ]
     },
     "1.10": {
       "protocol": 210,
@@ -5448,7 +8444,6 @@
         }
       ],
       "selection_bridge": "1.10.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcx",
@@ -5585,7 +8580,172 @@
         "metadata_sha256": "b6860d377c9a897ce2df35bb800f5333d454cb4faec9c860cdf97636a7ef3f4f",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "a96617ffdf5dabbb718ab11a9a68e50545fc5bee",
+      "classes": {
+        "block": "akf",
+        "state": "ars",
+        "model_shapes": "bou",
+        "entity": "rw",
+        "world": "aid",
+        "view": "aih",
+        "position": "cm",
+        "box": "bby"
+      },
+      "methods": {
+        "bootstrap": [
+          "kq",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "akf",
+          "a",
+          "(I)Lars;"
+        ],
+        "encode_state": [
+          "akf",
+          "j",
+          "(Lars;)I"
+        ],
+        "actual_state": [
+          "akf",
+          "b",
+          "(Lars;Laih;Lcm;)Lars;"
+        ],
+        "get_block": [
+          "akf",
+          "b",
+          "(I)Lakf;"
+        ],
+        "mapper": [
+          "bou",
+          "a",
+          "()Lbpy;"
+        ],
+        "models": [
+          "bpy",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "ry",
+          "a",
+          "(ILaid;)Lrw;"
+        ],
+        "entity_name": [
+          "ry",
+          "b",
+          "(Lrw;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "anb",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "akf",
+          "c",
+          "(Lars;)Z"
+        ],
+        "full_cube": [
+          "akf",
+          "b",
+          "(Lars;)Z"
+        ],
+        "outline": [
+          "akf",
+          "a",
+          "(Lars;Laih;Lcm;)Lbby;"
+        ],
+        "collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;)Lbby;"
+        ],
+        "ray": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbcb;Lbcb;)Lbbz;"
+        ],
+        "append_collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbby;Ljava/util/List;Lrw;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rw",
+          "G"
+        ],
+        "height": [
+          "rw",
+          "H"
+        ],
+        "min_x": [
+          "bby",
+          "a"
+        ],
+        "min_y": [
+          "bby",
+          "b"
+        ],
+        "min_z": [
+          "bby",
+          "c"
+        ],
+        "max_x": [
+          "bby",
+          "d"
+        ],
+        "max_y": [
+          "bby",
+          "e"
+        ],
+        "max_z": [
+          "bby",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "akf",
+        "akk",
+        "akq"
+      ],
+      "collision_uses_outline": [
+        "akf",
+        "apb"
+      ],
+      "collision_getters": [
+        "akf",
+        "ajv",
+        "akl",
+        "ajx",
+        "aka",
+        "akb",
+        "akm",
+        "akn",
+        "alv",
+        "alx",
+        "aly",
+        "ana",
+        "anb",
+        "any",
+        "aol",
+        "aoo",
+        "aox",
+        "apb",
+        "apc",
+        "apu",
+        "apw",
+        "apx",
+        "apy",
+        "aqc",
+        "alo",
+        "apq"
+      ]
     },
     "1.10.1": {
       "protocol": 210,
@@ -5614,7 +8774,6 @@
         }
       ],
       "selection_bridge": "1.10.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcx",
@@ -5751,7 +8910,172 @@
         "metadata_sha256": "f72a7879021f5ecc0566e7f3a99a65d22877ada69b0acbe23a65ba4dd14bd077",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "cb4c6f9f51a845b09a8861cdbe0eea3ff6996dee",
+      "classes": {
+        "block": "akf",
+        "state": "ars",
+        "model_shapes": "bou",
+        "entity": "rw",
+        "world": "aid",
+        "view": "aih",
+        "position": "cm",
+        "box": "bby"
+      },
+      "methods": {
+        "bootstrap": [
+          "kq",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "akf",
+          "a",
+          "(I)Lars;"
+        ],
+        "encode_state": [
+          "akf",
+          "j",
+          "(Lars;)I"
+        ],
+        "actual_state": [
+          "akf",
+          "b",
+          "(Lars;Laih;Lcm;)Lars;"
+        ],
+        "get_block": [
+          "akf",
+          "b",
+          "(I)Lakf;"
+        ],
+        "mapper": [
+          "bou",
+          "a",
+          "()Lbpy;"
+        ],
+        "models": [
+          "bpy",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "ry",
+          "a",
+          "(ILaid;)Lrw;"
+        ],
+        "entity_name": [
+          "ry",
+          "b",
+          "(Lrw;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "anb",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "akf",
+          "c",
+          "(Lars;)Z"
+        ],
+        "full_cube": [
+          "akf",
+          "b",
+          "(Lars;)Z"
+        ],
+        "outline": [
+          "akf",
+          "a",
+          "(Lars;Laih;Lcm;)Lbby;"
+        ],
+        "collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;)Lbby;"
+        ],
+        "ray": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbcb;Lbcb;)Lbbz;"
+        ],
+        "append_collision": [
+          "akf",
+          "a",
+          "(Lars;Laid;Lcm;Lbby;Ljava/util/List;Lrw;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rw",
+          "G"
+        ],
+        "height": [
+          "rw",
+          "H"
+        ],
+        "min_x": [
+          "bby",
+          "a"
+        ],
+        "min_y": [
+          "bby",
+          "b"
+        ],
+        "min_z": [
+          "bby",
+          "c"
+        ],
+        "max_x": [
+          "bby",
+          "d"
+        ],
+        "max_y": [
+          "bby",
+          "e"
+        ],
+        "max_z": [
+          "bby",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "akf",
+        "akk",
+        "akq"
+      ],
+      "collision_uses_outline": [
+        "akf",
+        "apb"
+      ],
+      "collision_getters": [
+        "akf",
+        "ajv",
+        "akl",
+        "ajx",
+        "aka",
+        "akb",
+        "akm",
+        "akn",
+        "alv",
+        "alx",
+        "aly",
+        "ana",
+        "anb",
+        "any",
+        "aol",
+        "aoo",
+        "aox",
+        "apb",
+        "apc",
+        "apu",
+        "apw",
+        "apx",
+        "apy",
+        "aqc",
+        "alo",
+        "apq"
+      ]
     },
     "1.11": {
       "protocol": 315,
@@ -5780,7 +9104,6 @@
         }
       ],
       "selection_bridge": "1.11.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "beq",
@@ -5917,6 +9240,133 @@
         "metadata_sha256": "b422ca84775209d5e74fcb129eab6e6f13de3522982dd20468c68a8bbdabcc06",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "48820c84cb1ed502cb5b2fe23b8153d5e4fa61c0",
+      "classes": {
+        "block": "als",
+        "state": "atj",
+        "model_shapes": "bqx",
+        "entity": "sm",
+        "world": "ajq",
+        "view": "aju",
+        "position": "co",
+        "box": "bdr"
+      },
+      "methods": {
+        "bootstrap": [
+          "kt",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "als",
+          "a",
+          "(I)Latj;"
+        ],
+        "encode_state": [
+          "als",
+          "j",
+          "(Latj;)I"
+        ],
+        "actual_state": [
+          "als",
+          "c",
+          "(Latj;Laju;Lco;)Latj;"
+        ],
+        "get_block": [
+          "als",
+          "b",
+          "(I)Lals;"
+        ],
+        "mapper": [
+          "bqx",
+          "a",
+          "()Lbsb;"
+        ],
+        "models": [
+          "bsb",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "so",
+          "a",
+          "(ILajq;)Lsm;"
+        ],
+        "entity_name": [
+          "so",
+          "a",
+          "(Lsm;)Lkq;"
+        ],
+        "fluid_height": [
+          "aoo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "als",
+          "c",
+          "(Latj;)Z"
+        ],
+        "full_cube": [
+          "als",
+          "b",
+          "(Latj;)Z"
+        ],
+        "outline": [
+          "als",
+          "b",
+          "(Latj;Laju;Lco;)Lbdr;"
+        ],
+        "collision": [
+          "als",
+          "a",
+          "(Latj;Laju;Lco;)Lbdr;"
+        ],
+        "ray": [
+          "als",
+          "a",
+          "(Latj;Lajq;Lco;Lbdu;Lbdu;)Lbds;"
+        ],
+        "append_collision": [
+          "als",
+          "a",
+          "(Latj;Lajq;Lco;Lbdr;Ljava/util/List;Lsm;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "sm",
+          "G"
+        ],
+        "height": [
+          "sm",
+          "H"
+        ],
+        "min_x": [
+          "bdr",
+          "a"
+        ],
+        "min_y": [
+          "bdr",
+          "b"
+        ],
+        "min_z": [
+          "bdr",
+          "c"
+        ],
+        "max_x": [
+          "bdr",
+          "d"
+        ],
+        "max_y": [
+          "bdr",
+          "e"
+        ],
+        "max_z": [
+          "bdr",
+          "f"
+        ]
       }
     },
     "1.11.1": {
@@ -5946,7 +9396,6 @@
         }
       ],
       "selection_bridge": "1.11.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bes",
@@ -6083,6 +9532,133 @@
         "metadata_sha256": "891c8e27fbd6d58afe95ad5ad2a8a12c56e568593c02206597f034a21fb97665",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "1f97bd101e508d7b52b3d6a7879223b000b5eba0",
+      "classes": {
+        "block": "alu",
+        "state": "atl",
+        "model_shapes": "bqz",
+        "entity": "sn",
+        "world": "ajs",
+        "view": "ajw",
+        "position": "co",
+        "box": "bdt"
+      },
+      "methods": {
+        "bootstrap": [
+          "kt",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "alu",
+          "a",
+          "(I)Latl;"
+        ],
+        "encode_state": [
+          "alu",
+          "j",
+          "(Latl;)I"
+        ],
+        "actual_state": [
+          "alu",
+          "c",
+          "(Latl;Lajw;Lco;)Latl;"
+        ],
+        "get_block": [
+          "alu",
+          "b",
+          "(I)Lalu;"
+        ],
+        "mapper": [
+          "bqz",
+          "a",
+          "()Lbsd;"
+        ],
+        "models": [
+          "bsd",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "sp",
+          "a",
+          "(ILajs;)Lsn;"
+        ],
+        "entity_name": [
+          "sp",
+          "a",
+          "(Lsn;)Lkq;"
+        ],
+        "fluid_height": [
+          "aoq",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "alu",
+          "c",
+          "(Latl;)Z"
+        ],
+        "full_cube": [
+          "alu",
+          "b",
+          "(Latl;)Z"
+        ],
+        "outline": [
+          "alu",
+          "b",
+          "(Latl;Lajw;Lco;)Lbdt;"
+        ],
+        "collision": [
+          "alu",
+          "a",
+          "(Latl;Lajw;Lco;)Lbdt;"
+        ],
+        "ray": [
+          "alu",
+          "a",
+          "(Latl;Lajs;Lco;Lbdw;Lbdw;)Lbdu;"
+        ],
+        "append_collision": [
+          "alu",
+          "a",
+          "(Latl;Lajs;Lco;Lbdt;Ljava/util/List;Lsn;Z)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "sn",
+          "G"
+        ],
+        "height": [
+          "sn",
+          "H"
+        ],
+        "min_x": [
+          "bdt",
+          "a"
+        ],
+        "min_y": [
+          "bdt",
+          "b"
+        ],
+        "min_z": [
+          "bdt",
+          "c"
+        ],
+        "max_x": [
+          "bdt",
+          "d"
+        ],
+        "max_y": [
+          "bdt",
+          "e"
+        ],
+        "max_z": [
+          "bdt",
+          "f"
+        ]
       }
     },
     "1.12": {
@@ -6112,7 +9688,6 @@
         }
       ],
       "selection_bridge": "1.12.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bhz",
@@ -6249,6 +9824,133 @@
         "metadata_sha256": "3835b5d70d85386e8ba1c0aec20251769b9b5e7a0df83704c5227b1522e30b83",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "8494e844e911ea0d63878f64da9dcc21f53a3463",
+      "classes": {
+        "block": "aou",
+        "state": "awr",
+        "model_shapes": "bvj",
+        "entity": "ve",
+        "world": "ams",
+        "view": "amw",
+        "position": "et",
+        "box": "bgz"
+      },
+      "methods": {
+        "bootstrap": [
+          "ng",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "aou",
+          "a",
+          "(I)Lawr;"
+        ],
+        "encode_state": [
+          "aou",
+          "j",
+          "(Lawr;)I"
+        ],
+        "actual_state": [
+          "aou",
+          "d",
+          "(Lawr;Lamw;Let;)Lawr;"
+        ],
+        "get_block": [
+          "aou",
+          "c",
+          "(I)Laou;"
+        ],
+        "mapper": [
+          "bvj",
+          "a",
+          "()Lbwn;"
+        ],
+        "models": [
+          "bwn",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "vg",
+          "a",
+          "(ILams;)Lve;"
+        ],
+        "entity_name": [
+          "vg",
+          "a",
+          "(Lve;)Lnd;"
+        ],
+        "fluid_height": [
+          "ars",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "aou",
+          "c",
+          "(Lawr;)Z"
+        ],
+        "full_cube": [
+          "aou",
+          "b",
+          "(Lawr;)Z"
+        ],
+        "outline": [
+          "aou",
+          "b",
+          "(Lawr;Lamw;Let;)Lbgz;"
+        ],
+        "collision": [
+          "aou",
+          "a",
+          "(Lawr;Lamw;Let;)Lbgz;"
+        ],
+        "ray": [
+          "aou",
+          "a",
+          "(Lawr;Lams;Let;Lbhc;Lbhc;)Lbha;"
+        ],
+        "append_collision": [
+          "aou",
+          "a",
+          "(Lawr;Lams;Let;Lbgz;Ljava/util/List;Lve;Z)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "ve",
+          "G"
+        ],
+        "height": [
+          "ve",
+          "H"
+        ],
+        "min_x": [
+          "bgz",
+          "a"
+        ],
+        "min_y": [
+          "bgz",
+          "b"
+        ],
+        "min_z": [
+          "bgz",
+          "c"
+        ],
+        "max_x": [
+          "bgz",
+          "d"
+        ],
+        "max_y": [
+          "bgz",
+          "e"
+        ],
+        "max_z": [
+          "bgz",
+          "f"
+        ]
       }
     },
     "1.12.1": {
@@ -6278,7 +9980,6 @@
         }
       ],
       "selection_bridge": "1.12.2",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bib",
@@ -6415,6 +10116,133 @@
         "metadata_sha256": "5db317077ae60856bd3ecf39c17d86f937513df2e20db82f055dcd67cc13fa8c",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "561c7b2d54bae80cc06b05d950633a9ac95da816",
+      "classes": {
+        "block": "aow",
+        "state": "awt",
+        "model_shapes": "bvl",
+        "entity": "vg",
+        "world": "amu",
+        "view": "amy",
+        "position": "et",
+        "box": "bhb"
+      },
+      "methods": {
+        "bootstrap": [
+          "ni",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "aow",
+          "a",
+          "(I)Lawt;"
+        ],
+        "encode_state": [
+          "aow",
+          "j",
+          "(Lawt;)I"
+        ],
+        "actual_state": [
+          "aow",
+          "d",
+          "(Lawt;Lamy;Let;)Lawt;"
+        ],
+        "get_block": [
+          "aow",
+          "c",
+          "(I)Laow;"
+        ],
+        "mapper": [
+          "bvl",
+          "a",
+          "()Lbwp;"
+        ],
+        "models": [
+          "bwp",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "vi",
+          "a",
+          "(ILamu;)Lvg;"
+        ],
+        "entity_name": [
+          "vi",
+          "a",
+          "(Lvg;)Lnf;"
+        ],
+        "fluid_height": [
+          "aru",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "aow",
+          "c",
+          "(Lawt;)Z"
+        ],
+        "full_cube": [
+          "aow",
+          "b",
+          "(Lawt;)Z"
+        ],
+        "outline": [
+          "aow",
+          "b",
+          "(Lawt;Lamy;Let;)Lbhb;"
+        ],
+        "collision": [
+          "aow",
+          "a",
+          "(Lawt;Lamy;Let;)Lbhb;"
+        ],
+        "ray": [
+          "aow",
+          "a",
+          "(Lawt;Lamu;Let;Lbhe;Lbhe;)Lbhc;"
+        ],
+        "append_collision": [
+          "aow",
+          "a",
+          "(Lawt;Lamu;Let;Lbhb;Ljava/util/List;Lvg;Z)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "vg",
+          "G"
+        ],
+        "height": [
+          "vg",
+          "H"
+        ],
+        "min_x": [
+          "bhb",
+          "a"
+        ],
+        "min_y": [
+          "bhb",
+          "b"
+        ],
+        "min_z": [
+          "bhb",
+          "c"
+        ],
+        "max_x": [
+          "bhb",
+          "d"
+        ],
+        "max_y": [
+          "bhb",
+          "e"
+        ],
+        "max_z": [
+          "bhb",
+          "f"
+        ]
       }
     },
     "1.7.3": {
@@ -6441,7 +10269,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "azi",
@@ -6586,7 +10413,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.3/0.15.11/profile/json",
         "profile_sha256": "c1ea5ae47e92d7ff6c81998cfbfdb111562d318ceaf4ed8a7d4f27e0ac85b66b"
-      }
+      },
+      "server_sha1": "707857a7bc7bf54fe60d557cca71004c34aa07bb",
+      "classes": {
+        "block": "ahz",
+        "entity": "qr",
+        "world": "afs",
+        "view": "agc",
+        "box": "ayk",
+        "texture": "pw",
+        "texture_registry": "px"
+      },
+      "methods": {
+        "bootstrap": [
+          "ke",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ahz",
+          "e",
+          "(I)Lahz;"
+        ],
+        "block_id": [
+          "ahz",
+          "b",
+          "(Lahz;)I"
+        ],
+        "bounds": [
+          "ahz",
+          "a",
+          "(Lagc;III)V"
+        ],
+        "render_type": [
+          "ahz",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ahz",
+          "g",
+          "(Lafs;III)Layk;"
+        ],
+        "ray": [
+          "ahz",
+          "a",
+          "(Lafs;IIILayp;Layp;)Layn;"
+        ],
+        "append_collision": [
+          "ahz",
+          "a",
+          "(Lafs;IIILayk;Ljava/util/List;Lqr;)V"
+        ],
+        "register_icons": [
+          "ahz",
+          "a",
+          "(Lpx;)V"
+        ],
+        "get_icon": [
+          "ahz",
+          "a",
+          "(II)Lpw;"
+        ],
+        "texture_name": [
+          "pw",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "agc",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "qx",
+          "a",
+          "(ILafs;)Lqr;"
+        ],
+        "entity_name": [
+          "qx",
+          "b",
+          "(Lqr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "akn",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ahz",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ahz",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "ayk",
+          "a",
+          "(DDDDDD)Layk;"
+        ],
+        "cross_geometry": [
+          "bmf",
+          "a",
+          "(Lpw;DDDF)V"
+        ],
+        "cross_render": [
+          "bmf",
+          "l",
+          "(Lahz;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ahz",
+          "B"
+        ],
+        "min_x": [
+          "ayk",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ahz",
+          "C"
+        ],
+        "min_y": [
+          "ayk",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ahz",
+          "D"
+        ],
+        "min_z": [
+          "ayk",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ahz",
+          "E"
+        ],
+        "max_x": [
+          "ayk",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ahz",
+          "F"
+        ],
+        "max_y": [
+          "ayk",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ahz",
+          "G"
+        ],
+        "max_z": [
+          "ayk",
+          "f"
+        ],
+        "width": [
+          "qr",
+          "M"
+        ],
+        "height": [
+          "qr",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ahz",
+        "aih",
+        "ain"
+      ]
     },
     "1.7.4": {
       "protocol": 4,
@@ -6612,7 +10619,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "azi",
@@ -6757,7 +10763,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.4/0.15.11/profile/json",
         "profile_sha256": "42b306daf295a129720d5c86c91972f4e0a48e6804fda907511889fc3b4a07c3"
-      }
+      },
+      "server_sha1": "61220311cef80aecc4cd8afecd5f18ca6b9461ff",
+      "classes": {
+        "block": "ahz",
+        "entity": "qr",
+        "world": "afs",
+        "view": "agc",
+        "box": "ayk",
+        "texture": "pw",
+        "texture_registry": "px"
+      },
+      "methods": {
+        "bootstrap": [
+          "ke",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "ahz",
+          "e",
+          "(I)Lahz;"
+        ],
+        "block_id": [
+          "ahz",
+          "b",
+          "(Lahz;)I"
+        ],
+        "bounds": [
+          "ahz",
+          "a",
+          "(Lagc;III)V"
+        ],
+        "render_type": [
+          "ahz",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "ahz",
+          "g",
+          "(Lafs;III)Layk;"
+        ],
+        "ray": [
+          "ahz",
+          "a",
+          "(Lafs;IIILayp;Layp;)Layn;"
+        ],
+        "append_collision": [
+          "ahz",
+          "a",
+          "(Lafs;IIILayk;Ljava/util/List;Lqr;)V"
+        ],
+        "register_icons": [
+          "ahz",
+          "a",
+          "(Lpx;)V"
+        ],
+        "get_icon": [
+          "ahz",
+          "a",
+          "(II)Lpw;"
+        ],
+        "texture_name": [
+          "pw",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "agc",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "qx",
+          "a",
+          "(ILafs;)Lqr;"
+        ],
+        "entity_name": [
+          "qx",
+          "b",
+          "(Lqr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "akn",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "ahz",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "ahz",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "ayk",
+          "a",
+          "(DDDDDD)Layk;"
+        ],
+        "cross_geometry": [
+          "bmf",
+          "a",
+          "(Lpw;DDDF)V"
+        ],
+        "cross_render": [
+          "bmf",
+          "l",
+          "(Lahz;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "ahz",
+          "B"
+        ],
+        "min_x": [
+          "ayk",
+          "a"
+        ],
+        "bounds_min_y": [
+          "ahz",
+          "C"
+        ],
+        "min_y": [
+          "ayk",
+          "b"
+        ],
+        "bounds_min_z": [
+          "ahz",
+          "D"
+        ],
+        "min_z": [
+          "ayk",
+          "c"
+        ],
+        "bounds_max_x": [
+          "ahz",
+          "E"
+        ],
+        "max_x": [
+          "ayk",
+          "d"
+        ],
+        "bounds_max_y": [
+          "ahz",
+          "F"
+        ],
+        "max_y": [
+          "ayk",
+          "e"
+        ],
+        "bounds_max_z": [
+          "ahz",
+          "G"
+        ],
+        "max_z": [
+          "ayk",
+          "f"
+        ],
+        "width": [
+          "qr",
+          "M"
+        ],
+        "height": [
+          "qr",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "ahz",
+        "aih",
+        "ain"
+      ]
     },
     "1.7.5": {
       "protocol": 4,
@@ -6783,7 +10969,6 @@
           "attribution": "Legacy Fabric intermediary contributors"
         }
       ],
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "azl",
@@ -6928,7 +11113,187 @@
         },
         "profile_source": "https://meta.legacyfabric.net/v2/versions/loader/1.7.5/0.15.11/profile/json",
         "profile_sha256": "737052c09681597eaf5491a345d2314974fc7bf16a15fcc4535a744284c43728"
-      }
+      },
+      "server_sha1": "e1d557b2e31ea881404e41b05ec15c810415e060",
+      "classes": {
+        "block": "aif",
+        "entity": "qx",
+        "world": "afy",
+        "view": "agi",
+        "box": "ayq",
+        "texture": "qc",
+        "texture_registry": "qd"
+      },
+      "methods": {
+        "bootstrap": [
+          "kk",
+          "b",
+          "()V"
+        ],
+        "get_block": [
+          "aif",
+          "e",
+          "(I)Laif;"
+        ],
+        "block_id": [
+          "aif",
+          "b",
+          "(Laif;)I"
+        ],
+        "bounds": [
+          "aif",
+          "a",
+          "(Lagi;III)V"
+        ],
+        "render_type": [
+          "aif",
+          "b",
+          "()I"
+        ],
+        "outline": [
+          "aif",
+          "g",
+          "(Lafy;III)Layq;"
+        ],
+        "ray": [
+          "aif",
+          "a",
+          "(Lafy;IIILayt;Layt;)Layr;"
+        ],
+        "append_collision": [
+          "aif",
+          "a",
+          "(Lafy;IIILayq;Ljava/util/List;Lqx;)V"
+        ],
+        "register_icons": [
+          "aif",
+          "a",
+          "(Lqd;)V"
+        ],
+        "get_icon": [
+          "aif",
+          "a",
+          "(II)Lqc;"
+        ],
+        "texture_name": [
+          "qc",
+          "g",
+          "()Ljava/lang/String;"
+        ],
+        "metadata": [
+          "agi",
+          "e",
+          "(III)I"
+        ],
+        "entity_create": [
+          "rd",
+          "a",
+          "(ILafy;)Lqx;"
+        ],
+        "entity_name": [
+          "rd",
+          "b",
+          "(Lqx;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "akt",
+          "b",
+          "(I)F"
+        ],
+        "opaque": [
+          "aif",
+          "c",
+          "()Z"
+        ],
+        "full_cube": [
+          "aif",
+          "r",
+          "()Z"
+        ],
+        "box": [
+          "ayq",
+          "a",
+          "(DDDDDD)Layq;"
+        ],
+        "cross_geometry": [
+          "bml",
+          "a",
+          "(Lqc;DDDF)V"
+        ],
+        "cross_render": [
+          "bml",
+          "l",
+          "(Laif;III)Z"
+        ]
+      },
+      "fields": {
+        "bounds_min_x": [
+          "aif",
+          "B"
+        ],
+        "min_x": [
+          "ayq",
+          "a"
+        ],
+        "bounds_min_y": [
+          "aif",
+          "C"
+        ],
+        "min_y": [
+          "ayq",
+          "b"
+        ],
+        "bounds_min_z": [
+          "aif",
+          "D"
+        ],
+        "min_z": [
+          "ayq",
+          "c"
+        ],
+        "bounds_max_x": [
+          "aif",
+          "E"
+        ],
+        "max_x": [
+          "ayq",
+          "d"
+        ],
+        "bounds_max_y": [
+          "aif",
+          "F"
+        ],
+        "max_y": [
+          "ayq",
+          "e"
+        ],
+        "bounds_max_z": [
+          "aif",
+          "G"
+        ],
+        "max_z": [
+          "ayq",
+          "f"
+        ],
+        "width": [
+          "qx",
+          "M"
+        ],
+        "height": [
+          "qx",
+          "N"
+        ]
+      },
+      "offset_cross_blocks": [
+        31,
+        37,
+        38
+      ],
+      "static_collision_append": [
+        "aif",
+        "ain",
+        "ait"
+      ]
     },
     "1.9.1": {
       "protocol": 108,
@@ -6957,7 +11322,6 @@
         }
       ],
       "selection_bridge": "1.9.4",
-      "selection_only": true,
       "selection": {
         "classes": {
           "net.minecraft.client.Minecraft": "bcc",
@@ -7094,7 +11458,171 @@
         "metadata_sha256": "2f0f7eb8348c9a0adfcd2de81c7b19050c81800306ee6729b043aae1d5155c1b",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
-      }
+      },
+      "server_sha1": "bf95d9118d9b4b827f524c878efd275125b56181",
+      "classes": {
+        "block": "ajt",
+        "state": "arc",
+        "model_shapes": "bny",
+        "entity": "rr",
+        "world": "aht",
+        "view": "ahx",
+        "position": "cj",
+        "box": "bbe"
+      },
+      "methods": {
+        "bootstrap": [
+          "kn",
+          "c",
+          "()V"
+        ],
+        "from_meta": [
+          "ajt",
+          "a",
+          "(I)Larc;"
+        ],
+        "encode_state": [
+          "ajt",
+          "j",
+          "(Larc;)I"
+        ],
+        "actual_state": [
+          "ajt",
+          "b",
+          "(Larc;Lahx;Lcj;)Larc;"
+        ],
+        "get_block": [
+          "ajt",
+          "b",
+          "(I)Lajt;"
+        ],
+        "mapper": [
+          "bny",
+          "a",
+          "()Lbpc;"
+        ],
+        "models": [
+          "bpc",
+          "a",
+          "()Ljava/util/Map;"
+        ],
+        "entity_create": [
+          "rt",
+          "a",
+          "(ILaht;)Lrr;"
+        ],
+        "entity_name": [
+          "rt",
+          "b",
+          "(Lrr;)Ljava/lang/String;"
+        ],
+        "fluid_height": [
+          "amo",
+          "e",
+          "(I)F"
+        ],
+        "opaque": [
+          "ajt",
+          "c",
+          "(Larc;)Z"
+        ],
+        "full_cube": [
+          "ajt",
+          "b",
+          "(Larc;)Z"
+        ],
+        "outline": [
+          "ajt",
+          "a",
+          "(Larc;Lahx;Lcj;)Lbbe;"
+        ],
+        "collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;)Lbbe;"
+        ],
+        "ray": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbg;Lbbg;)Lbbf;"
+        ],
+        "append_collision": [
+          "ajt",
+          "a",
+          "(Larc;Laht;Lcj;Lbbe;Ljava/util/List;Lrr;)V"
+        ]
+      },
+      "fields": {
+        "width": [
+          "rr",
+          "G"
+        ],
+        "height": [
+          "rr",
+          "H"
+        ],
+        "min_x": [
+          "bbe",
+          "a"
+        ],
+        "min_y": [
+          "bbe",
+          "b"
+        ],
+        "min_z": [
+          "bbe",
+          "c"
+        ],
+        "max_x": [
+          "bbe",
+          "d"
+        ],
+        "max_y": [
+          "bbe",
+          "e"
+        ],
+        "max_z": [
+          "bbe",
+          "f"
+        ]
+      },
+      "bounds_revision": 1,
+      "collision_append": [
+        "ajt",
+        "ajx",
+        "akd"
+      ],
+      "collision_uses_outline": [
+        "ajt",
+        "aon"
+      ],
+      "collision_getters": [
+        "ajt",
+        "ajj",
+        "ajy",
+        "ajl",
+        "ajo",
+        "ajp",
+        "ajz",
+        "aka",
+        "ali",
+        "alk",
+        "all",
+        "amn",
+        "amo",
+        "ank",
+        "anx",
+        "aoa",
+        "aoj",
+        "aon",
+        "aoo",
+        "apf",
+        "aph",
+        "api",
+        "apj",
+        "apn",
+        "alb"
+      ]
     },
     "1.14": {
       "protocol": 477,
@@ -7103,7 +11631,6 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/0fd01dd81eaa451d3130b1cf025a10f129585b10/1.14.json",
       "metadata_sha1": "0fd01dd81eaa451d3130b1cf025a10f129585b10",
       "client_targets": true,
-      "selection_only": true,
       "sources": [
         {
           "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14/intermediary-1.14-v2.jar",
@@ -7138,6 +11665,65 @@
           "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
           "attribution": "FabricMC"
         }
+      },
+      "server_sha1": "f1a0073671057f01aa843443fef34330281333ce",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bml",
+        "net.minecraft.world.level.block.Block$OffsetType": "bml$b",
+        "net.minecraft.world.level.block.state.BlockState": "bvj",
+        "net.minecraft.core.BlockPos": "ev",
+        "net.minecraft.world.level.BlockGetter": "bgr",
+        "net.minecraft.world.level.material.FluidState": "ckz",
+        "net.minecraft.world.phys.Vec3": "crv",
+        "net.minecraft.world.phys.AABB": "crq",
+        "net.minecraft.world.phys.shapes.VoxelShape": "csp",
+        "net.minecraft.world.entity.EntityType": "aij",
+        "net.minecraft.world.entity.EntityDimensions": "aig",
+        "net.minecraft.core.Registry": "fm"
+      },
+      "methods": {
+        "bootstrap": [
+          "qu",
+          "a",
+          "()V"
+        ],
+        "encode_state": [
+          "bml",
+          "k",
+          "(Lbvj;)I"
+        ]
+      },
+      "fields": {},
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "d",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "j",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "l",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "p",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "S_",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getHeight(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "a",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "m",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.world.entity.EntityType/getDimensions()": "j",
+        "net.minecraft.world.entity.EntityDimensions/width": "a",
+        "net.minecraft.world.entity.EntityDimensions/height": "b",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "l"
       }
     },
     "1.14.1": {
@@ -7147,7 +11733,6 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/183e49ba0fabb5ef8a304f8f5907fa887f40c466/1.14.1.json",
       "metadata_sha1": "183e49ba0fabb5ef8a304f8f5907fa887f40c466",
       "client_targets": true,
-      "selection_only": true,
       "sources": [
         {
           "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.1/intermediary-1.14.1-v2.jar",
@@ -7182,6 +11767,65 @@
           "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
           "attribution": "FabricMC"
         }
+      },
+      "server_sha1": "ed76d597a44c5266be2a7fcd77a8270f1f0bc118",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bmm",
+        "net.minecraft.world.level.block.Block$OffsetType": "bmm$b",
+        "net.minecraft.world.level.block.state.BlockState": "bvk",
+        "net.minecraft.core.BlockPos": "ev",
+        "net.minecraft.world.level.BlockGetter": "bgs",
+        "net.minecraft.world.level.material.FluidState": "clb",
+        "net.minecraft.world.phys.Vec3": "crx",
+        "net.minecraft.world.phys.AABB": "crs",
+        "net.minecraft.world.phys.shapes.VoxelShape": "csr",
+        "net.minecraft.world.entity.EntityType": "aim",
+        "net.minecraft.world.entity.EntityDimensions": "aij",
+        "net.minecraft.core.Registry": "fm"
+      },
+      "methods": {
+        "bootstrap": [
+          "qu",
+          "a",
+          "()V"
+        ],
+        "encode_state": [
+          "bmm",
+          "k",
+          "(Lbvk;)I"
+        ]
+      },
+      "fields": {},
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "d",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "j",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "l",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "p",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "S_",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getHeight(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "a",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "m",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.world.entity.EntityType/getDimensions()": "j",
+        "net.minecraft.world.entity.EntityDimensions/width": "a",
+        "net.minecraft.world.entity.EntityDimensions/height": "b",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "l"
       }
     },
     "1.14.3": {
@@ -7191,7 +11835,6 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/e21618620e02be5a14543d1d17ffdba941d09aa8/1.14.3.json",
       "metadata_sha1": "e21618620e02be5a14543d1d17ffdba941d09aa8",
       "client_targets": true,
-      "selection_only": true,
       "sources": [
         {
           "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.3/intermediary-1.14.3-v2.jar",
@@ -7226,6 +11869,65 @@
           "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
           "attribution": "FabricMC"
         }
+      },
+      "server_sha1": "d0d0fe2b1dc6ab4c65554cb734270872b72dadd6",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bmq",
+        "net.minecraft.world.level.block.Block$OffsetType": "bmq$b",
+        "net.minecraft.world.level.block.state.BlockState": "bvo",
+        "net.minecraft.core.BlockPos": "ev",
+        "net.minecraft.world.level.BlockGetter": "bgw",
+        "net.minecraft.world.level.material.FluidState": "clf",
+        "net.minecraft.world.phys.Vec3": "csb",
+        "net.minecraft.world.phys.AABB": "crw",
+        "net.minecraft.world.phys.shapes.VoxelShape": "csv",
+        "net.minecraft.world.entity.EntityType": "aip",
+        "net.minecraft.world.entity.EntityDimensions": "aim",
+        "net.minecraft.core.Registry": "fm"
+      },
+      "methods": {
+        "bootstrap": [
+          "qv",
+          "a",
+          "()V"
+        ],
+        "encode_state": [
+          "bmq",
+          "k",
+          "(Lbvo;)I"
+        ]
+      },
+      "fields": {},
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "d",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "j",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "l",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "p",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "R_",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getOwnHeight()": "f",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "m",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.world.entity.EntityType/getDimensions()": "j",
+        "net.minecraft.world.entity.EntityDimensions/width": "a",
+        "net.minecraft.world.entity.EntityDimensions/height": "b",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "l"
       }
     },
     "1.14.4": {
@@ -8343,7 +13045,6 @@
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd/1.14.2.json",
       "metadata_sha1": "83299b3bf3139ebd9ae5547b3144dcf68d4cb1fd",
       "client_targets": true,
-      "selection_only": true,
       "sources": [
         {
           "source": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.14.2/intermediary-1.14.2-v2.jar",
@@ -8378,6 +13079,65 @@
           "license_source": "https://github.com/FabricMC/fabric-loader/blob/0.15.11/LICENSE",
           "attribution": "FabricMC"
         }
+      },
+      "server_sha1": "808be3869e2ca6b62378f9f4b33c946621620019",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bmm",
+        "net.minecraft.world.level.block.Block$OffsetType": "bmm$b",
+        "net.minecraft.world.level.block.state.BlockState": "bvk",
+        "net.minecraft.core.BlockPos": "ev",
+        "net.minecraft.world.level.BlockGetter": "bgs",
+        "net.minecraft.world.level.material.FluidState": "clb",
+        "net.minecraft.world.phys.Vec3": "crx",
+        "net.minecraft.world.phys.AABB": "crs",
+        "net.minecraft.world.phys.shapes.VoxelShape": "csr",
+        "net.minecraft.world.entity.EntityType": "aim",
+        "net.minecraft.world.entity.EntityDimensions": "aij",
+        "net.minecraft.core.Registry": "fm"
+      },
+      "methods": {
+        "bootstrap": [
+          "qu",
+          "a",
+          "()V"
+        ],
+        "encode_state": [
+          "bmm",
+          "k",
+          "(Lbvk;)I"
+        ]
+      },
+      "fields": {},
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "d",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "j",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "l",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "p",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "S_",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getHeight(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "a",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "m",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.world.entity.EntityType/getDimensions()": "j",
+        "net.minecraft.world.entity.EntityDimensions/width": "a",
+        "net.minecraft.world.entity.EntityDimensions/height": "b",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "l"
       }
     },
     "1.13": {
@@ -8386,7 +13146,6 @@
       "client_sha256": "d807a5ed9428b6c16b64888fd2b7fa76dcf5c55d06f96f7c0c47762c3fc3e26e",
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92/1.13.json",
       "metadata_sha1": "c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92",
-      "selection_only": true,
       "sources": [
         {
           "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.tiny",
@@ -8580,6 +13339,85 @@
         "metadata_sha256": "271272f5369c66367faefaca0fe593b3d8ba6f42f21d5b213bda73fb46451501",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "d0caafb8438ebd206f99930cfaecfa6c9a13dca0",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bcj",
+        "net.minecraft.world.level.block.Block$OffsetType": "bcj$b",
+        "net.minecraft.world.level.block.state.BlockState": "bkt",
+        "net.minecraft.core.BlockPos": "ej",
+        "net.minecraft.world.level.BlockGetter": "axg",
+        "net.minecraft.world.level.material.FluidState": "byn",
+        "net.minecraft.world.phys.Vec3": "cdt",
+        "net.minecraft.world.phys.AABB": "cdp",
+        "net.minecraft.world.phys.shapes.VoxelShape": "cel"
+      },
+      "methods": {
+        "bootstrap": [
+          "pf",
+          "c",
+          "()V"
+        ],
+        "encode_state": [
+          "bcj",
+          "l",
+          "(Lbkt;)I"
+        ],
+        "entity_create": [
+          "aes",
+          "a",
+          "(Laxs;)Laeo;"
+        ],
+        "entity_key": [
+          "aes",
+          "a",
+          "(Laes;)Lpc;"
+        ],
+        "entity_id": [
+          "ex",
+          "a",
+          "(Ljava/lang/Object;)I"
+        ]
+      },
+      "fields": {
+        "width": [
+          "aeo",
+          "H"
+        ],
+        "height": [
+          "aeo",
+          "I"
+        ],
+        "entity_registry": [
+          "aes",
+          "a"
+        ]
+      },
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "c",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "f",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "k",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "s",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "q",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getOwnHeight()": "f",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "f",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d"
       }
     },
     "1.13.1": {
@@ -8588,7 +13426,6 @@
       "client_sha256": "f0b4cf6d1a87ae150f87a535651138ca7b82bdad8853f76e7ddbff1dd610ac87",
       "metadata_source": "https://piston-meta.mojang.com/v1/packages/f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f/1.13.1.json",
       "metadata_sha1": "f37fe6f0912ddb7ac3e7d5201a73d56ce170a57f",
-      "selection_only": true,
       "sources": [
         {
           "source": "https://raw.githubusercontent.com/Legacy-Fabric/Legacy-Intermediaries/04d5556a2ef685b4c8ac94e291f42174890745b0/mappings/1.13.1.tiny",
@@ -8782,6 +13619,79 @@
         "metadata_sha256": "5f6028af71adbb1e725e2a23388ba1e6f0be0bf5af4429d2ac6df5d57a52fbd3",
         "catalog_source": "https://meta.legacyfabric.net/v2/versions/game",
         "catalog_sha256": "9b7b4c787c121748a3008ab480dec6bfe04e6972a72e27f223485aa69424d574"
+      },
+      "server_sha1": "fe123682e9cb30031eae351764f653500b7396c9",
+      "classes": {
+        "net.minecraft.world.level.block.Block": "bcr",
+        "net.minecraft.world.level.block.Block$OffsetType": "bcr$b",
+        "net.minecraft.world.level.block.state.BlockState": "blb",
+        "net.minecraft.core.BlockPos": "el",
+        "net.minecraft.world.level.BlockGetter": "axj",
+        "net.minecraft.world.level.material.FluidState": "byv",
+        "net.minecraft.world.phys.Vec3": "ced",
+        "net.minecraft.world.phys.AABB": "cdz",
+        "net.minecraft.world.phys.shapes.VoxelShape": "cev",
+        "net.minecraft.core.Registry": "fc"
+      },
+      "methods": {
+        "bootstrap": [
+          "pf",
+          "c",
+          "()V"
+        ],
+        "encode_state": [
+          "bcr",
+          "l",
+          "(Lblb;)I"
+        ],
+        "entity_create": [
+          "aev",
+          "a",
+          "(Laxx;)Laer;"
+        ],
+        "entity_id": [
+          "fc",
+          "a",
+          "(Ljava/lang/Object;)I"
+        ]
+      },
+      "fields": {
+        "width": [
+          "aer",
+          "H"
+        ],
+        "height": [
+          "aer",
+          "I"
+        ]
+      },
+      "flattened": true,
+      "members": {
+        "net.minecraft.world.level.block.state.BlockState/getBlock()": "c",
+        "net.minecraft.world.level.block.state.BlockState/getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "g",
+        "net.minecraft.world.level.block.state.BlockState/getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "h",
+        "net.minecraft.world.level.block.state.BlockState/getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "i",
+        "net.minecraft.world.level.block.state.BlockState/isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "f",
+        "net.minecraft.world.level.block.state.BlockState/getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)": "k",
+        "net.minecraft.world.level.block.state.BlockState/getFluidState()": "s",
+        "net.minecraft.world.level.block.Block/getOffsetType()": "q",
+        "net.minecraft.world.phys.shapes.VoxelShape/toAabbs()": "d",
+        "net.minecraft.world.level.material.FluidState/getType()": "c",
+        "net.minecraft.world.level.material.FluidState/isEmpty()": "e",
+        "net.minecraft.world.level.material.FluidState/getOwnHeight()": "f",
+        "net.minecraft.world.level.block.Block/BLOCK_STATE_REGISTRY": "e",
+        "net.minecraft.world.level.block.Block$OffsetType/NONE": "a",
+        "net.minecraft.world.phys.AABB/minX": "a",
+        "net.minecraft.world.phys.AABB/minY": "b",
+        "net.minecraft.world.phys.AABB/minZ": "c",
+        "net.minecraft.world.phys.AABB/maxX": "d",
+        "net.minecraft.world.phys.AABB/maxY": "e",
+        "net.minecraft.world.phys.AABB/maxZ": "f",
+        "net.minecraft.world.phys.Vec3/x": "b",
+        "net.minecraft.world.phys.Vec3/y": "c",
+        "net.minecraft.world.phys.Vec3/z": "d",
+        "net.minecraft.core.Registry/getKey(java.lang.Object)": "b",
+        "net.minecraft.core.Registry/ENTITY_TYPE": "r"
       }
     },
     "1.20.5": {

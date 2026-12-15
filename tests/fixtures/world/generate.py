@@ -508,7 +508,13 @@ def chunk_packet(protocol, minimum_y=-64, height=384, partial=False, offsets=Non
     light_sections = height // 16 + 2
     mask = (1 << light_sections) - 1
 
-    light = varint(1) + struct.pack(">Q", mask) + b"\x00\x00" + varint(1) + struct.pack(">Q", mask)
+    if protocol >= 777:
+        byte_count = (light_sections + 7) // 8
+        encoded_mask = varint(byte_count) + mask.to_bytes(byte_count, "little")
+    else:
+        encoded_mask = varint(1) + struct.pack(">Q", mask)
+
+    light = encoded_mask + b"\x00\x00" + encoded_mask
 
     sky_light = b"".join(varint(2048) + bytes([255 if index > 6 else 0]) * 2048 for index in range(light_sections))
     light += varint(light_sections) + sky_light + b"\x00"

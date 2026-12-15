@@ -21,6 +21,13 @@
 
 namespace m1tmc {
 
+struct WorldBlockEnvironment {
+    std::optional<std::uint16_t> biome;
+    std::optional<unsigned> sky_light;
+    std::optional<unsigned> block_light;
+    std::optional<WorldBlockEntity> block_entity;
+};
+
 struct WorldSnapshot {
     std::string session;
     std::int32_t protocol = 0;
@@ -60,6 +67,7 @@ struct WorldSnapshot {
     std::size_t bytes = 0;
     std::size_t mesh_bytes = 0;
 
+    WorldBlockEnvironment environment(std::int32_t x, std::int32_t y, std::int32_t z) const;
     const WorldChunk* chunk(std::int32_t x, std::int32_t z) const;
     std::optional<std::uint16_t> block(std::int32_t x, std::int32_t y, std::int32_t z) const;
 };
@@ -196,6 +204,12 @@ private:
         std::vector<std::uint16_t> biome_ids;
 
         std::map<Coordinate, std::shared_ptr<const WorldChunk>> chunks;
+        struct PendingLight {
+            std::uint64_t sequence = 0;
+            WorldLighting lighting;
+        };
+
+        std::map<Coordinate, PendingLight> pending_light;
         std::map<Coordinate, std::uint64_t> dirty;
         std::map<Coordinate, std::size_t> deferred;
         std::uint64_t mesh_ticket = 0;
@@ -215,6 +229,7 @@ private:
     void configure(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool known_packs);
     void enter_world(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, bool login);
     void record_play(State& state, const PlayPacketEvent& event, const ProtocolDefinition& protocol, std::string_view name, WorldBlockObservation& observed);
+    void record_environment(State& state, const PlayPacketEvent& event, const ChunkPacketLayout& layout, std::string_view name);
     void record_block_updates(State& state, const PlayPacketEvent& event, const ChunkPacketLayout& layout, bool section, WorldBlockObservation& observed);
 
     std::vector<Coordinate> mesh_candidates(State& state);

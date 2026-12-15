@@ -161,6 +161,14 @@ public class ExtractGeometry {
         Method outline = method(stateOwner, "getShape", GETTER, POSITION);
         Method collision = method(stateOwner, "getCollisionShape", GETTER, POSITION);
 
+        Method fluidHeightMethod;
+
+        try {
+            fluidHeightMethod = method(FLUID, "getOwnHeight");
+        } catch (NoSuchMethodException error) {
+            fluidHeightMethod = method(FLUID, "getHeight", GETTER, POSITION);
+        }
+
         Class<?> waterType = null;
         Class<?> lavaType = null;
 
@@ -239,7 +247,7 @@ public class ExtractGeometry {
             boolean emptyFluid = (boolean) method(FLUID, "isEmpty").invoke(fluid);
             Object fluidType = method(FLUID, "getType").invoke(fluid);
             int fluidKind = emptyFluid ? 0 : lavaType.isInstance(fluidType) ? 2 : waterType.isInstance(fluidType) ? 1 : 0;
-            double fluidHeight = fluidKind == 0 ? 0 : ((Number) method(FLUID, "getOwnHeight").invoke(fluid)).doubleValue();
+            double fluidHeight = fluidKind == 0 ? 0 : ((Number) invokeContext(fluidHeightMethod, fluid, view, zero)).doubleValue();
 
             blocks.add(Arrays.asList(ids.get(0), ids.get(1), occlusion, flags, opaque, hasOffset ? offset : new double[0], fluidKind, fluidHeight, shapeOffsets));
             identities.add(state.toString());
@@ -661,7 +669,7 @@ public class ExtractGeometry {
 
             name = name.substring("minecraft:".length());
 
-            if (legacy != null) {
+            if (legacy != null && !classes.containsKey(ENTITY_TYPE)) {
                 int id = ((Number) legacyMethod("entity_id").invoke(entityTypes, type)).intValue();
                 var expected = request.getAsJsonObject("entities").get(Integer.toString(id));
 
@@ -1377,7 +1385,9 @@ public class ExtractGeometry {
             String owner = classes.containsKey("net.minecraft.world.level.block.state.BlockBehaviour")
                 ? "net.minecraft.world.level.block.state.BlockBehaviour" : "net.minecraft.world.level.block.Block";
 
-            Object offsetType = method(owner, "getOffsetType").invoke(block);
+            Object offsetType = members.containsKey(stateOwner + "/getOffsetType()")
+                ? method(stateOwner, "getOffsetType").invoke(state)
+                : method(owner, "getOffsetType").invoke(block);
             return offsetType != field(owner + "$OffsetType", "NONE").get(null);
         }
     }

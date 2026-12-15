@@ -293,8 +293,8 @@ void check_framed_column_observations_and_lifecycle(int protocol) {
 
     require(snapshot->block(-44, -44, 88) == 0 && retained->block(-44, -44, 88) != 0, "Block updates must be atomic and preserve old immutable snapshots.");
     require(snapshot->chunk(-3, 5)->loaded_sequence == 3, "Block changes must not change the chunk load identity.");
-    require(snapshot->chunk(-3, 5)->mesh->sequence == 3 && snapshot->chunk(-3, 5)->sequence == 4, "Retained geometry must identify the older block observation until the queued replacement is built.");
-    require(snapshot->chunk(-3, 5)->mesh == retained->chunk(-3, 5)->mesh && snapshot->pending_meshes == 1, "A block update must preserve the old immutable mesh until its replacement is ready.");
+    require(!snapshot->chunk(-3, 5)->mesh && snapshot->pending_meshes == 1, "A pending block edit must not expose stale geometry.");
+    require(retained->chunk(-3, 5)->mesh->sequence == 3, "The original observation must keep its own mesh.");
 
     vector<byte> section;
     fixed(section, (static_cast<uint64_t>(-3) & 0x3fffff) << 42 | uint64_t{5} << 20 | (static_cast<uint64_t>(-3) & 0xfffff), 8);

@@ -192,14 +192,13 @@ void WorldTracker::remesh(State& state, Coordinate coordinate, const ChunkPacket
         return;
     }
 
-    const auto previous_cost = chunk.mesh ? chunk.mesh->bytes() : 0;
     const auto next_cost = mesh->bytes();
     auto next = make_shared<WorldChunk>(chunk);
     next->mesh = std::move(mesh);
     found->second = std::move(next);
     state.chunks_changed = true;
 
-    if (next_cost < previous_cost) {
+    if (!state.deferred.empty()) {
         auto available = limits.mesh_bytes - bytes - next_cost;
 
         for (auto item = state.deferred.begin(); item != state.deferred.end();) {
@@ -222,12 +221,24 @@ void WorldTracker::replace(State& state, WorldChunk chunk, bool neighbors) {
     const auto previous = state.chunks.find(coordinate);
     const bool retained = previous != state.chunks.end() && previous->second->status == WorldChunkStatus::Decoded;
 
+    if (previous != state.chunks.end() && chunk.sequence < previous->second->evidence_sequence) {
+        ++state.view.ignored_updates;
+        return;
+    }
+
+    chunk.evidence_sequence = chunk.sequence;
+    auto pending = state.pending_light.extract(coordinate);
     if (chunk.status == WorldChunkStatus::Decoded) {
         chunk.loaded_sequence = retained ? previous->second->loaded_sequence : chunk.sequence;
-
-        if (retained && !chunk.mesh) {
-            chunk.mesh = previous->second->mesh;
+        if (pending && pending.mapped().sequence <= chunk.sequence) {
+            chunk.lighting = std::move(pending.mapped().lighting);
         }
+        for (auto& [offset, entity] : chunk.block_entities) {
+            if (!entity.sequence) {
+                entity.sequence = chunk.sequence;
+            }
+        }
+        chunk.mesh.reset();
     }
 
     if (chunk.status != WorldChunkStatus::Decoded && retained && previous->second->mesh) {
@@ -310,6 +321,7 @@ void WorldTracker::trim(State& state, std::optional<Coordinate> incoming) {
             unavailable->min_y = remove->second->min_y;
             unavailable->height = remove->second->height;
             unavailable->sequence = remove->second->sequence;
+            unavailable->evidence_sequence = remove->second->evidence_sequence;
             unavailable->loaded_sequence = remove->second->loaded_sequence;
             unavailable->status = WorldChunkStatus::ResourceLimited;
             bytes -= remove->second->bytes() - unavailable->bytes();
@@ -336,6 +348,13 @@ void WorldTracker::queue_mesh(State& state, Coordinate coordinate) {
     const auto found = state.chunks.find(coordinate);
 
     if (found != state.chunks.end() && found->second->status == WorldChunkStatus::Decoded) {
+        if (found->second->mesh) {
+            auto next = make_shared<WorldChunk>(*found->second);
+            next->mesh.reset();
+            found->second = std::move(next);
+            state.chunks_changed = true;
+        }
+
         state.dirty.try_emplace(coordinate, ++state.mesh_ticket);
         state.deferred.erase(coordinate);
     } else {

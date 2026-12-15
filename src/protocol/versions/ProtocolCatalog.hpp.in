@@ -10354,6 +10354,7 @@ inline constexpr std::array DEFINITIONS{
             .known_pack_offer = 15,
             .known_pack_reply = 7,
             .fluid_count = true,
+            .byte_light_masks = true,
         },
 
         .minecraft_releases = RELEASES_777,

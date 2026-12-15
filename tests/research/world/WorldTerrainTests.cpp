@@ -89,9 +89,9 @@ void check_chunk_boundaries() {
 
         require(
             pending->pending_meshes == 2 &&
-            pending->chunk(-3, 5)->mesh == left_mesh &&
-            pending->chunk(-2, 5)->mesh == right_mesh,
-            "A shared-edge edit must preserve both old meshes until their replacements are ready."
+            !pending->chunk(-3, 5)->mesh &&
+            !pending->chunk(-2, 5)->mesh,
+            "A shared-edge edit must retire both old meshes before their replacements are ready."
         );
 
         finish_meshes(tracker);
@@ -109,7 +109,7 @@ void check_chunk_boundaries() {
         fixed(unload, 5, 4);
         fixed(unload, static_cast<uint64_t>(-2), 4);
 
-        tracker.record(event(protocol, "unload_chunk", 5, unload));
+        tracker.record(event(protocol, "unload_chunk", 7, unload));
         finish_meshes(tracker);
 
         require(tracker.snapshot("world-connection")->chunk(-3, 5)->mesh->faces.size() == isolated, "Unloading a neighbor must expose the retained chunk boundary again.");
@@ -277,7 +277,7 @@ void check_movement_retention(int protocol) {
 
         for (const auto& coordinate : loaded) {
             if (!next.contains(coordinate)) {
-                unload(tracker, protocol, coordinate.first, coordinate.second);
+                unload(tracker, protocol, coordinate.first, coordinate.second, sequence++);
             }
         }
 
@@ -339,7 +339,7 @@ void check_mesh_updates_and_pressure() {
 
                 const auto changed = tracker.snapshot("world-connection");
 
-                require(changed->chunk(-3, 5)->mesh == old_mesh && changed->chunk(-2, 5)->mesh == neighbor, "Door-like repeated state changes, placement and breaking must keep both existing meshes visible while queued.");
+                require(!changed->chunk(-3, 5)->mesh && changed->chunk(-2, 5)->mesh == neighbor, "An interior edit must retire only the changed mesh while queued.");
                 require(changed->pending_meshes == 1, "Interior block changes must coalesce into one rebuild without dirtying neighbors.");
             }
 
@@ -412,7 +412,7 @@ void check_mesh_updates_and_pressure() {
 
         bounded.record(event(protocol, "block_change", 90, update(4, -44, 8, 9)));
 
-        require(bounded.snapshot("world-connection")->chunk(0, 0)->mesh == visible_mesh, "Even at the geometry limit a pending block edit must keep its old mesh.");
+        require(!bounded.snapshot("world-connection")->chunk(0, 0)->mesh, "A pending block edit must retire stale geometry even under memory pressure.");
 
         bounded.poll();
         snapshot = bounded.snapshot("world-connection");

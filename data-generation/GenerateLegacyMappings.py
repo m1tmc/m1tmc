@@ -187,68 +187,36 @@ def early_glfw_selection(assets, mappings, definitions, release):
 
 
 def generate(assets, mappings, releases=None):
-    definitions = json.loads((Path(__file__).parent.parent / "src/protocol/data/EntityTypes.json").read_text())
-    result = {"format": 1, "provenance": "mixed", "attribution": "Legacy Fabric Yarn and intermediary contributors", "releases": {}}
+    directory = Path(__file__).parent
+    definitions = json.loads((directory / "LegacyGeometryMappings.json").read_text())
+    pins = json.loads((directory / "EntityReferenceSources.json").read_text())["releases"]
+    result = {**definitions, "releases": {}}
 
-    for protocol, release in [(4, "1.7.2"), (5, "1.7.10"), (47, "1.8.9"), (110, "1.9.4"), (210, "1.10.2"), (316, "1.11.2"), (340, "1.12.2"), (404, "1.13.2")]:
-        if releases and release not in releases:
+    for release, current in definitions["releases"].items():
+        protocol = current["protocol"]
+        if protocol >= 498 or (releases and release not in releases):
             continue
 
-        observation = definitions["observation_sources"][str(protocol)]
-        if "releases" in observation:
-            observation = next(value for value in observation["releases"] if value["release"] == release)
+        verify_mapping_sources(mappings, release, current)
+        classes = selection_mappings(mappings, definitions, release)
+        pin = pins[release]
+        raw = (assets / release / "version.json").read_bytes()
+        metadata = json.loads(raw)
+        if metadata["id"] != release or hashlib.sha1(raw).hexdigest() not in pin["metadata_sha1"]:
+            raise ValueError("Official metadata checksum mismatch: " + release)
 
-        sources = observation.get("mapping_sources")
-        if release == "1.7.2":
-            sources = [
-                {
-                    "source": "https://maven.legacyfabric.net/net/legacyfabric/yarn/1.7.2+build.603/yarn-1.7.2+build.603-v2.jar",
-                    "source_revision": "1.7.2+build.603",
-                    "source_sha256": "0afd73661e20d20a75163b4defedc29dd9106f95115f8a184fb3978c401feaba",
-                    "license": "CC0-1.0",
-                    "license_source": "https://github.com/Legacy-Fabric/yarn#license",
-                    "attribution": "Legacy Fabric Yarn contributors",
-                },
-                {
-                    "source": "https://maven.legacyfabric.net/net/legacyfabric/intermediary/1.7.2/intermediary-1.7.2-v2.jar",
-                    "source_revision": "1.7.2",
-                    "source_sha256": "f6f1f793f41f08e7edeb943c3e88575b035068353f74eac3c62d8c3b739323d7",
-                    "license": "CC0-1.0",
-                    "license_source": "https://github.com/Legacy-Fabric/Legacy-Intermediaries#license",
-                    "attribution": "Legacy Fabric intermediary contributors",
-                }
-            ]
+        for kind in ("client", "server"):
+            data = (assets / release / (kind + ".jar")).read_bytes()
+            digest = hashlib.sha1(data).hexdigest()
+            if digest != metadata["downloads"][kind]["sha1"] or digest != pin[kind + "_sha1"]:
+                raise ValueError("Official asset checksum mismatch: " + release)
 
-        for kind, source in zip(("yarn", "intermediary"), sources):
-            data = (mappings / release / (kind + ".jar")).read_bytes()
+            if kind == "client" and hashlib.sha256(data).hexdigest() != current["client_sha256"]:
+                raise ValueError("Client runtime checksum mismatch: " + release)
 
-            if hashlib.sha256(data).hexdigest() != source["source_sha256"]:
-                raise ValueError("Pinned mapping checksum mismatch: " + release + " " + kind)
-
-        classes = read_tiny(mappings / release / "intermediary.jar")
-
-        metadata = json.loads((assets / release / "version.json").read_text())
-
-        client = (assets / release / "client.jar").read_bytes()
-        server = (assets / release / "server.jar").read_bytes()
-        if (hashlib.sha1(client).hexdigest() != observation["source_sha1"] or
-            hashlib.sha256(client).hexdigest() != observation["source_sha256"]):
-            raise ValueError("Client does not match the previously verified exact-release source: " + release)
-
-        for kind, data in [("client", client), ("server", server)]:
-            if hashlib.sha1(data).hexdigest() != metadata["downloads"][kind]["sha1"]:
-                raise ValueError("Official asset checksum mismatch: " + release + " " + kind)
-
-        entry = {
-            "protocol": protocol,
-            "client_sha1": hashlib.sha1(client).hexdigest(),
-            "client_sha256": hashlib.sha256(client).hexdigest(),
-            "server_sha1": hashlib.sha1(server).hexdigest(),
-            "sources": sources,
-            "classes": {},
-            "methods": {},
-            "fields": {},
-        }
+        entry = dict(current)
+        entry.pop("selection_only", None)
+        entry.update(server_sha1=pin["server_sha1"], classes={}, methods={}, fields={})
 
         def owner(identifier):
             return classes["net/minecraft/class_" + str(identifier)]
@@ -278,63 +246,94 @@ def generate(assets, mappings, releases=None):
         def field(alias, identifier, member):
             entry["fields"][alias] = field_binding(identifier, member)
 
-        if release == "1.13.2":
+        if protocol >= 393:
             entry["flattened"] = True
             entry["metadata_sha1"] = hashlib.sha1((assets / release / "version.json").read_bytes()).hexdigest()
             entry["members"] = {}
+            fabric = "official_selection_bridge" in entry
+            block = "net.minecraft.world.level.block.Block"
+            state = "net.minecraft.world.level.block.state.BlockState"
+            fluid = "net.minecraft.world.level.material.FluidState"
+            registry = "net.minecraft.core.Registry"
+            vector = "net.minecraft.world.phys.Vec3"
+            box = "net.minecraft.world.phys.AABB"
+            shape = "net.minecraft.world.phys.shapes.VoxelShape"
+            context = "(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)"
             aliases = {
-                "net.minecraft.world.level.block.Block": 197,
-                "net.minecraft.world.level.block.Block$OffsetType": "197$class_2177",
-                "net.minecraft.world.level.block.state.BlockState": 2232,
-                "net.minecraft.core.BlockPos": 2552,
-                "net.minecraft.world.level.BlockGetter": 1158,
-                "net.minecraft.world.level.material.FluidState": 4024,
-                "net.minecraft.world.phys.Vec3": 236,
-                "net.minecraft.world.phys.AABB": 231,
-                "net.minecraft.world.phys.shapes.VoxelShape": 4100,
-                "net.minecraft.core.Registry": 1366,
+                block: 2248 if fabric else 197,
+                block + "$OffsetType": "2248$class_2250" if fabric else "197$class_2177",
+                state: 2680 if fabric else 2232,
+                "net.minecraft.core.BlockPos": 2338 if fabric else 2552,
+                "net.minecraft.world.level.BlockGetter": 1922 if fabric else 1158,
+                fluid: 3610 if fabric else 4024,
+                vector: 243 if fabric else 236,
+                box: 238 if fabric else 231,
+                shape: 265 if fabric else 4100,
             }
 
-            for alias, identifier in aliases.items():
-                entry["classes"][alias] = owner(identifier)["name"]
+            def mapped_method(alias, signature, member):
+                entry["members"][alias + "/" + signature] = method_binding(aliases[alias], member)[1]
 
-            for alias, signature, identifier, member in [
-                ("net.minecraft.world.level.block.state.BlockState", "getBlock()", 2232, 9028),
-                ("net.minecraft.world.level.block.state.BlockState", "getShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16898),
-                ("net.minecraft.world.level.block.state.BlockState", "getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16900),
-                ("net.minecraft.world.level.block.state.BlockState", "getOcclusionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16902),
-                ("net.minecraft.world.level.block.state.BlockState", "isSolidRender(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16896),
-                ("net.minecraft.world.level.block.state.BlockState", "getOffset(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos)", 2232, 16906),
-                ("net.minecraft.world.level.block.state.BlockState", "getFluidState()", 2232, 16915),
-                ("net.minecraft.world.level.block.Block", "getOffsetType()", 197, 8634),
-                ("net.minecraft.world.phys.shapes.VoxelShape", "toAabbs()", 4100, 18087),
-                ("net.minecraft.world.level.material.FluidState", "getType()", 4024, 17807),
-                ("net.minecraft.world.level.material.FluidState", "isEmpty()", 4024, 17809),
-                ("net.minecraft.world.level.material.FluidState", "getOwnHeight()", 4024, 17810),
-                ("net.minecraft.core.Registry", "getKey(java.lang.Object)", 1366, 19959),
-            ]:
-                entry["members"][alias + "/" + signature] = method_binding(identifier, member)[1]
+            def mapped_field(alias, name, member):
+                entry["members"][alias + "/" + name] = field_binding(aliases[alias], member)[1]
 
-            for alias, name, identifier, member in [
-                ("net.minecraft.world.level.block.Block", "BLOCK_STATE_REGISTRY", 197, 9284),
-                ("net.minecraft.world.level.block.Block$OffsetType", "NONE", "197$class_2177", 9286),
-                ("net.minecraft.core.Registry", "ENTITY_TYPE", 1366, 21330),
-            ]:
-                entry["members"][alias + "/" + name] = field_binding(identifier, member)[1]
+            mapped_method(state, "getBlock()", 11614 if fabric else 9028)
+            mapped_method(state, "getShape" + context, 17770 if fabric else 16898)
+            mapped_method(state, "getCollisionShape" + context, 11628 if fabric else 16900)
+            mapped_method(state, "getOcclusionShape" + context, 11615 if fabric else 16902)
+            mapped_method(state, "isSolidRender" + context, 11598 if fabric else 16896)
+            mapped_method(state, "getOffset" + context, 11599 if fabric else 16906)
+            mapped_method(state, "getFluidState()", 11618 if fabric else 16915)
+            mapped_method(block, "getOffsetType()", 16841 if fabric else 8634)
+            mapped_method(shape, "toAabbs()", 1090 if fabric else 18087)
+            mapped_method(fluid, "getType()", 15772 if fabric else 17807)
+            mapped_method(fluid, "isEmpty()", 15769 if fabric else 17809)
 
-            for axis, name in enumerate(("minX", "minY", "minZ", "maxX", "maxY", "maxZ")):
-                entry["members"]["net.minecraft.world.phys.AABB/" + name] = field_binding(231, 13256 + axis)[1]
+            if fabric and not any(member[3] == "method_20785" for member in owner(3610)["members"]):
+                mapped_method(fluid, "getHeight" + context, 15763)
+            else:
+                mapped_method(fluid, "getOwnHeight()", 20785 if fabric else 17810)
 
-            for axis, name in enumerate(("x", "y", "z")):
-                entry["members"]["net.minecraft.world.phys.Vec3/" + name] = field_binding(236, 605 + axis)[1]
+            mapped_field(block, "BLOCK_STATE_REGISTRY", 10651 if fabric else 9284)
+            mapped_field(block + "$OffsetType", "NONE", 10656 if fabric else 9286)
+            axes = (1323, 1322, 1321, 1320, 1325, 1324) if fabric else range(13256, 13262)
+            for name, binding in zip(("minX", "minY", "minZ", "maxX", "maxY", "maxZ"), axes):
+                mapped_field(box, name, binding)
 
-            method("bootstrap", 1541, 8095)
-            method("encode_state", 197, 16601)
-            method("entity_create", 3460, 15616)
-            method("entity_id", 1366, 12580)
+            for name, binding in zip("xyz", (1352, 1351, 1350) if fabric else range(605, 608)):
+                mapped_field(vector, name, binding)
 
-            field("width", 864, 3206)
-            field("height", 864, 3207)
+            method("bootstrap", 2966 if fabric else 1541, 12851 if fabric else 8095)
+            method("encode_state", aliases[block], 9507 if fabric else 16601)
+
+            if fabric:
+                entity = "net.minecraft.world.entity.EntityType"
+                dimensions = "net.minecraft.world.entity.EntityDimensions"
+                aliases[entity] = 1299
+                aliases[dimensions] = 4048
+                mapped_method(entity, "getDimensions()", 18386)
+                mapped_field(dimensions, "width", 18067)
+                mapped_field(dimensions, "height", 18068)
+            else:
+                method("entity_create", 3460, 15616)
+                field("width", 864, 3206)
+                field("height", 864, 3207)
+
+            if fabric or "net/minecraft/class_1366" in classes:
+                aliases[registry] = 2378 if fabric else 1366
+                mapped_method(registry, "getKey(java.lang.Object)", 10221 if fabric else 19959)
+                mapped_field(registry, "ENTITY_TYPE", 11145 if fabric else 21330)
+                if not fabric:
+                    method("entity_id", 1366, 12580)
+            else:
+                bridged = classes
+                classes = read_tiny(mappings / release / "intermediary.tiny")
+                field("entity_registry", 1299, "0_7393")
+                method("entity_key", 1299, 5890)
+                method("entity_id", 2370, 10249)
+                classes = bridged
+
+            entry["classes"] = {alias: owner(identifier)["name"] for alias, identifier in aliases.items()}
 
             result["releases"][release] = entry
             continue
@@ -410,7 +409,7 @@ def generate(assets, mappings, releases=None):
         method("entity_create", 867, 2567)
         method("entity_name", 867, 2573 if protocol <= 210 else 13942)
 
-        named = read_tiny(mappings / release / "yarn.jar")
+        named = read_tiny(mappings / current.get("selection_bridge", release) / "yarn.jar")
         fluid = named["net/minecraft/block/AbstractFluidBlock"]["name"]
         method("fluid_height", int(fluid.rsplit("_", 1)[1]), 330)
 
@@ -420,7 +419,7 @@ def generate(assets, mappings, releases=None):
         field("width", 864, 3206)
         field("height", 864, 3207)
 
-        if release in ("1.8.9", "1.9.4", "1.10.2"):
+        if protocol <= 210:
             entry["bounds_revision"] = 1
             entry["collision_append"] = [owner(identifier)["name"] for identifier in (197, 111, 117)]
 
@@ -622,30 +621,6 @@ if __name__ == "__main__":
         raise SystemExit(0)
 
     generated = generate(arguments.assets, arguments.mappings, arguments.release)
-
-    if arguments.output.exists():
-        retained = json.loads(arguments.output.read_text())
-        if not arguments.release:
-            for release, entry in retained["releases"].items():
-                if entry.get("selection_only"):
-                    generated["releases"][release] = entry
-
-        for release, entry in generated["releases"].items():
-            previous = retained["releases"].get(release, {})
-            for key in ("selection_unavailable", "structural_glfw", "client_targets"):
-                if key in previous:
-                    entry[key] = previous[key]
-
-        selected = [
-            release for release in generated["releases"]
-            if "selection" in retained["releases"].get(release, {}) or
-            retained["releases"].get(release, {}).get("client_targets")
-        ]
-
-        add_selection(arguments.assets, arguments.mappings, generated, selected)
-
-        if arguments.release:
-            retained["releases"].update(generated["releases"])
-            generated = retained
-
-    arguments.output.write_text(json.dumps(generated, indent=2) + "\n")
+    retained = json.loads((Path(__file__).parent / "LegacyGeometryMappings.json").read_text())
+    retained["releases"].update(generated["releases"])
+    arguments.output.write_bytes((json.dumps(retained, indent=2) + "\n").encode())

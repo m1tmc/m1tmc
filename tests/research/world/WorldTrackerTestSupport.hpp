@@ -67,13 +67,13 @@ inline void center(WorldTracker& tracker, int protocol, int x, int z) {
     tracker.record(event(protocol, "update_view_position", 2, result));
 }
 
-inline void unload(WorldTracker& tracker, int protocol, int x, int z) {
+inline void unload(WorldTracker& tracker, int protocol, int x, int z, uint64_t sequence = 10000) {
     vector<byte> result;
     const auto z_first = m1tmc::get_protocol_definition(protocol)->chunks->unload_z_first;
     fixed(result, static_cast<uint64_t>(z_first ? z : x), 4);
     fixed(result, static_cast<uint64_t>(z_first ? x : z), 4);
 
-    tracker.record(event(protocol, "unload_chunk", 10000, result));
+    tracker.record(event(protocol, "unload_chunk", sequence, result));
 }
 
 inline void finish_meshes(WorldTracker& tracker) {

@@ -39,6 +39,52 @@ std::optional<uint16_t> WorldSnapshot::block(int32_t x, int32_t y, int32_t z) co
     return offset < value->blocks.size() ? std::optional<uint16_t>{value->blocks[offset]} : std::nullopt;
 }
 
+WorldBlockEnvironment WorldSnapshot::environment(int32_t x, int32_t y, int32_t z) const {
+    WorldBlockEnvironment result;
+    if (!block(x, y, z)) {
+        return result;
+    }
+
+    const auto& column = *chunk(world_detail::chunk_coordinate(x), world_detail::chunk_coordinate(z));
+    const auto local_x = x - column.x * 16;
+    const auto local_y = y - column.min_y;
+    const auto local_z = z - column.z * 16;
+    const auto offset = static_cast<size_t>(local_y) * 256 + local_z * 16 + local_x;
+    const auto biome = column.column_biomes
+        ? offset % 256
+        : static_cast<size_t>(local_y / 4) * 16 + (local_z / 4) * 4 + local_x / 4;
+
+    if (biome < column.biomes.size()) {
+        result.biome = column.biomes[biome];
+    }
+
+    const auto light = [&](const WorldLightLayers& layers) -> std::optional<unsigned> {
+        const auto layer = layers.find(local_y / 16);
+        if (layer == layers.end()) {
+            return {};
+        }
+        if (!layer->second) {
+            return 0;
+        }
+
+        const auto index = offset % 4096 / 2;
+        if (index >= layer->second->size()) {
+            return {};
+        }
+        const auto pair = std::to_integer<unsigned>((*layer->second)[index]);
+        return (pair >> (4 * (offset % 2))) & 15;
+    };
+
+    result.sky_light = light(column.lighting.sky);
+    result.block_light = light(column.lighting.block);
+    const auto entity = column.block_entities.find(offset);
+    if (entity != column.block_entities.end()) {
+        result.block_entity = entity->second;
+    }
+
+    return result;
+}
+
 WorldBlockRegion WorldBlockRegion::from_corners(const WorldBlockPosition& first, const WorldBlockPosition& second) {
     WorldBlockRegion result;
 
