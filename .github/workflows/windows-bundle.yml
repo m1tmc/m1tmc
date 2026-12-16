@@ -44,7 +44,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
-          & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static --disable-metrics
+          $env:_CL_ = '/d1trimfile:"' + $PWD.Path + '"\'
+          $env:VCPKG_KEEP_ENV_VARS = '_CL_'
+          & "$vcpkg/vcpkg.exe" install boost-asio:x64-windows-static nlohmann-json:x64-windows-static openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static --disable-metrics --binarysource=clear
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
@@ -58,6 +60,7 @@ jobs:
               '-T', 'ClangCL',
               '-A', 'x64',
               "-DCMAKE_TOOLCHAIN_FILE=$PWD/build-dependencies/vcpkg/scripts/buildsystems/vcpkg.cmake",
+              "-DCMAKE_PROJECT_m1tmc_INCLUDE=$PWD/cmake/WindowsBundle.cmake",
               '-DVCPKG_TARGET_TRIPLET=x64-windows-static',
               '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>',
               '-DOPENSSL_USE_STATIC_LIBS=ON',
@@ -321,6 +324,11 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
           $tools = Get-ChildItem "$vs/VC/Tools/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
           foreach ($executable in @('bin/m1tmc.exe', 'bin/m1tmc-geometry.exe')) {
+              $image = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Resolve-Path $executable)))
+              if ($image -match '(?s)RSDS.{20}([A-Z]:[\\/]|\\\\)' -or
+                  $image.Replace("`0", '').Replace('/', '\').Contains($env:GITHUB_WORKSPACE, [StringComparison]::OrdinalIgnoreCase)) {
+                  throw "Build path found in $executable"
+              }
               $headers = & "$($tools.FullName)/bin/Hostx64/x64/dumpbin.exe" /HEADERS $executable
               if ($LASTEXITCODE -ne 0) {
                   exit $LASTEXITCODE

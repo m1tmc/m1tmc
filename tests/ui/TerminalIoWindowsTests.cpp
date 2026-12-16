@@ -2,11 +2,17 @@
 
 #include "ui/TerminalTestSupport.hpp"
 #include "ui/terminal/TerminalIo.hpp"
+#include "ui/terminal/TerminalUi.hpp"
 
 #include <boost/asio/steady_timer.hpp>
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
+#include <expected>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace {
 
@@ -55,13 +61,15 @@ private:
     bool allocated = false;
 };
 
-}
+int check_terminal() {
+    require(_putenv_s("NO_COLOR", "") == 0, "Enable terminal color detection for the restoration check.");
 
-int main() {
     ConsoleFixture console;
     const m1tmc::test::TerminalRestoreCheck restoration;
     boost::asio::io_context context;
     m1tmc::TerminalIo terminal(context);
+    CONSOLE_CURSOR_INFO cursor{};
+    require(GetConsoleCursorInfo(console.output, &cursor), "Read the initial cursor state.");
 
     require(m1tmc::TerminalIo::supported(), "Native Windows consoles must be supported without TERM.");
 
@@ -127,10 +135,48 @@ int main() {
 
     terminal.async_read(input, [](auto, auto) {});
 
+    auto changed_cursor = cursor;
+    changed_cursor.bVisible = !cursor.bVisible;
+    require(SetConsoleCursorInfo(console.output, &changed_cursor), "Change the cursor before stopping the terminal.");
+
     const auto stopping = std::chrono::steady_clock::now();
     terminal.stop("\x1b[0m");
 
     require(std::chrono::steady_clock::now() - stopping < std::chrono::seconds(3), "Shutdown must cancel pending native console reads.");
 
     restoration.verify();
+    require(
+        GetConsoleCursorInfo(console.output, &changed_cursor) &&
+        changed_cursor.bVisible == cursor.bVisible &&
+        changed_cursor.dwSize == cursor.dwSize,
+        "Stopping must restore cursor visibility and size."
+    );
+
+    m1tmc::ProxyConnectionAccess connection;
+    connection.snapshot = [] { return m1tmc::ProxyConnectionSnapshot{}; };
+    connection.start = [](const m1tmc::ProxySettings&) { return std::expected<void, std::string>{}; };
+
+    {
+        m1tmc::TerminalUi home(context, {}, {}, {}, {}, {}, {}, connection);
+    }
+
+    restoration.verify();
+
+    connection.snapshot = []() -> m1tmc::ProxyConnectionSnapshot { throw std::runtime_error("initial snapshot unavailable"); };
+    bool failed = false;
+    try {
+        m1tmc::TerminalUi home(context, {}, {}, {}, {}, {}, {}, std::move(connection));
+    } catch (const std::runtime_error& error) {
+        failed = std::string(error.what()) == "initial snapshot unavailable";
+    }
+
+    require(failed, "Exercise cleanup after terminal initialization but before the connection UI is ready.");
+    restoration.verify();
+    return 0;
+}
+
+}
+
+int main() {
+    return m1tmc::test::run(check_terminal);
 }

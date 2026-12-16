@@ -538,6 +538,8 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
 TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnapshotReader history, DraftWorkspaceAccess drafts, StatusReader status, InterceptionWorkspaceAccess interception, ScriptWorkspaceAccess scripts, ProxyConnectionAccess connection)
     : state(make_shared<State>(context, std::move(sessions), std::move(history), std::move(drafts), std::move(status), std::move(interception), std::move(scripts))) {
+    state->initialize();
+
     if (connection.start) {
         TuiPreferencesAccess preferences;
         preferences.read = [owner = state.get()] { return owner->workspace->preferences_access().read(); };
@@ -550,8 +552,6 @@ TerminalUi::TerminalUi(io_context& context, SessionReader sessions, HistorySnaps
             owner->workspace->open_scripts();
         });
     }
-
-    state->initialize();
 }
 
 TerminalUi::TerminalUi(io_context& context, TerminalView view)

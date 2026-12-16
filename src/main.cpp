@@ -14,6 +14,10 @@
 #include "ui/TuiPreferences.hpp"
 #include "ui/workspaces/CaptureBrowser.hpp"
 
+#ifdef _WIN32
+#include "ui/WindowsAgentSetup.hpp"
+#endif
+
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -349,6 +353,14 @@ int run_proxy(span<const string_view> arguments) {
         return 1;
     }
 
+#ifdef _WIN32
+    if (options->agent_socket) {
+        const auto warning = m1tmc::windows_agent_setup_warning(*options->agent_socket);
+        if (!warning.empty()) {
+            cerr << warning << '\n';
+        }
+    }
+#endif
     ProxyApplication application(std::move(*options));
     application.run();
 

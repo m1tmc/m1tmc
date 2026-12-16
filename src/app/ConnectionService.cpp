@@ -250,7 +250,8 @@ void ConnectionService::start_agent() {
         agent->set_input_status_handler([this](const AgentInputStatus& status) { return handle_agent_input_status(status); });
         agent->start();
     } catch (const std::exception& failure) {
-        throw runtime_error("Java-agent socket '" + options.agent_socket->string() + "': " + failure.what());
+        const auto socket = options.agent_socket->u8string();
+        throw runtime_error("Java-agent socket '" + string(socket.begin(), socket.end()) + "': " + failure.what());
     }
 }
 

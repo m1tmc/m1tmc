@@ -7,6 +7,10 @@
 #include "ui/localization/Localization.hpp"
 #include "platform/Files.hpp"
 
+#ifdef _WIN32
+#include "ui/WindowsAgentSetup.hpp"
+#endif
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
 #include <ftxui/component/mouse.hpp>
@@ -696,15 +700,21 @@ Element TuiConnection::help_view() {
     if (active_mode == "agent-intercept") {
         lines.push_back(value(community_messages().text("tui.connection.agent_jar"), "share/m1tmc/m1tmc-agent.jar", TuiTone::Field));
         lines.push_back(text(community_messages().text("tui.connection.jvm_argument_use_the_jar_s_absolute_path")) | color(tui_tone_color(TuiTone::Muted)));
-        lines.push_back(text("\"-javaagent:ABSOLUTE_PATH_TO/m1tmc-agent.jar\"") | color(tui_tone_color(TuiTone::Accent)));
+        lines.push_back(text("-javaagent:\"ABSOLUTE_PATH_TO/m1tmc-agent.jar\"") | color(tui_tone_color(TuiTone::Accent)));
         lines.push_back(text(community_messages().text("tui.connection.restart_minecraft_use_the_same_os_user_as_m1tmc")) | color(tui_tone_color(TuiTone::Muted)));
         const auto socket = running && !current.agent_socket.empty() ? current.agent_socket : settings.agent_socket;
         const auto default_socket = default_agent_socket().u8string();
 
+#ifdef _WIN32
+        const auto warning = windows_agent_setup_warning(std::u8string(socket.begin(), socket.end()));
+        if (!warning.empty()) {
+            lines.push_back(paragraph(warning) | color(tui_tone_color(TuiTone::Error)));
+        }
+#endif
         if (socket.empty() && default_socket.empty()) {
             lines.push_back(text(community_messages().text("tui.connection.set_agent_socket_in_settings_connection")) | color(tui_tone_color(TuiTone::Error)));
         } else if (!socket.empty() && socket != string(default_socket.begin(), default_socket.end())) {
-            lines.push_back(paragraph("\"-Dm1tmc.agent.socket=" + terminal_text(socket, MAXIMUM_INPUT_CHARACTERS) + "\"") | color(tui_tone_color(TuiTone::Field)));
+            lines.push_back(paragraph("-Dm1tmc.agent.socket=\"" + terminal_text(socket, MAXIMUM_INPUT_CHARACTERS) + "\"") | color(tui_tone_color(TuiTone::Field)));
         }
     } else {
         lines.push_back(text(active_mode == "relay" ? community_messages().text("tui.connection.no_java_agent_encrypted_traffic_is_forwarded_not_inspected") : community_messages().text("tui.connection.no_java_agent_use_a_server_configured_for_offline")) | color(tui_tone_color(TuiTone::Muted)));

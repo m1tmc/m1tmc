@@ -119,6 +119,8 @@ struct TerminalIo::State {
     DWORD output_mode = 0;
     UINT input_encoding = 0;
     UINT output_encoding = 0;
+    CONSOLE_CURSOR_INFO cursor{};
+    bool cursor_saved = false;
     bool configured = false;
     bool stopped = false;
 
@@ -152,6 +154,7 @@ void TerminalIo::initialize() {
 
     state->input_encoding = GetConsoleCP();
     state->output_encoding = GetConsoleOutputCP();
+    state->cursor_saved = GetConsoleCursorInfo(state->output, &state->cursor);
     state->configured = true;
 
     const DWORD enabled_input = state->input_mode | ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_EXTENDED_FLAGS;
@@ -191,6 +194,9 @@ void TerminalIo::stop(std::string_view restore) {
     }
 
     if (state->configured) {
+        if (state->cursor_saved) {
+            SetConsoleCursorInfo(state->output, &state->cursor);
+        }
         SetConsoleMode(state->input, state->input_mode);
         SetConsoleMode(state->output, state->output_mode);
         SetConsoleCP(state->input_encoding);
