@@ -20,7 +20,7 @@ execute_process(
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
 )
 
-if(NOT status EQUAL 0 OR NOT output MATCHES "Regenerates and verifies" OR NOT error STREQUAL "")
+if(NOT status EQUAL 0 OR NOT output MATCHES "Regenerates and checks saved packet variants locally" OR NOT error STREQUAL "")
     message(FATAL_ERROR "Explicit English override failed: ${status}: ${output} ${error}")
 endif()
 
@@ -138,7 +138,7 @@ execute_process(
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error
 )
 
-if(NOT status EQUAL 0 OR output MATCHES "Aide" OR NOT output MATCHES "Usage: m1tmc" OR NOT error STREQUAL "")
+if(NOT status EQUAL 0 OR output MATCHES "Aide" OR NOT output MATCHES "^m1tmc Community" OR NOT error STREQUAL "")
     message(FATAL_ERROR "Explicit English must override environment and saved language: ${status}: ${output} ${error}")
 endif()
 

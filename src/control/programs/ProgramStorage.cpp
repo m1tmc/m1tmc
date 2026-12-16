@@ -797,7 +797,7 @@ std::expected<void, string> ProgramStorage::insert(DatasetRow row) {
     const auto bytes = sizeof(row) + row.values.dump().size() + row.evidence.dump().size();
     std::lock_guard lock(worker->mutex);
 
-    if (worker->status.closed || worker->finishing) {
+    if (worker->status.closed || worker->finishing || !worker->status.failure.empty()) {
         return std::unexpected("Dataset storage stopped.");
     }
 
@@ -843,7 +843,9 @@ void ProgramStorage::finish(bool cancel, json stats) {
 
     if (cancel) {
         worker->result.reset();
-        worker->cancelled = true;
+        if (worker->status.failure.empty()) {
+            worker->cancelled = true;
+        }
     }
 
     worker->ready.notify_one();

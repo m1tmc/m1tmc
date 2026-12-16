@@ -176,6 +176,41 @@ void observation_interruption(const std::filesystem::path& file, bool cancel) {
     }
 }
 
+void storage_failure_before_cancellation(const std::filesystem::path& directory) {
+    const auto first = directory / "first.sqlite";
+    const auto second = directory / "second.sqlite";
+    const DatasetDefinition schema{{}, {{"value", "number"}}};
+    ProgramStorage store({{"first", schema}, {"second", schema}}, {{"first", first}, {"second", second}}, {{"id", "failure"}, {"workflow", "test"}});
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (!store.status().ready && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(2ms);
+    }
+    require(store.status().ready, "Both observation databases must be open.");
+
+    sqlite3* db = nullptr;
+    require(sqlite3_open(second.string().c_str(), &db) == SQLITE_OK, "Open the second database independently.");
+    require(sqlite3_exec(db, "ALTER TABLE collection ADD COLUMN unexpected TEXT", nullptr, nullptr, nullptr) == SQLITE_OK, "Invalidate the second observation schema.");
+    sqlite3_close(db);
+
+    require(sqlite3_open(first.string().c_str(), &db) == SQLITE_OK, "Open the first database independently.");
+    require(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK, "Hold finalization while the runner observes the write failure.");
+    require(store.insert({"second", 7, {{"value", 42}}, {}}).has_value(), "Queue the write to the altered database.");
+    while (store.status().failure.empty() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(2ms);
+    }
+    const auto failed = store.status();
+    const auto late = store.insert({"second", 8, {{"value", 43}}, {}});
+    store.finish(true);
+    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    store.join();
+
+    require(!failed.closed && failed.failure.starts_with("Observation schema changed"), "The failed write must be visible before finalization.");
+    require(!late, "A failed storage worker must reject new rows during cleanup.");
+    const auto result = store.status();
+    require(result.closed && result.failed == 1 && result.cancelled == 0 && !result.pending(), "Stopping after a write failure must preserve the failed row count.");
+}
+
 void show_limits() {
     boost::asio::io_context context;
     std::vector<string> lines;
@@ -575,6 +610,7 @@ int main() {
         observation_failure(directory / "invalid.sqlite", false);
         observation_interruption(directory / "cancelled.sqlite", true);
         observation_interruption(directory / "changed.sqlite", false);
+        storage_failure_before_cancellation(directory);
         show_limits();
         recipient_access(directory / "private.json");
         destination_turnover();

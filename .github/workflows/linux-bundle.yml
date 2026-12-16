@@ -37,7 +37,7 @@ jobs:
 
       - name: Configure Community with the TUI
         run: |
-          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON -DCMAKE_PROJECT_m1tmc_INCLUDE=$PWD/cmake/InstalledAgent.cmake"
 
       - name: Build Community and tests
         run: |
@@ -170,6 +170,10 @@ jobs:
 
           unset LD_LIBRARY_PATH LD_PRELOAD
           for executable in bin/m1tmc bin/m1tmc-geometry; do
+              if LC_ALL=C grep -aFq -e "$GITHUB_WORKSPACE/" -e 'agent/build/libs/m1tmc-agent.jar' "$executable"; then
+                  printf 'Found a development path in %s.\n' "$executable" >&2
+                  exit 1
+              fi
               dependencies=$(ldd "$executable")
               printf '%s\n' "$dependencies"
               if [[ "$dependencies" == *"not found"* || "$dependencies" == *"$GITHUB_WORKSPACE"* ]]; then
