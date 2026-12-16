@@ -81,7 +81,7 @@ protected:
     virtual void on_started() {}
     virtual void on_stopped() {}
 
-    void prepare_listener(const UpstreamTarget& target, bool exclusive_capture);
+    void prepare_listener(const UpstreamTarget& target);
     void start_agent();
     void start_events();
     void initialize_runners();
@@ -109,7 +109,7 @@ private:
     void handle_resolved_target(const boost::system::error_code& error, const boost::asio::ip::tcp::resolver::results_type& targets, std::uint64_t generation);
     void start_interactive_listener(const UpstreamTarget& target);
     void fail_startup(std::string_view message, std::string_view detail = {});
-    void start_capture(bool exclusive);
+    void start_capture();
     void cancel_startup();
 
     void record_script_trace(const std::string& line);

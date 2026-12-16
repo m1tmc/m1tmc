@@ -152,9 +152,23 @@ string identifier(const string& name) {
 
 using Connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 
+[[noreturn]] void database_error(sqlite3* db) {
+    switch (sqlite3_errcode(db)) {
+        case SQLITE_BUSY:
+        case SQLITE_LOCKED:
+            throw runtime_error("The database is locked. Close other writers and try again.");
+        case SQLITE_FULL:
+            throw runtime_error("The database or disk is full. Free space or choose another database.");
+        case SQLITE_READONLY:
+            throw runtime_error("The database is read only. Choose a writable file and folder.");
+        default:
+            throw runtime_error(sqlite3_errmsg(db));
+    }
+}
+
 void execute(sqlite3* db, const char* sql) {
     if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) {
-        throw runtime_error(sqlite3_errmsg(db));
+        database_error(db);
     }
 }
 
@@ -202,7 +216,7 @@ Connection open_file(const path& file, bool writable) {
     Connection db(raw, sqlite3_close);
 
     if (code != SQLITE_OK) {
-        throw runtime_error("Cannot open the configured SQLite database.");
+        throw runtime_error("Cannot open the configured SQLite database. Check the file and folder permissions.");
     }
 
     sqlite3_busy_timeout(raw, 500);
@@ -232,7 +246,7 @@ public:
 
     void check(int code) const {
         if (code != SQLITE_OK) {
-            throw runtime_error(sqlite3_errmsg(db));
+            database_error(db);
         }
     }
 
@@ -244,7 +258,7 @@ public:
         }
 
         if (code != SQLITE_DONE) {
-            throw runtime_error(sqlite3_errmsg(db));
+            database_error(db);
         }
 
         return false;

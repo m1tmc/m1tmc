@@ -31,6 +31,7 @@ public:
     void refresh(std::optional<SessionSnapshot> session = {}, std::size_t connections = 0);
     bool workspace_visible() const;
     bool quit_requested() const;
+    void resume_workbench();
 
     void home();
     void configure();

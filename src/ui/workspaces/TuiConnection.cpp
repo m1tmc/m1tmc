@@ -817,6 +817,12 @@ bool TuiConnection::quit_requested() const {
     return quit;
 }
 
+void TuiConnection::resume_workbench() {
+    quit = false;
+    open_when_ready = false;
+    page = Page::Workbench;
+}
+
 void TuiConnection::mouse_event(string_view sequence) {
     auto mouse = decode_terminal_mouse(sequence, mouse_columns, mouse_rows);
 

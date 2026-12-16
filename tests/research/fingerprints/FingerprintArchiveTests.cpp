@@ -147,6 +147,9 @@ void test_reported_player_counts() {
 
     require(encoded.has_value(), "Reported population evidence must be exportable.");
 
+    const auto truncated = decode_fingerprint_archive(R"({"target":"private value)");
+    require(!truncated && !truncated.error().contains("private value"), "Invalid JSON diagnostics must not quote the target.");
+
     const auto decoded = decode_fingerprint_archive(*encoded);
 
     require(

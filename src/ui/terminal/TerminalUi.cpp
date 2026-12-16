@@ -137,6 +137,14 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         });
     }
 
+    void request_quit() {
+        if (workspace->can_quit()) {
+            context.stop();
+        } else if (connection) {
+            connection->resume_workbench();
+        }
+    }
+
     void key(unsigned char value) {
         if (pasting) {
             paste_byte(value);
@@ -161,7 +169,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
         if (connection && !connection->workspace_visible()) {
             if (connection->key(value)) {
-                context.stop();
+                request_quit();
             }
 
             return;
@@ -179,7 +187,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             if (connection && value != TERMINAL_KEY_QUIT) {
                 connection->stop();
             } else {
-                context.stop();
+                request_quit();
             }
         }
     }
@@ -368,8 +376,10 @@ struct TerminalUi::State : enable_shared_from_this<State> {
             connection->refresh(std::move(selected_session), active.size());
 
             if (connection->quit_requested()) {
-                context.stop();
-                return;
+                request_quit();
+                if (context.stopped()) {
+                    return;
+                }
             }
         }
 

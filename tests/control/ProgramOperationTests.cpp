@@ -60,6 +60,8 @@ show rows
 
         const auto busy = execute();
         require(busy.phase == ProgramPhase::Failed && busy.datasets.committed == 0, "Contention must fail within the worker deadline.");
+        require(!busy.failure_source_line && !busy.message.contains("line 0") && busy.message.contains("Close other writers"),
+            "A locked database during setup must explain recovery without blaming a source line.");
         sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
 
         result = execute();

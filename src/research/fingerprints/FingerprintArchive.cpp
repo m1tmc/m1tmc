@@ -565,6 +565,8 @@ expected<FingerprintArchive, string> decode_fingerprint_archive(string_view text
         check(document.at("report") == report_json(archive.snapshot, analysis_version), "Saved findings do not match the original evidence and analysis version.");
 
         return archive;
+    } catch (const json::exception&) {
+        return unexpected("Invalid server profile. Choose a complete server profile file.");
     } catch (const std::exception& error) {
         return unexpected(string("Invalid server profile file: ") + error.what());
     }

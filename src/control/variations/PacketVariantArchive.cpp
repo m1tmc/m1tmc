@@ -229,7 +229,7 @@ expected<PacketVariantBatch, string> parse_packet_variants(string_view text) {
 
         check(
             document.is_object() &&
-            unsigned_number(document.at("schema_version"), 1) == 1 &&
+            unsigned_number(document.at("schema_version")) == 1 &&
             text_value(document.at("generator"), PACKET_VARIATION_GENERATOR.size()) == PACKET_VARIATION_GENERATOR,
             "Unsupported packet variant archive or generator version."
         );
@@ -253,6 +253,8 @@ expected<PacketVariantBatch, string> parse_packet_variants(string_view text) {
         check(document == batch_json(*generated), "Saved cases, validation results or batch identity disagree with the source and recipe.");
 
         return generated;
+    } catch (const json::exception&) {
+        return unexpected("Invalid packet variant archive. Choose a complete archive.");
     } catch (const std::exception& error) {
         return unexpected("Invalid packet variant archive: " + string(error.what()));
     }

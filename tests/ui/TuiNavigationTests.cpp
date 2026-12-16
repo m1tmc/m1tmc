@@ -521,9 +521,13 @@ void test_script_buffer_and_resize() {
 
     ui.key('e');
 
-    require(ui.key(4), "Ctrl+D must quit even while editing.");
+    require(ui.key(4) && !ui.can_quit(), "Ctrl+D must leave an unsaved script available for recovery.");
+    require(contains_line(screen_lines(ui.render(80, 24)), "Save or discard"), "An interrupted quit must explain how to keep or discard the draft.");
 
     ui.back();
+    ui.key('d');
+    ui.key('y');
+    require(ui.can_quit(), "Explicit discard must allow quitting.");
     fixture.sessions.clear();
     ui.refresh();
     ui.back();

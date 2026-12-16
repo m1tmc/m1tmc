@@ -44,6 +44,7 @@ public:
     void refresh();
     std::optional<std::uint64_t> selected_session() const;
     bool editing_script() const;
+    bool can_quit();
     bool key(unsigned char value);
     void paste(unsigned char value);
     void finish_paste();

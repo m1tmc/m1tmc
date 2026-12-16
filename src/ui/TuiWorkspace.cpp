@@ -200,6 +200,20 @@ void TuiWorkspace::open_scripts() {
     select_page(Page::Scripts);
 }
 
+bool TuiWorkspace::can_quit() {
+    if (!scripts.modified()) {
+        return true;
+    }
+
+    if (!input_active()) {
+        open_scripts();
+    }
+
+    notice = community_messages().text("tui.scripts.save_or_discard_unsaved_edits_first");
+    view_dirty = true;
+    return false;
+}
+
 void TuiWorkspace::suspend() {
     context_menu.close();
     menu_binding.reset();

@@ -162,7 +162,7 @@ void ConnectionService::handle_resolved_target(const error_code& error, const tc
 
 void ConnectionService::start_interactive_listener(const UpstreamTarget& target) {
     try {
-        prepare_listener(target, true);
+        prepare_listener(target);
     } catch (const system_error& failure) {
         if (failure.code() != address_in_use) {
             throw;
@@ -186,8 +186,8 @@ void ConnectionService::start_interactive_listener(const UpstreamTarget& target)
     connection_status.message = "Proxy listening. Connect Minecraft to " + connection_status.listen + '.';
 }
 
-void ConnectionService::prepare_listener(const UpstreamTarget& target, bool exclusive_capture) {
-    start_capture(exclusive_capture);
+void ConnectionService::prepare_listener(const UpstreamTarget& target) {
+    start_capture();
     start_agent();
     start_events();
 
@@ -203,15 +203,15 @@ void ConnectionService::prepare_listener(const UpstreamTarget& target, bool excl
     }
 }
 
-void ConnectionService::start_capture(bool exclusive) {
+void ConnectionService::start_capture() {
     if (!options.capture_path) {
         return;
     }
 
-    const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture, exclusive);
+    const auto opened = create_play_packet_capture_writer(*options.capture_path, options.capture, true);
 
     if (!opened) {
-        throw runtime_error("Could not open packet capture file: " + options.capture_path->string());
+        throw runtime_error("Could not open packet capture file. Choose a new file in a writable folder.");
     }
 
     capture = *opened;

@@ -35,6 +35,7 @@ public:
     std::function<bool(const SessionSnapshot&)> session_filter() const;
 
     bool input_active() const;
+    bool modified() const { return text != saved; }
     void cancel_input();
     void key(unsigned char value);
     void paste(unsigned char value);

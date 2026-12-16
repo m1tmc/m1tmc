@@ -774,9 +774,9 @@ void test_listener_preparation_capture_policy() {
     const m1tmc::UpstreamTarget target{"127.0.0.1", 25565, {address_v4::loopback(), 25565}};
     bool rejected = false;
     try {
-        service.prepare_listener(target, true);
+        service.prepare_listener(target);
     } catch (const std::runtime_error& error) {
-        rejected = string(error.what()).contains("Could not open packet capture file");
+        rejected = string(error.what()).contains("Choose a new file");
     }
 
     std::ifstream input(file);
@@ -787,16 +787,18 @@ void test_listener_preparation_capture_policy() {
         rejected &&
         contents == "keep this capture" &&
         service.resources_stopped(),
-        "Exclusive listener preparation must reject an existing capture before allocating agent or observation resources."
+        "Listener preparation must reject an existing capture before allocating agent or observation resources."
     );
 
-    service.prepare_listener(target, false);
+    options.capture_path = directory.root / "new.jsonl";
+    LifecycleServiceHarness retry(options);
+    retry.prepare_listener(target);
 
-    require(std::filesystem::file_size(file) == 0 && !service.fingerprint_snapshot().enabled, "CLI listener preparation must permit capture truncation and leave headless history initialization to its caller.");
+    require(std::filesystem::file_size(*options.capture_path) == 0 && !retry.fingerprint_snapshot().enabled, "A fresh capture must open without enabling headless history.");
 
-    service.stop_proxy();
+    retry.stop_proxy();
 
-    require(service.resources_stopped(), "A prepared listener must support cleanup before its accept loop starts.");
+    require(retry.resources_stopped(), "A prepared listener must support cleanup before its accept loop starts.");
 }
 
 void test_agent_socket_error_context() {

@@ -386,6 +386,10 @@ void test_archive_and_scripts(const std::filesystem::path& directory) {
     duplicate.insert(1, "\"schema_version\":1,");
 
     require(!parse_packet_variants(duplicate), "Duplicate fields must fail archive verification.");
+
+    const auto truncated = parse_packet_variants(R"({"source":"private value)");
+    require(!truncated && !truncated.error().contains("private value"), "Invalid JSON diagnostics must not quote the archive.");
+
     require(!parse_packet_variants(*serialized + '\0' + "trailing bytes"), "A null byte must not hide trailing archive data.");
 
     auto legacy = original;

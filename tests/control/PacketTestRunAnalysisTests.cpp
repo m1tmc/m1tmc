@@ -325,6 +325,13 @@ void test_disconnect_and_retention() {
 }
 
 void test_export(const path& directory) {
+    const auto truncated = R"({"recipe":"private value)";
+    const auto settings = m1tmc::parse_packet_test_run_settings(truncated);
+    const auto evidence = m1tmc::parse_packet_test_run_evidence(truncated);
+
+    require(!settings && !settings.error().contains("private value"), "Invalid JSON diagnostics must not quote the settings.");
+    require(!evidence && !evidence.error().contains("private value"), "Invalid JSON diagnostics must not quote the results.");
+
     ResponseFixture fixture;
     fixture.start(100, 1);
     fixture.written();

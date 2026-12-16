@@ -464,7 +464,7 @@ expected<PacketTestRunSettings, string> parse_packet_test_run_settings(string_vi
     try {
         const auto saved = bounded_json(text, MAXIMUM_TEST_RUN_SETTINGS_BYTES);
 
-        check(unsigned_number(saved.at("schema_version"), 1) == 1 && saved.at("kind") == "m1tmc_campaign_settings", "Unsupported test settings format.");
+        check(unsigned_number(saved.at("schema_version")) == 1 && saved.at("kind") == "m1tmc_campaign_settings", "Unsupported test settings format. Choose version 1.");
 
         const auto recipe = parse_packet_variation_settings(text_value(saved.at("recipe"), MAXIMUM_VARIATION_RECIPE_CHARACTERS));
 
@@ -475,6 +475,8 @@ expected<PacketTestRunSettings, string> parse_packet_test_run_settings(string_vi
         check(settings_json(settings.recipe, settings.options) == saved, "Test settings contain inconsistent or unknown fields.");
 
         return settings;
+    } catch (const json::exception&) {
+        return unexpected("Invalid test settings. Choose a complete test settings file.");
     } catch (const std::exception& error) {
         return unexpected("Invalid test settings: " + string(error.what()));
     }
@@ -528,9 +530,9 @@ expected<void, string> save_packet_test_run_evidence(const path& file, const Pac
 expected<PacketTestRunSnapshot, string> parse_packet_test_run_evidence(string_view text) {
     try {
         const auto saved = bounded_json(text, MAXIMUM_TEST_RUN_EVIDENCE_BYTES);
-        const auto version = unsigned_number(saved.at("schema_version"), TEST_RESULTS_SCHEMA_VERSION);
+        const auto version = unsigned_number(saved.at("schema_version"));
 
-        check(version == TEST_RESULTS_SCHEMA_VERSION && saved.at("kind") == "m1tmc_campaign_evidence", "Unsupported test results format.");
+        check(version == TEST_RESULTS_SCHEMA_VERSION && saved.at("kind") == "m1tmc_campaign_evidence", "Unsupported test results format. Choose a compatible export.");
 
         check(
             saved.at("observation_point") == "original_server_packets_after_confirmed_socket_write" &&
@@ -583,6 +585,8 @@ expected<PacketTestRunSnapshot, string> parse_packet_test_run_evidence(string_vi
         check(test_results_json(test_run) == saved, "Test results contains inconsistent or unknown fields.");
 
         return test_run;
+    } catch (const json::exception&) {
+        return unexpected("Invalid test results. Choose a complete test results file.");
     } catch (const std::exception& error) {
         return unexpected("Invalid test results: " + string(error.what()));
     }

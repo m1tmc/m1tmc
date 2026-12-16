@@ -48,7 +48,7 @@ void ProxyApplication::run() {
     }
 
     const auto target = resolve_target();
-    prepare_listener(target, false);
+    prepare_listener(target);
 
     if (options.tui) {
         start_ui();

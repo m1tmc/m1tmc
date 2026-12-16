@@ -1074,7 +1074,8 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             failure_line = operation_failure ? step.line : 0;
         }
         finish_execution(Phase::Failed, &reason);
-        status = "failed at line " + to_string(step.line) + ": " + reason;
+        status = step.line ? "failed at line " + to_string(step.line) : "failed";
+        status += ": " + reason;
 
         string message = "Script " + status;
         if (!message.ends_with('.')) {
@@ -2268,7 +2269,8 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         try {
-            status = "failed at line " + to_string(current_line) + ": host execution failure: ";
+            status = current_line ? "failed at line " + to_string(current_line) : "failed";
+            status += ": host execution failure: ";
             status += reason;
         } catch (...) {
             status.clear();
