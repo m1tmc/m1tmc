@@ -1098,6 +1098,23 @@ void test_bounds() {
     require(tracker.snapshot("bOb").entries.front().name == "Bob", "Name filtering must ignore ASCII case.");
     require(tracker.snapshot("uuid:000000000003").matches == 1, "Explicit UUID filtering must resolve observed profiles.");
 
+    for (uint64_t sequence = 6; sequence <= 14; ++sequence) {
+        tracker.record(movement(sequence, 3));
+        const auto history = tracker.history(3);
+
+        require(
+            history.stats.evicted_history == sequence - 4 &&
+            history.matching_events == 3 &&
+            history.entries.size() == 3 &&
+            history.entries[0].sequence == sequence &&
+            history.entries[1].sequence == sequence - 1 &&
+            history.entries[2].sequence == sequence - 2,
+            "Repeated history eviction must retain the newest observations in reverse order."
+        );
+    }
+
+    require(tracker.history(2).matching_events == 0, "Expired history must not be attributed to another entity.");
+
     EntityTracker limited_tracker(EntityTrackerLimits{10, 10, 10, 1});
 
     limited_tracker.record(spawn(1, 1, 1));

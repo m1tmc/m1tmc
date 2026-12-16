@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace m1tmc {
 
@@ -48,7 +49,54 @@ const BlockStateIdentity* BlockStateMapping::find(std::int32_t protocol, std::ui
 
 namespace {
 
-std::shared_ptr<const BlockStateMapping::States> decode_table(nlohmann::json& states, std::size_t& total_states) {
+using Identities = std::unordered_map<nlohmann::json, std::shared_ptr<const BlockStateIdentity>>;
+
+BlockStateIdentity decode_identity(const nlohmann::json& row) {
+    if (row.is_null()) {
+        return {};
+    }
+
+    if (
+        !row.is_array() ||
+        row.size() != 2 ||
+        !row[1].is_object() ||
+        row[1].size() > 32
+    ) {
+        throw std::runtime_error("A block state has invalid properties.");
+    }
+
+    BlockStateIdentity identity{row[0].get<std::string>(), {}};
+
+    if (
+        !identity.name.starts_with("minecraft:") ||
+        identity.name.size() <= 10 ||
+        identity.name.size() > 128 ||
+        identity.name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", 10) != std::string::npos
+    ) {
+        throw std::runtime_error("A block state has an invalid Minecraft name.");
+    }
+
+    for (const auto& [name, value] : row[1].items()) {
+        const auto& property = value.get_ref<const std::string&>();
+
+        if (
+            name.empty() ||
+            name.size() > 64 ||
+            property.empty() ||
+            property.size() > 64 ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
+            property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos
+        ) {
+            throw std::runtime_error("A block state has an invalid property name or value.");
+        }
+
+        identity.properties.emplace_hint(identity.properties.end(), name, property);
+    }
+
+    return identity;
+}
+
+std::shared_ptr<const BlockStateMapping::States> decode_table(nlohmann::json& states, std::size_t& total_states, Identities& identities) {
     if (
         !states.is_array() ||
         states.empty() ||
@@ -59,60 +107,24 @@ std::shared_ptr<const BlockStateMapping::States> decode_table(nlohmann::json& st
     }
 
     total_states += states.size();
-    auto target = std::make_shared<BlockStateMapping::States>();
-    target->reserve(states.size());
+    BlockStateMapping::StateIndex index;
+    index.reserve(states.size());
 
     for (auto& state : states) {
-        if (state.is_null()) {
-            target->emplace_back();
-            continue;
+        const auto [entry, inserted] = identities.try_emplace(std::move(state));
+
+        if (inserted) {
+            entry->second = std::make_shared<const BlockStateIdentity>(decode_identity(entry->first));
         }
 
-        if (
-            !state.is_array() ||
-            state.size() != 2 ||
-            !state[1].is_object() ||
-            state[1].size() > 32
-        ) {
-            throw std::runtime_error("A block state has invalid properties.");
-        }
-
-        BlockStateIdentity identity{std::move(state[0].get_ref<std::string&>()), {}};
-
-        if (
-            !identity.name.starts_with("minecraft:") ||
-            identity.name.size() <= 10 ||
-            identity.name.size() > 128 ||
-            identity.name.substr(10).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos
-        ) {
-            throw std::runtime_error("A block state has an invalid Minecraft name.");
-        }
-
-        for (auto& [name, value] : state[1].items()) {
-            auto& property = value.get_ref<std::string&>();
-
-            if (
-                name.empty() ||
-                name.size() > 64 ||
-                property.empty() ||
-                property.size() > 64 ||
-                name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
-                property.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos
-            ) {
-                throw std::runtime_error("A block state has an invalid property name or value.");
-            }
-
-            identity.properties.emplace(name, std::move(property));
-        }
-
-        target->push_back(std::move(identity));
+        index.push_back(entry->second);
     }
 
-    if (target->front().name != "minecraft:air") {
+    if (index.front()->name != "minecraft:air") {
         throw std::runtime_error("The block-state table must identify air at state zero.");
     }
 
-    return target;
+    return std::make_shared<const BlockStateMapping::States>(std::views::transform(std::move(index), BlockStateMapping::ReadState{}));
 }
 
 }
@@ -124,6 +136,7 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
 
     try {
         using Event = nlohmann::json::parse_event_t;
+        Identities identities;
         std::vector<std::shared_ptr<const BlockStateMapping::States>> tables;
         std::size_t total_states = 0;
         bool reading_tables = false;
@@ -136,7 +149,7 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
             if (depth == 1 && event == Event::key) {
                 reading_tables = value == "tables";
             } else if (reading_tables && depth == 2 && event == Event::array_end) {
-                tables.push_back(decode_table(value, total_states));
+                tables.push_back(decode_table(value, total_states, identities));
                 value = nullptr;
             }
 
@@ -232,7 +245,8 @@ std::expected<BlockStateMapping, std::string> decode_block_state_reports(std::st
             for (const auto& release : protocol.minecraft_releases) {
                 const auto found = result.releases.find({protocol.version, std::string(release)});
 
-                if (found == result.releases.end() || (common && *common != *found->second)) {
+                if (found == result.releases.end() ||
+                    (common && common != found->second && !std::ranges::equal(*common, *found->second))) {
                     complete = false;
                     break;
                 }

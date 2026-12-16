@@ -283,6 +283,14 @@ void check_block_catalog_import_validation() {
     const auto mapping = std::make_shared<const BlockStateMapping>(*decoded);
 
     require(
+        mapping->states(769) != mapping->states(772) &&
+        mapping->find(769, 10) == mapping->find(772, 10) &&
+        mapping->find(772, 9) != mapping->find(772, 10) &&
+        mapping->find(772, 10)->properties.at("open") == "true",
+        "Different tables must share identical states and keep distinct properties for the same block name."
+    );
+
+    require(
         mapping->find(769, 9)->name == "minecraft:diamond_ore" &&
         mapping->find(772, 9)->name == "minecraft:oak_door" &&
         mapping->find(772, 9)->properties.at("open") == "false",

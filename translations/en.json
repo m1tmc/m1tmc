@@ -2040,6 +2040,7 @@
         "tui.proxyapplication.could_not_resolve_target_host": "Could not resolve target host {host}:{port}.",
         "tui.proxyapplication.launching_without_arguments_requires_an_interactive_terminal_use_mode": "Launching without arguments requires an interactive terminal. Use --mode and endpoints for headless operation.",
         "tui.proxyapplication.proxy_error": "Proxy error: {connection_status_message}",
+        "tui.proxyapplication.finishing_recording": "Finishing recording…",
         "tui.proxyapplication.tui_closed_proxy_stopped": "TUI closed. Connection stopped.\n",
         "tui.proxyapplication.tui_requires_an_interactive_terminal_with_term_set_not": "TUI requires an interactive terminal with TERM set (not dumb).",
         "tui.proxyapplicationworkspaces.local_calculation_started_no_minecraft_connection_is_used": "Local calculation started. No Minecraft connection is used.",

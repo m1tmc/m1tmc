@@ -472,11 +472,6 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
         return;
     }
 
-    if (timeline.size() == limits.history) {
-        timeline.pop_front();
-        ++counters.evicted_history;
-    }
-
     EntityHistoryEntry entry;
     entry.id = entity.id;
     entry.generation = entity.generation;
@@ -494,7 +489,14 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
     entry.type_name = entity.type_name;
     entry.position = entity.position;
     entry.position_issue = entity.position_issue;
-    timeline.push_back(std::move(entry));
+
+    if (timeline.size() < limits.history) {
+        timeline.push_back(std::move(entry));
+    } else {
+        const auto oldest = counters.evicted_history % timeline.size();
+        timeline[oldest] = std::move(entry);
+        ++counters.evicted_history;
+    }
 }
 
 void EntityTracker::record_partial_reference(const PlayPacketEvent& event, string_view packet_name, const StructuredPacket& packet) {

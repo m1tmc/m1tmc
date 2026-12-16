@@ -1,4 +1,5 @@
 #include "control/ProgramData.hpp"
+#include "control/programs/DeliveryContext.hpp"
 
 #include <openssl/rand.h>
 
@@ -198,6 +199,8 @@ struct DeliveryQueue::Worker {
     }
 
     void work() {
+        boost::asio::io_context context;
+        delivery_context = &context;
         std::unique_lock lock(mutex);
 
         while (!stopped) {
@@ -253,6 +256,8 @@ struct DeliveryQueue::Worker {
             lock.lock();
             respond(job, response);
         }
+
+        delivery_context = nullptr;
     }
 };
 

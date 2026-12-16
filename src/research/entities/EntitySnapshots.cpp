@@ -196,15 +196,21 @@ EntityHistorySnapshot EntityTracker::history(int32_t id, uint64_t generation) co
         }
     }
 
-    for (auto entry = timeline.rbegin(); entry != timeline.rend(); ++entry) {
-        if (entry->id != id || (generation != 0 && entry->generation != generation)) {
+    auto next = timeline.empty() ? 0 : counters.evicted_history % timeline.size();
+    for (size_t remaining = timeline.size(); remaining > 0; --remaining) {
+        if (next == 0) {
+            next = timeline.size();
+        }
+
+        const auto& entry = timeline[--next];
+        if (entry.id != id || (generation != 0 && entry.generation != generation)) {
             continue;
         }
 
         ++result.matching_events;
 
         if (result.entries.size() < MAXIMUM_HISTORY_EVENTS) {
-            result.entries.push_back(*entry);
+            result.entries.push_back(entry);
         }
     }
 

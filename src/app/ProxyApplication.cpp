@@ -300,6 +300,10 @@ void ProxyApplication::run_interactive(ProxySettings settings, const path& setti
         return begin_start(settings);
     };
     connection.stop = [this] {
+        if (capture) {
+            tui->show_progress(community_messages().text("tui.proxyapplication.finishing_recording"));
+        }
+
         stop_proxy();
     };
     connection.validate = [](const ProxySettings& settings) -> std::expected<void, string> {
@@ -413,6 +417,14 @@ void ProxyApplication::shutdown() {
 
     if (tui) {
         tui->stop();
+    }
+
+    if (capture && observations) {
+        const auto progress = observations->progress();
+
+        if (progress.completed < progress.accepted) {
+            SynchronizedOutput(std::cerr) << community_messages().text("tui.proxyapplication.finishing_recording") << '\n';
+        }
     }
 
     stop_proxy();

@@ -389,7 +389,7 @@ struct TerminalUi::State : enable_shared_from_this<State> {
         schedule_tick();
     }
 
-    bool write_frame() {
+    bool write_frame(string_view progress = {}) {
         const auto dimensions = terminal.dimensions();
 
         if (!dimensions) {
@@ -409,7 +409,9 @@ struct TerminalUi::State : enable_shared_from_this<State> {
 
         const size_t columns = size.columns > 0 ? size.columns - 1 : 0;
 
-        if (connection && !connection->workspace_visible()) {
+        if (!progress.empty()) {
+            contents += terminal_text(progress, columns);
+        } else if (connection && !connection->workspace_visible()) {
             contents += connection->render(columns, size.rows);
         } else if (view.render) {
             contents += view.render(size.columns, size.rows);
@@ -563,6 +565,12 @@ void TerminalUi::start() {
 
 void TerminalUi::stop() {
     state->stop();
+}
+
+void TerminalUi::show_progress(string_view message) {
+    if (!state->stopped && !state->writing) {
+        state->write_frame(message);
+    }
 }
 
 void TerminalUi::set_entity_workspace(EntityWorkspaceAccess access) {

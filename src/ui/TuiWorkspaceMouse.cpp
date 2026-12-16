@@ -147,6 +147,7 @@ void TuiWorkspace::mouse(string_view sequence, size_t top_rows) {
         return;
     }
 
+    rendered_frame.clear();
     auto mouse = decode_terminal_mouse(sequence, render_columns, render_rows, top_rows);
 
     if (!mouse) {

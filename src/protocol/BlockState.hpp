@@ -6,6 +6,7 @@
 #include <expected>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,7 +21,15 @@ struct BlockStateIdentity {
 };
 
 struct BlockStateMapping {
-    using States = std::vector<BlockStateIdentity>;
+    using StateIndex = std::vector<std::shared_ptr<const BlockStateIdentity>>;
+
+    struct ReadState {
+        const BlockStateIdentity& operator()(const std::shared_ptr<const BlockStateIdentity>& state) const {
+            return *state;
+        }
+    };
+
+    using States = std::ranges::transform_view<std::ranges::owning_view<StateIndex>, ReadState>;
 
     std::map<std::pair<std::int32_t, std::string>, std::shared_ptr<const States>> releases;
     std::map<std::int32_t, std::shared_ptr<const States>> protocols;

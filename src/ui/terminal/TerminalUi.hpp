@@ -45,6 +45,7 @@ public:
     static bool supported();
     void start();
     void stop();
+    void show_progress(std::string_view message);
 
     void set_entity_workspace(EntityWorkspaceAccess access);
     void set_fingerprint_workspace(FingerprintWorkspaceAccess access);

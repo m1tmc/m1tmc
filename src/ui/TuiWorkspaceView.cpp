@@ -20,12 +20,10 @@ using ftxui::Element;
 using ftxui::flex;
 using ftxui::Render;
 using ftxui::Renderer;
-using ftxui::Screen;
 using ftxui::separator;
 using ftxui::vbox;
 using ftxui::Container::Horizontal;
 using ftxui::Container::Vertical;
-using ftxui::Dimension::Fixed;
 using std::array;
 using std::min;
 using std::size_t;
@@ -458,9 +456,8 @@ Element TuiWorkspace::screen_view() {
 }
 
 string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
-    drawable = false;
-
     if (columns < MINIMUM_TERMINAL_COLUMNS || rows < MINIMUM_WORKSPACE_ROWS) {
+        drawable = false;
         context_menu.close();
         menu_binding.reset();
         cancel_drag();
@@ -472,12 +469,17 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     rows = min(rows, MAXIMUM_TERMINAL_ROWS);
 
     if (top_rows >= rows) {
+        drawable = false;
         cancel_drag();
         file_click.reset();
         return community_messages().text("tui.workspace.resize_the_terminal_to_show_the_workbench");
     }
 
     rows -= top_rows;
+
+    if (drawable && !view_dirty && !rendered_frame.empty() && render_columns == columns && render_rows == rows) {
+        return rendered_frame;
+    }
 
     if (render_columns != columns || render_rows != rows) {
         context_menu.close();
@@ -517,8 +519,16 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
         menu_binding.reset();
     }
 
-    auto screen = Screen::Create(Fixed(static_cast<int>(columns)), Fixed(static_cast<int>(rows)));
-    Render(screen, root->Render());
+    const auto width = static_cast<int>(columns);
+    const auto height = static_cast<int>(rows);
+
+    if (screen && screen->dimx() == width && screen->dimy() == height) {
+        screen->Clear();
+    } else {
+        screen.emplace(width, height);
+    }
+
+    Render(*screen, root->Render());
     list_viewports.remember(displayed.primary, areas.primary, list_context());
     list_viewports.remember(displayed.secondary, areas.secondary, list_context(true));
 
@@ -547,13 +557,13 @@ string TuiWorkspace::render(size_t columns, size_t rows, size_t top_rows) {
     }
 
     drawable = true;
-    auto frame = screen.ToString();
+    rendered_frame = screen->ToString();
 
     if (!clipboard_request.empty()) {
-        frame = std::exchange(clipboard_request, {}) + frame;
+        return std::exchange(clipboard_request, {}) + rendered_frame;
     }
 
-    return frame;
+    return rendered_frame;
 }
 
 std::optional<TuiTextCursor> TuiWorkspace::caret() const {

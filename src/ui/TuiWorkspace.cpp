@@ -207,6 +207,7 @@ void TuiWorkspace::suspend() {
     file_click.reset();
     toolbar_focused = false;
     drawable = false;
+    rendered_frame.clear();
     view_dirty = true;
 }
 

@@ -16,7 +16,10 @@
 #include "ui/workspaces/TuiRepeater.hpp"
 #include "ui/workspaces/TuiScripts.hpp"
 
+#include <ftxui/screen/screen.hpp>
+
 #include <chrono>
+#include <optional>
 
 namespace m1tmc {
 
@@ -186,6 +189,8 @@ private:
     std::size_t render_rows = 0;
     bool view_dirty = true;
     bool drawable = false;
+    std::optional<ftxui::Screen> screen;
+    std::string rendered_frame;
     bool toolbar_focused = false;
 };
 

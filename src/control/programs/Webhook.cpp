@@ -1,5 +1,6 @@
 #include "control/ProgramData.hpp"
 #include "control/ProgramValue.hpp"
+#include "control/programs/DeliveryContext.hpp"
 #include "platform/Files.hpp"
 
 #include <boost/asio.hpp>
@@ -300,11 +301,10 @@ WebhookResponse post_webhook(const WebhookDestination& destination, const string
     }
 
     request += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
-    asio::io_context context;
+    std::optional<asio::io_context> local_context;
+    auto& context = delivery_context ? *delivery_context : local_context.emplace();
     tcp::resolver resolver(context);
-    asio::ssl::context ssl(asio::ssl::context::tls_client);
-    asio::ssl::stream<tcp::socket> stream(context, ssl);
-    auto& socket = stream.next_layer();
+    tcp::socket socket(context);
     string response;
     const auto deadline = std::chrono::steady_clock::now() + 8s;
     boost::system::error_code error;
@@ -385,6 +385,7 @@ WebhookResponse post_webhook(const WebhookDestination& destination, const string
         return exchange(socket);
     }
 
+    asio::ssl::context ssl(asio::ssl::context::tls_client);
     ssl.set_default_verify_paths();
 #if defined(_WIN32) && OPENSSL_VERSION_NUMBER >= 0x30200000L
     auto* roots = SSL_CTX_get_cert_store(ssl.native_handle());
@@ -392,6 +393,7 @@ WebhookResponse post_webhook(const WebhookDestination& destination, const string
         ERR_clear_error();
     }
 #endif
+    asio::ssl::stream<tcp::socket&> stream(socket, ssl);
     stream.set_verify_mode(asio::ssl::verify_peer);
     stream.set_verify_callback(asio::ssl::host_name_verification(endpoint.host));
 
