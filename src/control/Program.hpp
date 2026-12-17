@@ -158,6 +158,7 @@ struct Program {
     std::uint64_t duration_ms = 0;
     std::size_t execution_budget = DEFAULT_SCRIPT_EXECUTION_BUDGET;
     std::map<std::string, std::string> input_types;
+    ProgramInputs input_defaults;
 
     const ProgramRegion* single_region() const {
         return handlers.size() == 1 && handlers.front().region ? &*handlers.front().region : nullptr;
@@ -170,6 +171,7 @@ nlohmann::json program_region_value(const ProgramRegion& region);
 std::expected<void, std::string> check_script_format(std::string_view source, std::string_view extension = {});
 std::expected<Program, std::string> parse_program(std::string_view text);
 std::expected<ProgramInputs, std::string> parse_program_inputs(std::string_view text);
+std::expected<nlohmann::json, std::string> parse_program_default(std::string_view type, std::string_view text);
 bool webhook_expression_allowed(const nlohmann::json& expression);
 bool program_requires_session(const Program& script);
 bool program_inputs_require_session(const ProgramInputs& inputs);

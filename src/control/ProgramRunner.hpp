@@ -136,6 +136,7 @@ struct ProgramSnapshot {
     std::shared_ptr<const ProgramInputs> result_values;
     std::shared_ptr<const ProgramTrace> trace;
     std::shared_ptr<const ProgramShownValues> shown_values;
+    std::shared_ptr<const ProgramOutput> output;
     std::size_t active_source_line = 0;
     std::size_t failure_source_line = 0;
     std::uint64_t lost_observations = 0;

@@ -4,7 +4,45 @@
 
 namespace m1tmc::test::programs {
 
+void test_output_and_defaults() {
+    boost::asio::io_context context;
+    ProgramRunner runner(context, {}, {});
+    const string source = R"(input exact number = 9007199254740993
+input enabled boolean = true
+input settings object = {"limit":2}
+for each item in range(34) limit 34
+    show item
+    show choose(enabled, exact, settings.limit)
+end
+)";
+    const auto parsed = parse_program(source);
+    require(parsed && validate_program_inputs(*parsed, {}) && !validate_program_inputs(*parsed, {{"extra", false}}), "Only declared values can override portable defaults.");
+    require(!parse_program("input n number = true\nshow n") &&
+        !parse_program("input n number = abs(-1)\nshow n") &&
+        !parse_program_default("list", R"([{"kind":"entity_reference"}])") &&
+        !parse_program(R"(input target object = {"kind":"entity_reference"}
+show target)"), "Defaults must be typed portable data.");
+
+    require(runner.run(0, parsed->protocol_version, source).contains("started locally"), "Run locally with defaults.");
+    context.run();
+    const auto state = runner.snapshot();
+    require(state.phase == ProgramPhase::Completed && state.output && state.output->entries.size() == 64 &&
+        state.output->omitted == 4 && state.shown_values->size() == 2, "Retain the last 64 visits separately from per-line values.");
+    for (size_t i = 0; i < 64; i += 2) {
+        const auto& entries = state.output->entries;
+        require(entries[i]->line == 5 && entries[i]->value == i / 2 + 2 && entries[i + 1]->line == 6 &&
+            entries[i + 1]->value.dump() == "9007199254740993", "Repeated Show results preserve evaluation order and exact integers.");
+    }
+
+    context.restart();
+    runner.run(0, parsed->protocol_version, source, nullptr, {}, {{"enabled", false}});
+    context.run();
+    require(runner.snapshot().output->entries.back()->value == 2 &&
+        state.output->entries.back()->value.dump() == "9007199254740993", "One override must preserve other defaults and prior evidence.");
+}
+
 void test_local_execution() {
+    test_output_and_defaults();
     boost::asio::io_context context;
     unsigned network_accesses = 0;
     ProgramRunner runner(

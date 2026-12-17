@@ -176,6 +176,24 @@ end
     session.encrypted = true;
     context.restart();
 
+    const auto listener = runner.run(7, 772, "input offset number = 10\non packet serverbound limit 2\nshow event.payload[1] + offset\nend");
+    require(runner.snapshot().active(), listener);
+    publish(4);
+    context.poll();
+    const auto first = runner.snapshot();
+    require(first.active() && first.output && first.output->entries.size() == 1 && first.output->entries.front()->value == 14,
+        "An active listener exposes each completed Show with its declared default.");
+    if (context.stopped()) {
+        context.restart();
+    }
+    publish(5);
+    context.run_for(150ms);
+    const auto second = runner.snapshot();
+    require(second.phase == ProgramPhase::Completed && second.output && second.output->entries.size() == 2 &&
+        second.output->entries.front() == first.output->entries.front() && second.output->entries.back()->value == 15 &&
+        first.output->entries.size() == 1, "Retain ordered listener output without changing older snapshots.");
+    context.restart();
+
     const auto enabled = runner.run(7, 772, program, nullptr, {}, {{"amount", 2}});
     require(runner.snapshot().active(), enabled);
 

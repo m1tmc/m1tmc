@@ -424,9 +424,12 @@ std::vector<string> TuiScripts::trace_lines(const optional<ProgramSnapshot>& run
         return lines;
     }
 
-    if (run->run_id == submitted_run && run->shown_values) {
-        for (const auto& [line, entry] : *run->shown_values) {
-            lines.push_back("show [" + to_string(line) + "] " + ProgramTrace::bounded_line(entry->display(), 512));
+    if (run->run_id == submitted_run && run->output) {
+        if (run->output->omitted) {
+            lines.push_back(community_messages().text("tui.scripts.earlier_results_omitted", {{"count", to_string(run->output->omitted)}}));
+        }
+        for (const auto& entry : run->output->entries) {
+            lines.push_back("show [" + to_string(entry->line) + "] " + ProgramTrace::bounded_line(entry->display(), 512));
         }
     }
 
@@ -734,6 +737,10 @@ void TuiScripts::run_buffer(bool save_first, const ProgramInputs* supplied) {
         message_error = false;
         message.clear();
 
+        if (!script->input_defaults.empty()) {
+            input = nlohmann::json(script->input_defaults).dump();
+            name_cursor = input.size();
+        }
         for (const auto& [key, type] : script->input_types) {
             message += key + " (" + type + ") ";
         }

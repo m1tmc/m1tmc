@@ -2151,6 +2151,7 @@
         "tui.scripts.enter_save_and_run": "Enter Save and run",
         "tui.scripts.esc_finish": "Esc Finish",
         "tui.scripts.esc_keep_file": "Esc Keep file",
+        "tui.scripts.earlier_results_omitted": "Earlier results omitted {count}",
         "tui.scripts.event_counts": "Events | invoked {invoked} | pending {pending} | skipped {skipped} | dropped {dropped} | lost {lost}",
         "tui.scripts.execution_requires_a_ready_connection_matching_this_script_s": "Execution requires a ready connection matching this script's protocol.",
         "tui.scripts.execution_trace": "Execution trace",

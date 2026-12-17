@@ -275,9 +275,12 @@ void ProxyApplication::report_program() {
 
         if (!view.active()) {
             if (options.program_sessions.empty()) {
-                if (view.shown_values) {
-                    for (const auto& [line, entry] : *view.shown_values) {
-                        cout << "show [" << line << "] " << entry->display() << '\n';
+                if (view.output) {
+                    if (view.output->omitted) {
+                        cout << "Earlier results omitted: " << view.output->omitted << '\n';
+                    }
+                    for (const auto& entry : view.output->entries) {
+                        cout << "show [" << entry->line << "] " << entry->display() << '\n';
                     }
                 }
 

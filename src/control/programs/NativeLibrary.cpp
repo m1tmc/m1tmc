@@ -66,6 +66,7 @@ std::span<const NativeOperation> native_library() {
         {"from_codepoints", NativeCategory::Text, "string", {{"points", "list"}}},
         {"matches", NativeCategory::Text, "boolean", {{"text", "string"}, {"pattern", "string"}}},
 
+        {"choose", NativeCategory::Collections, "auto", {{"condition", "boolean"}, {"when_true", "auto"}, {"when_false", "auto"}}},
         {"inventory_update", NativeCategory::Collections, "object", {{"previous", "object"}, {"packet", "object"}}},
         {"region_summary", NativeCategory::Collections, "object", {{"region", "object"}, {"items", "object"}}},
         {"region_compare", NativeCategory::Collections, "object", {{"reference", "object"}, {"current", "object"}, {"limit", "number"}}},
@@ -244,6 +245,9 @@ json execute(const NativeOperation& operation, json& args, ProgramWork& work) {
         case NativeCategory::Text:
             return text(name, args, work);
         case NativeCategory::Collections:
+            if (name == "choose") {
+                return std::move(args[args[0].get<bool>() ? 1 : 2]);
+            }
             if (name == "inventory_update") {
                 return inventory_update(args[0], args[1], work);
             }

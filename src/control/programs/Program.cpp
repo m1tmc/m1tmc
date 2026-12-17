@@ -426,10 +426,24 @@ public:
                     !program_name(name) ||
                     !placeholder ||
                     inputs.contains(name) ||
-                    inputs.size() >= maximum_variables ||
-                    (tokens >> extra)) {
+                    inputs.size() >= maximum_variables) {
                     return unexpected("input requires a unique name and native type before commands; declare inputs before state and handlers.");
                 }
+
+                if (tokens >> extra) {
+                    string literal;
+                    std::getline(tokens, literal);
+                    if (extra != "=") {
+                        return unexpected("Use = followed by one JSON default for input " + name + ".");
+                    }
+
+                    auto value = parse_program_default(type, literal);
+                    if (!value) {
+                        return unexpected("Input " + name + ". " + value.error());
+                    }
+                    script.input_defaults.emplace(name, std::move(*value));
+                }
+
                 script.input_types.emplace(name, type);
 
                 inputs.emplace(name, *placeholder);
@@ -2072,8 +2086,36 @@ expected<ProgramInputs, string> parse_program_inputs(string_view text) {
     return value.get<ProgramInputs>();
 }
 
+expected<json, string> parse_program_default(string_view type, string_view text) {
+    if (text.size() > MAXIMUM_SCRIPT_INPUT_BYTES) {
+        return unexpected("The default exceeds the input limit.");
+    }
+    auto values = parse_program_inputs("{\"value\":" + string(text) + "}");
+    if (!values || values->size() != 1 || !values->contains("value")) {
+        return unexpected("Enter a single JSON value.");
+    }
+
+    auto& value = values->at("value");
+    if (!program_input_matches(value, type) || !validate_program_native_value(value)) {
+        return unexpected("Enter a valid JSON default of type " + string(type) + ".");
+    }
+
+    const auto live = [](const auto& self, const json& item) -> bool {
+        if (item.is_object() && item.value("kind", json{}) == "entity_reference") {
+            return true;
+        }
+
+        return item.is_structured() && std::ranges::any_of(item, [&](const auto& child) { return self(self, child); });
+    };
+    if (live(live, value)) {
+        return unexpected("Bind live entities when starting the program.");
+    }
+
+    return std::move(value);
+}
+
 std::expected<void, std::string> validate_program_inputs(const Program& script, const ProgramInputs& inputs) {
-    if (inputs.size() != script.input_types.size()) {
+    if (std::ranges::any_of(inputs, [&](const auto& pair) { return !script.input_types.contains(pair.first); })) {
         return std::unexpected("Bind each declared Script input before running; undeclared inputs are not accepted.");
     }
 
@@ -2081,9 +2123,10 @@ std::expected<void, std::string> validate_program_inputs(const Program& script, 
 
     try {
         for (const auto& [name, type] : script.input_types) {
-            const auto value = inputs.find(name);
+            const auto& source = inputs.contains(name) ? inputs : script.input_defaults;
+            const auto value = source.find(name);
 
-            if (value == inputs.end() || !program_input_matches(value->second, type)) {
+            if (value == source.end() || !program_input_matches(value->second, type)) {
                 return std::unexpected("Script input is missing or has the wrong type: " + name);
             }
 

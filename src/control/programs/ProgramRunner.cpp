@@ -158,6 +158,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         failed_writes = 0;
         result_values.reset();
         shown_values.reset();
+        output_history.reset();
         trace = record_values ? std::make_shared<ProgramTrace>() : nullptr;
         input_observer = trace
             ? ProgramInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); })
@@ -416,7 +417,19 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         auto entry = observe_value(*step.input, step.field);
 
         auto values = shown_values ? std::make_shared<ProgramShownValues>(*shown_values) : std::make_shared<ProgramShownValues>();
-        (*values)[step.line] = std::make_shared<const ProgramTraceEntry>(entry);
+        constexpr size_t maximum_outputs = 64;
+        if (!output_history) {
+            output_history = std::make_shared<ProgramOutput>();
+        } else if (output_history.use_count() > 1) {
+            output_history = std::make_shared<ProgramOutput>(*output_history);
+        }
+        if (output_history->entries.size() == maximum_outputs) {
+            output_history->entries.erase(output_history->entries.begin());
+            ++output_history->omitted;
+        }
+
+        output_history->entries.push_back(std::make_shared<const ProgramTraceEntry>(entry));
+        (*values)[step.line] = output_history->entries.back();
         shown_values = std::move(values);
 
         if (trace) {
@@ -2337,6 +2350,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
     std::shared_ptr<ProgramTrace> trace;
     std::shared_ptr<const ProgramShownValues> shown_values;
+    std::shared_ptr<ProgramOutput> output_history;
     ProgramInputObserver input_observer;
     std::shared_ptr<const ProgramInputs> result_values;
 
@@ -2651,7 +2665,14 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
         return checked_inputs.error();
     }
 
-    if (!session && program_inputs_require_session(bound_inputs)) {
+    ProgramInputs resolved;
+    if (!script->input_defaults.empty()) {
+        resolved = bound_inputs;
+        resolved.insert(script->input_defaults.begin(), script->input_defaults.end());
+    }
+    const auto& supplied = script->input_defaults.empty() ? bound_inputs : resolved;
+
+    if (!session && program_inputs_require_session(supplied)) {
         return "Live target inputs require their original Minecraft connection.";
     }
 
@@ -2710,7 +2731,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
             return prepared.error();
         }
 
-        if (const auto budget = State::check_event_budget(script->handlers.front(), *prepared, *event->state, bound_inputs); !budget) {
+        if (const auto budget = State::check_event_budget(script->handlers.front(), *prepared, *event->state, supplied); !budget) {
             return budget.error();
         }
 
@@ -2755,7 +2776,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
     state->recorded = false;
     state->record_values = access.observe_expressions;
 
-    state->start_run(session, event ? *script : std::move(*parsed), event ? event->state : nullptr, std::move(event_input), bound_inputs, start, selected);
+    state->start_run(session, event ? *script : std::move(*parsed), event ? event->state : nullptr, std::move(event_input), supplied, start, selected);
 
     if (state->preparing) {
         return "Preparing program resources. No steps have run.";
@@ -2766,7 +2787,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
 }
 
 expected<void, string> ProgramRunner::validate_recorded(const Program& script) {
-    if (!script.input_types.empty()) {
+    if (script.input_types.size() != script.input_defaults.size()) {
         return unexpected("Offline packet tests cannot supply external inputs. Bind the inputs in a separate run.");
     }
 
@@ -2862,7 +2883,7 @@ expected<void, string> ProgramRunner::run_recorded(string_view source, const Cap
         return unexpected("Offline observations must retain increasing recorded sequence order within each session.");
     }
 
-    if (const auto budget = State::check_event_budget(script->handlers.front(), *packet, *retained); !budget) {
+    if (const auto budget = State::check_event_budget(script->handlers.front(), *packet, *retained, script->input_defaults); !budget) {
         return budget;
     }
 
@@ -2886,7 +2907,7 @@ expected<void, string> ProgramRunner::run_recorded(string_view source, const Cap
 
     const bool selected = supplied_packet_matches(script->handlers.front(), record.context, record.original->identifier, *record.original->payload);
 
-    state->start_run(0, *script, std::move(retained), std::move(*packet), {}, ProgramStart::Immediate, selected);
+    state->start_run(0, *script, std::move(retained), std::move(*packet), script->input_defaults, ProgramStart::Immediate, selected);
 
     return {};
 }
@@ -3028,6 +3049,7 @@ ProgramSnapshot ProgramRunner::snapshot() const {
     result.result_values = state->result_values;
     result.trace = state->trace;
     result.shown_values = state->shown_values;
+    result.output = state->output_history;
     result.message = state->status;
     result.preparing = state->preparing;
     result.listening = state->events && state->active() && state->events->idle && !state->events->pending();
