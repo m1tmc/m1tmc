@@ -87,10 +87,12 @@ std::function<bool(const SessionSnapshot&)> TuiScripts::session_filter() const {
         return {};
     }
 
-    const auto protocol = script->protocol_version;
+    const auto matches = [protocol = script->protocol_version](const SessionSnapshot& candidate) {
+        return candidate.protocol && (protocol ? *candidate.protocol == protocol : is_supported_interception_protocol(*candidate.protocol));
+    };
     if (script->handlers.empty()) {
-        return [protocol](const SessionSnapshot& candidate) {
-            return candidate.protocol == protocol &&
+        return [matches](const SessionSnapshot& candidate) {
+            return matches(candidate) &&
                 candidate.state == ProtocolState::Play &&
                 candidate.inspecting &&
                 candidate.ready &&
@@ -100,8 +102,8 @@ std::function<bool(const SessionSnapshot&)> TuiScripts::session_filter() const {
 
     const auto state = script->handlers.front().state;
     const bool observing = program_accepts_observation_session(*script);
-    return [protocol, state, observing](const SessionSnapshot& candidate) {
-        return candidate.protocol == protocol &&
+    return [matches, state, observing](const SessionSnapshot& candidate) {
+        return matches(candidate) &&
             candidate.state == state &&
             (candidate.can_run_packet_handler() || (observing && candidate.can_observe_entities()));
     };

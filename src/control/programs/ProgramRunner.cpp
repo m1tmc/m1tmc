@@ -2627,6 +2627,9 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
             return checked.error();
         }
         parsed = std::move(*checked);
+        if (!parsed->protocol_version) {
+            parsed->protocol_version = protocol_version;
+        }
         script = &*parsed;
     }
 
@@ -2808,10 +2811,13 @@ expected<void, string> ProgramRunner::run_recorded(string_view source, const Cap
             return unexpected(checked.error());
         }
         parsed = std::move(*checked);
+        if (!parsed->protocol_version) {
+            parsed->protocol_version = record.context.protocol_version;
+        }
         script = &*parsed;
     }
 
-    if (script->protocol_version != record.context.protocol_version) {
+    if (!is_supported_interception_protocol(record.context.protocol_version) || script->protocol_version != record.context.protocol_version) {
         return unexpected("Offline replay requires a Packet event workflow with the recorded protocol version.");
     }
 

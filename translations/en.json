@@ -271,6 +271,14 @@
         "cli.script_run_help": "Run a local script. Supply execution inputs as a JSON object.\nUse --allow-outputs to grant access to specific datasets and destinations.\n",
         "cli.script_run_usage": "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\n",
         "cli.script_usage": "Usage: m1tmc script-check <file.m1t>\n",
+        "cli.script_local": {
+            "one": "Valid local script with {steps} step. Values are checked at runtime. Nothing ran.\n",
+            "other": "Valid local script with {steps} steps. Values are checked at runtime. Nothing ran.\n"
+        },
+        "cli.script_portable": {
+            "one": "Valid observation script for any supported protocol with {steps} step. Available fields depend on the release. Nothing ran.\n",
+            "other": "Valid observation script for any supported protocol with {steps} steps. Available fields depend on the release. Nothing ran.\n"
+        },
         "cli.script_valid": {
             "one": "Valid script for protocol {protocol} with {steps} step.\nSend or replacement steps: {sends}. Maximum wait including send spacing: {duration} ms.\nValues are checked at runtime. Nothing sent.\n",
             "other": "Valid script for protocol {protocol} with {steps} steps.\nSend or replacement steps: {sends}. Maximum wait including send spacing: {duration} ms.\nValues are checked at runtime. Nothing sent.\n"

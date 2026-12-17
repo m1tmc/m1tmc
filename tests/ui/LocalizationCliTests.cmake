@@ -92,6 +92,9 @@ check_cli(en 0 "Usage: m1tmc script-check <file.m1t>\nCheck the script without r
 check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\nRun a local script. Supply execution inputs as a JSON object.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
 check_cli(en 0 "Valid script for protocol 772 with 1 step.\nSend or replacement steps: 1. Maximum wait including send spacing: 100 ms.\nValues are checked at runtime. Nothing sent.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 
+file(WRITE "${TEST_DIRECTORY}/local.m1t" "show 1\n")
+check_cli(en 0 "Valid local script with 1 step. Values are checked at runtime. Nothing ran.\n" "" script-check "${TEST_DIRECTORY}/local.m1t")
+
 file(WRITE "${TEST_DIRECTORY}/settings.json" [=[
 {"schema_version":1,"kind":"m1tmc_campaign_settings","recipe":"field slotId 0,1","options":{"first_case":1,"last_case":2,"delay_ms":250,"write_timeout_ms":7500,"response_ms":500}}
 ]=])

@@ -384,7 +384,7 @@ EntityRecord* EntityTracker::create(int32_t id, const PlayPacketEvent& event) {
         }
 
         if (spatial) {
-            spatial->changes.push_back({oldest->second.id, oldest->second.generation, oldest->second.local_player, {}});
+            spatial->changes.push_back({oldest->second.id, oldest->second.generation, oldest->second.local_player, {}, false, oldest->second.type_name, true});
 
             if (is_open(oldest->second.state)) {
                 spatial->activity.push_back({
@@ -463,7 +463,9 @@ void EntityTracker::append(EntityRecord& entity, const PlayPacketEvent& event, s
                 entity.generation,
                 entity.local_player,
                 open && valid_position ? entity.position : std::nullopt,
-                entity.state == EntityState::Spawned
+                entity.state == EntityState::Spawned,
+                entity.type_name,
+                !open
             });
         }
     }

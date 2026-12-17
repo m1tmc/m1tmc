@@ -211,8 +211,13 @@ void ProgramEvents::observe_positions(const PlayPacketEvent& event) {
                 {"dimension", batch.dimension},
                 {"localPlayer", entity.local_player},
                 {"lifetimeKnown", lifetime},
-                {"positionKnown", anchored}
+                {"positionKnown", anchored},
+                {"trackingEnded", entity.tracking_ended}
             };
+
+            if (entity.type_name && !entity.type_name->empty()) {
+                item->snapshot["typeName"] = *entity.type_name;
+            }
 
             if (anchored) {
                 item->snapshot["x"] = point->x;

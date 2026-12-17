@@ -371,7 +371,13 @@ public:
                 string extra;
 
                 if (!(fields >> version) || (fields >> extra)) {
-                    return unexpected("Line " + to_string(source.number) + ": Use protocol <number>.");
+                    return unexpected("Line " + to_string(source.number) + ": Use protocol <number> or protocol any.");
+                }
+
+                if (version == "any") {
+                    script.protocol_version = 0;
+                    protocol_declared = true;
+                    continue;
                 }
 
                 const auto parsed = std::from_chars(version.data(), version.data() + version.size(), script.protocol_version);
@@ -379,7 +385,7 @@ public:
                 if (parsed.ec != std::errc{} ||
                     parsed.ptr != version.data() + version.size() ||
                     !is_supported_interception_protocol(script.protocol_version)) {
-                    return unexpected("Line " + to_string(source.number) + ": Protocol must select a bundled supported version.");
+                    return unexpected("Line " + to_string(source.number) + ": Choose a supported protocol number or any for portable observations.");
                 }
 
                 protocol_declared = true;
@@ -1931,6 +1937,23 @@ expected<Program, string> parse_program(string_view text) {
     ScriptParser parser;
     try {
         auto script = parser.parse(*lines);
+
+        if (script && !script->protocol_version) {
+            const bool fixed_packet = std::ranges::any_of(script->handlers, [](const auto& handler) {
+                return handler.identifier.has_value();
+            });
+            const auto* wire_action = find_program_step(*script, [](const auto& step) {
+                return step.action == ProgramAction::Packet ||
+                    step.action == ProgramAction::Send ||
+                    step.action == ProgramAction::Replace ||
+                    step.action == ProgramAction::Await ||
+                    step.action == ProgramAction::NetworkDelay;
+            });
+
+            if (fixed_packet || wire_action || !program_requires_session(*script)) {
+                return unexpected("Use protocol any for observations without fixed packet IDs, packet commands or network delay.");
+            }
+        }
 
         if (script && !script->webhooks.empty()) {
             if (const auto result = validate_webhook_values(script->steps); !result) {

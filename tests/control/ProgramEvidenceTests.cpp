@@ -139,6 +139,51 @@ void test_failed_condition() {
     );
 }
 
+void test_portable_observations() {
+    const std::string source = "protocol any\non packet clientbound\n    show [event.protocolVersion, event.fields.health]\nend\n";
+    for (const auto* body : {
+        "on packet clientbound id 0\nshow 1\nend",
+        "on packet clientbound\nawait c2s 0 100\nend",
+        "on packet clientbound\nnetwork-delay c2s = 100\nend",
+        "on packet clientbound\nsend c2s 0 -\nend",
+        "show 1"
+    }) {
+        require(!m1tmc::parse_program(std::string("protocol any\n") + body), "Portable observation mode must exclude fixed selectors, traffic commands and local programs.");
+    }
+
+    boost::asio::io_context context;
+    ProgramRunner runner(context, {}, {});
+    m1tmc::PlayPacketEventSource events;
+
+    std::size_t releases = 0;
+    for (const auto& protocol : m1tmc::supported_protocols()) {
+        releases += protocol.minecraft_releases.size();
+        require(!protocol.minecraft_releases.empty() && m1tmc::supports_observed_world(protocol.version) &&
+            m1tmc::supports_observed_viewpoints(protocol.version), "Check the actual observation capabilities of every release family.");
+        const auto names = protocol.clientbound_play_names;
+        for (const auto* name : {"position", "map_chunk", "respawn", "block_change", "keep_alive"}) {
+            require(std::ranges::find(names, name) != names.end(), "Missing shared observation name " + std::string(name));
+        }
+        const auto health = std::ranges::find(names, "update_health");
+        require(health != names.end(), "Each supported protocol must identify the local health update.");
+        const auto identifier = static_cast<std::int32_t>(health - names.begin());
+        std::vector<std::byte> payload(protocol.version < 47 ? 10 : 9);
+        payload.front() = std::byte{0x41};
+        auto event = events.make_received_event({identifier, payload}, {protocol.version, m1tmc::ProtocolState::Play, PacketDirection::ServerToClient});
+        const auto record = m1tmc::parse_capture_record(m1tmc::serialize_play_packet_event_json(event, m1tmc::CapturePayloadMode::Full));
+        require(record.has_value(), "Expected an original packet for each protocol.");
+        const auto accepted = runner.run_recorded(source, *record, std::make_shared<m1tmc::ProgramEventState>());
+        require(accepted.has_value(), accepted ? "" : accepted.error());
+        context.restart();
+        context.run();
+        const auto result = runner.snapshot();
+        require(result.phase == ProgramPhase::Completed && result.protocol == protocol.version &&
+            result.shown_values && result.shown_values->at(3)->value == nlohmann::json::array({protocol.version, 8}),
+            "A portable recording must use its actual protocol and decoded fields.");
+    }
+    require(releases == 84 && m1tmc::supported_protocols().size() == 52, "Cover each release and its selected protocol.");
+}
+
 void test_recorded_inputs() {
     using m1tmc::ProgramEventState;
     using m1tmc::ProtocolState;
@@ -769,6 +814,7 @@ int main() {
         test_branch_stop(false);
         test_branch_stop(true);
         test_failed_condition();
+        test_portable_observations();
         test_recorded_inputs();
         test_recorded_values();
         test_show_any();

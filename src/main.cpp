@@ -129,6 +129,17 @@ int check_script(span<const string_view> arguments) {
         return 1;
     }
 
+    if (!program_requires_session(*script) || !script->protocol_version) {
+        const auto steps = script->steps.size();
+        const auto values = std::to_string(steps);
+        if (!script->protocol_version) {
+            cout << community_messages().text("cli.script_portable", {{"steps", values}}, steps);
+        } else {
+            cout << community_messages().text("cli.script_local", {{"steps", values}}, steps);
+        }
+        return 0;
+    }
+
     cout << community_messages().text("cli.script_valid", {
         {"protocol", std::to_string(script->protocol_version)},
         {"steps", std::to_string(script->steps.size())},
