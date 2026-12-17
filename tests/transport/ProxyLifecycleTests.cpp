@@ -402,6 +402,7 @@ void test_disconnect_has_absolute_deadline() {
     Fixture fixture(ProxyMode::AgentIntercept, {}, 772, timeouts);
     constexpr int compression_threshold = 128 * 1024;
     fixture.enter_play(compression_threshold);
+    fixture.peer.set_option(tcp::socket::receive_buffer_size(128 * 1024));
 
     fixture.server.set_packet_observer([&](uint64_t, const PlayPacketEvent& event) {
         if (event.delivery) {
