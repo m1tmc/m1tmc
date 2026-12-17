@@ -132,6 +132,7 @@ void ProxyApplication::run_program(std::span<const std::string_view> recordings)
                 return step.action == ProgramAction::Send ||
                     step.action == ProgramAction::Replace ||
                     step.action == ProgramAction::NetworkDelay ||
+                    step.action == ProgramAction::Minecraft ||
                     program_step_reads_live_state(step);
             });
 

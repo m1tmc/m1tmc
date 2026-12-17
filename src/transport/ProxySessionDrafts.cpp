@@ -139,9 +139,19 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         return unexpected(frame.error());
     }
 
+    optional<MinecraftInterface> previous;
+    if (direction == PacketDirection::ServerToClient) {
+        previous = minecraft;
+        std::vector<std::byte> prefix;
+        observe_interface(context, packet.identifier, packet.payload, prefix);
+        frame->insert(frame->begin(), prefix.begin(), prefix.end());
+    }
     auto& destination = outbound(direction);
 
     if (!destination.queue.can_push(frame->size())) {
+        if (previous) {
+            minecraft = std::move(*previous);
+        }
         return unexpected("Cannot send a custom packet. The output queue is full.");
     }
 

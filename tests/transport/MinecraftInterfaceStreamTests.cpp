@@ -1,0 +1,170 @@
+#include "ProxyTestSupport.hpp"
+#include "codec/Hex.hpp"
+#include "control/ProgramRunner.hpp"
+
+namespace {
+
+using namespace m1tmc;
+using namespace test::proxy;
+using test::require;
+using nlohmann::json;
+
+MinecraftPacket create_bar(Fixture& fixture, const SessionSnapshot& session, std::uint64_t owner, const ExecutionPermission& grant) {
+    MinecraftPacket created{};
+    fixture.server.set_packet_observer([&](auto, const PlayPacketEvent& event) {
+        if (event.injected && !event.delivery) {
+            created = {event.original.identifier, event.original.payload};
+        }
+    });
+    const auto bar = fixture.server.update_interface(session, {owner, "boss_bar", {{"id", "course"}, {"text", "Checkpoint"}, {"progress", 0.5}}, grant});
+    require(bar && bar->sequences.size() == 1, "Create a local boss bar.");
+    require(created.identifier == test::play_packet_identifier(*session.protocol, S2C, "boss_bar") &&
+        created.payload.size() > 17 && created.payload[16] == std::byte{0}, "Observe the locally generated boss UUID.");
+    fixture.expect_client(framed(created, COMPRESSION));
+    fixture.server.set_packet_observer({});
+
+    auto remove = created;
+    remove.payload.resize(17);
+    remove.payload[16] = std::byte{1};
+    return remove;
+}
+
+void blocked_writes() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto grant = std::make_shared<std::atomic<bool>>(true);
+    const InterfaceRequest title{1, "title", {{"text", "Hello"}}, grant, 2};
+    const auto rejected = fixture.server.update_interface(session, title);
+    require(!rejected && rejected.error().contains("64 packet"), "Reject the full display before the first frame if it exceeds the remaining budget.");
+    require(fixture.server.update_interface(session, {1, {}, {}, {}})->sequences.empty(), "A rejected batch cannot own a title.");
+
+    const auto id = test::play_packet_identifier(*session.protocol, S2C, "action_bar");
+    const auto message = framed({id, *decode_hex("0a080004746578740002476f00", 13)}, COMPRESSION);
+    const auto clear = framed({id, *decode_hex("0a08000474657874000000", 11)}, COMPRESSION);
+    const InterfaceRequest overlay{1, "action_bar", {{"text", "Go"}}, grant};
+    require(fixture.server.update_interface(session, overlay)->sequences.size() == 1, "Admit the local overlay.");
+    fixture.expect_client(message);
+
+    const auto hold_message = [&] {
+        fixture.server.interception_command(session.number, {InterceptionAction::Arm, S2C, id});
+        fixture.server_packet(message);
+        fixture.until([&] { return fixture.server.interception_snapshot(session.number).held.has_value(); });
+    };
+    const auto drop_message = [&] {
+        const auto held = fixture.server.interception_snapshot(session.number);
+        InterceptionCommand drop{InterceptionAction::Drop};
+        drop.sequence = held.held->sequence;
+        drop.expected_revision = held.edit_revision;
+        fixture.server.interception_command(session.number, drop);
+    };
+
+    hold_message();
+    const auto deferred = fixture.server.update_interface(session, {1, {}, {}, {}});
+    require(deferred && deferred->sequences.empty() && !deferred->notice.empty(), "Defer cancellation while clientbound packets are held.");
+    drop_message();
+    fixture.expect_client(clear);
+    require(fixture.server.update_interface(session, overlay)->sequences.size() == 1, "A dropped server overlay cannot reserve the display.");
+    fixture.expect_client(message);
+
+    const auto remove = create_bar(fixture, session, 1, grant);
+    hold_message();
+    InterfaceRequest completed{1, {}, {}, {}};
+    completed.let_messages_expire = true;
+    const auto cleanup = fixture.server.update_interface(session, completed);
+    require(cleanup && !cleanup->notice.empty(), "Defer bar removal when a short program completes during a hold.");
+    drop_message();
+    fixture.expect_client(framed(remove, COMPRESSION));
+    const auto competing = fixture.server.update_interface(session, {2, "action_bar", {{"text", "Next"}}, grant});
+    require(competing && !competing->notice.empty() && competing->sequences.empty(), "Deferred completion must leave the overlay to expire.");
+
+    hold_message();
+    fixture.server.interception_command(session.number, {InterceptionAction::Disable});
+    fixture.expect_client(message);
+    require(fixture.server.update_interface(session, {1, {}, {}, {}})->sequences.empty(), "A forwarded server overlay must survive local cleanup.");
+    require(!fixture.peer.available() && !fixture.client.available(), "No extra client or server traffic after release.");
+}
+
+void clientbound_writes() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto permission = std::make_shared<std::atomic<bool>>(true);
+    const InterfaceRequest request{123, "action_bar", {{"text", "Go"}}, permission};
+
+    auto stale = session;
+    ++stale.protocol_generation;
+    require(!fixture.server.update_interface(stale, request), "Reject a changed protocol generation.");
+    stale = session;
+    stale.identity = "replacement";
+    require(!fixture.server.update_interface(stale, request), "Reject a different session identity.");
+    permission->store(false);
+    require(!fixture.server.update_interface(session, request), "Reject revoked permission before encryption.");
+
+    ProgramRunner runner(fixture.context, {}, {}, {}, {}, [&](auto) { return std::optional(session); }, {}, {}, {}, {},
+        [&](const SessionSnapshot& target, const InterfaceRequest& command) { return fixture.server.update_interface(target, command); });
+    fixture.server.set_packet_observer(runner.observer());
+    const auto start = runner.run(session.number, *session.protocol, R"(protocol any
+minecraft action_bar {text: "Go"}
+minecraft action_bar {text: "Go"}
+wait 10000
+)");
+    require(runner.snapshot().active(), start);
+
+    const auto id = test::play_packet_identifier(*session.protocol, S2C, "action_bar");
+    const auto message = framed({id, *decode_hex("0a080004746578740002476f00", 13)}, COMPRESSION);
+    fixture.expect_client(message);
+    fixture.until([&] { return runner.snapshot().written == 1; });
+    require(runner.snapshot().queued == 1 && !runner.snapshot().unconfirmed, "One batch admission must yield one confirmed write.");
+    runner.stop();
+
+    const auto clear = framed({id, *decode_hex("0a08000474657874000000", 11)}, COMPRESSION);
+    fixture.expect_client(clear);
+    fixture.until([&] { return runner.snapshot().written == 2; });
+    require(fixture.peer.available() == 0 && fixture.client.available() == 0, "Cancellation must only clear the selected client once.");
+
+    const auto short_run = runner.run(session.number, *session.protocol, "protocol any\nminecraft action_bar {text: \"Go\"}");
+    require(runner.snapshot().active(), short_run);
+    fixture.expect_client(message);
+    fixture.until([&] { return runner.phase() == ProgramPhase::Completed && runner.snapshot().written == 1; });
+    require(runner.snapshot().queued == 1 && !fixture.client.available(), "Normal completion must leave the overlay to expire in Minecraft.");
+    fixture.server_packet(message);
+    fixture.expect_client(message);
+    require(!fixture.peer.available(), "A short-lived overlay only reaches the client.");
+    fixture.server.set_packet_observer({});
+}
+
+void server_takeover() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto id = test::play_packet_identifier(*session.protocol, S2C, "action_bar");
+    const auto message = framed({id, *decode_hex("0a080004746578740002476f00", 13)}, COMPRESSION);
+    const auto grant = std::make_shared<std::atomic<bool>>(true);
+    const auto shown = fixture.server.update_interface(session, {5, "action_bar", {{"text", "Go"}}, grant});
+    require(shown && shown->sequences.size() == 1, "The cleared area must become available.");
+    fixture.expect_client(message);
+    fixture.server_packet(message);
+    fixture.expect_client(message);
+    const auto cleanup = fixture.server.update_interface(session, {5, {}, {}, {}});
+    require(cleanup && cleanup->sequences.empty(), "The server's overlay must survive the old owner.");
+
+    const auto remove = create_bar(fixture, session, 9, grant);
+    const auto transition = framed({test::play_packet_identifier(*session.protocol, S2C, "start_configuration"), {}}, COMPRESSION);
+    fixture.server_packet(transition);
+    fixture.expect_client(joined(framed(remove, COMPRESSION), transition));
+    fixture.until([&] { return fixture.server.session_snapshots().front().protocol_generation != session.protocol_generation; });
+    require(!fixture.server.update_interface(session, {9, "remove_boss_bar", {{"id", "course"}}, grant}), "The old Play binding must not send into Configuration.");
+    require(fixture.peer.available() == 0, "Interface effects must never reach the upstream peer.");
+}
+
+}
+
+int main() {
+    return m1tmc::test::run([] {
+        clientbound_writes();
+        blocked_writes();
+        server_takeover();
+        return 0;
+    });
+}

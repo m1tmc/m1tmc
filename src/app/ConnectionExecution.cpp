@@ -77,7 +77,11 @@ void ConnectionService::initialize_runners() {
             return entity_snapshot(session, filter, false, 2);
         };
 
-        program_runner = make_unique<ProgramRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay, select_entities);
+        const auto update_interface = [this](const SessionSnapshot& binding, const InterfaceRequest& request) -> expected<InterfaceReceipt, string> {
+            return proxy ? proxy->update_interface(binding, request) : unexpected("Proxy stopped.");
+        };
+
+        program_runner = make_unique<ProgramRunner>(context, send_packet, write_trace, replace_packet, cancel_replacement, read_session, read_entity, read_world, change_network_delay, select_entities, update_interface);
     }
 
     if (!proxy) {

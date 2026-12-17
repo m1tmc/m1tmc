@@ -163,6 +163,40 @@ void test_script_editing_and_run_feedback() {
 
 void test_script_workspace() {
     {
+        const auto directory = m1tmc::test::temporary_directory("m1tmc-script-minecraft-");
+        const string source = "protocol any\nminecraft action_bar {text: \"Ready\"}\nwait 10000\n";
+        std::ofstream(directory / "display.m1t", std::ios::binary) << source;
+        boost::asio::io_context context;
+        SessionSnapshot target{7, ProtocolState::Play, 47, true, true};
+        target.identity = "selected";
+        vector<string> operations;
+        ProgramRunner runner(context, {}, {}, {}, {}, [&](auto) { return std::optional(target); }, {}, {}, {}, {},
+            [&](const SessionSnapshot& session, const InterfaceRequest& command) -> std::expected<InterfaceReceipt, string> {
+                require(session.number == 7 && session.identity == target.identity, "Bind portable interface source to the selected client.");
+                operations.push_back(command.operation);
+                return InterfaceReceipt{};
+            });
+
+        ScriptWorkspaceAccess access;
+        access.directory = directory;
+        access.snapshot = [&] { return runner.snapshot(); };
+        access.run = [&](auto session, string_view program, const ProgramInputs& inputs) {
+            require(program == source, "Preserve portable Minecraft source.");
+            return runner.run(session, 47, program, nullptr, {}, inputs);
+        };
+        TuiScripts scripts(access);
+        scripts.open(7);
+        scripts.key('\r');
+        require(!runner.snapshot().run_id, "Opening the interface program must be passive.");
+        scripts.key('r');
+        context.poll();
+        require(operations == vector<string>{"action_bar"}, "Run the native interface command from Scripts.");
+        runner.stop();
+        require(operations == vector<string>{"action_bar", ""}, "Retire the TUI display on cancellation.");
+        std::filesystem::remove_all(directory);
+    }
+
+    {
         const auto directory = m1tmc::test::temporary_directory("m1tmc-shared-");
         const string source = "let title = \"星\"\r\nshow title\r\n";
         const auto file = directory / u8"Résumé 世界.m1t";

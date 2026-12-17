@@ -197,6 +197,7 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
                                context.direction == interception.direction();
 
     if (!script_active && !manual_active) {
+        observe_interface(context, event.original.identifier, event.original.payload, output);
         publish_event(std::move(event));
 
         if (connection_closed) {
@@ -239,6 +240,13 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
         return;
     }
 
+    if (context.direction == PacketDirection::ServerToClient && !result.output.empty()) {
+        if (result.step == InterceptionStep::Pass) {
+            observe_interface(context, outgoing.identifier, outgoing.payload, output);
+        } else {
+            observe_released_frames(result.output);
+        }
+    }
     output.insert(output.end(), result.output.begin(), result.output.end());
 
     switch (result.step) {
@@ -296,7 +304,7 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     const bool selective = interception.policy() == InterceptionPolicy::SelectedOnly;
     const bool apply_edit = action == InterceptionRelease::Forward;
     auto replacement = apply_edit ? interception.edited() : std::nullopt;
-    const auto plaintext = apply_edit ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
+    auto plaintext = apply_edit ? interception.forward(sequence, compression_threshold) : interception.release(sequence, drop);
 
     if (!plaintext) {
         return plaintext.error();
@@ -307,6 +315,9 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     vector<byte> encrypted_output;
 
     if (!plaintext->empty()) {
+        if (context.direction == PacketDirection::ServerToClient) {
+            observe_released_frames(*plaintext);
+        }
         const auto release_failed = [&](string message) {
             publish_event(play_event_source.make_interception_event(context, identifier, sequence, "release_failed", frames, bytes));
             close_connection();
@@ -358,6 +369,8 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
             return queued.error();
         }
     }
+
+    flush_interface_cleanup();
 
     if (selective) {
         if (drop) {

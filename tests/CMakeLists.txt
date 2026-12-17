@@ -132,6 +132,8 @@ m1tmc_add_test(draft_sending_tests transport/DraftSendingTests.cpp m1tmc_transpo
 m1tmc_add_test(interception_command_tests transport/InterceptionCommandTests.cpp m1tmc_transport)
 m1tmc_add_test(packet_injection_tests transport/PacketInjectionTests.cpp m1tmc_transport)
 
+m1tmc_add_test(minecraft_interface_stream_tests transport/MinecraftInterfaceStreamTests.cpp m1tmc_transport)
+set_tests_properties(minecraft_interface_stream_tests PROPERTIES TIMEOUT 30 LABELS sockets)
 m1tmc_add_test(network_delay_tests transport/NetworkDelayTests.cpp m1tmc_transport)
 set_tests_properties(network_delay_tests PROPERTIES TIMEOUT 30 LABELS sockets SKIP_RETURN_CODE 77)
 add_test(NAME network_delay_scheduler_tests COMMAND m1tmc_network_delay_tests --no-sockets)
@@ -232,6 +234,7 @@ endif()
 m1tmc_add_test(player_latency_tests control/PlayerLatencyTests.cpp m1tmc_workbench)
 
 m1tmc_add_test(program_operation_tests control/ProgramOperationTests.cpp m1tmc_workbench SQLite::SQLite3)
+m1tmc_add_test(minecraft_interface_tests control/MinecraftInterfaceTests.cpp m1tmc_workbench)
 m1tmc_add_test(program_tests control/ProgramTests.cpp m1tmc_workbench)
 if(TARGET m1tmc_program_tests)
     target_sources(m1tmc_program_tests PRIVATE

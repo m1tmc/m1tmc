@@ -61,7 +61,7 @@ expected<vector<ProgramSourceLine>, string> read_program_source(string_view text
 
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
 
-        if (braces || line.starts_with("insert ") || line.starts_with("webhook ") || line.starts_with("show ") || line.starts_with("return ") || line.starts_with("call ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
+        if (braces || line.starts_with("minecraft ") || line.starts_with("insert ") || line.starts_with("webhook ") || line.starts_with("show ") || line.starts_with("return ") || line.starts_with("call ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
             bool quoted = false;
             bool escaped = false;
 

@@ -165,6 +165,7 @@ void ProxySession::handle_write_completion(PacketDirection direction, const shar
     }
 
     start_write(direction);
+    flush_interface_cleanup();
     finish_disconnect();
 }
 

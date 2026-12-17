@@ -63,7 +63,8 @@ enum class ProgramAction {
     Webhook,
     Call,
     Return,
-    Show
+    Show,
+    Minecraft
 };
 
 struct TemporalDefinition {

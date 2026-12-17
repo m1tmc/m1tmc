@@ -5,6 +5,7 @@
 #include "agent/AgentKeyStore.hpp"
 #include "codec/MinecraftFrameDecoder.hpp"
 #include "control/DraftWorkspace.hpp"
+#include "control/MinecraftInterface.hpp"
 #include "control/InterceptionWorkspace.hpp"
 #include "control/PacketVariationWorkspace.hpp"
 #include "control/PacketDraftStore.hpp"
@@ -36,6 +37,7 @@
 #include <deque>
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -72,6 +74,7 @@ public:
     EntityHistorySnapshot entity_history_snapshot(std::int32_t id, std::uint64_t generation = 0) const;
 
     bool can_inject() const;
+    std::expected<InterfaceReceipt, std::string> update_interface(const InterfaceRequest& request);
     DraftWorkspaceSnapshot draft_snapshot() const;
     std::expected<std::uint64_t, std::string> create_draft(const PacketHistoryEntry& entry);
     std::expected<void, std::string> change_draft(const DraftCommand& command);
@@ -211,6 +214,12 @@ private:
     std::shared_ptr<PacketObserver> packet_observer;
     std::shared_ptr<FingerprintCollector> fingerprint_collector;
     std::uint64_t fingerprint_session = 0;
+
+    MinecraftInterface minecraft;
+    std::map<std::uint64_t, bool> pending_interface_cleanup;
+    void flush_interface_cleanup();
+    void observe_interface(const PacketContext& context, std::int32_t identifier, std::span<const std::byte> payload, std::vector<std::byte>& output);
+    void observe_released_frames(std::vector<std::byte>& frames);
 
     PacketInterception interception;
     std::optional<PlayPacketInterception> last_interception_decision;

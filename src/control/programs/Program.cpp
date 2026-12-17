@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "control/Program.hpp"
+#include "control/MinecraftInterface.hpp"
 
 #include "control/ProgramFlow.hpp"
 #include "control/ProgramExpression.hpp"
@@ -537,9 +538,10 @@ public:
                         step.action == ProgramAction::Send ||
                         step.action == ProgramAction::Await ||
                         step.action == ProgramAction::NetworkDelay ||
+                        step.action == ProgramAction::Minecraft ||
                         program_step_reads_live_state(step);
                 })) {
-                throw std::invalid_argument("Live entity reads, packet templates, sends, packet waits and network delay require Play.");
+                throw std::invalid_argument("Minecraft interface changes, live entity reads, packet templates, sends, packet waits and network delay require Play.");
             }
 
             if (find_program_step(script, [](const auto& step) { return step.action == ProgramAction::Replace; })) {
@@ -1325,6 +1327,32 @@ private:
             return {};
         }
 
+        if (action == "minecraft") {
+            std::istringstream tokens(argument);
+            tokens >> step.name;
+            if (std::ranges::find(minecraft_operations, step.name) == std::end(minecraft_operations)) {
+                return unexpected("Choose sidebar, boss_bar, action_bar, title or a matching remove or clear operation.");
+            }
+
+            step.action = ProgramAction::Minecraft;
+            std::string options;
+            std::getline(tokens >> std::ws, options);
+            if (step.name.starts_with("clear_") || step.name == "remove_sidebar") {
+                if (!options.empty()) {
+                    return unexpected("This Minecraft operation takes no options.");
+                }
+            } else {
+                step.input = expression(options, "object");
+                if (step.input->contains("object")) {
+                    if (auto valid = validate_minecraft_options(step.name, step.input->at("object")); !valid) {
+                        return unexpected(valid.error());
+                    }
+                }
+            }
+            ++script.sends;
+            return {};
+        }
+
         if (action == "show") {
             step.action = ProgramAction::Show;
             auto [type, value] = observation(argument);
@@ -1965,7 +1993,7 @@ expected<Program, string> parse_program(string_view text) {
             });
 
             if (fixed_packet || wire_action || !program_requires_session(*script)) {
-                return unexpected("Use protocol any for observations without fixed packet IDs, packet commands or network delay.");
+                return unexpected("Use protocol any for observations or Minecraft displays without fixed packet IDs, packet commands or network delay.");
             }
         }
 
@@ -2055,6 +2083,7 @@ bool program_requires_session(const Program& script) {
             step.action == ProgramAction::Await ||
             step.action == ProgramAction::Capture ||
             step.action == ProgramAction::CapturePacket ||
+            step.action == ProgramAction::Minecraft ||
             step.action == ProgramAction::NetworkDelay;
     }) != nullptr;
 }

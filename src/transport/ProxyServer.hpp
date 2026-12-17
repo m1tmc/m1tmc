@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "control/MinecraftInterface.hpp"
+
 #include "agent/AgentKeyStore.hpp"
 #include "control/DraftWorkspace.hpp"
 #include "control/EntityAliases.hpp"
@@ -89,6 +91,7 @@ public:
     void disarm_interception_rule(const SessionSnapshot& binding, std::uint64_t id);
     std::vector<PacketReplacementSnapshot> interception_rules(std::uint64_t number);
 
+    std::expected<InterfaceReceipt, std::string> update_interface(const SessionSnapshot& binding, const InterfaceRequest& request);
     std::expected<void, std::string> set_network_delay(const SessionSnapshot& binding, std::optional<std::uint64_t> c2s, std::optional<std::uint64_t> s2c, std::function<bool()> valid);
 
 private:

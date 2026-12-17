@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <set>
 
 namespace m1tmc {
 
@@ -114,7 +115,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         return callers.empty() ? frame.next_step : callers.front().next_step;
     }
 
-    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay, Entities entities)
+    State(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay, Entities entities, Interface minecraft)
         : timer(context),
           event_timer(context),
           send(std::move(send)),
@@ -125,7 +126,8 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
           read_entity(std::move(entity)),
           read_world(std::move(world)),
           network_delay(std::move(network_delay)),
-          select_entities(std::move(entities)) {}
+          select_entities(std::move(entities)),
+          minecraft(std::move(minecraft)) {}
 
     bool active() const {
         return phase == Phase::Running || phase == Phase::AwaitingPacket || phase == Phase::AwaitingReplacement;
@@ -204,6 +206,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         frame.next_step = supplied_event && event_state->values ? script.handlers.front().begin : 0;
         executed_steps = 0;
+        invocation_packets = 0;
         work = {};
         failure_line = 0;
         source_step = 0;
@@ -227,6 +230,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         deliveries.clear();
         write_error.clear();
         ++run_id;
+        interface_notices.clear();
 
         phase = Phase::Running;
         ++generation;
@@ -264,6 +268,17 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         preparing = false;
         phase = terminal;
+        if (interface_owner) {
+            const auto owner = std::exchange(interface_owner, 0);
+            InterfaceRequest release{owner, {}, {}, {}};
+            release.let_messages_expire = terminal == Phase::Completed;
+            const auto result = minecraft(*binding, release);
+            if (result) {
+                track_interface(*result);
+            } else {
+                write_error = result.error();
+            }
+        }
 
         if (events) {
             event_timer.cancel();
@@ -546,6 +561,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
                 resume_caller(step, std::move(*value));
                 return;
             }
+            case ProgramAction::Minecraft:
+                update_interface(step);
+                return;
             case ProgramAction::Show:
                 show(step);
                 return;
@@ -1775,6 +1793,54 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         schedule(0);
     }
 
+    void track_interface(const InterfaceReceipt& receipt) {
+        queued += receipt.sequences.size();
+        invocation_packets += receipt.sequences.size();
+        for (const auto sequence : receipt.sequences) {
+            deliveries.emplace(sequence, std::nullopt);
+        }
+
+        if (!receipt.notice.empty() && interface_notices.insert(receipt.notice).second) {
+            emit(receipt.notice);
+        }
+    }
+
+    void update_interface(const ProgramStep& step) {
+        nlohmann::json options = nlohmann::json::object();
+        if (step.input) {
+            auto value = evaluate_input(*step.input);
+            if (!value) {
+                fail(step, value.error());
+                return;
+            }
+            options = std::move(*value);
+        }
+
+        if (!interface_owner) {
+            static std::atomic<uint64_t> next_owner{1};
+            interface_owner = next_owner++;
+        }
+        if (!permission) {
+            permission = std::make_shared<std::atomic<bool>>(true);
+        }
+
+        const auto available = 64 - std::max(invocation_packets, deliveries.size());
+        const auto submitting = generation;
+        const auto result = minecraft(*binding, {interface_owner, step.name, std::move(options), permission, available});
+        if (generation != submitting || phase != Phase::Running) {
+            return;
+        }
+        if (!result) {
+            fail(step, result.error());
+            return;
+        }
+
+        track_interface(*result);
+        if (generation == submitting && phase == Phase::Running) {
+            schedule(0);
+        }
+    }
+
     void send_packet(const ProgramStep& step) {
         MinecraftPacket packet = step.packet;
         PacketDirection direction = step.direction;
@@ -1785,7 +1851,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             direction = target.direction;
         }
 
-        if (events && deliveries.size() >= 64) {
+        if (invocation_packets >= 64 || (events && deliveries.size() >= 64)) {
             fail(step, "Waiting for confirmation of 64 earlier sends. No additional packet was queued.");
             return;
         }
@@ -1804,6 +1870,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         ++queued;
+        ++invocation_packets;
         deliveries.emplace(*result, std::nullopt);
 
         if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.")) {
@@ -2037,6 +2104,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         const auto& handler = script.handlers[item->index];
         current_line = handler_line = handler.line;
         executed_steps = 0;
+        invocation_packets = 0;
         work = {};
         source_step = 0;
         step_states.assign(script.steps.size(), ProgramStepState::Pending);
@@ -2332,6 +2400,10 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     World read_world;
     NetworkDelay network_delay;
     Entities select_entities;
+    Interface minecraft;
+    uint64_t interface_owner = 0;
+    size_t invocation_packets = 0;
+    std::set<string> interface_notices;
     FunctionFrame frame;
     std::vector<FunctionFrame> callers;
     std::optional<ProgramEvents::Pending> pending_event;
@@ -2598,8 +2670,8 @@ expected<nlohmann::json, string> ProgramRunner::State::prepare_event_input(const
     return packet;
 }
 
-ProgramRunner::ProgramRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay, Entities entities)
-    : state(std::make_shared<State>(context, std::move(send), std::move(output), std::move(replace), std::move(cancel), std::move(session), std::move(entity), std::move(world), std::move(network_delay), std::move(entities))) {
+ProgramRunner::ProgramRunner(io_context& context, Send send, std::function<void(string)> output, Replace replace, CancelReplacement cancel, Session session, Entity entity, World world, NetworkDelay network_delay, Entities entities, Interface minecraft)
+    : state(std::make_shared<State>(context, std::move(send), std::move(output), std::move(replace), std::move(cancel), std::move(session), std::move(entity), std::move(world), std::move(network_delay), std::move(entities), std::move(minecraft))) {
 }
 
 ProgramRunner::~ProgramRunner() {
@@ -2659,6 +2731,11 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
         return "This workflow reads live state or uses packet operations. Choose a compatible Minecraft connection.";
     }
 
+    const bool uses_interface = find_program_step(*script, [](const auto& step) { return step.action == ProgramAction::Minecraft; }) != nullptr;
+    if (uses_interface && !state->minecraft) {
+        return "Choose a live Minecraft connection that supports client interface updates.";
+    }
+
     const auto checked_inputs = validate_program_inputs(*script, bound_inputs);
 
     if (!checked_inputs) {
@@ -2702,6 +2779,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
         if (!binding ||
             binding->number != session ||
             binding->protocol != protocol_version ||
+            (uses_interface && (!binding->ready || !binding->encrypted || !binding->inspecting || binding->identity.empty())) ||
             (event ? !event->eligible_session(*binding) :
                 !script->handlers.empty() ? binding->state != script->handlers.front().state ||
                     (!binding->can_run_packet_handler() && !(binding->can_observe_entities() && program_accepts_observation_session(*script))) :

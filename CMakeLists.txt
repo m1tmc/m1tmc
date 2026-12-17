@@ -184,6 +184,7 @@ add_library(m1tmc_core STATIC
     src/protocol/LocalEntityReference.cpp
     src/protocol/LocalGeometry.cpp
     src/protocol/MinecraftPacketDecoder.cpp
+    src/protocol/InterfacePackets.cpp
     src/protocol/MinecraftPacketEncoder.cpp
     src/protocol/NbtDocument.cpp
     src/protocol/PacketCatalog.cpp
@@ -291,6 +292,8 @@ add_library(m1tmc_workbench STATIC
     src/capture/PlayPacketCaptureWriter.cpp
     src/control/EntityAliases.cpp
     src/control/PacketInjection.cpp
+    src/control/MinecraftInterface.cpp
+    src/control/MinecraftOptions.cpp
     src/control/ProxyConnection.cpp
     src/control/testing/PacketTestRun.cpp
     src/control/testing/PacketTestRunAnalysis.cpp
@@ -355,6 +358,7 @@ add_library(m1tmc_transport STATIC
     src/transport/ProxySessionRelay.cpp
     src/transport/ProxySessionReplacements.cpp
     src/transport/ProxySessionWrites.cpp
+    src/transport/ProxySessionInterface.cpp
 )
 target_link_libraries(m1tmc_transport PUBLIC m1tmc_agent m1tmc_workbench)
 

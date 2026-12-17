@@ -1,0 +1,54 @@
+#pragma once
+
+#include "protocol/MinecraftPacket.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
+#include <array>
+#include <string>
+#include <string_view>
+
+namespace m1tmc {
+
+inline constexpr std::string_view minecraft_colors[]{
+    "black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
+    "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white"
+};
+
+inline constexpr std::string_view boss_colors[]{"pink", "blue", "red", "green", "yellow", "purple", "white"};
+inline constexpr std::string_view boss_styles[]{"solid", "notched_6", "notched_10", "notched_12", "notched_20"};
+
+class InterfacePackets {
+public:
+    static constexpr int titles = 47;
+    static constexpr int boss_bars = 107;
+    static constexpr int title_overlay = 315;
+    static constexpr int binary_components = 765;
+
+    using Timing = std::array<std::int32_t, 3>;
+
+    explicit InterfacePackets(std::int32_t protocol) : protocol(protocol) {}
+
+    void sidebar(std::string_view id, const nlohmann::json& previous, const nlohmann::json& next);
+    void boss_bar(std::string_view uuid, const nlohmann::json& previous, const nlohmann::json& next);
+    void action_bar(const nlohmann::json& text);
+    void title(const nlohmann::json& options);
+    void title_time(const Timing& ticks);
+    void clear_title();
+
+    std::vector<MinecraftPacket> packets;
+    bool shortened = false;
+
+private:
+    void packet(std::string_view name);
+    void integer(std::int32_t value);
+    void string(std::string_view value);
+    void component(const nlohmann::json& value);
+    void objective(std::string_view id, int mode, const nlohmann::json& title);
+    std::string legacy_entry(const nlohmann::json& line, std::size_t index);
+    void title_packet(std::string_view name, int action);
+
+    std::int32_t protocol;
+};
+
+}

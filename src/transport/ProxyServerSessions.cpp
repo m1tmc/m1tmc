@@ -272,6 +272,15 @@ vector<PacketReplacementSnapshot> ProxyServer::interception_rules(uint64_t numbe
     return result;
 }
 
+std::expected<InterfaceReceipt, string> ProxyServer::update_interface(const SessionSnapshot& binding, const InterfaceRequest& request) {
+    const auto session = active_session(binding);
+    if (!session) {
+        return unexpected("The Minecraft connection or protocol generation changed.");
+    }
+
+    return session->update_interface(request);
+}
+
 std::expected<void, string> ProxyServer::set_network_delay(const SessionSnapshot& binding, optional<uint64_t> c2s, optional<uint64_t> s2c, std::function<bool()> valid) {
     const auto session = active_session(binding);
 
