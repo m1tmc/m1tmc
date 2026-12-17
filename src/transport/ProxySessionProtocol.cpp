@@ -324,6 +324,13 @@ void ProxySession::inspect_configuration_frame(const MinecraftFrame& frame, Pack
         return;
     }
 
+    if (from_server && context.protocol_version >= 775) {
+        const auto* definition = get_protocol_definition(context.protocol_version);
+        if (definition && definition->entity_metadata.configuration_registry_data == packet->identifier) {
+            minecraft.observe_clocks(packet->payload);
+        }
+    }
+
     const bool finish = get_finish_configuration_identifier(context) == packet->identifier;
     auto event = play_event_source.make_received_event(std::move(*packet), context);
     const bool out_of_order = finish && (from_server ? finish_configuration_received : !finish_configuration_received);

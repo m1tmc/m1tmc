@@ -65,6 +65,13 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
     string notice;
     const auto skip = [](string reason) { return InterfaceUpdate{{}, std::move(reason)}; };
     try {
+        if (release || operation == "restore_weather" || operation == "restore_time") {
+            restore(output, owner, operation);
+        } else if (operation == "play_sound" || operation == "stop_sound" || operation == "particles" ||
+            operation == "set_time" || operation == "set_weather") {
+            notice = effect(output, protocol, request, now);
+        }
+
         if (operation == "sidebar") {
             if (!server_sidebar.empty()) {
                 return skip("The server is using the sidebar. The local sidebar was skipped.");
@@ -173,6 +180,7 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
 
 std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
     InterfacePackets output(protocol);
+    restore(output, 0, {});
     if (sidebar.owner) {
         output.sidebar(sidebar.id, sidebar.content, {});
     }
@@ -203,7 +211,11 @@ std::vector<MinecraftPacket> MinecraftInterface::observe(std::int32_t protocol, 
         }
     };
 
-    if (name == "scoreboard_objective") {
+    if (name == "login" || name == "respawn") {
+        restore(before, 0, {});
+        weather.emplace();
+        time.reset();
+    } else if (name == "scoreboard_objective") {
         const auto id = reader.read_string(32767);
         if (protocol < InterfacePackets::titles && !reader.read_string(128)) {
             return {};

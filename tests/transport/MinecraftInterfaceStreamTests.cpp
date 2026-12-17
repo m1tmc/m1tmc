@@ -134,6 +134,37 @@ wait 10000
     fixture.server.set_packet_observer({});
 }
 
+void atmosphere_updates() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto grant = std::make_shared<std::atomic<bool>>(true);
+    const auto id = test::play_packet_identifier(*session.protocol, S2C, "update_time");
+    const auto clock = [&](const char* hex) { return framed({id, *decode_hex(hex, 17)}, COMPRESSION); };
+    const auto initial = clock("0000000000000001000000000000000201");
+    fixture.server_packet(initial);
+    fixture.expect_client(initial);
+    require(fixture.server.update_interface(session, {5, "set_time", {{"ticks", 100}}, grant})->sequences.size() == 1, "Admit the owned clock.");
+    fixture.expect_client(clock("0000000000000001000000000000006400"));
+    const auto next = clock("0000000000000003000000000000000401");
+    fixture.server_packet(next);
+    fixture.expect_client(clock("0000000000000003000000000000006400"));
+    require(fixture.server.update_interface(session, {5, {}, {}, {}})->sequences.size() == 1, "Cancel and restore.");
+    fixture.expect_client(next);
+
+    require(fixture.server.update_interface(session, {6, "set_time", {{"ticks", 200}}, grant})->sequences.size() == 1, "Allow a new clock owner.");
+    fixture.expect_client(clock("000000000000000300000000000000c800"));
+    fixture.server.interception_command(session.number, {InterceptionAction::Arm, S2C, id});
+    const auto held = clock("0000000000000005000000000000000601");
+    fixture.server_packet(held);
+    fixture.until([&] { return fixture.server.interception_snapshot(session.number).held.has_value(); });
+    const auto pending = fixture.server.update_interface(session, {6, {}, {}, {}});
+    require(pending && pending->sequences.empty() && !pending->notice.empty(), "Defer restoration until the held clock is resolved.");
+    fixture.server.interception_command(session.number, {InterceptionAction::Disable});
+    fixture.expect_client(joined(clock("000000000000000500000000000000c800"), held));
+    require(!fixture.peer.available() && !fixture.client.available(), "Replace each server clock exactly once on the selected client.");
+}
+
 void server_takeover() {
     Fixture fixture;
     fixture.enter_play();
@@ -164,6 +195,7 @@ int main() {
     return m1tmc::test::run([] {
         clientbound_writes();
         blocked_writes();
+        atmosphere_updates();
         server_takeover();
         return 0;
     });

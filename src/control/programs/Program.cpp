@@ -1331,13 +1331,13 @@ private:
             std::istringstream tokens(argument);
             tokens >> step.name;
             if (std::ranges::find(minecraft_operations, step.name) == std::end(minecraft_operations)) {
-                return unexpected("Choose sidebar, boss_bar, action_bar, title or a matching remove or clear operation.");
+                return unexpected("Choose a Minecraft display, sound, particle, weather or time operation.");
             }
 
             step.action = ProgramAction::Minecraft;
             std::string options;
             std::getline(tokens >> std::ws, options);
-            if (step.name.starts_with("clear_") || step.name == "remove_sidebar") {
+            if (step.name.starts_with("clear_") || step.name.starts_with("restore_") || step.name == "remove_sidebar") {
                 if (!options.empty()) {
                     return unexpected("This Minecraft operation takes no options.");
                 }
@@ -1993,7 +1993,7 @@ expected<Program, string> parse_program(string_view text) {
             });
 
             if (fixed_packet || wire_action || !program_requires_session(*script)) {
-                return unexpected("Use protocol any for observations or Minecraft displays without fixed packet IDs, packet commands or network delay.");
+                return unexpected("Use protocol any for observations or Minecraft operations without fixed packet IDs, packet commands or network delay.");
             }
         }
 

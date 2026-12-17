@@ -16,7 +16,7 @@ keeps its existing terms.
   and inside the JAR. The project-specific wrapper configuration has an MPL
   header. Gradle itself is a build dependency, not part of the binary bundles.
 - `src/protocol/versions/v*/PlayPacketSchema.json` and
-  `src/protocol/data/{EntityTypes.json,BlockStates.json.gz}`: imported or derived
+  `src/protocol/data/{EntityTypes.json,BlockStates.json.gz,EffectChoices.hpp}`: imported or derived
   PrismarineJS minecraft-data, declared MIT upstream. Embedded source URLs,
   hashes, attribution and provenance caveats are preserved. The packet-name
   tables in `src/protocol/versions/ProtocolCatalog.hpp.in` and

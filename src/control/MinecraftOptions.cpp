@@ -1,6 +1,7 @@
 #include "control/MinecraftInterface.hpp"
 
 #include "codec/Utf8.hpp"
+#include "protocol/data/EffectChoices.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,68 @@ void fields(const json& value, std::initializer_list<string_view> allowed) {
 
 void choice(const json& value, const auto& choices, string_view message) {
     require(value.is_string() && std::ranges::find(choices, value.get_ref<const string&>()) != std::end(choices), message);
+}
+
+void number(const json& value, const char* key, double minimum, double maximum, bool whole = false) {
+    if (!value.contains(key)) {
+        return;
+    }
+    const auto& field = value.at(key);
+    if (!field.is_number() || (whole && !field.is_number_integer()) ||
+        !std::isfinite(field.get<double>()) || field < minimum || field > maximum) {
+        throw std::invalid_argument(string("Set ") + key + (whole ? " to a whole number" : "") +
+            " between " + json(minimum).dump() + " and " + json(maximum).dump() + ".");
+    }
+}
+
+void effect_settings(string_view operation, const json& value) {
+    if (operation == "particles") {
+        fields(value, {"particle", "relative", "x", "y", "z", "count", "spread_x", "spread_y", "spread_z", "velocity", "color", "end_color", "size"});
+        require(value.contains("particle") && value.at("particle").is_string(), "Choose a particle.");
+        const auto name = value.at("particle").get<string>();
+        require(std::ranges::find(minecraft_particles, name, &ParticleChoice::name) != std::end(minecraft_particles), "Choose a supported particle name.");
+        number(value, "count", 0, 256, true);
+        for (const auto key : {"spread_x", "spread_y", "spread_z"}) {
+            number(value, key, -32, 32);
+        }
+        number(value, "velocity", 0, 4);
+        number(value, "size", 0.01, 4);
+        for (const auto key : {"color", "end_color"}) {
+            if (!value.contains(key)) {
+                continue;
+            }
+            require(value.at(key).is_string(), "Choose a dust color such as #ff8844.");
+            const auto color = value.at(key).get<string>();
+            require(color.size() == 7 && color.front() == '#' && color.find_first_not_of("0123456789abcdefABCDEF", 1) == string::npos,
+                "Choose a dust color such as #ff8844.");
+        }
+    } else {
+        if (operation == "stop_sound") {
+            fields(value, {"sound", "category"});
+        } else {
+            fields(value, {"sound", "category", "relative", "x", "y", "z", "volume", "pitch"});
+            number(value, "volume", 0, 4);
+            number(value, "pitch", 0.5, 2);
+        }
+        if (value.contains("category")) {
+            choice(value.at("category"), sound_categories, "Choose a Minecraft sound category.");
+        }
+        require(value.contains("sound") && value.at("sound").is_string(), "Choose a sound.");
+        const auto name = value.at("sound").get<string>();
+        const auto colon = name.find(':');
+        if (colon == string::npos) {
+            require(std::ranges::find(minecraft_sounds, name, &SoundChoice::name) != std::end(minecraft_sounds),
+                "Choose a listed sound or enter a namespaced sound such as minecraft:block.note_block.harp.");
+        } else {
+            require(name.size() <= 128 && colon && colon + 1 < name.size() &&
+                name.substr(0, colon).find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.-") == string::npos &&
+                name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_./-", colon + 1) == string::npos, "Use a valid namespaced sound of up to 128 characters.");
+        }
+    }
+    require(!value.contains("relative") || value.at("relative").is_boolean(), "Set relative to true or false.");
+    for (const auto key : {"x", "y", "z"}) {
+        number(value, key, -30000000, 30000000);
+    }
 }
 
 void text(const json& value, bool line = false) {
@@ -66,7 +129,19 @@ void text(const json& value, bool line = false) {
 
 std::expected<void, string> validate_minecraft_options(string_view operation, const json& options) {
     try {
-        if (operation == "sidebar") {
+        if (operation == "play_sound" || operation == "stop_sound" || operation == "particles") {
+            effect_settings(operation, options);
+        } else if (operation == "set_time") {
+            fields(options, {"ticks"});
+            require(options.contains("ticks"), "Choose a time of day in ticks.");
+            number(options, "ticks", 0, 23999, true);
+        } else if (operation == "set_weather") {
+            fields(options, {"weather"});
+            require(options.contains("weather"), "Choose clear, rain or thunder.");
+            choice(options.at("weather"), weather_types, "Choose clear, rain or thunder.");
+        } else if (operation == "restore_time" || operation == "restore_weather") {
+            fields(options, {});
+        } else if (operation == "sidebar") {
             fields(options, {"title", "lines"});
             require(options.contains("title") && options.contains("lines"), "Provide a sidebar title and lines.");
             text(options.at("title"));

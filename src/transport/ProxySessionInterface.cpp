@@ -24,7 +24,13 @@ std::expected<InterfaceReceipt, string> ProxySession::update_interface(const Int
     const PacketContext context{*client_protocol_version, ProtocolState::Play, direction};
     const bool release = request.operation.empty();
     auto next = minecraft;
-    auto update = next.apply(*client_protocol_version, request, steady_clock::now());
+    auto resolved = request;
+    if (entity_tracker && (request.operation == "play_sound" || request.operation == "particles")) {
+        if (const auto* position = entity_tracker->player_position()) {
+            resolved.player = EffectPosition{position->x, position->y, position->z};
+        }
+    }
+    auto update = next.apply(*client_protocol_version, resolved, steady_clock::now());
     if (!update) {
         return unexpected(update.error());
     }
@@ -98,13 +104,22 @@ void ProxySession::flush_interface_cleanup() {
     }
 }
 
-void ProxySession::observe_interface(const PacketContext& context, std::int32_t identifier, std::span<const byte> payload, vector<byte>& output) {
+bool ProxySession::observe_interface(const PacketContext& context, std::int32_t identifier, std::span<const byte> payload, vector<byte>& output) {
     if (context.direction != PacketDirection::ServerToClient || !agent_encryption_enabled) {
-        return;
+        return false;
     }
     const auto name = get_play_packet_name(identifier, context);
     if (!name) {
-        return;
+        return false;
+    }
+    if (*name == "update_time" || *name == "game_state_change") {
+        if (const auto replacement = minecraft.atmosphere(context.protocol_version, *name, payload)) {
+            if (const auto frame = encode_injected_packet(*replacement, context, compression_threshold)) {
+                output.insert(output.end(), frame->begin(), frame->end());
+                return true;
+            }
+        }
+        return false;
     }
     const bool leaving = is_play_state_transition_packet(identifier, context);
     if (leaving) {
@@ -119,6 +134,7 @@ void ProxySession::observe_interface(const PacketContext& context, std::int32_t 
             output.insert(output.end(), frame->begin(), frame->end());
         }
     }
+    return false;
 }
 
 void ProxySession::observe_released_frames(vector<byte>& frames) {
@@ -138,18 +154,21 @@ void ProxySession::observe_released_frames(vector<byte>& frames) {
 
         const auto frame = remaining.first(size);
         const auto body = frame.subspan(header);
+        bool replaced = false;
         if (compression_threshold) {
             const auto decoded = decode_compressed_packet(body, *compression_threshold);
             if (decoded) {
                 if (const auto packet = decode_minecraft_packet(*decoded)) {
-                    observe_interface(context, packet->identifier, packet->payload, output);
+                    replaced = observe_interface(context, packet->identifier, packet->payload, output);
                 }
             }
         } else if (const auto packet = decode_minecraft_packet(body)) {
-            observe_interface(context, packet->identifier, packet->payload, output);
+            replaced = observe_interface(context, packet->identifier, packet->payload, output);
         }
 
-        output.insert(output.end(), frame.begin(), frame.end());
+        if (!replaced) {
+            output.insert(output.end(), frame.begin(), frame.end());
+        }
         remaining = remaining.subspan(size);
     }
     frames = std::move(output);

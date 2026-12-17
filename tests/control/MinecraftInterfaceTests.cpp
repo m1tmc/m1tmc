@@ -2,8 +2,10 @@
 #include "codec/Hex.hpp"
 #include "codec/PacketReader.hpp"
 #include "control/MinecraftInterface.hpp"
+#include "control/PacketInjection.hpp"
 #include "control/ProgramRunner.hpp"
 #include "protocol/InterfacePackets.hpp"
+#include "protocol/data/EffectChoices.hpp"
 #include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
@@ -67,17 +69,97 @@ void inventory() {
         releases += definition.minecraft_releases.size();
         const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
         MinecraftInterface client;
+        auto instant = now;
         const auto apply = [&](string operation, json settings = json::object()) {
-            auto result = client.apply(protocol, {1, operation, settings, permission}, now);
+            auto result = client.apply(protocol, {1, operation, settings, permission}, instant);
             require(result.has_value(), result ? "" : result.error());
             for (const auto& packet : result->packets) {
                 const auto decoded = decode_packet_structure(packet, context);
                 const auto name = get_play_packet_name(packet.identifier, context).value_or("unknown");
+                require(encode_injected_packet(packet, context, {}).has_value(), "Packet must pass live injection checks.");
+                if (name == "custom_payload") {
+                    PacketReader reader(packet.payload);
+                    require(reader.read_string(20) == "MC|StopSound" && reader.read_string(16) == "player" &&
+                        reader.read_string(128) == "minecraft:block.note.harp" && !reader.has_remaining_data(), "Check both legacy stop filters inside the opaque channel.");
+                    continue;
+                }
                 require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == packet.payload.size(),
                     std::to_string(protocol) + " " + string(name) + " " + decoded.message);
             }
             return std::move(*result);
         };
+
+        const json sound{{"sound", "block.note_block.harp"}, {"relative", false}, {"x", -1.5}, {"pitch", 1.0}};
+        const auto played = apply("play_sound", sound);
+        require(played.packets.size() == 1, "Named sound or inline sound holder on every release.");
+        if (protocol <= 47) {
+            require(played.packets[0].payload == *decode_hex("096e6f74652e68617270fffffff400000000000000003f8000003f", 27), "Legacy harp, signed eighth blocks and byte pitch.");
+        }
+        const auto stopped = apply("stop_sound", {{"sound", "block.note_block.harp"}});
+        require(stopped.packets.size() == (protocol >= 110 ? 1 : 0), "Targeted sound stop availability.");
+        if (protocol >= 110) {
+            const auto name = get_play_packet_name(stopped.packets.front().identifier, context);
+            require(name == (protocol < 393 ? "custom_payload" : "stop_sound"), "Use the correct stop channel.");
+        }
+        for (const auto particle : {"flame", "dust", "note", "heart", "firework"}) {
+            auto batch = apply("particles", {{"relative", false}, {"particle", particle}, {"count", 12}, {"color", "#0080ff"}, {"size", 2}});
+            require(batch.packets.size() == 1, "One batch per particle request.");
+            if (protocol == 777 && string(particle) == "dust") {
+                const auto& bytes = batch.packets.front().payload;
+                require(bytes.size() == 61 && vector<byte>(bytes.begin(), bytes.begin() + 9) == *decode_hex("15000080ff40000000", 9) &&
+                    bytes[59] == byte{12} && bytes[60] == byte{0}, "26.3 dust precedes coordinates, three speeds and variable count.");
+            }
+        }
+        const auto blend = apply("particles", {
+            {"relative", false},
+            {"particle", "dust_color_transition"},
+            {"color", "#ff0000"},
+            {"end_color", "#0000ff"},
+            {"size", 2}
+        });
+        require(blend.packets.size() == 1 && blend.notice.empty() == (protocol >= 755), "Fall back to dust before Minecraft 1.17.");
+        const auto& colors = blend.packets.front().payload;
+        if (protocol >= 755 && protocol < 768) {
+            require(colors.size() >= 28 && vector<byte>(colors.end() - 28, colors.end()) == *decode_hex("3f80000000000000000000004000000000000000000000003f800000", 28),
+                "Place scale between the two float colors.");
+        } else if (protocol >= 768) {
+            require(colors.size() >= 13, "Include both dust colors and scale.");
+            const auto start = protocol >= 777 ? colors.begin() + 1 : colors.end() - 12;
+            require(vector<byte>(start, start + 12) == *decode_hex("00ff0000000000ff40000000", 12), "Place scale after both packed colors.");
+        }
+        for (const auto& particle : minecraft_particles) {
+            instant += 1s;
+            const auto batch = apply("particles", {{"relative", false}, {"particle", particle.name}, {"count", 0}, {"velocity", 1}});
+            require(batch.packets.size() == 1 || !batch.notice.empty(), "Explain unavailable particles.");
+        }
+        for (const auto& sound : minecraft_sounds) {
+            instant += 1s;
+            const auto result = apply("play_sound", {{"relative", false}, {"sound", sound.name}});
+            require(result.packets.size() == (protocol >= sound.first ? 1 : 0), "Check the sound catalog against each release.");
+        }
+        client.observe(protocol, "login", {}, now);
+        require(apply("set_weather", {{"weather", "rain"}}).packets.size() == 3, "Rain sends the toggle and both levels.");
+        require(apply("restore_weather").packets.size() == 3, "Restore observed weather.");
+        vector<byte> sample(protocol < 768 ? 16 : 17);
+        if (protocol >= 775) {
+            client.observe_clocks(*decode_hex("156d696e6563726166743a776f726c645f636c6f636b0203613a6200136d696e6563726166743a6f766572776f726c6400", 64));
+            sample = *decode_hex("000000000000003c020001000000003f8000000102000000003f800000", 40);
+        }
+        client.atmosphere(protocol, "update_time", sample);
+        const auto paused = apply("set_time", {{"ticks", 6000}});
+        require(paused.packets.size() == 1, "Pause the observed clock on " + std::to_string(protocol) + " " + paused.notice);
+        if (protocol >= 775) {
+            require(paused.packets.front().payload == *decode_hex("000000000000003c0101f02e0000000000000000", 40), "Pause only the registered Overworld clock.");
+            const auto update = client.atmosphere(protocol, "update_time", sample);
+            require(update && update->payload == *decode_hex("000000000000003c020001000000003f80000001f02e0000000000000000", 40),
+                "Preserve other clock entries in an incoming update.");
+            const auto other = *decode_hex("000000000000004e010009000000003f800000", 40);
+            require(!client.atmosphere(protocol, "update_time", other), "Let another clock advance independently.");
+            require(apply("restore_time").packets.at(0).payload == *decode_hex("000000000000004e010102000000003f800000", 40),
+                "Restore only the Overworld at the most recently observed age.");
+        } else {
+            require(apply("restore_time").packets.at(0).payload == sample, "Restore the server clock sample.");
+        }
 
         const auto board = apply("sidebar", sidebar);
         require(board.packets.size() == 4 && board.packets[3].payload.front() == byte{1}, "Create two lines in the sidebar slot.");
@@ -217,6 +299,49 @@ minecraft action_bar {text: "Go"}
     require(client.apply(765, {900, {}, {}, {}}, now + 3200ms)->packets.empty(), "Never clear the server's replacements.");
 }
 
+void effects() {
+    MinecraftInterface client;
+    const auto apply = [&](int owner, string operation, json settings = json::object()) {
+        return client.apply(772, {static_cast<std::uint64_t>(owner), operation, settings, permission}, now).value();
+    };
+    require(!parse_program(R"(protocol any
+minecraft particles {particle: "heart", count: 257})"), "Reject excessive particles before execution.");
+    require(!validate_minecraft_options("play_sound", {{"sound", "block.note_block.harp"}, {"pitch", -1}}), "Reject out of range pitch.");
+    require(!validate_minecraft_options("stop_sound", {{"sound", ""}}), "Never stop all sounds.");
+    require(!apply(1, "set_time", {{"ticks", 100}}).notice.empty(), "Do not invent missing server time.");
+    const auto sample = *decode_hex("0000000000000001000000000000000201", 17);
+    client.atmosphere(772, "update_time", sample);
+    const auto time = apply(1, "set_time", {{"ticks", 100}});
+    require(time.packets.size() == 1 && apply(1, "set_time", {{"ticks", 100}}).packets.empty(), "Suppress duplicate clock changes.");
+    require(!apply(2, "set_time", {{"ticks", 300}}).notice.empty() && apply(2, "restore_time").packets.empty(), "Deny competing clock owners.");
+    const auto latest = *decode_hex("0000000000000003000000000000000401", 17);
+    require(client.atmosphere(772, "update_time", latest)->payload == *decode_hex("0000000000000003000000000000006400", 17), "Advance age and retain the local pause.");
+    client.atmosphere(772, "game_state_change", *decode_hex("0100000000", 5));
+    require(apply(2, "set_weather", {{"weather", "clear"}}).packets.size() == 3, "Independent weather owner.");
+    const auto rain = *decode_hex("073f000000", 5);
+    require(client.atmosphere(772, "game_state_change", rain)->payload == *decode_hex("0700000000", 5), "Keep local skies clear as rain increases.");
+    require(apply(1, "").packets.at(0).payload == latest, "Restore the latest clock on retirement.");
+    const auto reset = client.observe(772, "respawn", {}, now);
+    require(reset.size() == 3 && reset[1].payload == rain && apply(2, "").packets.empty(), "Release the latest weather once at a world boundary.");
+    require(apply(1, "set_time", {{"ticks", 6000}}).packets.empty(), "Do not reuse the previous world clock.");
+
+    const json sound{{"sound", "block.note_block.harp"}, {"relative", false}};
+    apply(1, "play_sound", sound);
+    apply(2, "play_sound", sound);
+    require(!apply(1, "stop_sound", {{"sound", "block.note_block.harp"}}).notice.empty(), "Protect another program playing the same sound.");
+    json batch{{"particle", "heart"}, {"count", 256}, {"relative", false}};
+    for (int i = 0; i < 4; ++i) {
+        require(apply(1, "particles", batch).packets.size() == 1, "Allow four bounded batches.");
+    }
+    require(apply(2, "particles", batch).packets.empty(), "Share a rate limit across programs.");
+    require(client.apply(772, {1, "particles", batch, permission}, now + 1s)->packets.size() == 1, "Reopen the window after one second.");
+    for (int i = 1; i < 64; ++i) {
+        require(client.apply(772, {1, "play_sound", sound, permission}, now + 1s)->packets.size() == 1, "Count every sound.");
+    }
+    require(client.apply(772, {2, "play_sound", sound, permission}, now + 1s)->packets.empty(), "Reject the 65th effect across owners.");
+    require(!validate_minecraft_options("particles", {{"particle", "dust_color_transition"}, {"end_color", "blue"}}), "Validate both dust colors.");
+}
+
 void execution() {
     require(!parse_program("minecraft boss_bar {id: \"x\", text: \"Goal\", progress: 2}"), "Reject invalid literal progress.");
     require(!parse_program("minecraft title {text: \"Goal\", stay: -1}"), "Reject negative title times.");
@@ -273,6 +398,18 @@ minecraft boss_bar {id: "x", text: "Goal", progress: too_much}
 )");
     context.run();
     require(packets == 12 && runner.phase() == ProgramPhase::Failed, "A failed dynamic update must retire the previous display.");
+
+    context.restart();
+    runner.run(1, 765, R"(protocol any
+minecraft particles {particle: "heart", relative: false}
+wait 5
+minecraft play_sound {sound: "block.note_block.harp", relative: false}
+)");
+    context.poll_one();
+    require(packets == 13, "Start a pattern in the original world.");
+    ++session.world_sequence;
+    context.run();
+    require(packets == 13 && runner.phase() == ProgramPhase::Completed, "Never continue an old pattern in a new world.");
 }
 
 }
@@ -283,6 +420,7 @@ int main() {
         inventory();
         ownership();
         short_lived_messages();
+        effects();
         execution();
         return 0;
     });

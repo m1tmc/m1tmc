@@ -215,7 +215,9 @@ void ProxySession::stage_script_replacement(PlayPacketEvent event, const Minecra
     if (!connection_closed) {
         if (!result.frame.empty()) {
             const auto& packet = result.replacement ? *result.replacement : outgoing;
-            observe_interface(context, packet.identifier, packet.payload, output);
+            if (observe_interface(context, packet.identifier, packet.payload, output)) {
+                result.frame.clear();
+            }
         }
         output.insert(output.end(), result.frame.begin(), result.frame.end());
 

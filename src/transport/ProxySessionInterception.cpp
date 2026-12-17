@@ -197,14 +197,16 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
                                context.direction == interception.direction();
 
     if (!script_active && !manual_active) {
-        observe_interface(context, event.original.identifier, event.original.payload, output);
+        const bool replaced = observe_interface(context, event.original.identifier, event.original.payload, output);
         publish_event(std::move(event));
 
         if (connection_closed) {
             return false;
         }
 
-        output.insert(output.end(), frame->begin(), frame->end());
+        if (!replaced) {
+            output.insert(output.end(), frame->begin(), frame->end());
+        }
 
         return true;
     }
@@ -242,7 +244,9 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
 
     if (context.direction == PacketDirection::ServerToClient && !result.output.empty()) {
         if (result.step == InterceptionStep::Pass) {
-            observe_interface(context, outgoing.identifier, outgoing.payload, output);
+            if (observe_interface(context, outgoing.identifier, outgoing.payload, output)) {
+                result.output.clear();
+            }
         } else {
             observe_released_frames(result.output);
         }

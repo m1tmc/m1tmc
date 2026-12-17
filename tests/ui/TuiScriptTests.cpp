@@ -164,7 +164,12 @@ void test_script_editing_and_run_feedback() {
 void test_script_workspace() {
     {
         const auto directory = m1tmc::test::temporary_directory("m1tmc-script-minecraft-");
-        const string source = "protocol any\nminecraft action_bar {text: \"Ready\"}\nwait 10000\n";
+        const string source = R"(protocol any
+minecraft action_bar {text: "Ready"}
+minecraft play_sound {sound: "block.note_block.harp"}
+minecraft particles {particle: "note"}
+wait 10000
+)";
         std::ofstream(directory / "display.m1t", std::ios::binary) << source;
         boost::asio::io_context context;
         SessionSnapshot target{7, ProtocolState::Play, 47, true, true};
@@ -190,9 +195,9 @@ void test_script_workspace() {
         require(!runner.snapshot().run_id, "Opening the interface program must be passive.");
         scripts.key('r');
         context.poll();
-        require(operations == vector<string>{"action_bar"}, "Run the native interface command from Scripts.");
+        require(operations == vector<string>{"action_bar", "play_sound", "particles"}, "Run the native interface command from Scripts.");
         runner.stop();
-        require(operations == vector<string>{"action_bar", ""}, "Retire the TUI display on cancellation.");
+        require(operations == vector<string>{"action_bar", "play_sound", "particles", ""}, "Retire the TUI display on cancellation.");
         std::filesystem::remove_all(directory);
     }
 

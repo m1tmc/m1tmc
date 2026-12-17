@@ -6,6 +6,13 @@ contain PrismarineJS minecraft-data, declared MIT by upstream. Their embedded
 source URLs, hashes, attribution and source caveat remain authoritative.
 The MIT terms are in ../../../third_party/minecraft-data/LICENSE.
 
+EffectChoices.hpp contains names and particle IDs derived from the pc
+particles.json and sounds.json tables of PrismarineJS minecraft-data
+revision 312f3cada17a7d9e2e1a1834fe26f17296163096, from 1.7 through 26.3.
+See https://github.com/PrismarineJS/minecraft-data/tree/312f3cada17a7d9e2e1a1834fe26f17296163096/data/pc
+and ../../../THIRD_PARTY_NOTICES.md for attribution and provenance caveats.
+The same MIT terms apply.
+
 Optional Minecraft-derived geometry is generated locally outside this directory
 and is not part of source or binary distributions. It is not covered by the
 project's MPL grant. See ../../../THIRD_PARTY_NOTICES.md.

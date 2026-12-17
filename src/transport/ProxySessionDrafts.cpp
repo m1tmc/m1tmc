@@ -3,6 +3,7 @@
 #include "transport/ProxySession.hpp"
 
 #include "control/PacketInjection.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <utility>
 
@@ -143,7 +144,10 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
     if (direction == PacketDirection::ServerToClient) {
         previous = minecraft;
         std::vector<std::byte> prefix;
-        observe_interface(context, packet.identifier, packet.payload, prefix);
+        const auto name = get_play_packet_name(packet.identifier, context);
+        if (name != "update_time" && name != "game_state_change") {
+            observe_interface(context, packet.identifier, packet.payload, prefix);
+        }
         frame->insert(frame->begin(), prefix.begin(), prefix.end());
     }
     auto& destination = outbound(direction);

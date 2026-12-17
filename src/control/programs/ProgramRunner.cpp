@@ -50,6 +50,13 @@ bool ProgramEventInvocation::eligible_session(const SessionSnapshot& session) co
         session.identity == packet.session_id;
 }
 
+static uint64_t event_sequence(const ProgramEventInvocation& event) {
+    if (event.block) {
+        return event.block->observation.sequence;
+    }
+    return event.spatial ? event.spatial->sequence : event.packet.sequence;
+}
+
 static bool supplied_packet_matches(const ProgramHandler& handler, const PacketContext& context, std::int32_t identifier, const std::vector<std::byte>& payload) {
     if (!program_packet_matches(handler, context, identifier)) {
         return false;
@@ -1816,6 +1823,16 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             options = std::move(*value);
         }
 
+        if (step.name == "play_sound" || step.name == "stop_sound" || step.name == "particles" ||
+            step.name == "set_time" || step.name == "set_weather") {
+            const auto current = read_session(session);
+            if (!current || current->world_sequence != effect_world || stale_world_event) {
+                track_interface({{}, "The world changed. Effects from the previous world were skipped."});
+                schedule(0);
+                return;
+            }
+        }
+
         if (!interface_owner) {
             static std::atomic<uint64_t> next_owner{1};
             interface_owner = next_owner++;
@@ -1971,6 +1988,10 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         auto& event = item.event;
         nlohmann::json value;
 
+        if (const auto current = interface_program && read_session ? read_session(session) : std::nullopt) {
+            effect_world = current->world_sequence;
+            stale_world_event = !item.tick && event_sequence(event) < effect_world;
+        }
         if (item.tick) {
             value = {{"event", "timer"}, {"tick", item.tick}, {"intervalMs", handler.interval_ms}};
         } else {
@@ -2402,6 +2423,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     Entities select_entities;
     Interface minecraft;
     uint64_t interface_owner = 0;
+    uint64_t effect_world = 0;
+    bool stale_world_event = false;
+    bool interface_program = false;
     size_t invocation_packets = 0;
     std::set<string> interface_notices;
     FunctionFrame frame;
@@ -2848,6 +2872,9 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
     }
 
     state->permission = std::move(permission);
+    state->interface_program = uses_interface;
+    state->effect_world = binding ? binding->world_sequence : 0;
+    state->stale_world_event = event && event_sequence(*event) < state->effect_world;
     state->binding = std::move(binding);
     state->spatial_binding = event ? event->spatial : std::nullopt;
     state->block_binding = event ? event->block : std::nullopt;

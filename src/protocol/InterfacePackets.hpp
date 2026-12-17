@@ -5,6 +5,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -17,6 +18,12 @@ inline constexpr std::string_view minecraft_colors[]{
 
 inline constexpr std::string_view boss_colors[]{"pink", "blue", "red", "green", "yellow", "purple", "white"};
 inline constexpr std::string_view boss_styles[]{"solid", "notched_6", "notched_10", "notched_12", "notched_20"};
+
+inline constexpr std::string_view sound_categories[]{"master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui"};
+inline constexpr std::string_view weather_types[]{"clear", "rain", "thunder"};
+using EffectPosition = std::array<double, 3>;
+
+struct ParticleChoice;
 
 class InterfacePackets {
 public:
@@ -35,6 +42,12 @@ public:
     void title(const nlohmann::json& options);
     void title_time(const Timing& ticks);
     void clear_title();
+
+    void sound(std::string_view resource, int category, const EffectPosition& position, const nlohmann::json& options);
+    void stop_sound(std::string_view resource, int category);
+    void particles(const ParticleChoice& particle, int id, const EffectPosition& position, const nlohmann::json& options);
+    void weather(bool raining, float rain, float thunder);
+    void time(std::span<const std::byte> payload);
 
     std::vector<MinecraftPacket> packets;
     bool shortened = false;

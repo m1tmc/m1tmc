@@ -303,6 +303,14 @@ public:
     EntityTargetSnapshot targeting_snapshot(std::string_view release = {}) const;
     EntityViewpoint viewpoint_snapshot(std::int32_t id, std::uint64_t lifetime, std::string_view release = {}) const;
 
+    const EntityPosition* player_position() {
+        const auto* player = local_id ? find_current(*local_id) : nullptr;
+        if (!player || !is_open(player->state) || !player->position || !player->position_issue.empty()) {
+            return nullptr;
+        }
+        return &*player->position;
+    }
+
     std::uint64_t world_boundary_sequence() const {
         return world_sequence;
     }
