@@ -17,7 +17,7 @@ public:
     ProxyApplication& operator=(const ProxyApplication&) = delete;
 
     void run();
-    void run_program();
+    void run_program(std::span<const std::string_view> recordings = {});
     void run_interactive(ProxySettings settings, const std::filesystem::path& settings_file, std::string message = {});
 
 private:

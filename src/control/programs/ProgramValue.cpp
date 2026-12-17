@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "control/ProgramValue.hpp"
+#include "control/InventoryObservation.hpp"
 
 #include "NativeOperations.hpp"
 #include "capture/CaptureReader.hpp"
@@ -8,10 +9,13 @@
 #include "codec/FloatParsing.hpp"
 #include "control/ProgramExpression.hpp"
 #include "control/Program.hpp"
+#include "protocol/ChunkPacketDecoder.hpp"
+#include "protocol/ProtocolVersion.hpp"
 #include "protocol/PacketDocumentEditor.hpp"
 #include "protocol/PacketFieldCapabilities.hpp"
 #include "protocol/PacketFieldEditor.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -849,6 +853,7 @@ expected<nlohmann::json, string> program_packet_value(const PlayPacketEvent& eve
         {"timestampUnixUs", std::to_string(event.timestamp_unix_us)},
         {"elapsedUs", std::to_string(event.elapsed_us)},
         {"droppedEventsBefore", std::to_string(event.dropped_events_before)},
+        {"observationEpoch", "0"},
         {"origin", event.origin == PlayPacketOrigin::Received ? "received" : event.origin == PlayPacketOrigin::Injected ? "injected" : "synthetic"},
         {"payloadSize", original.payload.size()},
         {"payload", json::array()},
@@ -896,6 +901,21 @@ expected<nlohmann::json, string> program_packet_value(const PlayPacketEvent& eve
         };
 
         collect(collect, decoded.fields, {});
+        add_inventory_observation(result, decoded);
+        if (original.context.state == ProtocolState::Play && original.context.direction == PacketDirection::ServerToClient &&
+            (original.name == "respawn" || original.name == "login")) {
+            const auto* definition = get_protocol_definition(original.context.protocol_version);
+            if (definition && definition->chunks) {
+                if (auto name = decode_world_name(decoded, original.payload, *definition->chunks, 512)) {
+                    result["worldName"] = std::move(*name);
+                }
+            }
+        }
+    } else if (status == "partial" && (original.name == "window_items" || original.name == "trade_list")) {
+        const auto expanded = decode_packet_structure(packet, original.context, {2048, 32, 128, 65536});
+        if (expanded.status == StructuredDecodeStatus::Complete) {
+            add_inventory_observation(result, expanded);
+        }
     }
 
     return result;
@@ -932,6 +952,8 @@ expected<nlohmann::json, string> program_packet_value(const CaptureRecord& recor
         }
 
         event.original.name = (*original)["name"].get_ref<const string&>();
+    } else {
+        event.original.name = get_play_packet_name(record.original->identifier, record.context);
     }
 
     auto result = program_packet_value(event);
@@ -966,6 +988,8 @@ expected<nlohmann::json, string> program_packet_value(const CaptureRecord& recor
 
     if (record.fields.contains("decode_error") && !record.fields["decode_error"].is_null()) {
         (*result)["decodeStatus"] = "malformed";
+        result->erase("inventory");
+        result->erase("worldName");
         (*result)["fields"] = nlohmann::json::object();
     }
 

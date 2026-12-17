@@ -283,6 +283,7 @@ add_library(m1tmc_workbench STATIC
     src/capture/CaptureInspection.cpp
     src/capture/CaptureInspectionOptions.cpp
     src/capture/CapturePayload.cpp
+    src/capture/CaptureProfile.cpp
     src/capture/CaptureReader.cpp
     src/capture/CaptureRecord.cpp
     src/capture/PlayPacketCaptureOptions.cpp
@@ -299,6 +300,8 @@ add_library(m1tmc_workbench STATIC
     src/control/drafts/PacketDraftStore.cpp
     src/control/programs/ProgramEntityValue.cpp
     src/control/programs/ProgramExpression.cpp
+    src/control/programs/InventoryObservation.cpp
+    src/control/programs/RegionObservation.cpp
     src/control/programs/NativeLibrary.cpp
     src/control/programs/NativeBinary.cpp
     src/control/programs/NativeCollections.cpp

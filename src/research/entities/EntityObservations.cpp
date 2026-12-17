@@ -2,6 +2,7 @@
 
 #include "research/EntityTracker.hpp"
 #include "protocol/EntityType.hpp"
+#include "protocol/ObservedItem.hpp"
 #include "protocol/ProtocolVersion.hpp"
 #include "protocol/StructuredPacketDecoder.hpp"
 #include "research/EntityMetadata.hpp"
@@ -152,30 +153,19 @@ optional<ObservedItem> item_summary(const PacketField* item, int32_t protocol) {
         return {};
     }
 
-    const auto present = find_field_in_anonymous_groups(item->children, "present");
-    const auto count = find_field_in_anonymous_groups(item->children, "itemCount");
-    auto id = find_field_in_anonymous_groups(item->children, "itemId");
-
-    if (!id) {
-        id = find_field_in_anonymous_groups(item->children, "blockId");
+    const auto stack = observed_stack(*item);
+    if (!stack) {
+        return {};
     }
-
-    if ((present && present->integer == 0) || (id && id->integer == -1) || (count && count->integer == 0)) {
+    if (!stack->quantity) {
         return ObservedItem{"empty (observed)", "Empty (observed)"};
     }
 
-    const auto identifier = nonnegative_integer(id);
-    const auto amount = nonnegative_integer(count);
-
-    if (!identifier || !amount || *amount == 0) {
-        return {};
-    }
-
-    const auto name = get_entity_item_name(protocol, *identifier);
-    string result = name ? string(*name) + " (#" + to_string(*identifier) + ')' : "item #" + to_string(*identifier);
-    string display = name ? readable_name(*name) : "Unknown item #" + to_string(*identifier);
-    result += " x" + to_string(*amount);
-    display += " x" + to_string(*amount);
+    const auto name = get_entity_item_name(protocol, stack->identifier);
+    string result = name ? string(*name) + " (#" + to_string(stack->identifier) + ')' : "item #" + to_string(stack->identifier);
+    string display = name ? readable_name(*name) : "Unknown item #" + to_string(stack->identifier);
+    result += " x" + to_string(stack->quantity);
+    display += " x" + to_string(stack->quantity);
 
     if (const auto damage = find_field_in_anonymous_groups(item->children, "itemDamage"); damage && damage->integer) {
         result += " | damage/data " + to_string(*damage->integer);

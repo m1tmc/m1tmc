@@ -14,6 +14,33 @@ constexpr size_t maximum_pending = 64;
 constexpr size_t maximum_positions = 4096;
 constexpr milliseconds connection_check_interval{100};
 
+std::vector<std::string> required_packet_names(const ProgramHandler& handler) {
+    using nlohmann::json;
+    if (handler.kind != ProgramEventKind::Packet || handler.policy != ProgramScheduling::Queue ||
+        !handler.filter || !handler.field.empty() || handler.cooldown_ms) {
+        return {};
+    }
+
+    const auto& predicate = *handler.filter;
+    if (!predicate.contains("operation") || predicate.at("operation") != "greater_equal") {
+        return {};
+    }
+    const auto& comparison = predicate.at("inputs");
+    const auto& search = comparison.at(0);
+    if (comparison.at(1) != 0 || !search.contains("operation") || search.at("operation") != "index_of") {
+        return {};
+    }
+
+    const auto& arguments = search.at("inputs");
+    const auto& names = arguments.at(0);
+    const json field{{"access", "name"}, {"input", {{"packet", handler.name}}}};
+    if (!names.is_array() || names.size() > 64 || arguments.at(1) != field ||
+        !std::ranges::all_of(names, [](const json& value) { return value.is_string(); })) {
+        return {};
+    }
+    return names.get<std::vector<std::string>>();
+}
+
 }
 
 bool program_accepts_observation_session(const Program& script) {
@@ -28,6 +55,9 @@ bool program_accepts_observation_session(const Program& script) {
 
 ProgramEvents::ProgramEvents(const Program& script)
     : stats(script.handlers.size()), handlers(script.handlers), schedules(handlers.size()), temporal(!script.temporal.empty()) {
+    for (size_t i = 0; i < handlers.size(); ++i) {
+        schedules[i].packet_names = required_packet_names(handlers[i]);
+    }
     start_timers();
 }
 
@@ -132,6 +162,12 @@ void ProgramEvents::observe(const PlayPacketEvent& event, bool recovering_wait) 
         const auto& handler = handlers[i];
 
         if (!program_packet_matches(handler, packet.context, packet.identifier)) {
+            continue;
+        }
+
+        const auto& names = schedules[i].packet_names;
+        if (!names.empty() && (!packet.name || std::ranges::find(names, *packet.name) == names.end())) {
+            ++stats[i].filtered;
             continue;
         }
 

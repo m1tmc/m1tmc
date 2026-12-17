@@ -66,6 +66,9 @@ std::span<const NativeOperation> native_library() {
         {"from_codepoints", NativeCategory::Text, "string", {{"points", "list"}}},
         {"matches", NativeCategory::Text, "boolean", {{"text", "string"}, {"pattern", "string"}}},
 
+        {"inventory_update", NativeCategory::Collections, "object", {{"previous", "object"}, {"packet", "object"}}},
+        {"region_summary", NativeCategory::Collections, "object", {{"region", "object"}, {"items", "object"}}},
+        {"region_compare", NativeCategory::Collections, "object", {{"reference", "object"}, {"current", "object"}, {"limit", "number"}}},
         {"combine", NativeCategory::Collections, "list", {{"left", "list"}, {"right", "list"}}},
         {"sublist", NativeCategory::Collections, "list", {{"items", "list"}, {"offset", "number"}, {"count", "number"}}},
         {"reverse", NativeCategory::Collections, "list", {{"items", "list"}}},
@@ -241,6 +244,15 @@ json execute(const NativeOperation& operation, json& args, ProgramWork& work) {
         case NativeCategory::Text:
             return text(name, args, work);
         case NativeCategory::Collections:
+            if (name == "inventory_update") {
+                return inventory_update(args[0], args[1], work);
+            }
+            if (name == "region_summary") {
+                return region_summary(args[0], args[1], work);
+            }
+            if (name == "region_compare") {
+                return region_compare(args[0], args[1], count(args[2], 256), work);
+            }
             return collections(name, args);
         case NativeCategory::Bits:
             return bits(name, args);

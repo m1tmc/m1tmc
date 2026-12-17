@@ -54,6 +54,7 @@ private:
         Clock::time_point due{};
         Clock::time_point eligible{};
         std::uint64_t ticks = 0;
+        std::vector<std::string> packet_names;
     };
 
     Pending* reserve(std::size_t index, Clock::time_point arrival);

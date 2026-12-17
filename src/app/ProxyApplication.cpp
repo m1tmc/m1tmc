@@ -2,6 +2,7 @@
 
 #include "app/ProxyApplication.hpp"
 
+#include "capture/CaptureProfile.hpp"
 #include "control/ProgramEvents.hpp"
 #include "control/ProgramFlow.hpp"
 #include "ui/localization/Localization.hpp"
@@ -66,7 +67,7 @@ void ProxyApplication::run() {
     shutdown();
 }
 
-void ProxyApplication::run_program() {
+void ProxyApplication::run_program(std::span<const std::string_view> recordings) {
     if (const auto format = check_script_format({}, options.program_path->extension().string()); !format) {
         throw runtime_error(format.error());
     }
@@ -98,6 +99,23 @@ void ProxyApplication::run_program() {
         }
 
         arguments = std::move(*values);
+    }
+
+    while (!recordings.empty()) {
+        if (recordings.size() < 3 || recordings.front() != "--recording") {
+            throw runtime_error(community_messages().text("cli.script_run_usage"));
+        }
+        const std::string name(recordings[1]);
+        if (arguments.contains(name) || !parsed->input_types.contains(name) || parsed->input_types.at(name) != "object") {
+            throw runtime_error("Choose a distinct object input for each recording.");
+        }
+
+        auto profile = capture_profile(std::filesystem::path(recordings[2]));
+        if (!profile) {
+            throw runtime_error(profile.error());
+        }
+        arguments.emplace(name, std::move(*profile));
+        recordings = recordings.subspan(3);
     }
 
     if (const auto valid = validate_program_inputs(*parsed, arguments); !valid) {

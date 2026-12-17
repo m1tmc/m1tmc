@@ -1921,6 +1921,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
 
             value = std::move(*prepared);
+            value["observationEpoch"] = to_string(item.epoch);
             if (dropped) {
                 value["droppedEventsBefore"] = to_string(dropped);
             }
@@ -2575,6 +2576,9 @@ expected<nlohmann::json, string> ProgramRunner::State::prepare_event_input(const
         packet = std::move(*value);
     }
 
+    if (event.spatial || event.block) {
+        packet["observationEpoch"] = "0";
+    }
     retained.binding = binding;
 
     return packet;

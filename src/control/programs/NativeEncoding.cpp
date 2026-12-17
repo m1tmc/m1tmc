@@ -13,8 +13,6 @@
 
 namespace m1tmc::native {
 
-namespace {
-
 using std::byte;
 using std::vector;
 
@@ -61,6 +59,8 @@ vector<byte> unbase64(const string& text) {
 
     return data;
 }
+
+namespace {
 
 json parse_json(const string& text) {
     if (text.contains('\0')) {

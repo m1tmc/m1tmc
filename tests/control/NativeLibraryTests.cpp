@@ -1,9 +1,14 @@
 #include "ProgramTestSupport.hpp"
 #include "control/ProgramExpression.hpp"
 #include "control/NativeLibrary.hpp"
+#include "control/RegionObservation.hpp"
+#include "protocol/ProtocolVersion.hpp"
+#include "research/WorldTracker.hpp"
 #include "events/PlayPacketEventSource.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <set>
 
 namespace m1tmc::test::programs {
@@ -297,6 +302,85 @@ void check_encoding_and_time() {
     }
 }
 
+void check_region_observations() {
+    const auto& protocol = supported_protocols().back();
+    WorldSnapshot world;
+    world.protocol = protocol.version;
+    world.release = protocol.minecraft_releases.front();
+    const auto mapping = builtin_block_states();
+    const auto* states = mapping->states(world.protocol, world.release);
+    require(states, "Use a release with a known block table.");
+    const auto id = [&](std::string_view name) {
+        const auto found = std::ranges::find(*states, name, &BlockStateIdentity::name);
+        require(found != states->end(), "Expected an exact state mapping.");
+        return static_cast<std::uint16_t>(found - states->begin());
+    };
+    const auto stone = id("minecraft:stone");
+    const auto air = id("minecraft:air");
+    WorldChunks::Storage columns;
+    for (int x = -2; x < 2; ++x) {
+        for (int z = -2; z < 2; ++z) {
+            auto column = std::make_shared<WorldChunk>();
+            column->x = x;
+            column->z = z;
+            column->height = 64;
+            column->status = WorldChunkStatus::Decoded;
+            column->blocks.assign(64 * 256, stone);
+            column->blocks[0] = air;
+            columns.push_back(column);
+        }
+    }
+
+    world.chunks = WorldChunks(columns);
+    const auto region = WorldBlockRegion::from_corners({-32, 0, -32}, {31, 63, 31});
+    const auto begin = std::chrono::steady_clock::now();
+    const auto reference = observe_region(world, region);
+    require(reference.has_value(), "Expected a complete region.");
+    const auto captured = std::chrono::steady_clock::now();
+    auto changed = std::make_shared<WorldChunk>(*columns.front());
+    changed->blocks[1] = air;
+    columns.front() = changed;
+    columns.pop_back();
+    world.chunks = WorldChunks(columns);
+    const auto current = observe_region(world, region);
+    require(current.has_value(), "A missing chunk must remain representable.");
+
+    ProgramInputs inputs{{"reference", *reference}, {"current", *current}};
+    const auto summary = evaluate_program_expression("region_summary(current, {stone: 64})", inputs);
+    require(summary && summary->at("total") == 262144 && summary->at("air") == 16 &&
+        summary->at("unobserved") == 16384 && summary->at("materials").at("stone").at("quantity") == 245744 &&
+        summary->at("materials").at("stone").at("stacks") == 3840, "Count observed blocks and exclude unloaded positions.");
+    const auto before = std::chrono::steady_clock::now();
+    const auto comparison = evaluate_program_expression("region_compare(reference, current, 3)", inputs);
+    const auto elapsed = std::chrono::steady_clock::now() - before;
+    require(comparison && comparison->at("counts").at("matching") == 245759 &&
+        comparison->at("counts").at("unknown") == 16384 && comparison->at("counts").at("missing") == 1 &&
+        comparison->at("limited") == true && comparison->at("differences").size() == 3 &&
+        comparison->at("differences").at("[1,0,0]").at("status") == "missing", "Stable relative comparison must bound retained examples independently of cell count.");
+    std::cout << "262144 cells. Reference " << reference->dump().size() << " bytes. Current " << current->dump().size()
+              << " bytes. Capture " << std::chrono::duration_cast<std::chrono::microseconds>(captured - begin).count()
+              << " us. Compare " << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() << " us.\n";
+
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    require(!observe_region(world, region, cancellation.get_token()), "Cancellation must not publish a partial snapshot.");
+    const json expression{{"operation", "region_compare"}, {"inputs", {{{"object", *reference}}, {{"object", *current}}, 3}}};
+    ProgramWork work;
+    work.remaining = 100000;
+    const auto exhausted = evaluate_program_input(expression, {}, false, {}, {}, {}, nullptr, &work);
+    require(!exhausted && exhausted.error().contains("work budget"), "Page scans must consume the shared work allowance.");
+    work = {};
+    work.permission = std::make_shared<std::atomic<bool>>(true);
+    const auto cancelled = evaluate_program_input(expression, {}, false, [&](const auto& path, const auto&, const auto&) {
+        if (path == "/inputs/2") {
+            work.permission->store(false);
+        }
+    }, {}, {}, nullptr, &work);
+    require(!cancelled && cancelled.error().contains("cancelled"), "The comparison must honor execution cancellation.");
+    inputs.at("current")["pages"][0] = "AAAA";
+    require(!evaluate_program_expression("region_compare(reference, current, 1)", inputs), "Corrupt pages are not air or unknown terrain.");
+}
+
 void check_work_and_cancellation() {
     const string input(1024, 'x');
     const string pattern(1024, '?');
@@ -449,6 +533,7 @@ int main() {
         check_binary();
         check_encoding_and_time();
         check_work_and_cancellation();
+        check_region_observations();
         check_numeric_history();
         check_slot_monitor();
 

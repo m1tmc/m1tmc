@@ -89,7 +89,7 @@ file(WRITE "${TEST_DIRECTORY}/many.m1script" "protocol 772\nsend c2s 52 0000\nse
 check_cli(test 0 "Une étape: 772, 1, 1, 100 café.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 check_cli(test 0 "Plusieurs étapes: 200, 2, 2, 772 世界.\n" "" script-check "${TEST_DIRECTORY}/many.m1script")
 check_cli(en 0 "Usage: m1tmc script-check <file.m1t>\nCheck the script without running it, opening datasets or sending packets.\n" "" script-check --help)
-check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--allow-outputs private.json]\nRun a local script. Supply execution inputs as a JSON object.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
+check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--recording name file.jsonl]... [--allow-outputs private.json]\nRun a local script. Supply execution inputs as a JSON object.\nUse --recording for each capture profile input.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
 check_cli(en 0 "Valid script for protocol 772 with 1 step.\nSend or replacement steps: 1. Maximum wait including send spacing: 100 ms.\nValues are checked at runtime. Nothing sent.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 
 file(WRITE "${TEST_DIRECTORY}/local.m1t" "show 1\n")

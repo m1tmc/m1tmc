@@ -289,7 +289,7 @@ optional<int> run_command(span<const string_view> arguments) {
         const bool outputs = parameters.size() >= 3 && parameters[parameters.size() - 2] == "--allow-outputs";
         const auto count = parameters.size() - (outputs ? 2 : 0);
 
-        if (!count || count > 2) {
+        if (!count) {
             cerr << community_messages().text("cli.script_run_usage");
             return 1;
         }
@@ -301,13 +301,15 @@ optional<int> run_command(span<const string_view> arguments) {
             options.access_path = parameters.back();
         }
 
-        if (count == 2) {
-            options.inputs_path = parameters[1];
+        auto recordings = parameters.subspan(1, count - 1);
+        if (!recordings.empty() && recordings.front() != "--recording") {
+            options.inputs_path = recordings.front();
+            recordings = recordings.subspan(1);
         }
 
         try {
             ProxyApplication application(std::move(options));
-            application.run_program();
+            application.run_program(recordings);
             return 0;
         } catch (const exception& error) {
             cerr << error.what() << '\n';
