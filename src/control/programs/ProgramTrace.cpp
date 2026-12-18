@@ -137,7 +137,8 @@ void ProgramTrace::append(ProgramTraceEntry entry) {
         failure_path = entry.path;
     }
 
-    if (bytes >= MAXIMUM_TRACE_BYTES) {
+    const auto limit = invocation ? 2 * MAXIMUM_TRACE_BYTES : MAXIMUM_TRACE_BYTES;
+    if (bytes >= limit) {
         ++omitted;
         return;
     }
@@ -145,7 +146,7 @@ void ProgramTrace::append(ProgramTraceEntry entry) {
     const auto entry_bytes = entry.value.dump().size() + entry.loops.dump().size() + entry.kind.size() + entry.path.size() + entry.type.size() +
         entry.error.size() + TRACE_ENTRY_OVERHEAD_BYTES;
 
-    if (entry_bytes > MAXIMUM_TRACE_BYTES - bytes) {
+    if (entry_bytes > limit - bytes) {
         ++omitted;
         return;
     }

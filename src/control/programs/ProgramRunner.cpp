@@ -106,6 +106,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         ProgramEvaluation evaluation;
         const nlohmann::json* call = nullptr;
         size_t line = 0;
+        size_t trace_step = 0;
 
         size_t retained_bytes() const {
             auto bytes = input_bytes;
@@ -169,6 +170,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         shown_values.reset();
         output_history.reset();
         trace = record_values ? std::make_shared<ProgramTrace>() : nullptr;
+        previous_traces.clear();
+        before_filter.reset();
+        if (trace && !recorded) {
+            trace_start = std::chrono::steady_clock::now();
+            trace->invocation = 1;
+        }
         input_observer = trace
             ? ProgramInputObserver([this](const auto& path, const auto& expression, const auto& value) { record_expression(path, expression, value); })
             : ProgramInputObserver{};
@@ -306,8 +313,24 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             cancel_timer();
         }
 
-        if (failure) {
+        if (failure && trace && !trace->finished) {
             record_value("failure", {}, {}, {}, *failure);
+        }
+        if (trace && trace->invocation && !trace->finished) {
+            keep_candidate();
+            auto& current = writable_trace();
+            if (auto* visit = open_visit()) {
+                if (terminal == Phase::Completed) {
+                    visit->outcome = ProgramVisit::Outcome::Completed;
+                } else if (terminal == Phase::TimedOut) {
+                    visit->outcome = ProgramVisit::Outcome::TimedOut;
+                } else if (terminal == Phase::Failed && failure_line && visit->line == failure_line) {
+                    visit->outcome = ProgramVisit::Outcome::Failed;
+                } else {
+                    visit->outcome = ProgramVisit::Outcome::Stopped;
+                }
+            }
+            current.finished = true;
         }
 
         waiting_for_delay = false;
@@ -367,6 +390,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         frame.line = current_line;
         frame.call = call.expression;
+        if (auto* visit = open_visit()) {
+            visit->outcome = ProgramVisit::Outcome::Suspended;
+        }
         callers.push_back(std::move(frame));
         frame = std::move(callee);
         schedule(0);
@@ -389,6 +415,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         current_line = frame.line;
+        begin_visit(true);
         schedule(0);
     }
 
@@ -480,8 +507,10 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
             const auto& step = steps()[frame.next_step++];
             current_line = step.line;
+            frame.trace_step = ++executed_steps;
+            begin_visit(false);
 
-            if (++executed_steps > script.execution_budget) {
+            if (executed_steps > script.execution_budget) {
                 fail(step, "Run exceeds the configured " + to_string(script.execution_budget) + "-step execution budget.");
                 return;
             }
@@ -700,6 +729,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         if (!frame.function && supplied_event && !supplied_event->invoked && frame.next_step == script.handlers.front().begin) {
             const auto& handler = script.handlers.front();
             current_line = handler_line = handler.line;
+            if (trace && trace->invocation && !trace->handler) {
+                writable_trace().handler = handler.line;
+                frame.trace_step = 0;
+                begin_visit(false);
+                record_value("event", frame.inputs.at(handler.name), "object");
+            }
             const auto accepted = supplied_event->filtered ? expected<bool, string>{false} : event_matches(handler, *supplied_event);
 
             if (!accepted) {
@@ -713,6 +748,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             frame.evaluation = {};
 
             if (!*accepted) {
+                if (auto* visit = open_visit()) {
+                    visit->route = ProgramVisit::Route::False;
+                }
                 supplied_event->filtered = 1;
                 skip_to(handler.end);
                 complete_execution();
@@ -748,7 +786,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     ProgramTraceEntry preview_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
         auto entry = ProgramTraceEntry::preview(value, type, error);
         entry.line = current_line;
-        entry.step = executed_steps;
+        entry.step = trace && trace->invocation ? frame.trace_step : executed_steps;
         entry.kind = kind;
         entry.path = path;
         entry.loops = nlohmann::json::array();
@@ -763,12 +801,57 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         return entry;
     }
 
-    void append_trace(ProgramTraceEntry entry) {
+    ProgramTrace& writable_trace() {
         if (trace.use_count() > 1) {
             trace = std::make_shared<ProgramTrace>(*trace);
         }
 
-        trace->append(std::move(entry));
+        return *trace;
+    }
+
+    ProgramVisit* open_visit() {
+        if (!trace || trace->visits.empty() || trace->omitted_visits || trace->visits.back().outcome != ProgramVisit::Outcome::Entered) {
+            return nullptr;
+        }
+        return &writable_trace().visits.back();
+    }
+
+    void begin_visit(bool resumed) {
+        if (!trace || !trace->invocation) {
+            return;
+        }
+        if (auto* visit = open_visit()) {
+            visit->outcome = ProgramVisit::Outcome::Completed;
+        }
+        auto& current = writable_trace();
+        if (current.visits.size() >= ProgramTrace::maximum_visits) {
+            ++current.omitted_visits;
+            return;
+        }
+        auto& visit = current.visits.emplace_back();
+        visit.line = current_line;
+        visit.step = frame.trace_step;
+        visit.caller = callers.empty() ? 0 : callers.back().trace_step;
+        visit.iteration = frame.loops.empty() ? 0 : frame.loops.back().index + 1;
+        if (!frame.loops.empty() && steps()[frame.loops.back().start].action == ProgramAction::While) {
+            --visit.iteration;
+        }
+        visit.first_value = current.entries.size();
+        visit.resumed = resumed;
+    }
+
+    void keep_candidate() {
+        if (!before_filter) {
+            return;
+        }
+        if (previous_traces.size() == ProgramTrace::maximum_previous) {
+            previous_traces.erase(previous_traces.begin());
+        }
+        previous_traces.push_back(std::move(before_filter));
+    }
+
+    void append_trace(ProgramTraceEntry entry) {
+        writable_trace().append(std::move(entry));
     }
 
     void record_value(const string& kind, const nlohmann::json& value, const string& type, const string& path = {}, const string& error = {}) {
@@ -1479,6 +1562,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     }
 
     void mark_skipped(size_t begin, size_t end) {
+        if (begin < end) {
+            if (auto* visit = open_visit()) {
+                visit->skip_begin = steps()[begin].line;
+                visit->skip_end = steps()[end - 1].line;
+            }
+        }
         if (frame.function) {
             return;
         }
@@ -1533,6 +1622,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         record_value("condition", *result, "boolean");
 
+        if (auto* visit = open_visit()) {
+            visit->route = *result ? ProgramVisit::Route::True : ProgramVisit::Route::False;
+        }
         if (!*result) {
             skip_to(step.jump);
         } else if (step.jump && steps()[step.jump - 1].action == ProgramAction::Else) {
@@ -1622,6 +1714,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
+        if (trace && trace->invocation && frame.inputs.contains(key)) {
+            record_value("before " + step.name, frame.inputs.at(key).at("value"), step.field);
+        }
         const auto retained = retain_input(key, {{"type", step.field}, {"value", std::move(result)}});
 
         if (!retained) {
@@ -1669,6 +1764,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        if (auto* visit = open_visit()) {
+            visit->route = items->empty() ? ProgramVisit::Route::Done : ProgramVisit::Route::Body;
+        }
         if (items->empty()) {
             skip_to(step.jump);
 
@@ -1705,6 +1803,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         const bool entered = !frame.loops.empty() && frame.loops.back().start == start;
 
+        if (auto* visit = open_visit()) {
+            visit->route = *result ? ProgramVisit::Route::Body : ProgramVisit::Route::Done;
+        }
         if (!*result) {
             if (entered) {
                 frame.loops.pop_back();
@@ -1732,6 +1833,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         const bool repeat = start.action == ProgramAction::Repeat;
         const auto count = repeat ? start.maximum_items : loop.items.size();
 
+        if (auto* visit = open_visit()) {
+            visit->route = loop.index + 1 < count ? ProgramVisit::Route::Body : ProgramVisit::Route::Done;
+        }
         if (++loop.index < count) {
             if (repeat || bind_iteration(loop)) {
                 frame.next_step = step.jump;
@@ -1827,6 +1931,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             step.name == "set_time" || step.name == "set_weather") {
             const auto current = read_session(session);
             if (!current || current->world_sequence != effect_world || stale_world_event) {
+                if (trace && trace->invocation) {
+                    record_value("skipped", "The world changed.", "string");
+                }
                 track_interface({{}, "The world changed. Effects from the previous world were skipped."});
                 schedule(0);
                 return;
@@ -1852,6 +1959,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             return;
         }
 
+        if (auto* visit = open_visit()) {
+            visit->queued = result->sequences.size();
+            if (!result->notice.empty()) {
+                record_value("notice", result->notice, "string");
+            }
+        }
         track_interface(*result);
         if (generation == submitting && phase == Phase::Running) {
             schedule(0);
@@ -1889,6 +2002,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         ++queued;
         ++invocation_packets;
         deliveries.emplace(*result, std::nullopt);
+        if (auto* visit = open_visit()) {
+            visit->queued = 1;
+        }
 
         if (emit("Script line " + to_string(step.line) + ": send " + to_string(*result) + " queued for session " + to_string(session) + ". Minecraft acceptance is not confirmed.")) {
             schedule(SCRIPT_SEND_SPACING_MS);
@@ -2095,6 +2211,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
             event_state->values = std::move(committed);
             events->busy = false;
+            if (trace && trace->invocation) {
+                if (auto* visit = open_visit()) {
+                    visit->outcome = ProgramVisit::Outcome::Completed;
+                }
+                writable_trace().finished = true;
+            }
         }
 
         clear_inputs();
@@ -2141,6 +2263,14 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
+        if (trace && trace->invocation) {
+            before_filter = std::move(trace);
+            trace = std::make_shared<ProgramTrace>();
+            trace->invocation = before_filter->invocation + 1;
+            trace->handler = handler.line;
+            trace->elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - trace_start).count();
+            begin_visit(false);
+        }
         const auto bound = bind_event(*item, handler);
 
         if (!bound) {
@@ -2151,6 +2281,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         if (!*bound) {
+            if (before_filter) {
+                trace = std::move(before_filter);
+            }
             ++events->stats[item->index].filtered;
             schedule(0);
             return;
@@ -2177,6 +2310,10 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         frame.call = nullptr;
 
         if (*accepted) {
+            if (before_filter) {
+                keep_candidate();
+                record_value("event", frame.inputs.at(handler.name), "object");
+            }
             if (operations) {
                 operations->event(*pending_event, handler, frame.inputs.at(handler.name));
             }
@@ -2186,6 +2323,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             invocation_end = handler.end;
             status = "running";
         } else {
+            if (before_filter) {
+                trace = std::move(before_filter);
+            }
             events->busy = false;
             ++events->stats[pending_event->index].filtered;
         }
@@ -2445,6 +2585,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     bool record_values = false;
 
     std::shared_ptr<ProgramTrace> trace;
+    std::shared_ptr<ProgramTrace> before_filter;
+    std::vector<std::shared_ptr<const ProgramTrace>> previous_traces;
+    std::chrono::steady_clock::time_point trace_start;
     std::shared_ptr<const ProgramShownValues> shown_values;
     std::shared_ptr<ProgramOutput> output_history;
     ProgramInputObserver input_observer;
@@ -3152,7 +3295,8 @@ ProgramSnapshot ProgramRunner::snapshot() const {
     result.queued = state->queued;
     result.replaced = state->replaced;
     result.result_values = state->result_values;
-    result.trace = state->trace;
+    result.trace = state->before_filter ? state->before_filter : state->trace;
+    result.previous_traces = state->previous_traces;
     result.shown_values = state->shown_values;
     result.output = state->output_history;
     result.message = state->status;

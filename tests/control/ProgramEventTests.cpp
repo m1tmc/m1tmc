@@ -194,6 +194,61 @@ end
         first.output->entries.size() == 1, "Retain ordered listener output without changing older snapshots.");
     context.restart();
 
+    ProgramAccess access;
+    access.observe_expressions = true;
+    const auto traced = runner.run(7, 772, R"(function twice(x: number) -> number
+    return x * 2
+end
+state total = 0
+on packet serverbound limit 36 when event.payload[1] > 0
+    for each n in [1,2] limit 2
+        if n == 1
+            total = total + twice(n)
+        else
+            total = total + twice(n)
+        end
+    end
+    show total
+end
+)", nullptr, {}, {}, access);
+    require(runner.snapshot().active(), traced);
+    publish(0);
+    publish(1);
+    context.poll();
+    const auto pinned = runner.snapshot();
+    require(pinned.trace && pinned.trace->finished && pinned.trace->handler == 5 && pinned.trace->invocation == 2 &&
+        pinned.previous_traces.size() == 1 && pinned.handlers.front().filtered == 1, "Filtered candidates must not displace a completed invocation.");
+    const auto& visits = pinned.trace->visits;
+    std::vector<std::size_t> calls;
+    std::vector<std::size_t> iterations;
+    std::vector<std::size_t> skipped;
+    for (const auto& visit : visits) {
+        if (visit.line == 2) {
+            calls.push_back(visit.caller);
+        }
+        if (visit.line == 7) {
+            iterations.push_back(visit.iteration);
+            skipped.push_back(visit.skip_begin);
+        }
+    }
+    require(calls.size() == 2 && calls.front() && calls.front() != calls.back() &&
+        iterations == std::vector<std::size_t>{1, 2} && skipped == std::vector<std::size_t>{10, 8},
+        "Two calls, both loop iterations and the untaken lines must remain distinct.");
+    for (unsigned index = 2; index <= 36; ++index) {
+        if (context.stopped()) {
+            context.restart();
+        }
+        publish(1);
+        context.poll();
+    }
+    const auto history = runner.snapshot();
+    require(history.phase == ProgramPhase::Completed && history.previous_traces.size() == 31 &&
+        history.previous_traces.front()->invocation == 6 && history.trace->invocation == 37 &&
+        history.trace->entries.back().value == 216 && pinned.trace->entries.back().value == 6 &&
+        history.output->entries.size() + history.output->omitted == 36,
+        "Eviction must leave published values immutable and emit only the authored results.");
+    context.restart();
+
     const auto enabled = runner.run(7, 772, program, nullptr, {}, {{"amount", 2}});
     require(runner.snapshot().active(), enabled);
 
