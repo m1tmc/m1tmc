@@ -24,12 +24,14 @@ public:
         Clock::time_point observed{};
         nlohmann::json snapshot;
         std::size_t sub_index = 0;
+        std::optional<MenuClick> click = {};
     };
 
     explicit ProgramEvents(const Program& script);
     void start_timers();
     void observe(const PlayPacketEvent& event, bool recovering_wait = false);
     void observe(const WorldBlockObservation& event);
+    void observe(const MenuClick& click);
     Clock::time_point poll(Clock::time_point now);
     std::optional<Pending> next();
     void started(const Pending& pending);

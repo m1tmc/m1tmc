@@ -185,6 +185,7 @@ add_library(m1tmc_core STATIC
     src/protocol/LocalGeometry.cpp
     src/protocol/MinecraftPacketDecoder.cpp
     src/protocol/InterfacePackets.cpp
+    src/protocol/MenuPackets.cpp
     src/protocol/DisplayPackets.cpp
     src/protocol/EffectPackets.cpp
     src/protocol/MinecraftPacketEncoder.cpp
@@ -295,6 +296,7 @@ add_library(m1tmc_workbench STATIC
     src/control/EntityAliases.cpp
     src/control/PacketInjection.cpp
     src/control/MinecraftInterface.cpp
+    src/control/InventoryMenu.cpp
     src/control/WorldVisual.cpp
     src/control/MinecraftVisuals.cpp
     src/control/MinecraftEffects.cpp

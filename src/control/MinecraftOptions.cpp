@@ -125,11 +125,62 @@ void text(const json& value, bool line = false) {
     }
 }
 
+void menu_settings(string_view operation, const json& options) {
+    const bool open = operation == "open_menu";
+    if (open) {
+        fields(options, {"id", "title", "rows", "items", "page"});
+        require(options.contains("title") && options.contains("rows") && options.contains("items"), "Choose a title, rows and items.");
+        text(options.at("title"));
+        number(options, "rows", 1, 6, true);
+    } else if (operation == "update_menu") {
+        fields(options, {"id", "page", "items"});
+        require(options.contains("page") || options.contains("items"), "Choose a page or change at least one slot.");
+    } else {
+        fields(options, {"id"});
+    }
+    const auto key = [](const json& value) {
+        return value.is_string() && !value.get_ref<const string&>().empty() && value.get_ref<const string&>().size() <= 64 &&
+            value.get_ref<const string&>().find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == string::npos;
+    };
+    require(options.contains("id") && key(options.at("id")), "Use 1 to 64 letters, digits, underscores or hyphens for the menu ID.");
+    number(options, "page", 1, 16, true);
+    if (!options.contains("items")) {
+        return;
+    }
+    const auto& items = options.at("items");
+    require(items.is_array() && items.size() <= 128, "Use up to 128 items per menu.");
+    std::set<std::pair<int, int>> slots;
+    for (const auto& entry : items) {
+        fields(entry, {"page", "slot", "item", "count", "name", "description", "action"});
+        require(entry.contains("slot") && entry.contains("item") && key(entry.at("item")), "Choose a slot and a Minecraft item name.");
+        number(entry, "slot", 0, options.value("rows", 6) * 9 - 1, true);
+        number(entry, "page", 1, 16, true);
+        number(entry, "count", 1, 64, true);
+        require(slots.emplace(entry.value("page", 1), entry.at("slot").get<int>()).second, "Give each menu item its own slot on the page.");
+        if (entry.contains("action")) {
+            require(key(entry.at("action")), "Use 1 to 64 letters, digits, underscores or hyphens for the action.");
+        }
+        if (entry.contains("name")) {
+            text(entry.at("name"));
+        }
+        if (entry.contains("description")) {
+            const auto& lines = entry.at("description");
+            require(lines.is_array() && lines.size() <= 8, "Use up to eight lines per item description.");
+            for (const auto& line : lines) {
+                text(line);
+            }
+        }
+    }
+    require(options.dump().size() <= 32768, "Keep menu settings within 32 KiB.");
+}
+
 }
 
 std::expected<void, string> validate_minecraft_options(string_view operation, const json& options) {
     try {
-        if (world_visual_operation(operation)) {
+        if (menu_operation(operation)) {
+            menu_settings(operation, options);
+        } else if (world_visual_operation(operation)) {
             const auto parts = world_visual_parts(operation, options);
             if (!parts) {
                 return std::unexpected(parts.error());

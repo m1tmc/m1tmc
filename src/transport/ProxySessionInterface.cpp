@@ -93,6 +93,30 @@ std::expected<InterfaceReceipt, string> ProxySession::update_interface(const Int
     return result;
 }
 
+void ProxySession::correct_menu(const std::vector<MinecraftPacket>& packets) {
+    if (packets.empty()) {
+        return;
+    }
+    const PacketContext context{*client_protocol_version, ProtocolState::Play, PacketDirection::ServerToClient};
+    vector<byte> plaintext;
+    for (const auto& packet : packets) {
+        const auto frame = encode_injected_packet(packet, context, compression_threshold);
+        if (!frame) {
+            close_connection();
+            return;
+        }
+        plaintext.insert(plaintext.end(), frame->begin(), frame->end());
+    }
+    if (!client_endpoint.queue.can_push(plaintext.size())) {
+        close_connection();
+        return;
+    }
+    auto encrypted = client_endpoint.encryptor->process(plaintext);
+    if (!encrypted || !queue_write(context.direction, std::move(*encrypted), {})) {
+        close_connection();
+    }
+}
+
 void ProxySession::flush_interface_cleanup() {
     if (!pending_interface_cleanup.empty() && can_inject() && !interception.blocks(PacketDirection::ServerToClient)) {
         const auto pending = std::exchange(pending_interface_cleanup, {});
@@ -112,8 +136,25 @@ bool ProxySession::observe_interface(const PacketContext& context, std::int32_t 
     if (!name) {
         return false;
     }
-    if (context.direction == PacketDirection::ClientToServer) {
-        return minecraft.local_interaction(*name, payload);
+    const bool to_server = context.direction == PacketDirection::ClientToServer;
+    if (to_server && (minecraft.menu.local(context.protocol_version, *name, payload) || minecraft.local_interaction(*name, payload))) {
+        return true;
+    }
+    const auto translated = minecraft.menu.translate_window(context.protocol_version, to_server, identifier, *name, payload);
+    const auto forward = [&] {
+        if (!translated) {
+            return false;
+        }
+        const auto frame = encode_injected_packet(*translated, context, compression_threshold);
+        if (!frame) {
+            close_connection();
+        } else {
+            output.insert(output.end(), frame->begin(), frame->end());
+        }
+        return true;
+    };
+    if (to_server) {
+        return forward();
     }
     if (*name == "update_time" || *name == "game_state_change") {
         if (const auto replacement = minecraft.atmosphere(context.protocol_version, *name, payload)) {
@@ -137,7 +178,7 @@ bool ProxySession::observe_interface(const PacketContext& context, std::int32_t 
             output.insert(output.end(), frame->begin(), frame->end());
         }
     }
-    return false;
+    return forward();
 }
 
 void ProxySession::observe_released_frames(vector<byte>& frames, const PacketContext& context) {

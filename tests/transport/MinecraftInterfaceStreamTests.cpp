@@ -29,6 +29,80 @@ MinecraftPacket create_bar(Fixture& fixture, const SessionSnapshot& session, std
     return remove;
 }
 
+void inventory_clicks() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto clientbound = [&](const char* name, const vector<byte>& bytes) {
+        return framed({test::play_packet_identifier(772, S2C, name), bytes}, COMPRESSION);
+    };
+    const auto serverbound = [&](const char* name, const char* hex) {
+        return framed({test::play_packet_identifier(772, C2S, name), *decode_hex(hex, 64)}, COMPRESSION);
+    };
+    vector<byte> inventory{byte{0}, byte{17}, byte{46}};
+    inventory.resize(39);
+    const auto stone = *decode_hex("03010100050a0800047465787400044d696e6500", 32);
+    inventory.insert(inventory.end(), stone.begin(), stone.end());
+    inventory.resize(inventory.size() + 10);
+    const auto initial = clientbound("window_items", inventory);
+    fixture.server_packet(initial);
+    fixture.expect_client(initial);
+    vector<MinecraftPacket> sent;
+    ProgramRunner runner(fixture.context, {}, {}, {}, {}, [&](auto) { return std::optional(session); }, {}, {}, {}, {},
+        [&](const SessionSnapshot& target, const InterfaceRequest& command) { return fixture.server.update_interface(target, command); });
+    fixture.server.set_packet_observer([&, observe = runner.observer()](auto number, const PlayPacketEvent& event) {
+        if (event.injected && !event.delivery) {
+            sent.push_back({event.original.identifier, event.original.payload});
+        }
+        observe(number, event);
+    });
+    const auto start = runner.run(session.number, 772, R"(protocol any
+every 50ms limit 1
+    minecraft open_menu {id: "guide", rows: 1, title: "Guide", items: [{slot: 4, item: "compass", action: "travel"}]}
+end
+on menu_click as click when click.menu == "guide" and click.action == "travel" and click.button == "left"
+    minecraft update_menu {id: "guide", page: 2}
+end
+)");
+    require(runner.snapshot().active(), start);
+    fixture.until([&] { return sent.size() == 2 || !runner.snapshot().active(); });
+    require(sent.size() == 2, runner.status());
+    fixture.expect_client(joined(framed(sent[0], COMPRESSION), framed(sent[1], COMPRESSION)));
+    const auto correction = clientbound("set_player_inventory", {byte{40}, byte{0}});
+    const auto click = serverbound("window_click", "c0843d01000400000000");
+    const auto shift = serverbound("window_click", "c0843d01000400010000");
+    fixture.client_packet(joined(shift, click));
+    const auto first = joined(framed(sent[1], COMPRESSION), correction);
+    fixture.expect_client(joined(first, first));
+    fixture.until([&] { return sent.size() == 3 || !runner.snapshot().active(); });
+    require(sent.size() == 3, runner.status());
+    const auto page = framed(sent[2], COMPRESSION);
+    fixture.expect_client(page);
+    fixture.client_packet(click);
+    fixture.expect_client(joined(page, correction));
+    require(runner.snapshot().handlers[1].invoked == 1, "Suppress stale and shift clicks.");
+
+    const auto container = clientbound("open_window", *decode_hex("02000a080004746578740005436865737400", 24));
+    fixture.server_packet(container);
+    fixture.expect_client(joined(joined(clientbound("close_window", *decode_hex("c0843d", 3)), initial), container));
+    const auto close = serverbound("close_window", "02");
+    fixture.client_packet(joined(click, joined(serverbound("close_window", "c0843d"), close)));
+    fixture.expect_upstream(close);
+
+    const auto reused = clientbound("open_window", *decode_hex("c0843d000a080004746578740005436865737400", 24));
+    const auto translated = clientbound("open_window", *decode_hex("bf843d000a080004746578740005436865737400", 24));
+    fixture.server_packet(reused);
+    fixture.expect_client(translated);
+    const auto server_click = serverbound("window_click", "bf843d0a000300000000");
+    fixture.client_packet(joined(click, joined(serverbound("close_window", "c0843d"), server_click)));
+    fixture.expect_upstream(serverbound("window_click", "c0843d0a000300000000"));
+    fixture.client_packet(serverbound("close_window", "bf843d"));
+    fixture.expect_upstream(serverbound("close_window", "c0843d"));
+    runner.stop();
+    require(!fixture.peer.available() && !fixture.client.available(), "Only the real container traffic reaches the server.");
+    fixture.server.set_packet_observer({});
+}
+
 void blocked_writes() {
     Fixture fixture;
     fixture.enter_play();
@@ -235,6 +309,7 @@ void server_takeover() {
 
 int main() {
     return m1tmc::test::run([] {
+        inventory_clicks();
         local_displays();
         clientbound_writes();
         blocked_writes();

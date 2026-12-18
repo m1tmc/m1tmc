@@ -30,6 +30,98 @@ const json bar{{"id", "course"}, {"text", "Race"}, {"progress", 0.5}, {"color", 
 const auto permission = std::make_shared<std::atomic<bool>>(true);
 const auto now = MinecraftInterface::Clock::now();
 
+void menus() {
+    const json item{{"slot", 4}, {"item", "compass"}, {"count", 2}, {"name", {{"text", "Camp"}, {"color", "gold"}}}, {"description", {"Near the lake", "Click to mark"}}, {"action", "home"}};
+    const json settings{{"id", "map"}, {"title", "Destinations"}, {"rows", 2}, {"items", {item}}};
+    auto invalid = settings;
+    invalid["items"].push_back(item);
+    require(!validate_minecraft_options("open_menu", invalid), "Reject two items in the same slot.");
+    invalid["items"][1]["page"] = 2;
+    require(validate_minecraft_options("open_menu", invalid).has_value(), "Allow the same slot on a second page.");
+    invalid["items"][1]["slot"] = 18;
+    require(!validate_minecraft_options("open_menu", invalid), "Reject slots outside the top inventory.");
+
+    for (const auto& version : supported_protocols()) {
+        const auto protocol = version.version;
+        const auto prefix = std::to_string(protocol) + " ";
+        const PacketContext context{protocol, ProtocolState::Play, PacketDirection::ServerToClient};
+        MinecraftInterface client;
+        InterfaceRequest request{1, "open_menu", settings, permission};
+        std::vector<MenuClick> received;
+        request.menu_click = [&](MenuClick click) { received.push_back(std::move(click)); };
+        require(client.apply(protocol, request, now)->packets.empty(), "Wait for the real inventory.");
+
+        const auto slots = protocol >= 107 ? 46 : 45;
+        vector<byte> inventory{byte{0}, byte{0}, byte(slots)};
+        inventory.resize(3 + slots * (protocol < 404 ? 2 : 1), protocol < 404 ? byte{255} : byte{0});
+        if (protocol >= 756) {
+            inventory.push_back(byte{0});
+        }
+        client.observe(protocol, "window_items", inventory, now);
+        const auto opened = client.apply(protocol, request, now);
+        require(opened && opened->packets.size() >= 2, prefix + (opened ? opened->notice : opened.error()));
+        for (const auto& packet : opened->packets) {
+            const auto decoded = decode_packet_structure(packet, context, {8192});
+            require(decoded.status == StructuredDecodeStatus::Complete && decoded.consumed == packet.payload.size(),
+                prefix + string(*get_play_packet_name(packet.identifier, context)) + " " + decoded.message);
+            require(encode_injected_packet(packet, context, {}).has_value(), prefix + "Admit menu packets.");
+        }
+        const char* click = protocol >= 768 ? "c0843d01000400000000" :
+            protocol >= 756 ? "6501000400000000" :
+            protocol == 755 ? "65000400000000" :
+            protocol >= 404 ? "6500040000010000" : "65000400000100ffff";
+        InterfacePackets reply(protocol);
+        const auto input = *decode_hex(click, 16);
+        require(client.menu.receive(reply, protocol, "window_click", input), prefix + "Consume the local click.");
+        require(received.size() == 1 && received.front().value.at("action") == "home", prefix + "Deliver the selected item action.");
+        require(reply.packets.front().payload == opened->packets[1].payload, prefix + "Restore the client prediction.");
+        const auto changed = client.apply(protocol, {1, "update_menu", {{"id", "map"}, {"page", 2}}, permission}, now);
+        require(changed && !changed->packets.empty(), prefix + "Display another page.");
+        require(client.menu.receive(reply, protocol, "window_click", input) && received.size() == 1, prefix + "Retire the old page.");
+        const auto other = client.apply(protocol, {2, "close_menu", {{"id", "map"}}, permission}, now);
+        require(other && other->packets.empty(), "A second owner cannot close this menu.");
+        const auto closed = client.apply(protocol, {1, {}, {}, {}}, now);
+        require(closed && closed->packets.size() >= 2 && closed->packets[1].payload == inventory, prefix + "Restore the exact player inventory.");
+    }
+}
+
+void menu_ownership() {
+    const json item{{"slot", 1}, {"item", "apple"}, {"action", "eat"}};
+    const json settings{{"id", "food"}, {"rows", 1}, {"title", "Food"}, {"items", {item}}};
+    InterfaceRequest request{1, "open_menu", settings, permission};
+    std::vector<MenuClick> received;
+    request.menu_click = [&](MenuClick click) { received.push_back(std::move(click)); };
+    vector<byte> inventory{byte{0}, byte{4}, byte{46}};
+    inventory.resize(50);
+    MinecraftInterface client;
+    MinecraftInterface other;
+    client.observe(772, "window_items", inventory, now);
+    const auto held = *decode_hex("03010000", 4);
+    client.observe(772, "set_cursor_item", held, now);
+    require(client.apply(772, request, now)->packets.empty(), "Never replace an occupied cursor.");
+    client.observe(772, "set_cursor_item", *decode_hex("00", 1), now);
+    require(client.apply(772, request, now)->packets.size() == 2, "Open only after a clear cursor.");
+    require(client.apply(772, {2, "open_menu", settings, permission}, now)->packets.empty(), "A second workflow cannot take the menu.");
+    const auto click = *decode_hex("c0843d01000101000000", 10);
+    InterfacePackets response(772);
+    require(!other.menu.receive(response, 772, "window_click", click), "A second client has its own window IDs.");
+    require(client.menu.receive(response, 772, "window_click", click) && response.packets.size() == 2, "Repair the inventory and offhand.");
+    require(received.size() == 1 && received.front().value.at("action") == "eat" && received.front().value.at("button") == "right", "Identify the actual action and button.");
+    require(!received.front().revision.expired(), "Keep a click valid for the displayed revision.");
+    const auto changed = client.apply(772, {1, "update_menu", {{"id", "food"}, {"page", 2}}, permission}, now);
+    require(changed && changed->packets.size() == 1 && received.front().revision.expired(), "Invalidate queued clicks when changing pages.");
+    require(client.menu.receive(response, 772, "window_click", click) && received.size() == 1, "Consume old page input before event dispatch.");
+    client.observe(772, "set_player_inventory", *decode_hex("0003010000", 5), now);
+    const auto restored = client.observe(772, "set_cursor_item", held, now);
+    inventory.erase(inventory.begin() + 39);
+    inventory.insert(inventory.begin() + 39, held.begin(), held.end());
+    require(restored.size() == 2 && restored.back().payload == inventory, "Retain the latest hotbar changes before delivering a server cursor.");
+    require(client.menu.receive(response, 772, "close_window", *decode_hex("c0843d", 3)), "Absorb a late close after server takeover.");
+    client.observe(772, "open_window", *decode_hex("0400", 2), now);
+    client.observe(772, "window_items", inventory, now);
+    require(client.apply(772, request, now)->packets.empty(), "A server container always has priority.");
+}
+
 void world_visuals() {
     for (const auto name : minecraft_operations) {
         if (world_visual_operation(name)) {
@@ -525,6 +617,8 @@ minecraft play_sound {sound: "block.note_block.harp", relative: false}
 
 int main() {
     return m1tmc::test::run([] {
+        menus();
+        menu_ownership();
         world_visuals();
         wire_examples();
         inventory();

@@ -28,6 +28,7 @@ std::map<std::int32_t, std::string_view> get_entity_type_registry(std::int32_t p
 
 std::optional<std::string_view> get_entity_metadata_name(std::int32_t protocol, std::string_view type, std::int32_t index);
 bool is_dropped_item_type(std::int32_t protocol, std::string_view type);
+std::map<std::string_view, std::int32_t> item_identifiers(std::int32_t protocol);
 std::optional<std::string_view> get_entity_item_name(std::int32_t protocol, std::int32_t identifier);
 std::optional<std::string_view> get_entity_effect_name(std::int32_t protocol, std::int32_t identifier);
 const nlohmann::json* get_entity_metadata_semantics(std::int32_t protocol, std::string_view type, std::string_view field, std::string_view serializer);

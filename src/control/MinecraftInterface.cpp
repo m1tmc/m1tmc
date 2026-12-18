@@ -65,6 +65,9 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
     string notice;
     const auto skip = [](string reason) { return InterfaceUpdate{{}, std::move(reason)}; };
     try {
+        if (release || menu_operation(operation)) {
+            notice = menu.apply(output, protocol, request, now);
+        }
         if (release) {
             remove_visuals(output, owner);
         } else if (world_visual_operation(operation)) {
@@ -185,6 +188,7 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
 
 std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
     InterfacePackets output(protocol);
+    menu.reset(output);
     remove_visuals(output, 0);
     restore(output, 0, {});
     if (sidebar.owner) {
@@ -201,6 +205,7 @@ std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
         output.title_time(timing);
     }
     MinecraftInterface fresh;
+    fresh.menu = std::move(menu);
     fresh.next_visual = next_visual;
     fresh.uuid_prefix = std::move(uuid_prefix);
     fresh.server_entities = std::move(server_entities);
@@ -211,6 +216,7 @@ std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
 
 std::vector<MinecraftPacket> MinecraftInterface::observe(std::int32_t protocol, string_view name, std::span<const byte> payload, Clock::time_point now) {
     InterfacePackets before(protocol);
+    menu.observe(before, protocol, name, payload);
     if (protocol >= 762) {
         observe_visuals(before, name, payload);
     }

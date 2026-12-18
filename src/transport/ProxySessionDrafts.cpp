@@ -142,6 +142,9 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
 
     if (direction == PacketDirection::ClientToServer) {
         const auto name = get_play_packet_name(packet.identifier, context);
+        if (name && minecraft.menu.local(context.protocol_version, *name, packet.payload)) {
+            return unexpected("A local menu interaction cannot be sent to the server.");
+        }
         if (name && minecraft.local_interaction(*name, packet.payload)) {
             return unexpected("A local world visual cannot be targeted on the server.");
         }
@@ -153,7 +156,9 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         std::vector<std::byte> prefix;
         const auto name = get_play_packet_name(packet.identifier, context);
         if (name != "update_time" && name != "game_state_change") {
-            observe_interface(context, packet.identifier, packet.payload, prefix);
+            if (observe_interface(context, packet.identifier, packet.payload, prefix)) {
+                frame->clear();
+            }
         }
         frame->insert(frame->begin(), prefix.begin(), prefix.end());
     }

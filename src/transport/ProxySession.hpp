@@ -218,6 +218,7 @@ private:
     MinecraftInterface minecraft;
     std::map<std::uint64_t, bool> pending_interface_cleanup;
     void flush_interface_cleanup();
+    void correct_menu(const std::vector<MinecraftPacket>& packets);
     bool observe_interface(const PacketContext& context, std::int32_t identifier, std::span<const std::byte> payload, std::vector<std::byte>& output);
     void observe_released_frames(std::vector<std::byte>& frames, const PacketContext& context);
 

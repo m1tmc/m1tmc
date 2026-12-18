@@ -169,6 +169,13 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
 
     if (context.direction == PacketDirection::ClientToServer) {
         const auto name = get_play_packet_name(packet->identifier, context);
+        if (name && agent_encryption_enabled) {
+            InterfacePackets correction(context.protocol_version);
+            if (minecraft.menu.receive(correction, context.protocol_version, *name, packet->payload)) {
+                correct_menu(correction.packets);
+                return !connection_closed;
+            }
+        }
         if (name && minecraft.local_interaction(*name, packet->payload)) {
             return true;
         }

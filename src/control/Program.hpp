@@ -124,7 +124,7 @@ struct ProgramFunction {
     std::vector<ProgramStep> steps;
 };
 
-enum class ProgramEventKind { Packet, Region, Entity, Timer };
+enum class ProgramEventKind { Packet, Region, Entity, Timer, MenuClick };
 enum class ProgramScheduling { Queue, Skip, Latest };
 
 struct ProgramHandler {

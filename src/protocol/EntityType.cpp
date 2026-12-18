@@ -233,6 +233,20 @@ optional<string_view> get_entity_metadata_name(int32_t protocol, string_view typ
     return (*names)[index].get_ref<const string&>();
 }
 
+std::map<string_view, int32_t> item_identifiers(int32_t protocol) {
+    std::map<string_view, int32_t> result;
+    const auto& data = entity_data();
+    const auto& versions = data.at("items_protocols");
+    const auto version = versions.find(to_string(protocol));
+    if (version != versions.end()) {
+        const auto& names = data.at("items_registries").at(version->get_ref<const string&>()).at("names");
+        for (const auto& [id, name] : names.items()) {
+            result.emplace(name.get_ref<const string&>(), std::stoi(id));
+        }
+    }
+    return result;
+}
+
 optional<string_view> get_entity_item_name(int32_t protocol, int32_t identifier) {
     return registry_name(protocol, identifier, "items");
 }

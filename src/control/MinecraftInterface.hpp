@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control/ExecutionPermission.hpp"
+#include "control/InventoryMenu.hpp"
 #include "control/WorldVisual.hpp"
 
 #include <nlohmann/json.hpp>
@@ -19,6 +20,7 @@
 namespace m1tmc {
 
 inline constexpr std::string_view minecraft_operations[]{
+    "open_menu", "update_menu", "close_menu",
     "sidebar", "remove_sidebar", "boss_bar", "remove_boss_bar",
     "action_bar", "clear_action_bar", "title", "clear_title",
     "virtual_entity", "hologram", "waypoint", "marker", "path", "trajectory", "region", "ghost", "remove_visual", "clear_visuals",
@@ -33,6 +35,7 @@ struct InterfaceRequest {
     std::size_t available = 64;
     bool let_messages_expire = false;
     std::optional<EffectPosition> player = {};
+    MenuListener menu_click = {};
 };
 
 struct InterfaceReceipt {
@@ -49,6 +52,7 @@ std::expected<void, std::string> validate_minecraft_options(std::string_view ope
 
 class MinecraftInterface {
 public:
+    InventoryMenu menu;
     using Clock = std::chrono::steady_clock;
 
     std::expected<InterfaceUpdate, std::string> apply(std::int32_t protocol, const InterfaceRequest& request, Clock::time_point now);

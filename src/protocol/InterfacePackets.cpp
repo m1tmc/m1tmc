@@ -32,26 +32,6 @@ int index_of(const auto& choices, string_view value) {
     return static_cast<int>(found - std::begin(choices));
 }
 
-std::string plain(const json& value) {
-    const auto& text = value.is_object() ? value.at("text") : value;
-    return text.is_string() ? text.get<std::string>() : text.dump();
-}
-
-std::string legacy(const json& value) {
-    std::string result;
-    if (value.contains("color")) {
-        result = "\xc2\xa7";
-        result += codes[index_of(minecraft_colors, value.at("color").get<std::string>())];
-    }
-    if (value.contains("bold") && value.at("bold") == true) {
-        result += "\xc2\xa7l";
-    }
-    if (value.contains("italic") && value.at("italic") == true) {
-        result += "\xc2\xa7o";
-    }
-    return result + plain(value);
-}
-
 std::string fit(std::string text, size_t limit, bool& shortened) {
     const auto bytes = std::as_bytes(std::span(text));
     size_t position = 0;
@@ -96,6 +76,26 @@ void InterfacePackets::string(string_view value) {
     const auto bytes = std::as_bytes(std::span(value));
     auto& payload = packets.back().payload;
     payload.insert(payload.end(), bytes.begin(), bytes.end());
+}
+
+std::string InterfacePackets::plain(const json& value) {
+    const auto& text = value.is_object() ? value.at("text") : value;
+    return text.is_string() ? text.get<std::string>() : text.dump();
+}
+
+std::string InterfacePackets::legacy(const json& value) {
+    std::string result;
+    if (value.contains("color")) {
+        result = "\xc2\xa7";
+        result += codes[index_of(minecraft_colors, value.at("color").get<std::string>())];
+    }
+    if (value.contains("bold") && value.at("bold") == true) {
+        result += "\xc2\xa7l";
+    }
+    if (value.contains("italic") && value.at("italic") == true) {
+        result += "\xc2\xa7o";
+    }
+    return result + plain(value);
 }
 
 void InterfacePackets::component(const json& value) {

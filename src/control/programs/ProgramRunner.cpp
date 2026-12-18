@@ -1927,7 +1927,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             options = std::move(*value);
         }
 
-        if (world_visual_operation(step.name) || step.name == "play_sound" || step.name == "stop_sound" || step.name == "particles" ||
+        if (menu_operation(step.name) || world_visual_operation(step.name) || step.name == "play_sound" || step.name == "stop_sound" || step.name == "particles" ||
             step.name == "set_time" || step.name == "set_weather") {
             const auto current = read_session(session);
             if (!current || current->world_sequence != effect_world || stale_world_event) {
@@ -1953,7 +1953,25 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             record_value("visual", options.at("id"), "string");
         }
         const auto submitting = generation;
-        const auto result = minecraft(*binding, {interface_owner, step.name, std::move(options), permission, available});
+        InterfaceRequest request{interface_owner, step.name, std::move(options), permission, available};
+        if (step.name == "open_menu" && events) {
+            request.menu_click = [weak = weak_from_this(), executor = timer.get_executor(), submitting](MenuClick click) {
+                if (weak.expired() || click.revision.expired()) {
+                    return;
+                }
+                boost::asio::post(executor, [weak, submitting, click = std::move(click)] {
+                    const auto self = weak.lock();
+                    if (self && self->generation == submitting && self->active() && self->events &&
+                        !self->preparing && !self->draining && !self->drain_requested) {
+                        self->dispatch_callback([&] {
+                            self->events->observe(click);
+                            self->wake_events();
+                        });
+                    }
+                });
+            };
+        }
+        const auto result = minecraft(*binding, request);
         if (generation != submitting || phase != Phase::Running) {
             return;
         }
@@ -2109,9 +2127,11 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
 
         if (const auto current = interface_program && read_session ? read_session(session) : std::nullopt) {
             effect_world = current->world_sequence;
-            stale_world_event = !item.tick && event_sequence(event) < effect_world;
+            stale_world_event = !item.tick && !item.click && event_sequence(event) < effect_world;
         }
-        if (item.tick) {
+        if (item.click) {
+            value = item.click->value;
+        } else if (item.tick) {
             value = {{"event", "timer"}, {"tick", item.tick}, {"intervalMs", handler.interval_ms}};
         } else {
             if (item.packet_name) {
@@ -2312,7 +2332,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         frame.evaluation = {};
         frame.call = nullptr;
 
-        if (*accepted) {
+        if (*accepted && (!pending_event->click || !pending_event->click->revision.expired())) {
             if (before_filter) {
                 keep_candidate();
                 record_value("event", frame.inputs.at(handler.name), "object");
@@ -2928,6 +2948,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
     if (
         event &&
         (script->handlers.size() != 1 ||
+            script->handlers.front().kind == ProgramEventKind::MenuClick ||
             script->handlers.front().kind == ProgramEventKind::Timer ||
             script->handlers.front().kind == ProgramEventKind::Entity ||
             script->sends ||

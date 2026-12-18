@@ -196,6 +196,17 @@ void ProgramEvents::observe(const PlayPacketEvent& event, bool recovering_wait) 
     }
 }
 
+void ProgramEvents::observe(const MenuClick& click) {
+    const auto now = Clock::now();
+    for (size_t i = 0; i < handlers.size(); ++i) {
+        if (handlers[i].kind == ProgramEventKind::MenuClick) {
+            if (auto* item = reserve(i, now)) {
+                item->click = click;
+            }
+        }
+    }
+}
+
 void ProgramEvents::observe_positions(const PlayPacketEvent& event) {
     const auto& batch = *event.entities;
 
@@ -413,7 +424,9 @@ std::optional<ProgramEvents::Pending> ProgramEvents::next() {
         auto& count = stats[i];
         --count.pending;
 
-        if (handlers[i].limit && count.invoked >= handlers[i].limit) {
+        if (item.click && item.click->revision.expired()) {
+            ++count.dropped;
+        } else if (handlers[i].limit && count.invoked >= handlers[i].limit) {
             ++count.skipped;
         } else if (item.arrival < schedules[i].eligible) {
             ++count.cooldown;

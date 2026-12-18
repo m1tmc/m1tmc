@@ -42,11 +42,20 @@ public:
     static constexpr int titles = 47;
     static constexpr int boss_bars = 107;
     static constexpr int title_overlay = 315;
+    static constexpr int inventory_state = 756;
     static constexpr int binary_components = 765;
+    static constexpr int wide_windows = 768;
 
     using Timing = std::array<std::int32_t, 3>;
 
     explicit InterfacePackets(std::int32_t protocol) : protocol(protocol) {}
+
+    using Stack = std::vector<std::byte>;
+    void open_menu(int window, int rows, const nlohmann::json& title);
+    void close_menu(int window);
+    void inventory(int window, int state, std::span<const Stack> stacks, const Stack& cursor);
+    void offhand(const Stack& stack);
+    Stack menu_item(int id, const nlohmann::json& entry);
 
     void spawn_display(std::int32_t id, std::string_view uuid, bool text, const EffectPosition& position);
     void move_display(std::int32_t id, const EffectPosition& position);
@@ -73,6 +82,8 @@ private:
     void packet(std::string_view name);
     void integer(std::int32_t value);
     void string(std::string_view value);
+    static std::string plain(const nlohmann::json& value);
+    static std::string legacy(const nlohmann::json& value);
     void component(const nlohmann::json& value);
     void objective(std::string_view id, int mode, const nlohmann::json& title);
     std::string legacy_entry(const nlohmann::json& line, std::size_t index);

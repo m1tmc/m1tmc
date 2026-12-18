@@ -768,8 +768,10 @@ private:
                 handler->region = *region;
             } else if (kind == "entity") {
                 handler->kind = ProgramEventKind::Entity;
+            } else if (kind == "menu_click") {
+                handler->kind = ProgramEventKind::MenuClick;
             } else if (kind != "packet") {
-                throw std::invalid_argument("Expected on packet, on region or on entity.");
+                throw std::invalid_argument("Expected on packet, on region, on entity or on menu_click.");
             }
 
             options.clear();
@@ -1331,7 +1333,7 @@ private:
             std::istringstream tokens(argument);
             tokens >> step.name;
             if (std::ranges::find(minecraft_operations, step.name) == std::end(minecraft_operations)) {
-                return unexpected("Choose a Minecraft display, world visual, sound, particle, weather or time operation.");
+                return unexpected("Choose a Minecraft display, inventory menu, world visual, sound, particle, weather or time operation.");
             }
 
             step.action = ProgramAction::Minecraft;
