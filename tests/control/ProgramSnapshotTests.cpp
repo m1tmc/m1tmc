@@ -38,7 +38,11 @@ void check_delivery_and_restart() {
             return ++sequence;
         },
         [](const string&) {
-        }, {}, {}, m1tmc::test::programs::play_session);
+        }, {}, {}, [](uint64_t number) {
+            auto session = m1tmc::test::programs::play_session(number);
+            session.identity = "current";
+            return session;
+        });
 
     require(!runner.snapshot().active() && runner.snapshot().phase == ProgramPhase::Idle, "A new runner must have an idle typed snapshot.");
 
@@ -57,12 +61,18 @@ void check_delivery_and_restart() {
     );
 
     PlayPacketEvent event;
+    event.session_id = "current";
     event.delivery = PlayPacketDelivery{101, true, {}};
     const auto observe = runner.observer();
     observe(8, event);
 
     require(runner.snapshot().written == 0, "A different session must not confirm a matching sequence number.");
 
+    event.session_id = "previous";
+    observe(7, event);
+    require(runner.snapshot().unconfirmed == 1, "A delayed receipt from a previous connection cannot confirm a reused session and sequence number.");
+
+    event.session_id = "current";
     observe(7, event);
     event.delivery->written = false;
     observe(7, event);

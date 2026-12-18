@@ -1274,9 +1274,8 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     }
 
     void observe(uint64_t number, const PlayPacketEvent& event) {
-        const bool same_binding = binding &&
-            number == session &&
-            event.session_id == binding->identity &&
+        const bool same_session = binding && number == session && event.session_id == binding->identity;
+        const bool same_binding = same_session &&
             event.protocol_generation == binding->protocol_generation &&
             event.original.context.protocol_version == binding->protocol &&
             event.original.context.state == binding->state;
@@ -1297,7 +1296,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
         }
 
-        if (number == session && event.delivery) {
+        if (same_session && event.delivery) {
             const auto found = deliveries.find(event.delivery->send_sequence);
             if (found != deliveries.end() && !found->second.has_value()) {
                 found->second = event.delivery->written;
