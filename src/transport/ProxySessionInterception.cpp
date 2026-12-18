@@ -5,6 +5,7 @@
 #include "codec/MinecraftFrameEncoder.hpp"
 #include "protocol/MinecraftPacketDecoder.hpp"
 #include "protocol/ProtocolVersion.hpp"
+#include "protocol/play/PlayPacketName.hpp"
 #include "platform/SynchronizedOutput.hpp"
 
 #include <algorithm>
@@ -166,6 +167,13 @@ bool ProxySession::process_play_frame(const MinecraftFrame& wire_frame, const Mi
         return false;
     }
 
+    if (context.direction == PacketDirection::ClientToServer) {
+        const auto name = get_play_packet_name(packet->identifier, context);
+        if (name && minecraft.local_interaction(*name, packet->payload)) {
+            return true;
+        }
+    }
+
     const auto observed_generation = protocol_generation;
     const bool state_change = inspect_play_state_change(*packet, context);
 
@@ -242,13 +250,13 @@ void ProxySession::stage_manual_interception(PlayPacketEvent event, const Minecr
         return;
     }
 
-    if (context.direction == PacketDirection::ServerToClient && !result.output.empty()) {
+    if (!result.output.empty()) {
         if (result.step == InterceptionStep::Pass) {
             if (observe_interface(context, outgoing.identifier, outgoing.payload, output)) {
                 result.output.clear();
             }
         } else {
-            observe_released_frames(result.output);
+            observe_released_frames(result.output, context);
         }
     }
     output.insert(output.end(), result.output.begin(), result.output.end());
@@ -319,9 +327,9 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     vector<byte> encrypted_output;
 
     if (!plaintext->empty()) {
-        if (context.direction == PacketDirection::ServerToClient) {
-            observe_released_frames(*plaintext);
-        }
+        observe_released_frames(*plaintext, context);
+    }
+    if (!plaintext->empty()) {
         const auto release_failed = [&](string message) {
             publish_event(play_event_source.make_interception_event(context, identifier, sequence, "release_failed", frames, bytes));
             close_connection();

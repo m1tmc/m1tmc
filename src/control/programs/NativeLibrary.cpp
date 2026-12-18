@@ -70,6 +70,8 @@ std::span<const NativeOperation> native_library() {
         {"inventory_update", NativeCategory::Collections, "object", {{"previous", "object"}, {"packet", "object"}}},
         {"region_summary", NativeCategory::Collections, "object", {{"region", "object"}, {"items", "object"}}},
         {"region_compare", NativeCategory::Collections, "object", {{"reference", "object"}, {"current", "object"}, {"limit", "number"}}},
+        {"record_movement", NativeCategory::Collections, "list", {{"frames", "list"}, {"milliseconds", "number"}, {"position", "list"}}},
+        {"movement_at", NativeCategory::Collections, "list", {{"frames", "list"}, {"milliseconds", "number"}}},
         {"combine", NativeCategory::Collections, "list", {{"left", "list"}, {"right", "list"}}},
         {"sublist", NativeCategory::Collections, "list", {{"items", "list"}, {"offset", "number"}, {"count", "number"}}},
         {"reverse", NativeCategory::Collections, "list", {{"items", "list"}}},

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "control/ExecutionPermission.hpp"
-#include "protocol/InterfacePackets.hpp"
+#include "control/WorldVisual.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,6 +21,7 @@ namespace m1tmc {
 inline constexpr std::string_view minecraft_operations[]{
     "sidebar", "remove_sidebar", "boss_bar", "remove_boss_bar",
     "action_bar", "clear_action_bar", "title", "clear_title",
+    "virtual_entity", "hologram", "waypoint", "marker", "path", "trajectory", "region", "ghost", "remove_visual", "clear_visuals",
     "play_sound", "stop_sound", "particles", "set_weather", "set_time", "restore_weather", "restore_time"
 };
 
@@ -52,6 +53,7 @@ public:
 
     std::expected<InterfaceUpdate, std::string> apply(std::int32_t protocol, const InterfaceRequest& request, Clock::time_point now);
     std::vector<MinecraftPacket> observe(std::int32_t protocol, std::string_view name, std::span<const std::byte> payload, Clock::time_point now);
+    bool local_interaction(std::string_view name, std::span<const std::byte> payload) const;
     void observe_clocks(std::span<const std::byte> payload);
     std::optional<MinecraftPacket> atmosphere(std::int32_t protocol, std::string_view name, std::span<const std::byte> payload);
     std::vector<MinecraftPacket> reset(std::int32_t protocol);
@@ -63,6 +65,25 @@ private:
         nlohmann::json content;
         Clock::time_point expires{};
     };
+
+    struct Part {
+        std::int32_t id;
+        WorldDisplay display;
+    };
+
+    using VisualKey = std::pair<std::uint64_t, std::string>;
+    std::map<VisualKey, std::vector<Part>> visuals;
+    std::int32_t next_visual = -2;
+    std::string uuid_prefix;
+    std::set<std::int32_t> server_entities;
+    std::set<std::int32_t> server_uuids;
+    Clock::time_point visual_window{};
+    std::size_t visual_packets = 0;
+
+    std::string visual(InterfacePackets& output, int protocol, const InterfaceRequest& request, Clock::time_point now);
+    void remove_visuals(InterfacePackets& output, std::uint64_t owner, std::string_view id = {});
+    void observe_visuals(InterfacePackets& output, std::string_view name, std::span<const std::byte> payload);
+    std::string visual_uuid(std::int32_t id) const;
 
     struct Weather {
         bool raining = false;

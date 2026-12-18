@@ -1331,7 +1331,7 @@ private:
             std::istringstream tokens(argument);
             tokens >> step.name;
             if (std::ranges::find(minecraft_operations, step.name) == std::end(minecraft_operations)) {
-                return unexpected("Choose a Minecraft display, sound, particle, weather or time operation.");
+                return unexpected("Choose a Minecraft display, world visual, sound, particle, weather or time operation.");
             }
 
             step.action = ProgramAction::Minecraft;

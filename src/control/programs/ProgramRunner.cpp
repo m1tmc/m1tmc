@@ -1927,7 +1927,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             options = std::move(*value);
         }
 
-        if (step.name == "play_sound" || step.name == "stop_sound" || step.name == "particles" ||
+        if (world_visual_operation(step.name) || step.name == "play_sound" || step.name == "stop_sound" || step.name == "particles" ||
             step.name == "set_time" || step.name == "set_weather") {
             const auto current = read_session(session);
             if (!current || current->world_sequence != effect_world || stale_world_event) {
@@ -1949,6 +1949,9 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         const auto available = 64 - std::max(invocation_packets, deliveries.size());
+        if (world_visual_operation(step.name) && options.contains("id") && options.at("id").is_string()) {
+            record_value("visual", options.at("id"), "string");
+        }
         const auto submitting = generation;
         const auto result = minecraft(*binding, {interface_owner, step.name, std::move(options), permission, available});
         if (generation != submitting || phase != Phase::Running) {

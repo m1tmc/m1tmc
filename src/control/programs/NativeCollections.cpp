@@ -1,5 +1,6 @@
 #include "NativeOperations.hpp"
 #include "control/EntityAliases.hpp"
+#include "control/WorldVisual.hpp"
 
 #include <algorithm>
 #include <set>
@@ -67,6 +68,13 @@ json order_items(string_view name, json& items, const string* key) {
 
 json collections(string_view name, json& args) {
     auto& data = args[0];
+
+    if (name == "record_movement") {
+        return record_movement(std::move(data), args[1], args[2]);
+    }
+    if (name == "movement_at") {
+        return movement_at(data, decimal(args[1]));
+    }
 
     if (name == "persistent_entity") {
         const auto port = static_cast<std::uint16_t>(count(args[1], 65535));

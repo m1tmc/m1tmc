@@ -4,6 +4,7 @@
 #include "control/MinecraftInterface.hpp"
 #include "control/PacketInjection.hpp"
 #include "control/ProgramRunner.hpp"
+#include "protocol/BlockState.hpp"
 #include "protocol/InterfacePackets.hpp"
 #include "protocol/data/EffectChoices.hpp"
 #include "protocol/play/PlayPacketName.hpp"
@@ -28,6 +29,84 @@ const json sidebar{
 const json bar{{"id", "course"}, {"text", "Race"}, {"progress", 0.5}, {"color", "blue"}, {"style", "notched_10"}};
 const auto permission = std::make_shared<std::atomic<bool>>(true);
 const auto now = MinecraftInterface::Clock::now();
+
+void world_visuals() {
+    for (const auto name : minecraft_operations) {
+        if (world_visual_operation(name)) {
+            const auto settings = world_visual_defaults(name);
+            require(validate_minecraft_options(name, settings).has_value(), name);
+        }
+    }
+    const auto region = world_visual_parts("region", {{"id", "one"}, {"minimum", {0, 0, 0}}, {"maximum", {0, 0, 0}}});
+    require(region && region->size() == 12 && region->front().position == EffectPosition{0.5, 0, 0}, "A single block has twelve edges around its volume.");
+    require(!validate_minecraft_options("path", {{"id", "line"}, {"points", {{0, 0, 0}, {513, 0, 0}}}}), "Reject oversized lines.");
+    require(!validate_minecraft_options("ghost", {{"id", "pb"}, {"frames", {{0, 1, 2, 3}, {0, 3, 5, 7}}}}), "Reject ambiguous frame times.");
+    const auto frames = record_movement(json::array({{0, 1, 2, 3}}), 200, {3, 6, 9});
+    require(movement_at(frames, 50) == EffectPosition{1.5, 3, 4.5} && movement_at(frames, 250, true) == movement_at(frames, 50), "Interpolate by time and wrap explicitly.");
+    require(movement_at(frames, 250) == EffectPosition{3, 6, 9}, "Hold the final position after playback.");
+
+    json stride{{"id", "runner"}, {"frames", {{0, 0, 0, 0}, {1000, 0, 0, 5}, {1500, 0, 0, 5}}}, {"time_ms", 200}};
+    const auto pose = world_visual_parts("ghost", stride);
+    require(pose && pose->size() == 6 && pose->front().glow, "The runner starts with a visible outline.");
+    require(pose->at(2).rotation[0] > 0 && pose->at(3).rotation[0] < 0 && pose->at(4).rotation[0] < 0 && pose->at(5).rotation[0] > 0,
+        "Swing opposite arms and legs together.");
+    stride["time_ms"] = 1250;
+    const auto idle = world_visual_parts("ghost", stride);
+    require(idle && idle->at(2).rotation[0] == 0 && idle->at(3).position[2] == 5, "Settle the limbs during a measured stop.");
+    stride["frames"] = {{0, 0, 0, 0}, {1000, 5, 0, 0}};
+    const auto finish = world_visual_parts("ghost", stride);
+    require(finish && finish->front().rotation[1] > 0.7 && finish->front().position[0] == 5, "Face the final direction after playback ends.");
+
+    MinecraftInterface client;
+    const auto options = world_visual_defaults("ghost");
+    const auto first = client.apply(772, {1, "ghost", options, permission}, now);
+    require(first && first->packets.size() == 12, "One complete six part ghost.");
+    require(client.apply(772, {1, "ghost", options, permission}, now)->packets.empty(), "An unchanged frame is silent.");
+    auto unlit = options;
+    unlit["glow"] = false;
+    const auto faded = client.apply(772, {1, "ghost", unlit, permission}, now);
+    require(faded && faded->packets.size() == 6, "Change the outline in place without moving or spawning.");
+    const auto& flags = first->packets[1].payload;
+    const auto& cleared = faded->packets[0].payload;
+    require(flags.size() > 8 && flags[5] == byte{} && flags[6] == byte{} && flags[7] == byte{0x40} && flags[8] == byte{22},
+        "Enable glowing and specify the display outline color after the five byte ID.");
+    require(cleared.size() > 13 && cleared[5] == byte{} && cleared[7] == byte{} && cleared[8] == byte{8} && cleared[11] == byte{9} && cleared[13] == byte{2},
+        "Clear the glowing bit and interpolate changed poses over two ticks.");
+
+    const auto other = client.apply(772, {2, "ghost", options, permission}, now);
+    require(other && other->packets.size() == 12, "A second owner can use the same name.");
+    const auto& spawn = first->packets.front().payload;
+    require(client.local_interaction("attack", spawn) && client.local_interaction("spectate", std::span(spawn).subspan(5, 16)), "Suppress ID and UUID targeting.");
+    const auto collision = client.observe(772, "spawn_entity", spawn, now);
+    require(collision.size() == 1 && collision.front().payload.front() == byte{6}, "Retire the whole conflicting visual before a genuine spawn.");
+    require(!client.local_interaction("attack", spawn) && client.apply(772, {1, {}, {}, {}}, now)->packets.empty(), "Never block or destroy a replacement server entity.");
+    require(client.observe(772, "respawn", {}, now).size() == 1 && client.reset(772).empty(), "Retire the remaining owner once on world change.");
+    require(!client.local_interaction("attack", spawn), "Changing protocol state must preserve the server claim.");
+
+    MinecraftInterface reserved;
+    reserved.observe(772, "spawn_entity", spawn, now);
+    const auto allocated = reserved.apply(772, {1, "virtual_entity", {{"id", "probe"}}, permission}, now);
+    require(allocated && allocated->packets.size() == 2 && allocated->packets[0].payload.front() == byte{0xfd}, "Skip the server's negative entity ID.");
+    auto takeover = allocated->packets[0].payload;
+    takeover.erase(takeover.begin(), takeover.begin() + 4);
+    takeover.front() = byte{42};
+    require(reserved.observe(772, "spawn_entity", takeover, now).size() == 1, "Retire a matching UUID even when the server chooses a different ID.");
+    require(!reserved.local_interaction("spectate", std::span(takeover).subspan(1, 16)), "The server owns the genuine spectate target.");
+    require(reserved.local_interaction("pick_item_from_entity", allocated->packets[0].payload), "Reject delayed interaction with the retired local ID.");
+
+    MinecraftInterface busy;
+    for (int i = 0; i < 128; ++i) {
+        const auto created = busy.apply(772, {1, "virtual_entity", {{"id", std::to_string(i)}}, permission}, now);
+        require(created && created->packets.size() == 2, "Allow the bounded client capacity.");
+    }
+    const auto extra = busy.apply(772, {2, "marker", {{"id", "extra"}}, permission}, now);
+    require(extra && extra->packets.empty() && extra->notice.contains("128"), "Enforce capacity across owners.");
+    const InterfaceRequest move{1, "virtual_entity", {{"id", "0"}, {"position", {5, 6, 7}}}, permission};
+    const auto limited = busy.apply(772, move, now);
+    require(limited && limited->packets.empty() && limited->notice.contains("256"), "Do not advance the cached position when rate limited.");
+    require(busy.apply(772, move, now + 1s)->packets.size() == 1, "Retry only the outstanding movement.");
+    require(busy.apply(772, {1, {}, {}, {}}, now + 1s)->packets.size() == 1, "One release removes all 128 parts.");
+}
 
 void wire_examples() {
     const json options{
@@ -63,6 +142,8 @@ void wire_examples() {
 }
 
 void inventory() {
+    const auto mapping = builtin_block_states();
+    require(mapping != nullptr, "Load the full release tables for independent display palette checks.");
     std::size_t releases = 0;
     for (const auto& definition : supported_protocols()) {
         const auto protocol = definition.version;
@@ -88,6 +169,34 @@ void inventory() {
             }
             return std::move(*result);
         };
+
+        const auto sign = apply("waypoint", {{"id", "finish"}, {"text", "Finish"}, {"position", {-1, 64, 2}}});
+        if (protocol >= 762) {
+            const auto palette = std::ranges::find(display_block_states, protocol, &DisplayBlockStates::protocol);
+            require(palette != std::end(display_block_states), "Each supported display version has a palette.");
+            for (const auto& release : definition.minecraft_releases) {
+                for (std::size_t i = 0; i < std::size(visual_blocks); ++i) {
+                    const auto* state = mapping->find(protocol, palette->ids[i], release);
+                    require(state && state->name == "minecraft:" + string(visual_blocks[i]) &&
+                        std::ranges::all_of(state->properties, [](const auto& property) { return property.second == "false"; }),
+                        string(release) + " display block " + string(visual_blocks[i]));
+                }
+            }
+            auto recording = world_visual_defaults("ghost");
+            const auto runner = apply("ghost", recording);
+            const auto& pose = runner.packets.at(1).payload;
+            require(pose.at(8) == static_cast<byte>(protocol >= 764 ? 22 : 21), "Account for teleport duration in the glow color index.");
+            recording["time_ms"] = 400;
+            const auto moving = apply("ghost", recording);
+            require(moving.packets.size() > 6, "Send both movement and changed limb rotations.");
+            apply("remove_visual", {{"id", "ghost"}});
+            require(sign.packets.size() == 6, "Spawn two block displays and one text display with metadata.");
+            const auto update = apply("waypoint", {{"id", "finish"}, {"text", "Start"}, {"position", {1, 64, 2}}});
+            require(update.packets.size() == 4, "Move three parts and update one label.");
+            require(apply("remove_visual", {{"id", "finish"}}).packets.size() == 1, "Release all parts together.");
+        } else {
+            require(sign.packets.empty() && sign.notice.contains("1.19.4"), "Older clients receive no display entities.");
+        }
 
         const json sound{{"sound", "block.note_block.harp"}, {"relative", false}, {"x", -1.5}, {"pitch", 1.0}};
         const auto played = apply("play_sound", sound);
@@ -416,6 +525,7 @@ minecraft play_sound {sound: "block.note_block.harp", relative: false}
 
 int main() {
     return m1tmc::test::run([] {
+        world_visuals();
         wire_examples();
         inventory();
         ownership();

@@ -65,6 +65,11 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
     string notice;
     const auto skip = [](string reason) { return InterfaceUpdate{{}, std::move(reason)}; };
     try {
+        if (release) {
+            remove_visuals(output, owner);
+        } else if (world_visual_operation(operation)) {
+            notice = visual(output, protocol, request, now);
+        }
         if (release || operation == "restore_weather" || operation == "restore_time") {
             restore(output, owner, operation);
         } else if (operation == "play_sound" || operation == "stop_sound" || operation == "particles" ||
@@ -180,6 +185,7 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
 
 std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
     InterfacePackets output(protocol);
+    remove_visuals(output, 0);
     restore(output, 0, {});
     if (sidebar.owner) {
         output.sidebar(sidebar.id, sidebar.content, {});
@@ -194,12 +200,20 @@ std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {
         output.clear_title();
         output.title_time(timing);
     }
-    *this = {};
+    MinecraftInterface fresh;
+    fresh.next_visual = next_visual;
+    fresh.uuid_prefix = std::move(uuid_prefix);
+    fresh.server_entities = std::move(server_entities);
+    fresh.server_uuids = std::move(server_uuids);
+    *this = std::move(fresh);
     return std::move(output.packets);
 }
 
 std::vector<MinecraftPacket> MinecraftInterface::observe(std::int32_t protocol, string_view name, std::span<const byte> payload, Clock::time_point now) {
     InterfacePackets before(protocol);
+    if (protocol >= 762) {
+        observe_visuals(before, name, payload);
+    }
     PacketReader reader(payload);
     const auto remember = [&](auto& ids, const string& id, bool remove) {
         if (remove) {

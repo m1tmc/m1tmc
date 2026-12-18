@@ -2,7 +2,7 @@
 
 #include "protocol/MinecraftPacket.hpp"
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <span>
@@ -24,6 +24,18 @@ inline constexpr std::string_view weather_types[]{"clear", "rain", "thunder"};
 using EffectPosition = std::array<double, 3>;
 
 struct ParticleChoice;
+struct WorldDisplay {
+    EffectPosition position{};
+    EffectPosition scale{1, 1, 1};
+    std::array<double, 4> rotation{0, 0, 0, 1};
+    std::string block;
+    nlohmann::json text;
+    bool through = false;
+    bool glow = false;
+    bool smooth = false;
+
+    bool operator==(const WorldDisplay&) const = default;
+};
 
 class InterfacePackets {
 public:
@@ -35,6 +47,11 @@ public:
     using Timing = std::array<std::int32_t, 3>;
 
     explicit InterfacePackets(std::int32_t protocol) : protocol(protocol) {}
+
+    void spawn_display(std::int32_t id, std::string_view uuid, bool text, const EffectPosition& position);
+    void move_display(std::int32_t id, const EffectPosition& position);
+    void style_display(std::int32_t id, const WorldDisplay& display, const WorldDisplay* previous = nullptr);
+    void destroy_displays(std::span<const std::int32_t> ids);
 
     void sidebar(std::string_view id, const nlohmann::json& previous, const nlohmann::json& next);
     void boss_bar(std::string_view uuid, const nlohmann::json& previous, const nlohmann::json& next);

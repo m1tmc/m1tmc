@@ -129,7 +129,20 @@ void text(const json& value, bool line = false) {
 
 std::expected<void, string> validate_minecraft_options(string_view operation, const json& options) {
     try {
-        if (operation == "play_sound" || operation == "stop_sound" || operation == "particles") {
+        if (world_visual_operation(operation)) {
+            const auto parts = world_visual_parts(operation, options);
+            if (!parts) {
+                return std::unexpected(parts.error());
+            }
+            if (options.contains("text")) {
+                text(options.at("text"));
+            }
+            if (options.contains("rows")) {
+                for (const auto& row : options.at("rows")) {
+                    text(row);
+                }
+            }
+        } else if (operation == "play_sound" || operation == "stop_sound" || operation == "particles") {
             effect_settings(operation, options);
         } else if (operation == "set_time") {
             fields(options, {"ticks"});

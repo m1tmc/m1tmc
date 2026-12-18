@@ -140,6 +140,13 @@ expected<uint64_t, string> ProxySession::queue_injected_packet(const MinecraftPa
         return unexpected(frame.error());
     }
 
+    if (direction == PacketDirection::ClientToServer) {
+        const auto name = get_play_packet_name(packet.identifier, context);
+        if (name && minecraft.local_interaction(*name, packet.payload)) {
+            return unexpected("A local world visual cannot be targeted on the server.");
+        }
+    }
+
     optional<MinecraftInterface> previous;
     if (direction == PacketDirection::ServerToClient) {
         previous = minecraft;

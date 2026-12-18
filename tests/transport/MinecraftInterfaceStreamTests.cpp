@@ -165,6 +165,48 @@ void atmosphere_updates() {
     require(!fixture.peer.available() && !fixture.client.available(), "Replace each server clock exactly once on the selected client.");
 }
 
+void local_displays() {
+    Fixture fixture;
+    fixture.enter_play();
+    const auto session = fixture.server.session_snapshots().front();
+    const auto grant = std::make_shared<std::atomic<bool>>(true);
+    std::vector<MinecraftPacket> sent;
+    ProgramRunner runner(fixture.context, {}, {}, {}, {}, [&](auto) { return std::optional(session); }, {}, {}, {}, {},
+        [&](const SessionSnapshot& target, const InterfaceRequest& command) { return fixture.server.update_interface(target, command); });
+    fixture.server.set_packet_observer([&, observe = runner.observer()](auto number, const PlayPacketEvent& event) {
+        if (event.injected && !event.delivery) {
+            sent.push_back({event.original.identifier, event.original.payload});
+        }
+        observe(number, event);
+    });
+    const auto options = world_visual_defaults("virtual_entity");
+    require(!fixture.server.update_interface(session, {8, "virtual_entity", options, grant, 1}), "Reject partial spawn before encryption.");
+    const auto started = runner.run(session.number, *session.protocol, R"(protocol any
+let samples = record_movement([[0, 0, 64, 0]], 1000, [4, 66, 0])
+minecraft virtual_entity {id: "probe", position: movement_at(samples, 500)}
+wait 10000
+)");
+    require(runner.snapshot().active(), started);
+    fixture.until([&] { return sent.size() == 2 && runner.snapshot().written == 2; });
+    require(runner.snapshot().queued == 2 && !runner.snapshot().unconfirmed, "Admit and write a display and its style.");
+    fixture.expect_client(joined(framed(sent[0], COMPRESSION), framed(sent[1], COMPRESSION)));
+
+    const auto interact = test::play_packet_identifier(*session.protocol, C2S, "use_entity");
+    const auto local = framed({interact, *decode_hex("feffffff0f0100", 7)}, COMPRESSION);
+    const auto real = framed({interact, *decode_hex("050100", 3)}, COMPRESSION);
+    fixture.client_packet(joined(local, real));
+    fixture.expect_upstream(real);
+    runner.stop();
+    fixture.until([&] { return runner.snapshot().written == 3; });
+    require(sent.size() == 3, "Remove only the owned entity.");
+    const auto destroy = test::play_packet_identifier(*session.protocol, S2C, "entity_destroy");
+    fixture.expect_client(framed({destroy, *decode_hex("01feffffff0f", 6)}, COMPRESSION));
+    fixture.client_packet(joined(local, real));
+    fixture.expect_upstream(real);
+    require(!fixture.peer.available() && !fixture.client.available(), "Delayed interaction cannot escape after cleanup.");
+    fixture.server.set_packet_observer({});
+}
+
 void server_takeover() {
     Fixture fixture;
     fixture.enter_play();
@@ -193,6 +235,7 @@ void server_takeover() {
 
 int main() {
     return m1tmc::test::run([] {
+        local_displays();
         clientbound_writes();
         blocked_writes();
         atmosphere_updates();
