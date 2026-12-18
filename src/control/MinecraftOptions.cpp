@@ -139,8 +139,7 @@ void menu_settings(string_view operation, const json& options) {
         fields(options, {"id"});
     }
     const auto key = [](const json& value) {
-        return value.is_string() && !value.get_ref<const string&>().empty() && value.get_ref<const string&>().size() <= 64 &&
-            value.get_ref<const string&>().find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == string::npos;
+        return value.is_string() && menu_key(value.get_ref<const string&>());
     };
     require(options.contains("id") && key(options.at("id")), "Use 1 to 64 letters, digits, underscores or hyphens for the menu ID.");
     number(options, "page", 1, 16, true);
@@ -151,7 +150,7 @@ void menu_settings(string_view operation, const json& options) {
     require(items.is_array() && items.size() <= 128, "Use up to 128 items per menu.");
     std::set<std::pair<int, int>> slots;
     for (const auto& entry : items) {
-        fields(entry, {"page", "slot", "item", "count", "name", "description", "action"});
+        fields(entry, {"page", "slot", "item", "count", "name", "description", "action", "value"});
         require(entry.contains("slot") && entry.contains("item") && key(entry.at("item")), "Choose a slot and a Minecraft item name.");
         number(entry, "slot", 0, options.value("rows", 6) * 9 - 1, true);
         number(entry, "page", 1, 16, true);
@@ -159,6 +158,9 @@ void menu_settings(string_view operation, const json& options) {
         require(slots.emplace(entry.value("page", 1), entry.at("slot").get<int>()).second, "Give each menu item its own slot on the page.");
         if (entry.contains("action")) {
             require(key(entry.at("action")), "Use 1 to 64 letters, digits, underscores or hyphens for the action.");
+        }
+        if (entry.contains("value")) {
+            require(entry.contains("action") && key(entry.at("value")), "A click value needs an action and 1 to 64 letters, digits, underscores or hyphens.");
         }
         if (entry.contains("name")) {
             text(entry.at("name"));

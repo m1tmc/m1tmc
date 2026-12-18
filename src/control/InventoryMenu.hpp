@@ -19,6 +19,11 @@ struct MenuClick {
 
 using MenuListener = std::function<void(MenuClick)>;
 
+inline bool menu_key(std::string_view key) {
+    return !key.empty() && key.size() <= 64 &&
+        key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
+}
+
 inline bool menu_operation(std::string_view operation) {
     return operation == "open_menu" || operation == "update_menu" || operation == "close_menu";
 }
@@ -33,6 +38,7 @@ public:
     bool receive(InterfacePackets& output, int protocol, std::string_view name, std::span<const std::byte> payload);
     std::optional<MinecraftPacket> translate_window(int protocol, bool to_server, int identifier, std::string_view name, std::span<const std::byte> payload);
     void reset(InterfacePackets& output);
+    std::weak_ptr<const std::string> opening() const;
 
 private:
     using Stack = InterfacePackets::Stack;
@@ -45,6 +51,7 @@ private:
     struct View {
         std::uint64_t owner;
         int window;
+        std::shared_ptr<const std::string> opening;
         std::shared_ptr<const int> revision;
         nlohmann::json settings;
         std::vector<Stack> stacks;

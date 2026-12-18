@@ -25,10 +25,12 @@ public:
         nlohmann::json snapshot;
         std::size_t sub_index = 0;
         std::optional<MenuClick> click = {};
+        std::weak_ptr<const std::string> opening = {};
     };
 
     explicit ProgramEvents(const Program& script);
     void start_timers();
+    void menu_opened(const std::weak_ptr<const std::string>& opening);
     void observe(const PlayPacketEvent& event, bool recovering_wait = false);
     void observe(const WorldBlockObservation& event);
     void observe(const MenuClick& click);
@@ -56,6 +58,7 @@ private:
         Clock::time_point due{};
         Clock::time_point eligible{};
         std::uint64_t ticks = 0;
+        std::weak_ptr<const std::string> opening;
         std::vector<std::string> packet_names;
     };
 

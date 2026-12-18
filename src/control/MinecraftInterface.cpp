@@ -183,7 +183,11 @@ std::expected<InterfaceUpdate, string> MinecraftInterface::apply(std::int32_t pr
         return unexpected(error.what());
     }
 
-    return InterfaceUpdate{std::move(output.packets), std::move(notice)};
+    InterfaceUpdate update{std::move(output.packets), std::move(notice)};
+    if (operation == "open_menu" && update.notice.empty()) {
+        update.opened_menu = menu.opening();
+    }
+    return update;
 }
 
 std::vector<MinecraftPacket> MinecraftInterface::reset(std::int32_t protocol) {

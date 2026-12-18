@@ -35,7 +35,7 @@ std::expected<InterfaceReceipt, string> ProxySession::update_interface(const Int
         return unexpected(update.error());
     }
 
-    InterfaceReceipt result{{}, std::move(update->notice)};
+    InterfaceReceipt result{{}, std::move(update->notice), update->opened_menu};
     if (update->packets.empty()) {
         minecraft = std::move(next);
         return result;

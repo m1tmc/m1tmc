@@ -98,6 +98,7 @@ struct ProgramStep {
     std::optional<nlohmann::json> filter;
     bool tolerate_missing = false;
     std::vector<std::string> argument_order;
+    bool newest_first = false;
 };
 
 struct ProgramRegion {
@@ -145,6 +146,7 @@ struct ProgramHandler {
     std::uint64_t interval_ms = 0;
     std::uint64_t cooldown_ms = 0;
     std::size_t limit = 0;
+    std::string menu;
 };
 
 struct Program {

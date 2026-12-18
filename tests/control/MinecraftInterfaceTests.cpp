@@ -4,6 +4,7 @@
 #include "control/MinecraftInterface.hpp"
 #include "control/PacketInjection.hpp"
 #include "control/ProgramRunner.hpp"
+#include "control/ProgramEvents.hpp"
 #include "protocol/BlockState.hpp"
 #include "protocol/InterfacePackets.hpp"
 #include "protocol/data/EffectChoices.hpp"
@@ -86,7 +87,7 @@ void menus() {
 }
 
 void menu_ownership() {
-    const json item{{"slot", 1}, {"item", "apple"}, {"action", "eat"}};
+    const json item{{"slot", 1}, {"item", "apple"}, {"action", "eat"}, {"value", "snack"}};
     const json settings{{"id", "food"}, {"rows", 1}, {"title", "Food"}, {"items", {item}}};
     InterfaceRequest request{1, "open_menu", settings, permission};
     std::vector<MenuClick> received;
@@ -100,26 +101,58 @@ void menu_ownership() {
     client.observe(772, "set_cursor_item", held, now);
     require(client.apply(772, request, now)->packets.empty(), "Never replace an occupied cursor.");
     client.observe(772, "set_cursor_item", *decode_hex("00", 1), now);
-    require(client.apply(772, request, now)->packets.size() == 2, "Open only after a clear cursor.");
+    const auto opened = client.apply(772, request, now);
+    require(opened && opened->packets.size() == 2 && !opened->opened_menu.expired(), "Open only after a clear cursor.");
     require(client.apply(772, {2, "open_menu", settings, permission}, now)->packets.empty(), "A second workflow cannot take the menu.");
     const auto click = *decode_hex("c0843d01000101000000", 10);
     InterfacePackets response(772);
     require(!other.menu.receive(response, 772, "window_click", click), "A second client has its own window IDs.");
     require(client.menu.receive(response, 772, "window_click", click) && response.packets.size() == 2, "Repair the inventory and offhand.");
     require(received.size() == 1 && received.front().value.at("action") == "eat" && received.front().value.at("button") == "right", "Identify the actual action and button.");
+    require(received.front().value.at("value") == "snack", "Use the click value from the displayed item.");
     require(!received.front().revision.expired(), "Keep a click valid for the displayed revision.");
     const auto changed = client.apply(772, {1, "update_menu", {{"id", "food"}, {"page", 2}}, permission}, now);
     require(changed && changed->packets.size() == 1 && received.front().revision.expired(), "Invalidate queued clicks when changing pages.");
+    require(!opened->opened_menu.expired(), "Changing pages keeps the same timer.");
     require(client.menu.receive(response, 772, "window_click", click) && received.size() == 1, "Consume old page input before event dispatch.");
     client.observe(772, "set_player_inventory", *decode_hex("0003010000", 5), now);
     const auto restored = client.observe(772, "set_cursor_item", held, now);
     inventory.erase(inventory.begin() + 39);
     inventory.insert(inventory.begin() + 39, held.begin(), held.end());
     require(restored.size() == 2 && restored.back().payload == inventory, "Retain the latest hotbar changes before delivering a server cursor.");
+    require(opened->opened_menu.expired(), "Relinquish the menu timer when the server takes over.");
     require(client.menu.receive(response, 772, "close_window", *decode_hex("c0843d", 3)), "Absorb a late close after server takeover.");
     client.observe(772, "open_window", *decode_hex("0400", 2), now);
     client.observe(772, "window_items", inventory, now);
     require(client.apply(772, request, now)->packets.empty(), "A server container always has priority.");
+}
+
+void menu_timers() {
+    const auto script = parse_program(R"(every 1s menu "echo" as beat
+    show beat.tick
+end)");
+    require(script && program_requires_session(*script), "A menu timer needs a session.");
+    require(!parse_program("every 1s menu \"bad id\"\nshow 1\nend"), "Check timer menu IDs.");
+    require(!validate_minecraft_options("open_menu", json::parse(R"({"id":"echo","rows":1,"title":"Test","items":[{"slot":1,"item":"apple","value":"key"}]})")),
+        "A click value needs an action.");
+
+    ProgramEvents events(*script);
+    auto other = std::make_shared<const string>("other");
+    events.menu_opened(other);
+    events.poll(ProgramEvents::Clock::now() + 1500ms);
+    require(!events.pending(), "Ignore unrelated menus.");
+
+    auto first = std::make_shared<const string>("echo");
+    events.menu_opened(first);
+    events.poll(ProgramEvents::Clock::now() + 1500ms);
+    require(events.pending(), "Queue a beat for the first opening.");
+    first.reset();
+    auto second = std::make_shared<const string>("echo");
+    events.menu_opened(second);
+    require(!events.next() && events.stats.front().dropped == 1, "Never deliver an old beat to a reopened menu.");
+    events.poll(ProgramEvents::Clock::now() + 1500ms);
+    const auto beat = events.next();
+    require(beat && beat->tick == 1, "Start a new phrase at tick one.");
 }
 
 void world_visuals() {
@@ -619,6 +652,7 @@ int main() {
     return m1tmc::test::run([] {
         menus();
         menu_ownership();
+        menu_timers();
         world_visuals();
         wire_examples();
         inventory();

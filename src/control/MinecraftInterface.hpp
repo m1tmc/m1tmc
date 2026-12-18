@@ -41,11 +41,13 @@ struct InterfaceRequest {
 struct InterfaceReceipt {
     std::vector<std::uint64_t> sequences;
     std::string notice;
+    std::weak_ptr<const std::string> opened_menu = {};
 };
 
 struct InterfaceUpdate {
     std::vector<MinecraftPacket> packets;
     std::string notice;
+    std::weak_ptr<const std::string> opened_menu = {};
 };
 
 std::expected<void, std::string> validate_minecraft_options(std::string_view operation, const nlohmann::json& options);

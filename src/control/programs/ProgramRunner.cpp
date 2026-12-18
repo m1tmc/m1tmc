@@ -272,6 +272,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         frame.next_step = stopped_step;
         callers.clear();
         pending_event.reset();
+        timer_menu.reset();
         bound_inputs.clear();
     }
 
@@ -553,7 +554,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
                 return;
             }
             case ProgramAction::Query:
-                operations->storage->query(step.expression, step.maximum_items, step.line);
+                operations->storage->query(step.expression, step.maximum_items, step.line, step.newest_first);
                 querying = true;
                 schedule(1);
                 return;
@@ -1917,6 +1918,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     }
 
     void update_interface(const ProgramStep& step) {
+        if (timer_menu && timer_menu->expired()) {
+            track_interface({{}, "The timer's menu closed. This Minecraft update was skipped."});
+            schedule(0);
+            return;
+        }
+
         nlohmann::json options = nlohmann::json::object();
         if (step.input) {
             auto value = evaluate_input(*step.input);
@@ -1987,6 +1994,10 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
         }
         track_interface(*result);
+        if (events && !result->opened_menu.expired()) {
+            events->menu_opened(result->opened_menu);
+            poll_events();
+        }
         if (generation == submitting && phase == Phase::Running) {
             schedule(0);
         }
@@ -2332,7 +2343,11 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         frame.evaluation = {};
         frame.call = nullptr;
 
-        if (*accepted && (!pending_event->click || !pending_event->click->revision.expired())) {
+        if (*accepted && (!pending_event->click || !pending_event->click->revision.expired()) &&
+            (handler.menu.empty() || !pending_event->opening.expired())) {
+            if (!handler.menu.empty()) {
+                timer_menu = pending_event->opening;
+            }
             if (before_filter) {
                 keep_candidate();
                 record_value("event", frame.inputs.at(handler.name), "object");
@@ -2594,6 +2609,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
     FunctionFrame frame;
     std::vector<FunctionFrame> callers;
     std::optional<ProgramEvents::Pending> pending_event;
+    std::optional<std::weak_ptr<const std::string>> timer_menu;
     std::optional<ProgramEventStats> supplied_event;
     bool target_checked = false;
     ExecutionPermission permission;

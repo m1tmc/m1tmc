@@ -157,11 +157,16 @@ string InventoryMenu::apply(InterfacePackets& output, int protocol, const Interf
         ++windows;
         last_action = -1;
     }
+    auto lifetime = open ? std::make_shared<const string>(settings.at("id").get<string>()) : view->opening;
     auto listener = open ? request.menu_click : view->listener;
     ++changes;
-    view = std::make_shared<View>(request.owner, window, std::make_shared<const int>(++revision), std::move(settings), std::move(stacks), std::move(listener));
+    view = std::make_shared<View>(request.owner, window, std::move(lifetime), std::make_shared<const int>(++revision), std::move(settings), std::move(stacks), std::move(listener));
     refresh(output);
     return {};
+}
+
+std::weak_ptr<const string> InventoryMenu::opening() const {
+    return view ? view->opening : nullptr;
 }
 
 void InventoryMenu::refresh(InterfacePackets& output) const {
@@ -412,6 +417,7 @@ bool InventoryMenu::receive(InterfacePackets& output, int protocol, string_view 
             {"event", "menu_click"},
             {"menu", settings.at("id")},
             {"action", found->at("action")},
+            {"value", found->value("value", "")},
             {"item", found->at("item")},
             {"page", page},
             {"slot", slot},

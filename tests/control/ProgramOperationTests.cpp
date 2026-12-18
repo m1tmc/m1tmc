@@ -14,6 +14,18 @@ using nlohmann::json;
 using std::string;
 
 void storage(const std::filesystem::path& file) {
+    const auto multiline = parse_program(R"(let keys = [
+    {name: "Red ]", values: [
+        1,
+        2
+    ]},
+    {name: "Green [", values: []}
+]
+show keys)");
+    require(multiline && multiline->steps.size() == 2 && multiline->steps.front().line == 1 && multiline->steps.back().line == 8,
+        "Keep physical source positions across nested collections and ignore brackets inside strings.");
+    require(!parse_program("let keys = [\n1,\n2\nshow keys"), "Reject an unfinished list.");
+
     const string source = R"(dataset samples table "stats" ("x": integer, "name": string optional)
 function save(n: number) -> number
     if n > 0
@@ -26,6 +38,8 @@ for each x in [1, 0, 9007199254740993]
 end
 query rows from samples limit 10
 show rows
+query recent from samples latest limit 1
+show recent
 )";
 
     boost::asio::io_context context;
@@ -49,6 +63,7 @@ show rows
     const auto& rows = result.shown_values->at(12)->value;
 
     require(rows.size() == 2 && rows[1]["x"] == 9007199254740993LL && rows[1]["name"].is_null(), "Queries must see earlier writes without rounding.");
+    require(result.shown_values->at(14)->value == json::array({rows[1]}), "Apply the row limit after sorting newest first.");
 
     sqlite3* db = nullptr;
     require(sqlite3_open(file.string().c_str(), &db) == SQLITE_OK, "Reopen the database independently.");
@@ -73,6 +88,26 @@ show rows
     }
 
     sqlite3_close(db);
+    const string history = R"(budget 512
+dataset events table "events" ("ROWID": integer, "_rowid_": integer)
+for each n in range(205) limit 205
+    insert events {ROWID: 205 - n, _rowid_: 0}
+end
+query recent from events latest limit 2
+show recent
+)";
+    access.datasets["events"] = file;
+    context.restart();
+    const auto started = runner.run(0, 772, history, nullptr, {}, {}, access);
+    require(runner.snapshot().active(), started);
+    context.run_for(3s);
+    const auto recent = runner.snapshot();
+    require(recent.phase == ProgramPhase::Completed && recent.datasets.committed == 205, recent.message);
+    require(recent.shown_values->at(7)->value == json::parse(R"([{"ROWID":1,"_rowid_":0},{"ROWID":2,"_rowid_":0}])"),
+        "Read past the first 200 writes using the unshadowed SQLite row ID.");
+    require(!parse_program(R"(dataset a table "t" ("RowID": number, "_rowid_": number, "oid": number)
+query rows from a latest limit 1)"), "Never silently sort by a user column.");
+    require(!parse_program("dataset a table \"t\" (\"x\": number)\nquery rows from a latest limit 201"), "Latest queries must also be bounded.");
     require(!parse_program("dataset a table \"t\" (\"ID\": number, \"id\": string)\ninsert a {}"), "Column names must be distinct.");
     require(!parse_program("dataset a table \"t\" (\"x\": number)\ninsert a {x: 1, y: 2}"), "Literal rows cannot silently discard undeclared columns.");
     require(!parse_program("dataset a table \"t\" (\"x\": number)\nquery rows from a limit 201"), "Queries must be bounded.");

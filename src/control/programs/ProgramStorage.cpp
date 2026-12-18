@@ -32,6 +32,16 @@ string dataset_identifier_key(string name) {
     return name;
 }
 
+std::optional<string> DatasetDefinition::row_id() const {
+    for (const auto* alias : {"rowid", "_rowid_", "oid"}) {
+        if (!table || std::ranges::none_of(columns, [&](const auto& column) { return dataset_identifier_key(column.name) == alias; })) {
+            return alias;
+        }
+    }
+
+    return {};
+}
+
 static bool valid_identifier(const string& name) {
     return name.size() <= 128 &&
         name.find_first_not_of(' ') != string::npos &&
@@ -541,10 +551,18 @@ public:
         return true;
     }
 
-    std::optional<json> query(std::size_t limit, const std::atomic<bool>& cancelled) {
+    std::optional<json> query(std::size_t limit, bool newest_first, const std::atomic<bool>& cancelled) {
         Transaction transaction(db, "BEGIN");
         verify();
-        Statement query(db, select + " LIMIT ?");
+        string sql = select;
+        if (newest_first) {
+            const auto key = schema.row_id();
+            if (!key) {
+                throw runtime_error("The dataset has no accessible row ID.");
+            }
+            sql += " ORDER BY " + *key + " DESC";
+        }
+        Statement query(db, sql + " LIMIT ?");
         query.bind(1, limit);
         auto rows = json::array();
         std::size_t bytes = 2;
@@ -637,6 +655,7 @@ struct ProgramStorage::Worker {
         DatasetRow row;
         std::size_t bytes;
         std::size_t limit;
+        bool newest_first = false;
     };
 
     std::mutex mutex;
@@ -689,9 +708,10 @@ struct ProgramStorage::Worker {
                 const auto limit = requests.front().limit;
 
                 if (limit) {
+                    const bool newest_first = requests.front().newest_first;
                     requests.pop_front();
                     lock.unlock();
-                    auto rows = output.query(limit, cancelled);
+                    auto rows = output.query(limit, newest_first, cancelled);
                     lock.lock();
                     if (cancelled) {
                         break;
@@ -817,9 +837,9 @@ std::expected<void, string> ProgramStorage::insert(DatasetRow row) {
     return {};
 }
 
-void ProgramStorage::query(const string& dataset, std::size_t limit, std::size_t line) {
+void ProgramStorage::query(const string& dataset, std::size_t limit, std::size_t line, bool newest_first) {
     std::lock_guard lock(worker->mutex);
-    worker->requests.push_back({{dataset, line, {}, {}}, 0, limit});
+    worker->requests.push_back({{dataset, line, {}, {}}, 0, limit, newest_first});
     worker->ready.notify_one();
 }
 

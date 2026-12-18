@@ -37,6 +37,7 @@ expected<vector<ProgramSourceLine>, string> read_program_source(string_view text
     size_t physical_line = 0;
     string continued;
     int braces = 0;
+    int brackets = 0;
 
     while (std::getline(input, line)) {
         ++physical_line;
@@ -61,7 +62,9 @@ expected<vector<ProgramSourceLine>, string> read_program_source(string_view text
 
         line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
 
-        if (braces || line.starts_with("minecraft ") || line.starts_with("insert ") || line.starts_with("webhook ") || line.starts_with("show ") || line.starts_with("return ") || line.starts_with("call ") || line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
+        if (braces || brackets || line.starts_with("minecraft ") || line.starts_with("insert ") || line.starts_with("webhook ") ||
+            line.starts_with("show ") || line.starts_with("return ") || line.starts_with("call ") ||
+            line.starts_with("let ") || line.starts_with("state ") || line.contains('=')) {
             bool quoted = false;
             bool escaped = false;
 
@@ -76,11 +79,19 @@ expected<vector<ProgramSourceLine>, string> read_program_source(string_view text
                     ++braces;
                 } else if (!quoted && ch == '}' && braces) {
                     --braces;
+                } else if (!quoted && ch == '[') {
+                    ++brackets;
+                } else if (!quoted && ch == ']' && brackets) {
+                    --brackets;
                 }
             }
 
-            if (braces) {
-                continued += line + " ";
+            if (!continued.empty() && continued.back() != '[' && continued.back() != '{' &&
+                continued.back() != ',' && line.front() != ']' && line.front() != '}') {
+                continued += ' ';
+            }
+            if (braces || brackets) {
+                continued += line;
                 continue;
             }
 
@@ -172,8 +183,8 @@ expected<vector<ProgramSourceLine>, string> read_program_source(string_view text
         }
     }
 
-    if (braces) {
-        return unexpected("Line " + std::to_string(number) + ": unclosed object.");
+    if (braces || brackets) {
+        return unexpected("Line " + std::to_string(number) + (braces ? ": unclosed object." : ": unclosed list."));
     }
 
     if (!blocks.empty()) {

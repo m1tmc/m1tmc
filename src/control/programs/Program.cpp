@@ -783,6 +783,12 @@ private:
         if (action == "every") {
             handler->kind = ProgramEventKind::Timer;
             handler->interval_ms = parser.duration();
+            if (parser.take("menu")) {
+                handler->menu = parser.quoted();
+                if (!menu_key(handler->menu)) {
+                    parser.error("Use 1 to 64 letters, digits, underscores or hyphens for the menu ID.");
+                }
+            }
         } else if (handler->kind == ProgramEventKind::Packet) {
             if (parser.take("clientbound") || parser.take("s2c")) {
                 handler->direction = PacketDirection::ServerToClient;
@@ -1202,12 +1208,17 @@ private:
             const auto result = parser.name();
             parser.require("from");
             const auto name = parser.name();
+            step.newest_first = parser.take("latest");
             parser.require("limit");
             const auto count = parser.count();
             parser.finish();
 
             if (!script.datasets.contains(name) || !count || count > 200) {
                 parser.error("Choose a declared dataset and a limit of 1 to 200 rows.");
+            }
+
+            if (step.newest_first && !script.datasets.at(name).row_id()) {
+                parser.error("To read the latest rows, rename one of the rowid, _rowid_ or oid columns.");
             }
 
             declare_variable(step, result, "list");
@@ -2070,7 +2081,7 @@ bool program_step_reads_live_state(const ProgramStep& step) {
 
 bool program_requires_session(const Program& script) {
     for (const auto& handler : script.handlers) {
-        if (handler.kind != ProgramEventKind::Timer || (handler.filter && program_input_requires_live_state(*handler.filter))) {
+        if (handler.kind != ProgramEventKind::Timer || !handler.menu.empty() || (handler.filter && program_input_requires_live_state(*handler.filter))) {
             return true;
         }
     }

@@ -69,6 +69,24 @@ void ProgramEvents::start_timers() {
     }
 }
 
+void ProgramEvents::menu_opened(const std::weak_ptr<const std::string>& opening) {
+    const auto id = opening.lock();
+    if (!id) {
+        return;
+    }
+
+    const auto now = Clock::now();
+    for (size_t i = 0; i < handlers.size(); ++i) {
+        if (handlers[i].menu == *id) {
+            auto& schedule = schedules[i];
+            schedule.opening = opening;
+            schedule.due = now + milliseconds(handlers[i].interval_ms);
+            schedule.eligible = {};
+            schedule.ticks = 0;
+        }
+    }
+}
+
 ProgramEvents::Pending* ProgramEvents::reserve(size_t index, Clock::time_point arrival) {
     const auto& handler = handlers[index];
     auto& count = stats[index];
@@ -396,6 +414,9 @@ ProgramEvents::Clock::time_point ProgramEvents::poll(Clock::time_point now) {
         }
 
         auto& schedule = schedules[i];
+        if (!handler.menu.empty() && schedule.opening.expired()) {
+            continue;
+        }
         const milliseconds interval(handler.interval_ms);
 
         if (now >= schedule.due) {
@@ -407,6 +428,7 @@ ProgramEvents::Clock::time_point ProgramEvents::poll(Clock::time_point now) {
 
             if (auto* item = reserve(i, now)) {
                 item->tick = schedule.ticks;
+                item->opening = schedule.opening;
             }
         }
 
@@ -424,7 +446,7 @@ std::optional<ProgramEvents::Pending> ProgramEvents::next() {
         auto& count = stats[i];
         --count.pending;
 
-        if (item.click && item.click->revision.expired()) {
+        if ((item.click && item.click->revision.expired()) || (!handlers[i].menu.empty() && item.opening.expired())) {
             ++count.dropped;
         } else if (handlers[i].limit && count.invoked >= handlers[i].limit) {
             ++count.skipped;

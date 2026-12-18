@@ -25,6 +25,7 @@ struct DatasetColumn {
 struct DatasetDefinition {
     std::optional<std::string> table;
     std::vector<DatasetColumn> columns;
+    std::optional<std::string> row_id() const;
     bool operator==(const DatasetDefinition&) const = default;
 };
 
@@ -73,7 +74,7 @@ public:
     ProgramStorage(DatasetDefinitions definitions, DatasetLocations locations, nlohmann::json metadata);
     ~ProgramStorage();
     std::expected<void, std::string> insert(DatasetRow row);
-    void query(const std::string& dataset, std::size_t limit, std::size_t line);
+    void query(const std::string& dataset, std::size_t limit, std::size_t line, bool newest_first = false);
     std::optional<nlohmann::json> take_result();
     DatasetStatus status() const;
     void finish(bool cancel, nlohmann::json stats = {});
