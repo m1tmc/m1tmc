@@ -454,6 +454,13 @@ if(M1TMC_BUILD_TUI)
     endif()
 
     install(TARGETS m1tmc RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES README.md DESTINATION ".")
+    install(FILES
+        docs/m1tmc-logo-light.svg
+        docs/m1tmc-logo-dark.svg
+        docs/m1tmc-community.png
+        DESTINATION docs
+    )
 endif()
 
 if(BUILD_TESTING AND M1TMC_BUILD_TESTS)

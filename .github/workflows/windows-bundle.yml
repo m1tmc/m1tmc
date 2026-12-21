@@ -121,7 +121,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
-          Copy-Item README.md "$bundle/README.md"
           New-Item -ItemType Directory -Force "$bundle/share/m1tmc" | Out-Null
           Copy-Item agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
 
@@ -194,8 +193,13 @@ jobs:
           Expand-Archive "build-windows/$env:BUNDLE_NAME.zip" "$env:RUNNER_TEMP/m1tmc-extracted"
           $bundle = "$env:RUNNER_TEMP/m1tmc-extracted/$env:BUNDLE_NAME"
 
-          $allowedFiles = @(
+          $instructions = @(
               'README.md'
+              'docs/m1tmc-logo-light.svg'
+              'docs/m1tmc-logo-dark.svg'
+              'docs/m1tmc-community.png'
+          )
+          $allowedFiles = $instructions + @(
               'LICENSE'
               'THIRD_PARTY_NOTICES.md'
               'SOURCE.txt'
@@ -235,8 +239,13 @@ jobs:
           }
 
           Push-Location $bundle
-          if (!(Test-Path README.md) -or !(Test-Path share/m1tmc/m1tmc-agent.jar)) {
-              throw 'Missing bundle instructions or agent'
+          foreach ($file in $instructions) {
+              if ((Get-FileHash $file).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/$file").Hash) {
+                  throw "Bundle instructions differ from source: $file"
+              }
+          }
+          if ((Get-FileHash share/m1tmc/m1tmc-agent.jar).Hash -ne (Get-FileHash "$env:GITHUB_WORKSPACE/agent/build/libs/m1tmc-agent.jar").Hash) {
+              throw 'Bundle agent differs from the tested JAR'
           }
           foreach ($notice in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SOURCE.txt')) {
               if (!(Test-Path $notice) -or (Get-Item $notice).Length -eq 0) {

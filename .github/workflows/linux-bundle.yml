@@ -68,7 +68,6 @@ jobs:
         run: |
           bundle="$PWD/build-linux/distribution/$BUNDLE_NAME"
           cmake --install build-linux --prefix "$bundle" --strip
-          install -m644 README.md "$bundle/README.md"
           install -Dm644 agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/m1tmc-agent.jar"
 
           revision=$(git rev-parse HEAD)
@@ -121,11 +120,11 @@ jobs:
           cmp bin/geometry/LegacyGeometryMappings.json "$GITHUB_WORKSPACE/data-generation/LegacyGeometryMappings.json"
           cmp share/m1tmc/translations/en.json "$GITHUB_WORKSPACE/translations/en.json"
 
-          test -s README.md
-          test -s LICENSE
-          test -s THIRD_PARTY_NOTICES.md
+          for file in README.md docs/m1tmc-logo-light.svg docs/m1tmc-logo-dark.svg docs/m1tmc-community.png LICENSE THIRD_PARTY_NOTICES.md; do
+              cmp "$GITHUB_WORKSPACE/$file" "$file"
+          done
+          cmp "$GITHUB_WORKSPACE/agent/build/libs/m1tmc-agent.jar" share/m1tmc/m1tmc-agent.jar
           test -s SOURCE.txt
-          cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
           grep -Fx "Version: $(./bin/m1tmc --version)" SOURCE.txt
           grep -Fx "Commit: $GITHUB_SHA" SOURCE.txt
           grep -Fx "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" SOURCE.txt
@@ -134,6 +133,9 @@ jobs:
           while IFS= read -r -d '' file; do
               case "$file" in
                   ./README.md|\
+                  ./docs/m1tmc-logo-light.svg|\
+                  ./docs/m1tmc-logo-dark.svg|\
+                  ./docs/m1tmc-community.png|\
                   ./LICENSE|\
                   ./THIRD_PARTY_NOTICES.md|\
                   ./SOURCE.txt|\

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "ProxyTestSupport.hpp"
 #include "codec/Hex.hpp"
 #include "control/ProgramRunner.hpp"

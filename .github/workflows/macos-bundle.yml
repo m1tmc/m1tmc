@@ -73,6 +73,7 @@ jobs:
             -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' -DVCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets" \
             -DCMAKE_OSX_ARCHITECTURES='${{ matrix.architecture }}' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
             -DM1TMC_BUILD_TUI=ON -DBUILD_TESTING=ON \
+            "-DCMAKE_PROJECT_m1tmc_INCLUDE=$PWD/cmake/InstalledAgent.cmake" \
             -DBUILD_SHARED_LIBS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_ftxui=ON 2>&1 | tee build-macos/configure.log
 
       - name: Preserve CMake configuration diagnostics
@@ -118,7 +119,8 @@ jobs:
           java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests" 2>&1 | tee build-macos/agent-ipc.log
           agent_home=$(mktemp -d /tmp/m1tmc-home.XXXXXXXX)
           trap 'rm -rf -- "$agent_home"' EXIT
-          HOME="$agent_home" XDG_RUNTIME_DIR='' java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-default-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests" 2>&1 | tee build-macos/agent-default-ipc.log
+          unset XDG_RUNTIME_DIR
+          HOME="$agent_home" java -javaagent:agent/build/libs/m1tmc-agent.jar -cp agent/build/classes/java/test:agent/build/libs/m1tmc-agent.jar com.m1tmc.agent.AgentProtocolTests --native-default-receiver "$PWD/build-macos/m1tmc_agent_ipc_tests" 2>&1 | tee build-macos/agent-default-ipc.log
 
       - name: Preserve native test and Gradle diagnostics
         if: ${{ !cancelled() && (steps.native-tests.outcome == 'success' || steps.native-tests.outcome == 'failure') }}
@@ -140,7 +142,6 @@ jobs:
         run: |
           bundle="$PWD/build-macos/distribution/$BUNDLE_NAME"
           cmake --install build-macos --prefix "$bundle" --strip
-          cp README.md "$bundle/README.md"
           mkdir -p "$bundle/share/m1tmc"
           cp agent/build/libs/m1tmc-agent.jar "$bundle/share/m1tmc/"
           notices="$bundle/share/licenses/m1tmc"
@@ -155,8 +156,12 @@ jobs:
           revision=$(git rev-parse HEAD)
           test "$revision" = "$GITHUB_SHA"
           git diff --exit-code HEAD --
+          version=$("$bundle/bin/m1tmc" --version)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              test "$GITHUB_REF_NAME" = "v${version##* }"
+          fi
           printf '%s\n' 'Ad hoc-signed development build; no Developer ID or notarization.' \
-            "Commit: $revision" "Version: $("$bundle/bin/m1tmc" --version)" \
+            "Commit: $revision" "Version: $version" \
             "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$revision" \
             "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$revision.tar.gz" \
             "vcpkg: $VCPKG_REVISION" 'Minimum macOS: 13.3' > "$bundle/SOURCE.txt"
@@ -174,6 +179,9 @@ jobs:
           while IFS= read -r -d '' file; do
               case "${file#"$bundle/"}" in
                   README.md|\
+                  docs/m1tmc-logo-light.svg|\
+                  docs/m1tmc-logo-dark.svg|\
+                  docs/m1tmc-community.png|\
                   LICENSE|\
                   THIRD_PARTY_NOTICES.md|\
                   SOURCE.txt|\
@@ -191,6 +199,15 @@ jobs:
                       ;;
               esac
           done < <(find "$bundle" \( -type f -o -type l \) -print0)
+          for file in README.md docs/m1tmc-logo-light.svg docs/m1tmc-logo-dark.svg docs/m1tmc-community.png LICENSE THIRD_PARTY_NOTICES.md; do
+              cmp "$file" "$bundle/$file"
+          done
+          for executable in bin/m1tmc bin/m1tmc-geometry; do
+              if LC_ALL=C grep -aFq -e "$GITHUB_WORKSPACE/" -e 'agent/build/libs/m1tmc-agent.jar' "$bundle/$executable"; then
+                  printf 'Found a development path in %s.\n' "$executable" >&2
+                  exit 1
+              fi
+          done
           for resource in GeometrySetup.java ExtractGeometry.java LegacyGeometryMappings.json; do
               cmp "$bundle/bin/geometry/$resource" "data-generation/$resource"
           done

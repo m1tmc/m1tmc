@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/ProgramData.hpp"
 #include "control/ObservationDatabase.hpp"
 #include "control/Program.hpp"

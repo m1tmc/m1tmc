@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 #include "control/MinecraftInterface.hpp"
 
 #include "codec/Utf8.hpp"

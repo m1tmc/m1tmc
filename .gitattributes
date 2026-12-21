@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+
+agent/gradlew text eol=lf
+agent/gradlew.bat -text
+data-generation/*.java text eol=lf
+data-generation/*.py text eol=lf
+data-generation/LegacyGeometryMappings.json text eol=lf
+LICENSE text eol=lf
+agent/third_party/junixsocket/* text eol=lf
