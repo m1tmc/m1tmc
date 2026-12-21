@@ -15,7 +15,7 @@
   <a href="https://github.com/m1tmc/m1tmc/releases">Releases</a>
 </p>
 
-**m1tmc Community** is an open-source proxy for Minecraft Java Edition.
+**m1tmc Community** is an open-source protocol workbench for Minecraft Java Edition.
 It runs between your client and the server, so you can inspect live packets without a mod or server plugin.
 
 [![A block digging packet with its decoded coordinates and original bytes](./docs/m1tmc-community.png)](./docs/m1tmc-community.png)
