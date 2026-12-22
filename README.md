@@ -66,7 +66,8 @@ Use an 80 × 24 terminal or larger. Community starts without Java.
 3. Choose **Save settings**, press **F10** for **Home** and select **Start connection**.
 4. Press **F10** again to check the **Local address**. The port can change.
    In Minecraft, open **Multiplayer → Direct Connection** and join that address.
-5. Press **F1** in m1tmc to open **Packets**. Select a packet with the arrow keys. Press `?` for help.
+5. In m1tmc, choose **Open Workbench** on **Home**, then press **F1** for **Packets**.
+   Select a packet with the arrow keys. Press `?` for help.
    Press **F12** to stop the connection.
 
 ### Java agent for Online inspection
@@ -79,7 +80,7 @@ Add the following to your Minecraft profile's **JVM arguments**, keeping the exi
 ```
 
 Replace the example path with the JAR's absolute path, such as `C:\Games\m1tmc\share\m1tmc\m1tmc-agent.jar` on Windows.
-Keep the quotes if the path contains spaces.
+Keep the quotes if the path contains spaces. If your launcher takes one argument per field, omit the quotes.
 Restart Minecraft as the same user running m1tmc. The agent needs Java 8 or newer and your game may require a newer version.
 Sending and interception require a supported session with the agent active.
 
@@ -91,6 +92,7 @@ Only inspect traffic you have permission to test. Captures can contain private m
 On Linux, use a C++23 compiler such as GCC 14, CMake 3.20+, Make or Ninja and JDK 21 for the agent.
 Install development packages for Boost.Asio, nlohmann_json, OpenSSL, SQLite 3.38+ and Zlib.
 CMake fetches fast_float 8.4.0 and, if missing, FTXUI 7.0.3. The first build needs network access.
+If you use Ninja, add `-G Ninja` to the first command.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
