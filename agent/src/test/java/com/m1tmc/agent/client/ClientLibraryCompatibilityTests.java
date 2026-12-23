@@ -17,7 +17,11 @@ public final class ClientLibraryCompatibilityTests {
                 throw new AssertionError("Verified client mappings must resolve with Minecraft libraries preceding the agent");
             }
 
-            new LegacyAccess(loader, resolved.mappings());
+            if (resolved.mappings().legacy()) {
+                new LegacyAccess(loader, resolved.mappings());
+            } else {
+                new ModernAccess(loader, resolved.mappings(), resolved.release());
+            }
 
             System.out.println("PASS: automatic client access with game-library precedence: " + resolved.release());
         }
