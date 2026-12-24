@@ -85,6 +85,7 @@ add_library(m1tmc_build_options INTERFACE)
 target_compile_definitions(m1tmc_build_options INTERFACE BOOST_ASIO_NO_DEPRECATED)
 
 if(MSVC)
+    target_compile_definitions(m1tmc_build_options INTERFACE _USE_DETAILED_FUNCTION_NAME_IN_SOURCE_LOCATION=0)
     target_compile_options(m1tmc_build_options INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 else()
     target_compile_options(m1tmc_build_options INTERFACE -Wall -Wextra -Wpedantic)
