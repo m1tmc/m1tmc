@@ -114,7 +114,7 @@ For Windows, see the [ClangCL and vcpkg build](https://github.com/m1tmc/m1tmc/bl
 Explore the world in 3D as packets arrive. Build visual workflows and export them as `.m1t` scripts you can run in Community.
 
 <a href="https://m1tmc.com/images/pro/world.webp">
-  <img src="https://m1tmc.com/images/pro/world.webp" alt="World Inspector with sheep #6897 selected on a hillside. The entity list is on the left and its movement history is on the right." width="850">
+  <img src="https://m1tmc.com/images/pro/world.webp" alt="World Inspector with sheep #1552 selected and its position details expanded in the right panel." width="850">
 </a>
 
 [Explore Pro](https://m1tmc.com/pro/) &nbsp; [Join the open beta](https://account.m1tmc.com/#beta)
