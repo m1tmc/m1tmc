@@ -290,7 +290,7 @@ std::optional<MinecraftPacket> MinecraftInterface::atmosphere(int protocol, stri
         }
         if (reason == 1 || reason == 2) {
             if (!weather) {
-                weather.emplace();
+                weather = Weather{};
             }
             weather->raining = reason == 1;
             weather->rain = reason == 1 ? 0 : 1;

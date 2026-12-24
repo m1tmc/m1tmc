@@ -239,7 +239,7 @@ std::vector<MinecraftPacket> MinecraftInterface::observe(std::int32_t protocol, 
 
     if (name == "login" || name == "respawn") {
         restore(before, 0, {});
-        weather.emplace();
+        weather = Weather{};
         time.reset();
     } else if (name == "scoreboard_objective") {
         const auto id = reader.read_string(32767);
