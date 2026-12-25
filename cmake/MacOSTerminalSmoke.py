@@ -46,8 +46,13 @@ with tempfile.TemporaryDirectory(prefix="m1tmc-terminal-") as temporary:
             if select.select([master], [], [], min(0.1, remaining))[0]:
                 os.read(master, 65536)
 
-        if process.returncode != 0 or termios.tcgetattr(slave) != original:
-            raise RuntimeError("TUI exit must succeed and restore the terminal")
+        if process.returncode != 0:
+            raise subprocess.CalledProcessError(process.returncode, process.args)
+
+        fcntl.ioctl(slave, termios.FIONREAD, struct.pack("i", 0))
+        restored = termios.tcgetattr(slave)
+        if restored != original:
+            raise RuntimeError(f"TUI did not restore terminal settings. Expected {original!r}, got {restored!r}")
     finally:
         if process.poll() is None:
             process.kill()
