@@ -38,7 +38,15 @@ with tempfile.TemporaryDirectory(prefix="m1tmc-terminal-") as temporary:
             raise RuntimeError(f"TUI did not render Home: {screen!r}")
 
         os.write(master, b"\x04")
-        if process.wait(timeout=10) != 0 or termios.tcgetattr(slave) != original:
+        deadline = time.monotonic() + 10
+        while process.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, 10)
+            if select.select([master], [], [], min(0.1, remaining))[0]:
+                os.read(master, 65536)
+
+        if process.returncode != 0 or termios.tcgetattr(slave) != original:
             raise RuntimeError("TUI exit must succeed and restore the terminal")
     finally:
         if process.poll() is None:
