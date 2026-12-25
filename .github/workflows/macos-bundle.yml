@@ -62,6 +62,8 @@ jobs:
           xcodebuild -version
           xcrun clang++ --version
           ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          export VCPKG_KEEP_ENV_VARS=MAKEFLAGS
+          export MAKEFLAGS='ENGINESDIR=/usr/lib/engines-3 MODULESDIR=/usr/lib/ossl-modules'
           ./vcpkg/vcpkg install boost-asio nlohmann-json openssl sqlite3 zlib --triplet '${{ matrix.triplet }}' --overlay-triplets="$PWD/cmake/triplets" --disable-metrics
 
       - name: Configure Community and tests
@@ -69,6 +71,7 @@ jobs:
           mkdir -p build-macos
           set -o pipefail
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$PWD=." \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET='${{ matrix.triplet }}' -DVCPKG_OVERLAY_TRIPLETS="$PWD/cmake/triplets" \
             -DCMAKE_OSX_ARCHITECTURES='${{ matrix.architecture }}' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
