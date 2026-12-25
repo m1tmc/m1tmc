@@ -72,11 +72,6 @@ public final class ClientInputTests {
                         acknowledgedRevision.set(message.getLong(172));
                         acknowledgedRequest.set(message.getLong(180));
 
-                        if (saturating.get()) {
-                            blocked.countDown();
-                            require(unblock.await(80, TimeUnit.MILLISECONDS), "Queue saturation must finish within the live capture lease.");
-                        }
-
                         if (message.getLong(76) != 0) {
                             events.add(data);
                         }
@@ -90,6 +85,11 @@ public final class ClientInputTests {
                         }
 
                         responses.add(request);
+
+                        if (saturating.get() && acknowledgedRevision.get() == 1 && acknowledgedRequest.get() == 7) {
+                            blocked.countDown();
+                            require(unblock.await(80, TimeUnit.MILLISECONDS), "Queue saturation must finish within the live capture lease.");
+                        }
                     } catch (Exception failure) {
                         if (running.get()) {
                             throw new RuntimeException(failure);
