@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "codec/FloatParsing.hpp"
 #include "control/ProgramData.hpp"
 #include "control/ProgramValue.hpp"
 #include "control/programs/DeliveryContext.hpp"
@@ -109,7 +110,7 @@ std::int64_t delay_ms(double seconds) {
 std::int64_t retry_delay(const string& text) {
     double seconds = 0;
     const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, seconds);
+    const auto parsed = parse_float(text.data(), end, seconds);
 
     if (parsed.ec == std::errc{} && parsed.ptr == end) {
         return delay_ms(seconds);
