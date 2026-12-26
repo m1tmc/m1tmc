@@ -24,6 +24,7 @@ Check the archive's SHA-256, extract the whole folder and open a terminal there.
 
 - On **Windows x64**, run `.\bin\m1tmc.exe` in Windows Terminal.
 - On **Linux x86-64**, run `./bin/m1tmc`. The Ubuntu 24.04 build uses the system libraries for OpenSSL 3, SQLite and Zlib.
+- On **macOS**, run `./bin/m1tmc`. Support for Apple Silicon and Intel Macs is experimental.
 
 Use an 80 × 24 terminal or larger. Community starts without Java.
 
@@ -104,6 +105,7 @@ ctest --test-dir build
 
 Use `agent/build/libs/m1tmc-agent.jar` for Online inspection.
 For Windows, see the [ClangCL and vcpkg build](https://github.com/m1tmc/m1tmc/blob/main/.github/workflows/windows-bundle.yml).
+For macOS, see the [Apple Silicon and Intel builds](https://github.com/m1tmc/m1tmc/blob/main/.github/workflows/macos-bundle.yml).
 
 </details>
 

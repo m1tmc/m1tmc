@@ -163,7 +163,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               test "$GITHUB_REF_NAME" = "v${version##* }"
           fi
-          printf '%s\n' 'Ad hoc-signed development build; no Developer ID or notarization.' \
+          printf '%s\n' 'macOS support is experimental.' \
             "Commit: $revision" "Version: $version" \
             "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$revision" \
             "Download: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$revision.tar.gz" \

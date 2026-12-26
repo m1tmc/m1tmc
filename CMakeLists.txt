@@ -6,7 +6,7 @@ if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET AND "$ENV{MACOSX_DEPLOYM
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(m1tmc VERSION 0.1.0 LANGUAGES CXX)
+project(m1tmc VERSION 0.1.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(cmake/EngineApi.cmake)
