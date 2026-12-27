@@ -480,7 +480,7 @@ void test_pinned_comparison() {
     browser.navigate(2);
     browser.key('c');
 
-    require(contains_line(screen_lines(browser.render(160, 40)), "do not establish byte equality"), "TUI comparison must explain missing metadata bytes.");
+    require(contains_line(screen_lines(browser.render(160, 40)), "Equal lengths do not guarantee identical bytes"), "TUI comparison must explain missing metadata bytes.");
 
     browser.back();
     browser.key('B');

@@ -707,7 +707,7 @@ void test_observed_state_presentation() {
         "Entity details must show received health, named equipment and effect observations."
     );
     require(
-        contains_line(screen, "Food/saturation: unknown") &&
+        contains_line(screen, "Food and saturation unknown") &&
         contains_line(screen, "entity_equipment @ sequence 12") &&
         contains_line(screen, "Other equipment slots: unknown"),
         "State details must retain provenance and distinguish unobserved values."
@@ -983,7 +983,7 @@ void test_motion_updates_and_retention() {
 
     require(
         browser.selected_event()->sequence == 1102 &&
-        page.message.find("no longer retained") != string::npos &&
+        page.message.find("Selected event no longer available") != string::npos &&
         contains_line(page.primary.lines, "Movement | XYZ: 600.00"),
         "Resuming after eviction must disclose selection replacement and render compact current movement values."
     );
@@ -1150,9 +1150,9 @@ void test_event_identity_and_eviction() {
 
     browser.key(' ');
 
-    require(browser.selected_event()->sequence == 79 && contains_line(render_test_page(browser.render(40, 160), 160, 40), "no longer retained"), "Resuming must disclose an evicted displayed event and select the newest retained one.");
+    require(browser.selected_event()->sequence == 79 && contains_line(render_test_page(browser.render(40, 160), 160, 40), "Selected event no longer available"), "Resuming must disclose an evicted displayed event and select the newest retained one.");
 
-    require(contains_line(browser.render(40, 160).secondary.lines, "Entity ID validated. Packet body remains undecoded."), "The event overview must distinguish partial metadata from fully observed state.");
+    require(contains_line(browser.render(40, 160).secondary.lines, "Entity ID validated. Packet body not decoded."), "The event overview must distinguish partial metadata from fully observed state.");
 
     browser.key('m');
 
@@ -1175,7 +1175,7 @@ void test_event_identity_and_eviction() {
     require(
         !evicting.selected_entity() &&
         evicting.selected_event()->id == 42 &&
-        contains_line(render_test_page(evicting.render(30, 160), 160, 30), "Lifetime metadata was evicted"),
+        contains_line(render_test_page(evicting.render(30, 160), 160, 30), "Lifetime details expired"),
         "Retained historical events must remain identified even when their lifetime record is evicted."
     );
 }

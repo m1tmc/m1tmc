@@ -82,7 +82,7 @@ void test_log_filters_and_concurrent_retention() {
 
     require(
         !page.primary.selectable &&
-        page.primary.lines.front().contains("No retained messages match") &&
+        page.primary.lines.front().contains("No matching log messages") &&
         view.copy_selection().empty(),
         "A filtered empty log must not copy a stale selection."
     );
@@ -97,7 +97,7 @@ void test_log_view() {
     const auto empty = render_test_page(empty_view.render(24, log), 80, 24);
 
     require(
-        m1tmc::test::contains_line(empty, "No application output retained yet.") &&
+        m1tmc::test::contains_line(empty, "No messages in the log yet.") &&
         m1tmc::test::contains_line(empty, "Application output (all connections)"),
         "Empty logs must explain their state and application-wide scope."
     );

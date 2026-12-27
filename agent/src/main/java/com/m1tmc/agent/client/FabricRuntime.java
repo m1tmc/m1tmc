@@ -79,7 +79,7 @@ final class FabricRuntime {
         Class<?> api = Class.forName("net.fabricmc.loader.impl.launch.FabricLauncher", false, loader);
 
         if (launcher == null || api.getMethod("getTargetClassLoader").invoke(launcher) != loader) {
-            throw new UnsupportedOperationException("Fabric discovery did not identify the transforming client classloader");
+            throw new UnsupportedOperationException("Could not identify the Fabric class loader that transforms client classes");
         }
 
         Object configuration = api.getMethod("getMappingConfiguration").invoke(launcher);
@@ -222,7 +222,7 @@ final class FabricRuntime {
 
         if (!AgentRuntime.hex(sha1.digest()).equals(artifact.get("source_sha1").getAsString()) ||
                 !AgentRuntime.hex(sha256.digest()).equals(artifact.get("source_sha256").getAsString())) {
-            throw new UnsupportedOperationException("Legacy Fabric Loader or mappings differ from the verified exact-release configuration");
+            throw new UnsupportedOperationException("Legacy Fabric Loader or mappings do not match the verified configuration for this release");
         }
     }
 

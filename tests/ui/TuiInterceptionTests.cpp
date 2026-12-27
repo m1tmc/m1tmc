@@ -979,9 +979,9 @@ void test_policy_specific_decisions() {
             require(page.secondary.title == "Review decision" && fixture.commands.empty(), "Opening a decision must review its effect and execute nothing.");
 
             if (policy == m1tmc::InterceptionPolicy::SelectedOnly) {
-                require(contains_line(page.secondary.lines, "no following queue to release") && !contains_line(page.status, "Buffer:"), "Selective confirmation must describe independently continuing traffic rather than releasing a queue.");
+                require(contains_line(page.secondary.lines, "None are queued for release") && !contains_line(page.status, "Buffer:"), "Selective confirmation must describe independently continuing traffic rather than releasing a queue.");
             } else {
-                require(contains_line(page.secondary.lines, "Buffered following packets: release unchanged") && contains_line(page.status, "Buffer:"), "Ordered confirmation must identify buffered following traffic and its capacity.");
+                require(contains_line(page.secondary.lines, "Later buffered packets will be released unchanged") && contains_line(page.status, "Buffer:"), "Ordered confirmation must identify buffered following traffic and its capacity.");
             }
             if (key == 'x') {
                 require(contains_line(page.secondary.lines, "Local edits will be discarded"), "Disable must disclose that it forwards originals and discards edits.");

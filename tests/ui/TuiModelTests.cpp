@@ -553,7 +553,7 @@ void test_packet_type_views() {
 
     require(contains_line(hidden.primary.lines, "c2s 0x34 held_item_slot") && hidden.primary.selected.has_value(), "Hidden must list type rules using protocol names.");
     require(model.history.entries.empty() && !model.packet_list_visible(), "Hidden must not retain or display a second packet stream.");
-    require(contains_line(model.status_lines(), "History counters: open Live"), "Type lists must not report their empty packet snapshot as empty retained history.");
+    require(contains_line(model.status_lines(), "Open Live or watched traffic to see history counters"), "Type lists must not report their empty packet snapshot as empty retained history.");
 
     model.toggle_pause();
 

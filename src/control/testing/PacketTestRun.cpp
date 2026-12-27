@@ -60,7 +60,7 @@ expected<void, string> validate_packet_test_run_options(const PacketTestRunOptio
     const size_t intervals = options.last_case - options.first_case;
 
     if (intervals * max(options.delay_ms, options.response_ms) + options.response_ms > MAXIMUM_TEST_RUN_PACING_MS) {
-        return unexpected("Test pacing and response windows exceed 60000 ms. Choose fewer cases or shorter timing.");
+        return unexpected("Test pacing and response windows exceed 60000 ms. Choose fewer cases or shorter intervals.");
     }
 
     if (options.write_timeout_ms == 0 || options.write_timeout_ms > MAXIMUM_TEST_RUN_WRITE_TIMEOUT_MS) {

@@ -129,7 +129,7 @@ expected<void, string> atomic_save(const path& file, string_view data) {
         }
 
         if (count <= 0) {
-            return unexpected("Could not write the file; previous contents were kept.");
+            return unexpected("Could not write the file. Previous contents kept.");
         }
 
         offset += static_cast<std::size_t>(count);
@@ -140,7 +140,7 @@ expected<void, string> atomic_save(const path& file, string_view data) {
     temporary.descriptor = -1;
 
     if (synced != 0 || closed != 0) {
-        return unexpected("Could not finish writing the file; previous contents were kept.");
+        return unexpected("Could not finish writing the file. Previous contents kept.");
     }
 
     std::filesystem::rename(temporary.file, file, error);

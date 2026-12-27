@@ -172,7 +172,7 @@ void check_live_entity_reads_remain_execution_only() {
 
     const auto invalid = evaluate_program_input(expression, {}, false, {}, reader);
 
-    require(!invalid && invalid.error() == "Read live entity state requires a tracked reference created from World or Entities.", "Runtime entity reads must validate the lifetime-bound reference before invoking a reader.");
+    require(!invalid && invalid.error() == "Reading live entity state requires a tracked reference from World or Entities.", "Runtime entity reads must validate the lifetime-bound reference before invoking a reader.");
     require(reads == 0, "An invalid entity reference must not invoke the live reader.");
 
     const json reference{{"kind", "entity_reference"}, {"entityId", 42}, {"localPlayer", false}, {"session", "recorded-connection"}, {"world", "3"}, {"lifetime", "7"}, {"protocolGeneration", "5"}};

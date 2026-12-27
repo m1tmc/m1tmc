@@ -263,7 +263,7 @@ void test_packet_program_journey() {
     require(
         contains_line(screen_lines(frame), "Saved test run 1") &&
         contains_line(screen_lines(frame), "read-only") &&
-        contains_line(screen_lines(frame), "Socket written") &&
+        contains_line(screen_lines(frame), "Written to socket") &&
         !contains_line(screen_lines(frame), variants.snapshot()->id),
         "Saved results must reopen as concise historical case summaries without raw provenance by default."
     );

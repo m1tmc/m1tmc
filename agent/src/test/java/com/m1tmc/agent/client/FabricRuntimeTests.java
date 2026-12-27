@@ -203,7 +203,7 @@ public final class FabricRuntimeTests {
                     FabricRuntime.detect(loader, "1.21.8");
                     throw new AssertionError("A parent resource loader must not stand in for the transforming loader");
                 } catch (UnsupportedOperationException expected) {
-                    require(expected.getMessage().contains("classloader"), "Discovery must diagnose incorrect transformed class ownership");
+                    require(expected.getMessage().contains("Fabric class loader that transforms client classes"), "Discovery must diagnose incorrect transformed class ownership");
                 }
                 launcherType.getField("target").set(launcher, loader);
 

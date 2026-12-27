@@ -106,7 +106,7 @@ public final class ArtifactCache {
             try {
                 bytes = fetcher.fetch(URI.create(source.get("source").getAsString()), MAPPINGS_LIMIT);
             } catch (IOException failure) {
-                throw new IOException("Could not acquire pinned mapping " + label + ": " + failure.getMessage(), failure);
+                throw new IOException("Could not load pinned mapping " + label + ": " + failure.getMessage(), failure);
             }
         }
 
@@ -169,7 +169,7 @@ public final class ArtifactCache {
                     String location = connection.getHeaderField("Location");
 
                     if (location == null) {
-                        throw new IOException("Minecraft artifact redirect lacks a destination");
+                        throw new IOException("Minecraft artifact redirect has no destination");
                     }
 
                     uri = uri.resolve(location);
@@ -258,7 +258,7 @@ public final class ArtifactCache {
             try {
                 acl.setOwner(owner);
             } catch (IOException failure) {
-                throw new IOException("Windows gave the new Minecraft mapping cache a group owner and could not assign it to the agent account. Check the cache directory permissions.", failure);
+                throw new IOException("Windows assigned the new Minecraft mapping cache to a group. Could not transfer ownership to the agent account. Check the cache directory permissions.", failure);
             }
 
             actual = acl.getOwner();

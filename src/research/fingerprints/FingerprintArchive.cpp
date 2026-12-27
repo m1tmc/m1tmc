@@ -290,7 +290,7 @@ void validate_provenance(const FingerprintEvidence& entry, uint64_t session) {
         first.context.protocol_version == last.context.protocol_version &&
         first.packet_id == last.packet_id &&
         first.packet_id == entry.sample.identifier,
-        "Original packet and evidence provenance disagree."
+        "Original packet does not match the recorded source."
     );
     check(first.context.protocol_version >= -1, "Protocol is outside its supported archive range.");
     check(first.timestamp_unix_us >= 0 && last.timestamp_unix_us >= 0, "Evidence timestamps must be nonnegative.");
@@ -305,7 +305,7 @@ void validate_provenance(const FingerprintEvidence& entry, uint64_t session) {
     }
 
     check(valid_sequence, "Invalid Play sequence provenance.");
-    check(entry.observations != 1 || (first.play_sequence == last.play_sequence && first.timestamp_unix_us == last.timestamp_unix_us), "A single observation must have identical first and last provenance.");
+    check(entry.observations != 1 || (first.play_sequence == last.play_sequence && first.timestamp_unix_us == last.timestamp_unix_us), "A single observation must have the same first and last source details.");
 }
 
 void validate_sample(const FingerprintEvidence& entry) {
@@ -359,7 +359,7 @@ void validate_archive(const FingerprintArchive& archive) {
             bytes += entry.request->sample.payload.size();
         }
 
-        check(bytes <= snapshot.stats.payload_bytes, "Original samples exceed the recorded retained byte count.");
+        check(bytes <= snapshot.stats.payload_bytes, "Original samples exceed the recorded number of retained bytes.");
         validate_sample(entry);
     }
 }
@@ -585,7 +585,7 @@ expected<void, string> save_fingerprint_archive(const path& file, const Fingerpr
         return unexpected(text.error());
     }
 
-    return save_new_file(file, *text, "Cannot create server profile file; choose a writable new path. Existing files are never overwritten.");
+    return save_new_file(file, *text, "Cannot create the server profile. Choose a new path in a writable folder. Existing files are never overwritten.");
 }
 
 }

@@ -39,7 +39,7 @@ public final class M1tmcAgent {
     public static void install(Instrumentation instrumentation, ClientMappingProvisioner provisioner) {
         try (SocketChannel socket = LocalSocket.open(); Selector selector = socket.provider().openSelector()) {
             if (!socket.isOpen() || !selector.isOpen()) {
-                throw new IOException("Local socket transport did not initialize");
+                throw new IOException("Could not initialize the local socket");
             }
         } catch (Throwable failure) {
             ClientInputCapture.hookFailed();
@@ -65,6 +65,6 @@ public final class M1tmcAgent {
             System.err.println("[m1tmc-agent] Automatic mouse capture unavailable: " + failure.getMessage());
         }
 
-        System.err.println("[m1tmc-agent] Installed M1K2 login correlation.");
+        System.err.println("[m1tmc-agent] Ready to match Minecraft logins with m1tmc (M1K2).");
     }
 }

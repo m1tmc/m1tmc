@@ -76,7 +76,7 @@ public final class ClientInstrumentation {
                     try {
                         resolved = provisioner.resolve(loader);
                     } catch (IOException failure) {
-                        System.err.println("[m1tmc-agent] Mouse mapping acquisition will retry: " + failure.getMessage());
+                        System.err.println("[m1tmc-agent] Could not load mouse mappings. Retrying: " + failure.getMessage());
                         checked.remove(loader);
                         Thread.sleep(5000);
                         candidates.offer(loader);
@@ -86,7 +86,7 @@ public final class ClientInstrumentation {
                     if (resolved == null) {
                         if (loader.getResource("net/minecraft/client/main/Main.class") != null) {
                             ClientInputCapture.mappingFailed();
-                            System.err.println("[m1tmc-agent] Mouse capture unavailable: client has no exact release identity.");
+                            System.err.println("[m1tmc-agent] Mouse capture unavailable: could not identify the exact Minecraft release.");
                         }
 
                         continue;

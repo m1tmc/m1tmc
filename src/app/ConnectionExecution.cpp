@@ -179,7 +179,7 @@ expected<uint64_t, string> ConnectionService::accept_script(const SessionSnapsho
     const auto current_test_run = test_run_snapshot();
 
     if (current_test_run.status == PacketTestRunStatus::Running || current_test_run.status == PacketTestRunStatus::Stopping) {
-        return unexpected("Stop the active test run and wait for its queued write before starting a script or workflow.");
+        return unexpected("Stop the active test and wait for its queued write to finish before starting a script or workflow.");
     }
 
     bool eligible = session.protocol.has_value();
@@ -257,7 +257,7 @@ void ConnectionService::record_script_trace(const string& line) {
 
 expected<uint64_t, string> ConnectionService::arm_interception_rule(const SessionSnapshot& binding, std::string_view source, string name, ExecutionPermission permission) {
     if (!proxy) {
-        return unexpected("Proxy stopped; rule not enabled.");
+        return unexpected("Proxy stopped. Rule not enabled.");
     }
 
     const auto parsed = parse_program(source);
@@ -309,7 +309,7 @@ expected<uint64_t, string> ConnectionService::start_test_run(const SessionSnapsh
     });
 
     if (current == sessions.end()) {
-        return unexpected("The approved test connection or protocol generation is no longer current.");
+        return unexpected("The test connection or protocol generation changed after approval.");
     }
 
     return accept_test_run(binding.number, batch, options, std::move(permission), false);

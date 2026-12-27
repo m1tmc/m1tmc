@@ -168,7 +168,7 @@ struct AgentKeyReceiver::State : enable_shared_from_this<State> {
 
         if (endpoint_path.size() > maximum_path_bytes) {
             throw invalid_argument("Agent socket path is " + std::to_string(endpoint_path.size()) + " bytes. The platform supports up to " +
-                std::to_string(maximum_path_bytes) + " bytes. Choose a shorter Agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + endpoint_path);
+                std::to_string(maximum_path_bytes) + " bytes. Choose a shorter agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + endpoint_path);
         }
 
         const auto stage = socket_file->prepare(maximum_path_bytes).u8string();

@@ -52,7 +52,7 @@ public final class EntityReferenceSetup {
         release = request.get("release").getAsString();
 
         if (!release.matches("[0-9]+(?:\\.[0-9]+){1,2}")) {
-            throw new IOException("Invalid exact release identity");
+            throw new IOException("Invalid Minecraft release ID");
         }
 
         pin = request.getAsJsonObject("pin");
@@ -109,7 +109,7 @@ public final class EntityReferenceSetup {
             !pin.get("client_sha1").equals(artifact.get("sha1")) ||
             !pin.get("server_sha1").equals(downloads.getAsJsonObject("server").get("sha1"))
         ) {
-            throw new IOException("Exact release metadata and runtime identities disagree");
+            throw new IOException("Minecraft release metadata does not match the runtime");
         }
 
         int protocol = request.get("protocol").getAsInt();

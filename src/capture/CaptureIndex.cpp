@@ -84,7 +84,7 @@ expected<CaptureRecord, string> load_indexed_record(std::istream& input, const C
     input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 
     if (!input || capture_fingerprint(bytes) != location.fingerprint) {
-        return unexpected("Capture changed or could not be read; reload it before browsing further.");
+        return unexpected("Capture changed or could not be read. Reload it to continue.");
     }
 
     if (!bytes.empty() && bytes.back() == '\n') {
@@ -174,7 +174,7 @@ expected<void, string> CaptureIndex::open(std::stop_token cancellation) {
 
     if (limit_reached) {
         diagnostics.push_back("Index limit reached (" + to_string(maximum_records) + " records / " + to_string(MAXIMUM_CAPTURE_SESSIONS) +
-            " sessions); only indexed records are browsable. CLI inspection can scan all records.");
+            " sessions). Only indexed records are shown. Use the CLI to scan all records.");
     }
 
     return {};

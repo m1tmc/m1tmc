@@ -359,7 +359,7 @@ public:
             }
 
             if (function && (action == "intercept" || action == "input" || action == "protocol" || action == "budget")) {
-                throw std::invalid_argument("Use native statements inside a function. Headers and inline rules belong outside functions.");
+                throw std::invalid_argument("Use .m1t statements inside functions. Keep headers and inline rules outside.");
             }
 
             if (action == "protocol") {
@@ -406,7 +406,7 @@ public:
                     !parse_unsigned_integer(value, budget) ||
                     !budget ||
                     budget > MAXIMUM_SCRIPT_EXECUTION_BUDGET) {
-                    return unexpected("Line " + to_string(source.number) + ": budget requires 1..16384 executed steps, once before commands.");
+                    return unexpected("Line " + to_string(source.number) + ": Set budget once before commands. Use 1 to 16384 steps.");
                 }
 
                 script.execution_budget = budget;
@@ -428,7 +428,7 @@ public:
                     !placeholder ||
                     inputs.contains(name) ||
                     inputs.size() >= maximum_variables) {
-                    return unexpected("input requires a unique name and native type before commands; declare inputs before state and handlers.");
+                    return unexpected("Give each input a unique name and a valid type. Declare inputs before state, handlers and commands.");
                 }
 
                 if (tokens >> extra) {
@@ -1559,7 +1559,7 @@ private:
             return send_packet(step, argument);
         }
 
-        return unexpected("Unknown statement. Use native .m1t commands and close blocks with end.");
+        return unexpected("Unknown statement. Use .m1t commands and close blocks with end.");
     }
 
     expected<void, string> begin_branch(ProgramStep& step, const string& argument) {
@@ -1600,7 +1600,7 @@ private:
         std::getline(tokens >> std::ws, value);
 
         if (!valid_template_name(step.name)) {
-            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected("Use 1 to 32 ASCII letters, digits or underscores for template names. Start with a letter or underscore. c2s and s2c are reserved.");
         }
 
         if (templates.contains(step.name)) {
@@ -1639,7 +1639,7 @@ private:
         std::getline(tokens >> std::ws, step.expression);
 
         if (!valid_template_name(step.name)) {
-            return unexpected("Template names require 1..32 ASCII letters, digits or underscores, starting with a letter/underscore; c2s and s2c are reserved.");
+            return unexpected("Use 1 to 32 ASCII letters, digits or underscores for template names. Start with a letter or underscore. c2s and s2c are reserved.");
         }
 
         const auto found = templates.find(step.name);
@@ -1812,7 +1812,7 @@ private:
         if (!parse_unsigned_integer(timeout, milliseconds) ||
             !milliseconds ||
             milliseconds > MAXIMUM_SCRIPT_WAIT_MS) {
-            return unexpected("await requires a direction, packet ID and 1..10000 millisecond timeout.");
+            return unexpected("await needs a direction, packet ID and timeout of 1 to 10000 milliseconds.");
         }
 
         const auto selector = parse_packet_selector(direction, identifier);
@@ -1965,7 +1965,7 @@ expected<void, string> check_script_format(string_view source, string_view exten
         }
 
         if (command == "javascript" || line.starts_with("m1tmc.") || line.starts_with("import ") || line.starts_with("export ")) {
-            return unexpected("Line " + to_string(number) + ": JavaScript is no longer supported. Keep the original file and rewrite the program using native .m1t functions.");
+            return unexpected("Line " + to_string(number) + ": JavaScript is no longer supported. Keep the original file and rewrite the program using functions in a new .m1t file.");
         }
     }
 
@@ -2158,7 +2158,7 @@ expected<json, string> parse_program_default(string_view type, string_view text)
 
 std::expected<void, std::string> validate_program_inputs(const Program& script, const ProgramInputs& inputs) {
     if (std::ranges::any_of(inputs, [&](const auto& pair) { return !script.input_types.contains(pair.first); })) {
-        return std::unexpected("Bind each declared Script input before running; undeclared inputs are not accepted.");
+        return std::unexpected("Supply a value for each declared script input. Remove any undeclared inputs.");
     }
 
     std::size_t bytes = 0;

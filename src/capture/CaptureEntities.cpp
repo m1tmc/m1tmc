@@ -58,7 +58,7 @@ expected<CaptureEntityReplay, string> reconstruct_capture_entities(const Capture
         const auto& entry = index.entries()[position];
 
         if (entry.location.length > maximum_bytes - read_bytes) {
-            return unexpected("Entity reconstruction exceeds its 256 MiB scan budget. Select an earlier packet.");
+            return unexpected("Entity reconstruction exceeds the 256 MiB scan limit. Select an earlier packet.");
         }
 
         read_bytes += entry.location.length;

@@ -304,7 +304,7 @@ expected<string, string> packet_variant_script(const PacketVariantBatch& batch) 
     }
 
     if (text.size() == header_size) {
-        return unexpected("No non-rejected cases are available for a script.");
+        return unexpected("No eligible cases to export as a script.");
     }
 
     return text;

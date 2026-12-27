@@ -139,7 +139,7 @@ public final class LocalSocket {
             int bytes = JDK_ADDRESS == null ? socket.toString().getBytes(Charset.defaultCharset()).length : pathnameBytes(socket);
 
             if (bytes > limit) {
-                throw new IOException("Agent socket path is " + bytes + " bytes. The platform supports up to " + limit + " bytes. Choose a shorter Agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + socket, failure);
+                throw new IOException("Agent socket path is " + bytes + " bytes. The platform supports up to " + limit + " bytes. Choose a shorter agent socket path in a private directory and use the same -Dm1tmc.agent.socket value in Minecraft. Path: " + socket, failure);
             }
 
             throw failure;

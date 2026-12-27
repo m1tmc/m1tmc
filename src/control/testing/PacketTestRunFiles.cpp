@@ -438,7 +438,7 @@ expected<string, string> read_file(const path& file, size_t maximum) {
         return unexpected("Choose a nonempty test results path of at most 4096 characters.");
     }
 
-    return read_bounded_file(file, maximum, "Choose an available regular saved file, not a directory, pipe or device.");
+    return read_bounded_file(file, maximum, "Choose a readable regular file. Directories, pipes and devices are unsupported.");
 }
 
 }

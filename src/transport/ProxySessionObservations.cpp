@@ -69,7 +69,7 @@ expected<PacketHistoryEntry, string> ProxySession::packet_snapshot(uint64_t sequ
     }
 
     if (!packet) {
-        return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+        return unexpected("Packet bytes were skipped or evicted. Entity timeline metadata is still available.");
     }
 
     return *packet;

@@ -167,7 +167,7 @@ struct EntityPacketFixture {
             const auto packet = history.find(sequence);
 
             if (!packet) {
-                return unexpected("Raw packet is no longer retained or was skipped. Entity timeline metadata remains available.");
+                return unexpected("Packet bytes were skipped or evicted. Entity timeline metadata is still available.");
             }
 
             return *packet;
@@ -275,7 +275,7 @@ void test_eviction_and_owned_snapshots() {
     browser.key('b');
     browser.key('\r');
 
-    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "no longer retained"), "A fresh lookup after eviction must explain that only entity metadata remains.");
+    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Packet bytes were skipped or evicted"), "A fresh lookup after eviction must explain that only entity metadata remains.");
     require(!browser.packet_for_draft(), "Evicted bytes must never be reconstructed from the entity detail text.");
     require(browser.selected_event() && browser.selected_event()->name == "Alice", "Raw eviction must preserve the timeline event and its observed identity.");
 }

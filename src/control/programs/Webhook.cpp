@@ -216,7 +216,7 @@ WebhookResponse decode_response(const string& response, std::size_t discarded) {
 
 std::expected<void, string> validate_destination(const WebhookDestination& destination) {
     if (destination.interval_ms < 1000 || destination.interval_ms > 3600000 || !parse_endpoint(destination)) {
-        return std::unexpected("Use a valid HTTPS destination or loopback HTTP endpoint and a 1 to 3600 second interval.");
+        return std::unexpected("Use HTTPS or a loopback HTTP endpoint. Set an interval of 1 to 3600 seconds.");
     }
 
     if (destination.authorization.size() > 4096 || std::ranges::any_of(destination.authorization, [](unsigned char ch) { return ch < 32 || ch == 127; })) {
@@ -478,7 +478,7 @@ std::expected<ProgramAccess, string> load_program_access(const std::filesystem::
                 const auto& key = id.get_ref<const string&>();
                 const auto found = local.find(key);
                 if (name.empty() || name.size() > 64 || key.empty() || found == local.end()) {
-                    return std::unexpected("Bind each webhook requirement to a configured local destination.");
+                    return std::unexpected("Choose a configured local destination for each required webhook.");
                 }
 
                 auto binding = found->second;

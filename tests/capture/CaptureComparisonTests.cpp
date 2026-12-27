@@ -90,8 +90,8 @@ void test_comparison() {
     const auto missing = compare_captured_packets(*meta, *left);
 
     require(
-        missing.contains("were not recorded") &&
-        missing.contains("do not establish byte equality") &&
+        missing.contains("The left payload bytes were not recorded") &&
+        missing.contains("Equal lengths do not guarantee identical bytes") &&
         !missing.contains("0 differing"),
         "Metadata equality must never imply byte equality."
     );

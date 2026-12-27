@@ -121,7 +121,7 @@ public final class ClientMappingProvisioner {
         JsonObject version = json(metadata);
 
         if (!release.equals(version.get("id").getAsString())) {
-            throw new IOException("Official Minecraft metadata has a different release identity");
+            throw new IOException("Official Minecraft metadata identifies a different release");
         }
 
         JsonObject downloads = version.getAsJsonObject("downloads");
@@ -180,12 +180,12 @@ public final class ClientMappingProvisioner {
                     String release = FabricRuntime.release(loader);
 
                     if (release != null && !validRelease(release)) {
-                        throw new IOException("Invalid Fabric Minecraft release identity");
+                        throw new IOException("Fabric reported an invalid Minecraft release ID");
                     }
 
                     return release;
                 } catch (ReflectiveOperationException failure) {
-                    throw new IOException("Fabric Minecraft release identity is unavailable", failure);
+                    throw new IOException("Could not get the Minecraft release ID from Fabric", failure);
                 }
             }
 
@@ -197,7 +197,7 @@ public final class ClientMappingProvisioner {
 
                     if (fabricRelease != null) {
                         if (!validRelease(fabricRelease)) {
-                            throw new UnsupportedOperationException("Invalid Fabric Minecraft release identity");
+                            throw new UnsupportedOperationException("Fabric reported an invalid Minecraft release ID");
                         }
 
                         return fabricRelease;
@@ -209,10 +209,10 @@ public final class ClientMappingProvisioner {
                         return verified.get("id").getAsString();
                     }
                 } catch (Exception failure) {
-                    throw new IOException("Client build identity does not belong to a verified Minecraft release", failure);
+                    throw new IOException("Client build does not match a verified Minecraft release", failure);
                 }
 
-                throw new IOException("Invalid Minecraft client release identity");
+                throw new IOException("Invalid Minecraft client release ID");
             }
 
             return release;
@@ -292,7 +292,7 @@ public final class ClientMappingProvisioner {
         JsonObject verified = verifiedDefinition(loader);
 
         if (verified == null || !release.equals(verified.get("id").getAsString())) {
-            throw new UnsupportedOperationException("Client release identity and official artifact do not match");
+            throw new UnsupportedOperationException("Client release ID does not match the official artifact");
         }
     }
 
@@ -376,7 +376,7 @@ public final class ClientMappingProvisioner {
             }
         }
 
-        throw new UnsupportedOperationException("Unrecognized or modified legacy client JAR; selection unavailable");
+        throw new UnsupportedOperationException("Legacy client JAR is unrecognized or modified. Selection unavailable");
     }
 
     private static void verifyNamedClient(ClassLoader loader, JsonObject artifact) throws Exception {
@@ -390,7 +390,7 @@ public final class ClientMappingProvisioner {
             !resource.getProtocol().equals("jar") ||
             !identity.getProtocol().equals("jar")
         ) {
-            throw new UnsupportedOperationException("No official mappings or verifiable unobfuscated client JAR; mouse capture unsupported");
+            throw new UnsupportedOperationException("Mouse capture requires official mappings or a verifiable unobfuscated client JAR");
         }
 
         JarURLConnection connection = (JarURLConnection)resource.openConnection();

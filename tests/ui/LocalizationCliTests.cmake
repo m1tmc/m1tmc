@@ -78,18 +78,18 @@ check_cli(test 0 "Capture café 世界\n" "" inspect-capture --help)
 check_cli(test 1 "" "--limit — valeur invalide\nCapture café 世界\n" inspect-capture unused --limit zero)
 check_cli(test 1 "" "Unknown coverage option or invalid value.\nUsage: m1tmc protocol-coverage [--protocol number] [--direction c2s|s2c|both] [--status supported|conditional|gaps|missing|all] [--name substring]\nm1tmc protocol-coverage --list-protocols\nStatic audit of a bundled Play schema; no connection or capture required.\n" protocol-coverage --unknown value)
 check_cli(test 1 "" "Identifiants positifs 世界.\n" inspect-fingerprint unused --session zero)
-check_cli(test 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Observations do not prove causation or Minecraft acceptance.\n" "" compare-campaigns --help)
+check_cli(test 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Traffic alone cannot explain a response or confirm acceptance by Minecraft.\n" "" compare-campaigns --help)
 
 file(WRITE "${TEST_DIRECTORY}/empty.jsonl" "")
-check_cli(test 0 "Fichier ${TEST_DIRECTORY}/empty.jsonl\n0/0/0/0 — 0 offset 0\nCapture filters, size limits and unrecorded events may leave gaps; zero reported loss does not prove completeness.\n" "" inspect-capture "${TEST_DIRECTORY}/empty.jsonl")
-check_cli(en 0 "Offline capture: ${TEST_DIRECTORY}/empty.jsonl\nRecords: 0 valid, 0 invalid; 0 matched, 0 shown (offset 0). Reported event loss: 0.\nCapture filters, size limits and unrecorded events may leave gaps; zero reported loss does not prove completeness.\n" "" inspect-capture "${TEST_DIRECTORY}/empty.jsonl")
+check_cli(test 0 "Fichier ${TEST_DIRECTORY}/empty.jsonl\n0/0/0/0 — 0 offset 0\nFilters, size limits and unrecorded events can leave gaps even when no loss is reported.\n" "" inspect-capture "${TEST_DIRECTORY}/empty.jsonl")
+check_cli(en 0 "Offline capture: ${TEST_DIRECTORY}/empty.jsonl\nRecords: 0 valid, 0 invalid; 0 matched, 0 shown (offset 0). Reported event loss: 0.\nFilters, size limits and unrecorded events can leave gaps even when no loss is reported.\n" "" inspect-capture "${TEST_DIRECTORY}/empty.jsonl")
 
 file(WRITE "${TEST_DIRECTORY}/one.m1script" "protocol 772\nsend c2s 52 0000\n")
 file(WRITE "${TEST_DIRECTORY}/many.m1script" "protocol 772\nsend c2s 52 0000\nsend c2s 52 0001\n")
 check_cli(test 0 "Une étape: 772, 1, 1, 100 café.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 check_cli(test 0 "Plusieurs étapes: 200, 2, 2, 772 世界.\n" "" script-check "${TEST_DIRECTORY}/many.m1script")
 check_cli(en 0 "Usage: m1tmc script-check <file.m1t>\nCheck the script without running it, opening datasets or sending packets.\n" "" script-check --help)
-check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--recording name file.jsonl]... [--allow-outputs private.json]\nRun a local script. Supply execution inputs as a JSON object.\nUse --recording for each capture profile input.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
+check_cli(en 0 "Usage: m1tmc script-run <file.m1t> [inputs.json] [--recording name file.jsonl]... [--allow-outputs private.json]\nRun a local script. Pass inputs as a JSON object.\nUse --recording for each capture profile input.\nUse --allow-outputs to grant access to specific datasets and destinations.\n" "" script-run --help)
 check_cli(en 0 "Valid script for protocol 772 with 1 step.\nSend or replacement steps: 1. Maximum wait including send spacing: 100 ms.\nValues are checked at runtime. Nothing sent.\n" "" script-check "${TEST_DIRECTORY}/one.m1script")
 
 file(WRITE "${TEST_DIRECTORY}/local.m1t" "show 1\n")
@@ -133,8 +133,8 @@ file(WRITE "${TEST_DIRECTORY}/m1tmc/workbench.json" [=[
 {"version":1,"language":"test","packet_colors":false,"panes":{"repeater":{"width_percent":45}}}
 ]=])
 check_cli("" 0 "Aide café 世界\n\n" "" --help)
-check_cli(en 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Observations do not prove causation or Minecraft acceptance.\n" "" compare-campaigns --help)
-check_cli(test 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Observations do not prove causation or Minecraft acceptance.\n" "" --language en compare-campaigns --help)
+check_cli(en 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Traffic alone cannot explain a response or confirm acceptance by Minecraft.\n" "" compare-campaigns --help)
+check_cli(test 0 "Usage: m1tmc compare-campaigns <before.json> <after.json>\nSaved files are read-only. Traffic alone cannot explain a response or confirm acceptance by Minecraft.\n" "" --language en compare-campaigns --help)
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "XDG_CONFIG_HOME=${TEST_DIRECTORY}" "M1TMC_LANGUAGE=test" "${APPLICATION}" --language en --help

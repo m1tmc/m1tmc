@@ -91,7 +91,7 @@ public final class FabricLoaderTests {
                     runtime.verifyConfiguration(loader, modified);
                     throw new AssertionError("A mismatched Legacy Fabric " + kind + " must be rejected");
                 } catch (UnsupportedOperationException expected) {
-                    if (!expected.getMessage().contains("verified exact-release configuration")) {
+                    if (!expected.getMessage().contains("verified configuration for this release")) {
                         throw expected;
                     }
                 }

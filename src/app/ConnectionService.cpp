@@ -333,11 +333,11 @@ void ConnectionService::stop_proxy() {
 
 
     if (capture && !capture->flush()) {
-        SynchronizedOutput(cout) << "[ERROR] [Capture] Packet capture flush failed; the capture may be incomplete.\n";
+        SynchronizedOutput(cout) << "[ERROR] [Capture] Could not flush the capture file. It may be incomplete.\n";
         if (!summary.empty()) {
             summary += ' ';
         }
-        summary += "Capture flush failed; the capture may be incomplete.";
+        summary += "Could not flush the capture file. It may be incomplete.";
     }
 
     const auto drops = ending_observations ? observations->dropped_events() : 0;

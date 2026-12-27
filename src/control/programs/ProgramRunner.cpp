@@ -704,7 +704,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             } else {
                 finish_execution(Phase::Completed);
                 status = "completed";
-                emit("Program evaluation completed. Check storage and HTTP outcomes separately.");
+                emit("Script evaluation complete. Check storage and HTTP results separately.");
             }
             return;
         }
@@ -1137,7 +1137,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         ++generation;
         finish_execution(Phase::Failed);
         status = "failed: session closed";
-        emit("Script session closed. No later steps will run; previously queued sends are not undone.");
+        emit("Script session closed. No more steps will run. This does not cancel queued sends.");
     }
 
     void schedule(uint64_t milliseconds) {
@@ -1755,12 +1755,12 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         }
 
         if (items->size() > step.maximum_items) {
-            fail(step, "For each list exceeds its configured item limit. No loop body executed.");
+            fail(step, "Too many items for this For each loop. The loop did not run.");
             return;
         }
 
         if (step.field != "auto" && std::any_of(items->begin(), items->end(), [&](const auto& item) { return !program_input_matches(item, step.field); })) {
-            fail(step, "For each list contains an incompatible element. No loop body executed.");
+            fail(step, "Incompatible item in the list. The For each loop did not run.");
             return;
         }
 
@@ -1817,7 +1817,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
             }
 
             if (frame.loops.back().index == step.maximum_items) {
-                fail(step, "While condition remains true after its iteration ceiling. No later steps will run.");
+                fail(step, "While condition is still true at the iteration limit. No further steps will run.");
                 return;
             }
 
@@ -2446,7 +2446,7 @@ struct ProgramRunner::State : std::enable_shared_from_this<State> {
         status = "completed";
 
         if (operations) {
-            emit("Program evaluation completed. Check storage and HTTP outcomes separately.");
+            emit("Script evaluation complete. Check storage and HTTP results separately.");
         } else if (recorded) {
             emit("Offline packet calculation completed; no network actions.");
         } else if (!session) {
@@ -2994,7 +2994,7 @@ string ProgramRunner::run(uint64_t session, std::int32_t protocol_version, strin
                 event->state->invalidate();
             }
 
-            return "Execution requires a current eligible session reader; non-Play execution is observation-only.";
+            return "Choose a session that supports this program. Outside Play, scripts can only observe traffic.";
         }
 
         if (event &&
@@ -3083,7 +3083,7 @@ expected<void, string> ProgramRunner::validate_recorded(const Program& script) {
     }
 
     if (script.handlers.size() != 1 || script.handlers.front().kind != ProgramEventKind::Packet) {
-        return unexpected("Offline testing requires a Packet event workflow; live world transitions are not reconstructed by replay.");
+        return unexpected("Offline testing needs a Packet event workflow. Replay cannot reconstruct live world changes.");
     }
 
     if ((script.handlers.front().filter && program_input_requires_live_state(*script.handlers.front().filter)) ||
@@ -3167,7 +3167,7 @@ expected<void, string> ProgramRunner::run_recorded(string_view source, const Cap
 
     if (record.sequence <= retained->recorded_sequence) {
         retained->invalidate();
-        return unexpected("Offline observations must retain increasing recorded sequence order within each session.");
+        return unexpected("Recorded sequence numbers must increase within each session.");
     }
 
     if (const auto budget = State::check_event_budget(script->handlers.front(), *packet, *retained, script->input_defaults); !budget) {

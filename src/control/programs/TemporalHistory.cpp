@@ -24,7 +24,7 @@ void validate_temporal_definition(const TemporalDefinition& definition) {
         !definition.window_ms || definition.window_ms > 300000 ||
         definition.expires_ms < 1000 || definition.expires_ms > 3600000 ||
         (definition.operation == "window" && definition.expires_ms < definition.window_ms)) {
-        throw std::invalid_argument("Use 1 to 1024 keys, 1 to 2048 samples, windows up to 300 seconds and expiry of 1 to 3600 seconds covering the window.");
+        throw std::invalid_argument("Use 1 to 1024 keys, 1 to 2048 samples and windows up to 300 seconds. Expiry must cover the window and be between 1 and 3600 seconds.");
     }
 }
 

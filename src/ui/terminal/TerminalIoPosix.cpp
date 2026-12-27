@@ -70,7 +70,7 @@ bool TerminalIo::supported() {
 
 void TerminalIo::initialize() {
     if (!supported()) {
-        throw std::runtime_error("TUI requires interactive stdin/stdout and TERM other than dumb");
+        throw std::runtime_error("The TUI needs interactive stdin and stdout. Set TERM to a value other than dumb");
     }
 
     if (tcgetattr(STDIN_FILENO, &state->original) != 0) {

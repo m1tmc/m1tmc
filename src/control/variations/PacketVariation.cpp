@@ -148,7 +148,7 @@ expected<PacketVariationSettings, string> parse_byte_recipe(istringstream& input
         uint64_t offset_value = 0;
 
         if (!parse_unsigned_number(offset, offset_value) || offset_value >= MAXIMUM_VARIATION_PAYLOAD) {
-            return unexpected("Payload offset must be 0..4095 and lie inside the source payload.");
+            return unexpected("Choose an offset from 0 to 4095 within the source payload.");
         }
         recipe.offset = static_cast<size_t>(offset_value);
     }

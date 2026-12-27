@@ -69,7 +69,7 @@ void test_conditional_iteration() {
         runner.snapshot().phase == ProgramPhase::Failed &&
         sent.size() == before &&
         runner.snapshot().source_line == 3 &&
-        runner.snapshot().message.contains("iteration ceiling"),
+        runner.snapshot().message.contains("iteration limit"),
         "A true condition at the ceiling must fail at the While node and prevent later sends."
     );
 
@@ -248,7 +248,7 @@ void test_collection_iteration() {
     require(
         runner.snapshot().phase == m1tmc::ProgramPhase::Failed &&
         sent.size() == count &&
-        runner.snapshot().message.find("item limit") != string::npos,
+        runner.snapshot().message.find("Too many items for this For each loop") != string::npos,
         "An oversized list must fail before executing any body operation or later send."
     );
 
@@ -257,7 +257,7 @@ void test_collection_iteration() {
     require(
         runner.snapshot().phase == m1tmc::ProgramPhase::Failed &&
         sent.size() == count &&
-        runner.snapshot().message.find("incompatible") != string::npos,
+        runner.snapshot().message.find("Incompatible item in the list") != string::npos,
         "All element types must be checked before the first iteration."
     );
 

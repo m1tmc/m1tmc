@@ -39,7 +39,7 @@ public final class LegacyProvisioningTests {
                     provisioner.resolve(loader);
                     throw new AssertionError("An unknown or modified legacy client must not obtain selection mappings");
                 } catch (UnsupportedOperationException expected) {
-                    if (!expected.getMessage().contains("legacy client")) {
+                    if (!expected.getMessage().contains("Legacy client JAR is unrecognized or modified")) {
                         throw expected;
                     }
                 }

@@ -243,7 +243,7 @@ expected<vector<byte>, string> edit_packet_document(const MinecraftPacket& packe
         payload.insert(payload.end(), packet.payload.begin() + field.offset + field.length, packet.payload.end());
 
         const auto checked = decode_packet_structure({packet.identifier, payload}, context, DOCUMENT_LIMITS);
-        check(checked.status == StructuredDecodeStatus::Complete, "Document edit makes the packet undecodable; the draft was not changed.");
+        check(checked.status == StructuredDecodeStatus::Complete, "Cannot decode the packet after this edit. Draft unchanged.");
 
         return payload;
     } catch (const exception& error) {

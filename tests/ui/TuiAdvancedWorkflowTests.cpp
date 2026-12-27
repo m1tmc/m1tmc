@@ -307,7 +307,7 @@ void program_review_errors_and_ownership() {
     paste_text(packet_testing, preset.string());
     packet_testing.key('\r');
 
-    require(packet_testing.input_active() && packet_testing.render(36, 160).message.contains("Saved field is unavailable"), "An incompatible preset must retain the preview and input rather than silently substitute another field.");
+    require(packet_testing.input_active() && packet_testing.render(36, 160).message.contains("This packet lacks the saved field"), "An incompatible preset must retain the preview and input rather than silently substitute another field.");
 
     packet_testing.cancel_input();
     packet_testing.close();

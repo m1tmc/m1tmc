@@ -434,7 +434,7 @@ void ProxySession::disable_frame_inspection() {
         cancel_protocol_timeout();
     }
 
-    SynchronizedOutput(cout) << "[WARN] [Protocol] Minecraft packet inspection stopped; traffic will continue to be relayed without inspection.\n";
+    SynchronizedOutput(cout) << "[WARN] [Protocol] Inspection stopped. Minecraft traffic will continue through the relay.\n";
 }
 
 void ProxySession::handle_inspection_failure() {

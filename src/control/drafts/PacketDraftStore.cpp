@@ -40,7 +40,7 @@ expected<uint64_t, string> PacketDraftStore::create(const PacketHistoryEntry& en
     const size_t required_bytes = reserved_draft_bytes(payload_size, payload_size);
 
     if (drafts.size() >= maximum_drafts || payload_size > MAXIMUM_PAYLOAD_BYTES || required_bytes > maximum_bytes - retained_bytes) {
-        return unexpected("Draft capacity exceeded; delete a draft or reduce its payload size.");
+        return unexpected("Draft limit reached. Delete a draft or reduce its payload size.");
     }
 
     if (next_id == numeric_limits<uint64_t>::max()) {

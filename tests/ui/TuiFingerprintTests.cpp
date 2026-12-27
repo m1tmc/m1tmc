@@ -302,7 +302,7 @@ void test_categories_and_readable_findings() {
         page.primary.title == "All findings",
         "Server categories must expose an active all-findings view by default."
     );
-    require(contains_line(page.secondary.lines, "Target: \"example.org:25565\"") && contains_line(page.secondary.lines, "retained source connection"), "The target and source session meaning must be explicit.");
+    require(contains_line(page.secondary.lines, "Target: \"example.org:25565\"") && contains_line(page.secondary.lines, "source connection may have closed"), "The target and source session meaning must be explicit.");
 
     for (const auto& [key, kind] :
          {std::pair{'2', FingerprintFindingKind::Observed}, {'3', FingerprintFindingKind::Advertised}, {'4', FingerprintFindingKind::Inferred}}) {
@@ -328,15 +328,15 @@ void test_categories_and_readable_findings() {
         contains_line(page.primary.lines, "Paper") &&
         contains_line(page.primary.lines, "Hint~") &&
         contains_line(page.primary.lines, "#1") &&
-        contains_line(page.secondary.lines, "Hint strength: Weak | Still unverified") &&
-        contains_line(page.secondary.lines, "not a measured probability"),
+        contains_line(page.secondary.lines, "Hint strength: Weak | Unverified") &&
+        contains_line(page.secondary.lines, "isn't a measured probability"),
         "A weak Status inference must identify its field, source and uncertainty in plain language."
     );
 
     browser.navigate(-2147483647);
     select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
-    require(contains_line(browser.render(40, 180).secondary.lines, "Hint strength: Moderate | Stronger hint, still unverified"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
+    require(contains_line(browser.render(40, 180).secondary.lines, "Hint strength: Moderate | Unverified"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
 
     browser.key('3');
     select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
@@ -573,7 +573,7 @@ void test_filters_and_live_updates() {
 
     browser.key('\r');
 
-    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Channel data remains opaque"), "Unknown channel inspection must not fabricate semantic fields or plugin identities.");
+    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Channel data is undecoded"), "Unknown channel inspection must not fabricate semantic fields or plugin identities.");
 
     browser.key('b');
     browser.key('x');
@@ -692,7 +692,7 @@ void test_limits_and_safe_rendering() {
     browser.key('e');
     browser.key('\r');
 
-    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "provenance does not match"), "Invalid source provenance must reject original-packet lookup.");
+    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "source of this evidence doesn't match"), "Invalid source provenance must reject original-packet lookup.");
 }
 
 void test_malformed_and_large_packet_display() {
@@ -718,7 +718,7 @@ void test_malformed_and_large_packet_display() {
 
     status.sample.payload = m1tmc::test::encode_minecraft_string(string(32769, 'x'));
 
-    require(describe_fingerprint_packet(status).contains("JSON display exceeds 32 KiB"), "Large documents must expose their display limit while retaining the original packet bytes.");
+    require(describe_fingerprint_packet(status).contains("JSON exceeds the 32 KiB display limit"), "Large documents must expose their display limit while retaining the original packet bytes.");
 
     status.sample.payload.resize(128 * 1024 + 1);
 

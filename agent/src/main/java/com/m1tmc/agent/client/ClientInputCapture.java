@@ -399,7 +399,7 @@ public final class ClientInputCapture {
                 if (access == null && mappings != null && clientLoader != null && !accessFailed) {
                     try {
                         access = mappings.legacy() ? new LegacyAccess(clientLoader, mappings) : new ModernAccess(clientLoader, mappings, release);
-                        System.err.println("[m1tmc-agent] Mapped Minecraft input access resolved for " + release + "; waiting for hooks and gameplay targeting.");
+                        System.err.println("[m1tmc-agent] Found input mappings for Minecraft " + release + ". Waiting for input hooks and an in-game target.");
                     } catch (Throwable failure) {
                         failureCode = 3;
                         accessFailed = true;

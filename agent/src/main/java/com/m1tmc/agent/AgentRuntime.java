@@ -62,11 +62,11 @@ public final class AgentRuntime {
                         return pid;
                     }
                 } catch (NumberFormatException invalid) {
-                    throw new IOException("JVM does not expose a valid process identifier", invalid);
+                    throw new IOException("The JVM returned an invalid process ID", invalid);
                 }
             }
 
-            throw new IOException("JVM does not expose a process identifier");
+            throw new IOException("Could not get the JVM process ID");
         }
     }
 }

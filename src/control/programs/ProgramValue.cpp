@@ -236,7 +236,7 @@ expected<nlohmann::json, string> evaluate_unary_operation(string_view operation,
 
     if (operation == "entity_state") {
         if (!program_entity_reference(operand)) {
-            return unexpected("Read live entity state requires a tracked reference created from World or Entities.");
+            return unexpected("Reading live entity state requires a tracked reference from World or Entities.");
         }
         if (!entity_reader) {
             return unexpected("Live entity state is unavailable in this execution context.");
@@ -392,7 +392,7 @@ expected<void, string> validate_native_value(const nlohmann::json& value, bool a
         if (++nodes > MAXIMUM_NATIVE_VALUE_NODES ||
             depth > MAXIMUM_NATIVE_VALUE_DEPTH ||
             (item->is_structured() && item->size() > collection_limit)) {
-            return unexpected("Native value exceeds nesting, node or collection limits.");
+            return unexpected("Value exceeds the nesting, node or collection limit.");
         }
 
         if (item->is_object()) {
@@ -408,7 +408,7 @@ expected<void, string> validate_native_value(const nlohmann::json& value, bool a
                 pending.emplace_back(&child, depth + 1);
             }
         } else if (!item->is_null() && program_input_type(*item).empty()) {
-            return unexpected("Native value contains an unsupported, oversized or nonfinite scalar.");
+            return unexpected("Value contains an unsupported, oversized or nonfinite scalar.");
         }
     }
 
@@ -494,7 +494,7 @@ expected<nlohmann::json, string> evaluate_collection_operation(string_view opera
             values[1].get<double>() < 0 ||
             std::floor(values[1].get<double>()) != values[1].get<double>() ||
             values[1].get<double>() > 65535) {
-            return unexpected("List indices require nonnegative integers within 0..65535.");
+            return unexpected("List indices must be integers from 0 to 65535.");
         }
     }
 

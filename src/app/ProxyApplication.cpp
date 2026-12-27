@@ -107,7 +107,7 @@ void ProxyApplication::run_program(std::span<const std::string_view> recordings)
         }
         const std::string name(recordings[1]);
         if (arguments.contains(name) || !parsed->input_types.contains(name) || parsed->input_types.at(name) != "object") {
-            throw runtime_error("Choose a distinct object input for each recording.");
+            throw runtime_error("Use a separate object input for each recording.");
         }
 
         auto profile = capture_profile(std::filesystem::path(recordings[2]));
@@ -143,7 +143,7 @@ void ProxyApplication::run_program(std::span<const std::string_view> recordings)
                 program_inputs_require_session(arguments) ||
                 requires_host
             ) {
-                throw runtime_error("Multiple sessions support independent packet observation only. Use one explicit session for live targets, packet changes or external outputs.");
+                throw runtime_error("Multiple sessions can only observe packets, each independently. Use one session for live targets, packet changes or external outputs.");
             }
         }
 
@@ -183,7 +183,7 @@ void ProxyApplication::run_program(std::span<const std::string_view> recordings)
     }
 
     if (result.deliveries.failed || result.deliveries.cancelled || result.deliveries.expired || result.datasets.rejected) {
-        throw runtime_error("Program evaluation finished with unsuccessful outputs. Check the reported counts.");
+        throw runtime_error("Program finished with unsuccessful outputs. Check the reported counts.");
     }
 }
 

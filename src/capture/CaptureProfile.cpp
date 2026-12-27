@@ -173,7 +173,7 @@ std::expected<json, string> capture_profile(const std::filesystem::path& path, s
         Profile profile;
         const auto stats = scan_capture(input, [&](const CaptureRecord& record, const CaptureRecordLocation& location) {
             if (location.line > 250000 || location.offset + location.length > bytes) {
-                throw std::invalid_argument("Recording exceeds 250000 lines or has grown. Select a stable recording.");
+                throw std::invalid_argument("Recording exceeds 250000 lines or grew during the scan. Use a completed recording within the limit.");
             }
             profile.observe(record);
         }, [](auto, auto) {

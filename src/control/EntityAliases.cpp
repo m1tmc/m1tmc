@@ -87,7 +87,7 @@ expected<void, string> EntityAliases::load(path next_file) {
     const auto size = std::filesystem::file_size(file, error);
 
     if (error || size == 0 || size > MAXIMUM_ALIAS_FILE_BYTES) {
-        return unexpected("Entity aliases must be a readable file within 2 MiB. Existing file was kept.");
+        return unexpected("Cannot read the entity alias file or it exceeds 2 MiB. Existing file kept.");
     }
 
     std::ifstream input(file, std::ios::binary);
@@ -189,7 +189,7 @@ std::vector<string> EntityAliases::matching_uuids(const EntityAliasServer& serve
 
 expected<void, string> EntityAliases::set(const EntityAliasServer& server, string_view uuid, string_view label) {
     if (!writable) {
-        return unexpected("Entity aliases are unavailable; fix the configuration file and reopen the workbench.");
+        return unexpected("Entity aliases unavailable. Fix the configuration file and reopen the Workbench.");
     }
 
     const auto scope = entity_alias_server_key(server);
@@ -207,7 +207,7 @@ expected<void, string> EntityAliases::set(const EntityAliasServer& server, strin
     }
 
     if (!label.empty() && !valid_label(label)) {
-        return unexpected("Use a single-line UTF-8 alias within 96 bytes, without control characters.");
+        return unexpected("Use one line of UTF-8 text up to 96 bytes, without control characters.");
     }
 
     EntityAliases latest;
@@ -227,7 +227,7 @@ expected<void, string> EntityAliases::set(const EntityAliasServer& server, strin
     }
 
     if (changed.size() > MAXIMUM_ENTITY_ALIASES) {
-        return unexpected("Entity alias capacity reached (4096); clear an existing alias first.");
+        return unexpected("Alias limit reached (4096). Clear an existing alias first.");
     }
 
     json document{{"version", 1}, {"aliases", json::array()}};
@@ -245,7 +245,7 @@ expected<void, string> EntityAliases::set(const EntityAliasServer& server, strin
     const string data = document.dump(2) + '\n';
 
     if (data.size() > MAXIMUM_ALIAS_FILE_BYTES) {
-        return unexpected("Entity aliases exceed the 2 MiB file limit; shorten or clear an alias first.");
+        return unexpected("Aliases exceed the 2 MiB file limit. Shorten or clear an alias first.");
     }
 
     const auto saved = atomic_save(file, data);

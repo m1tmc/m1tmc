@@ -256,7 +256,7 @@ expected<void, string> atomic_save(const path& file, string_view data) {
             check_windows(WriteFile(output.value, data.data() + offset, count, &written, nullptr), "Could not write the temporary file");
 
             if (!written) {
-                return unexpected("Could not complete the file write; previous contents were kept.");
+                return unexpected("Could not finish writing the file. Previous contents kept.");
             }
 
             offset += written;

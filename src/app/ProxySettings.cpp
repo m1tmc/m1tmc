@@ -61,7 +61,7 @@ expected<ProxyOptions, string> parse_proxy_settings(const ProxySettings& setting
     };
 
     if (!std::ranges::all_of(values, valid_setting)) {
-        return unexpected("Settings must contain at most 4096 characters per field and no control characters.");
+        return unexpected("Each setting can contain up to 4096 characters. Control characters are not allowed.");
     }
 
     if (settings.capture_enabled && settings.capture_path.empty()) {

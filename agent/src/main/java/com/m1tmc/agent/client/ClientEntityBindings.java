@@ -29,7 +29,7 @@ final class ClientEntityBindings {
         }
 
         if (bindings.size() >= MAXIMUM_BINDINGS) {
-            throw new IOException("Client entity selection identity capacity reached");
+            throw new IOException("Too many client entities tracked for selection");
         }
 
         Binding binding = new Binding(entity, ++nextToken);

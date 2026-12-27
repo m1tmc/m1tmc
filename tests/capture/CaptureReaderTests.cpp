@@ -313,7 +313,7 @@ void test_result_filters_and_lifecycle() {
         output.str().contains("held_sequence=12"),
         "Result ID matching must retain original context and release correlation."
     );
-    require(output.str().contains("Reported event loss: 3") && output.str().contains("not Minecraft acceptance"), "Analysis must preserve observed loss and socket-only delivery semantics.");
+    require(output.str().contains("Reported event loss: 3") && output.str().contains("cannot confirm acceptance by Minecraft"), "Analysis must preserve observed loss and socket-only delivery semantics.");
 
     auto unknown = fixture();
     unknown["protocol"] = 9999;
@@ -429,7 +429,7 @@ void test_byte_search_and_statistics() {
     require(
         output.str().contains("received=1") &&
         output.str().contains("original_payload_bytes=2") &&
-        output.str().contains("2 records unavailable"),
+        output.str().contains("no searchable payload: 2"),
         "Filtered statistics and unavailable counts must be distinct."
     );
 
@@ -482,7 +482,7 @@ void test_offline_queries() {
     require(
         output.str().contains("line=3") &&
         output.str().contains("2 matched, 1 shown") &&
-        output.str().contains("Payload not recorded"),
+        output.str().contains("No payload was recorded"),
         "Pagination must apply after filtering and identify missing bytes."
     );
     require(!output.str().contains("slotId: 5"), "Metadata must not be presented as decoded bytes.");

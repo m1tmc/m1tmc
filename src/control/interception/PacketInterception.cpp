@@ -29,7 +29,7 @@ PacketInterception::PacketInterception(size_t maximum_frames, size_t maximum_byt
 
 expected<void, string> PacketInterception::arm(PacketDirection direction, int32_t identifier, optional<milliseconds> selected_timeout, InterceptionPolicy policy) {
     if (held_packet) {
-        return unexpected("A packet is already held; forward, drop, or disable interception first.");
+        return unexpected("A packet is already held. Forward it, drop it or disable interception first.");
     }
 
     const bool valid_direction = direction == PacketDirection::ClientToServer || direction == PacketDirection::ServerToClient;
@@ -103,7 +103,7 @@ InterceptionResult PacketInterception::offer(const MinecraftPacket& packet, cons
 
 expected<vector<byte>, string> PacketInterception::release(uint64_t sequence, bool drop) {
     if (!matches_held_sequence(sequence)) {
-        return unexpected("Held sequence no longer matches; select the current held packet again.");
+        return unexpected("Held packet sequence changed. Select the current packet again.");
     }
 
     return drain(drop);
@@ -111,7 +111,7 @@ expected<vector<byte>, string> PacketInterception::release(uint64_t sequence, bo
 
 expected<vector<byte>, string> PacketInterception::forward(uint64_t sequence, optional<int32_t> compression_threshold) {
     if (!matches_held_sequence(sequence)) {
-        return unexpected("Held sequence no longer matches; select the current held packet again.");
+        return unexpected("Held packet sequence changed. Select the current packet again.");
     }
 
     if (!edited_packet) {
@@ -127,7 +127,7 @@ expected<vector<byte>, string> PacketInterception::forward(uint64_t sequence, op
     const size_t follower_bytes = buffered_bytes - held_frames.front().size();
 
     if (replacement->size() > maximum_bytes - follower_bytes) {
-        return unexpected("Edited frame exceeds the remaining interception buffer budget; reset or drop it.");
+        return unexpected("Edited frame won't fit in the interception buffer. Reset or drop it.");
     }
 
     buffered_bytes = follower_bytes + replacement->size();
@@ -153,7 +153,7 @@ void PacketInterception::clear() {
 
 expected<void, string> PacketInterception::edit(uint64_t sequence, const vector<byte>& payload) {
     if (!matches_held_sequence(sequence)) {
-        return unexpected("Held sequence no longer matches; select the current held packet again.");
+        return unexpected("Held packet sequence changed. Select the current packet again.");
     }
 
     if (payload.size() > MAXIMUM_PAYLOAD_BYTES) {
@@ -186,7 +186,7 @@ expected<void, string> PacketInterception::edit(uint64_t sequence, const vector<
 
 expected<void, string> PacketInterception::edit_field(uint64_t sequence, string_view expression) {
     if (!matches_held_sequence(sequence)) {
-        return unexpected("Held sequence no longer matches; select the current held packet again.");
+        return unexpected("Held packet sequence changed. Select the current packet again.");
     }
 
     const MinecraftPacket& current = edited_packet ? *edited_packet : held_packet->packet;
@@ -201,7 +201,7 @@ expected<void, string> PacketInterception::edit_field(uint64_t sequence, string_
 
 expected<void, string> PacketInterception::reset(uint64_t sequence) {
     if (!matches_held_sequence(sequence)) {
-        return unexpected("Held sequence no longer matches; select the current held packet again.");
+        return unexpected("Held packet sequence changed. Select the current packet again.");
     }
 
     edited_packet.reset();

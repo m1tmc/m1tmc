@@ -392,7 +392,7 @@ void test_comparison(const path& directory) {
 
     require(
         same.contains("Variant bytes and context match") &&
-        same.contains("Complete retained packets match") &&
+        same.contains("Complete packets match") &&
         same.contains("capture-before") &&
         same.contains("capture-after"),
         "Comparison must use candidate bytes while retaining distinct file-scoped capture identities."
@@ -406,7 +406,7 @@ void test_comparison(const path& directory) {
 
     require(
         changed.contains("The packet variant differs") &&
-        changed.contains("Complete retained packets differ") &&
+        changed.contains("Complete packets differ") &&
         changed.contains("Timing settings differ") &&
         changed.contains("Session closed: no -> yes"),
         "Changed inputs, payload observations, windows and closure must be explicit."
@@ -415,7 +415,7 @@ void test_comparison(const path& directory) {
     after.cases[0].responses.packets[0].payload_truncated = true;
     after.cases[0].responses.packets[0].payload_size = 6000;
 
-    require(describe_packet_test_run_comparison(before, after).contains("complete payload comparison unavailable"), "A prefix must never be compared as a complete response payload.");
+    require(describe_packet_test_run_comparison(before, after).contains("Cannot compare full payloads"), "A prefix must never be compared as a complete response payload.");
 
     after.cases.erase(after.cases.begin());
     after.options.first_case = 2;
@@ -454,7 +454,7 @@ void test_browser(const path& directory) {
     ui.key('\r');
 
     require(
-        contains_line(render_test_page(ui.render(24, 120), 120, 24), "regular saved file") &&
+        contains_line(render_test_page(ui.render(24, 120), 120, 24), "readable regular file") &&
         contains_line(render_test_page(ui.render(24, 120), 120, 24), "Saved test run 1"),
         "Failed loads must leave the current run intact."
     );
@@ -491,7 +491,7 @@ void test_operational_results(const path& directory) {
 
     require(
         page.primary.heading == "CASE  WRITE STATE        OBSERVED" &&
-        page.primary.lines[0].contains("Socket written") &&
+        page.primary.lines[0].contains("Written to socket") &&
         page.status.front().contains("recorded state: completed") &&
         contains_line(page.secondary.lines, "Minecraft acceptance"),
         "Saved runs must distinguish recorded completion and socket writes from Minecraft acceptance."
@@ -613,7 +613,7 @@ void test_regenerated_variants_start_unexecuted(const path& directory) {
         preview.title.contains("Packet variation testing") &&
         contains_line(preview.status, "Test cases") &&
         contains_line(preview.primary.lines, "Not run") &&
-        !contains_line(preview.primary.lines, "Socket written"),
+        !contains_line(preview.primary.lines, "Written to socket"),
         "Regenerating identical variants must not reattach an earlier run's results to a fresh preview."
     );
 

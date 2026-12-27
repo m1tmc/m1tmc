@@ -344,7 +344,7 @@ void test_comparison_semantics() {
     const auto changed = compare_fingerprint_archives(before, archive("Purpur", 2));
 
     require(changed && find_change(*changed, FingerprintFindingKind::Inferred, "software.family")->change == FingerprintChangeKind::Changed, "Different software hints must be reported with before/after evidence.");
-    require(describe_fingerprint_comparison(*changed).contains("not uninstalled"), "Missing evidence must never be interpreted as a removed plugin.");
+    require(describe_fingerprint_comparison(*changed).contains("software may still be installed"), "Missing evidence must never be interpreted as a removed plugin.");
 
     FingerprintCollector conflict_collector;
     brand(conflict_collector, 3, "Paper");

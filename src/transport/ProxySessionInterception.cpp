@@ -79,7 +79,7 @@ string ProxySession::interception_command(const InterceptionCommand& command) {
         (!interception.head() ||
          interception.head()->sequence != command.sequence ||
          interception.revision() != *command.expected_revision)) {
-        return "Held packet changed or expired. Review the current hold; nothing was applied.";
+        return "Held packet changed or expired. Nothing applied. Check the current hold.";
     }
 
     expected<void, string> result;
@@ -306,7 +306,7 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     const auto& head = interception.head();
 
     if (!head || head->sequence != sequence) {
-        return "Held sequence no longer matches; select the current held packet again.";
+        return "Held packet sequence changed. Select the current packet again.";
     }
 
     if (!interception_context_matches(head->context)) {
@@ -400,18 +400,18 @@ string ProxySession::release_interception(uint64_t sequence, InterceptionRelease
     }
 
     if (drop && plaintext->empty()) {
-        return "Held packet dropped; no followers to forward. Interception disabled.";
+        return "Held packet dropped. No buffered packets to forward. Interception disabled.";
     }
 
     if (edited) {
-        return "Edited held packet and unchanged followers queued. Interception disabled.";
+        return "Edited packet queued, followed by unchanged buffered packets. Interception disabled.";
     }
 
     if (drop) {
-        return "Held packet dropped; later buffered packets queued unchanged. Interception disabled.";
+        return "Held packet dropped. Later buffered packets queued unchanged. Interception disabled.";
     }
 
-    return "Held packet and buffered followers queued unchanged. Interception disabled.";
+    return "Held packet and later buffered packets queued unchanged. Interception disabled.";
 }
 
 void ProxySession::expire_interception() {
