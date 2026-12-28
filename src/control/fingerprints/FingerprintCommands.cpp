@@ -99,7 +99,7 @@ int run_fingerprint_inspection(span<const string_view> arguments, std::ostream& 
             {"target", json(archive->target).dump(-1, ' ', true)},
             {"timestamp", std::to_string(archive->saved_at_unix_us)}
         })
-               << describe_fingerprint_report(analyze_fingerprint(archive->snapshot));
+               << describe_fingerprint_report(analyze_fingerprint(archive->snapshot), archive->snapshot);
     }
 
     return 0;

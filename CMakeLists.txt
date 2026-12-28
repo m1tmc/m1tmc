@@ -6,7 +6,7 @@ if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET AND "$ENV{MACOSX_DEPLOYM
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment version" FORCE)
 endif()
 
-project(m1tmc VERSION 0.1.2 LANGUAGES CXX)
+project(m1tmc VERSION 0.1.3 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(cmake/EngineApi.cmake)
@@ -265,6 +265,7 @@ add_library(m1tmc_research STATIC
     src/research/fingerprints/FingerprintArchive.cpp
     src/research/fingerprints/FingerprintCollector.cpp
     src/research/fingerprints/FingerprintComparison.cpp
+    src/research/fingerprints/FingerprintPresentation.cpp
     src/research/fingerprints/FingerprintContext.cpp
     src/research/fingerprints/FingerprintGameplay.cpp
     src/research/fingerprints/FingerprintSignatures.cpp

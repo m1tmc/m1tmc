@@ -262,10 +262,11 @@ void test_partial_coverage_and_bounds() {
 void test_display() {
     FingerprintCollector collector;
     custom(collector, 1, "minecraft:brand", encode_minecraft_string("Paper\n\033[31m"));
-    const auto output = describe_fingerprint_report(analyze_fingerprint(collector.snapshot()));
+    const auto snapshot = collector.snapshot();
+    const auto output = describe_fingerprint_report(analyze_fingerprint(snapshot), snapshot);
 
     require(output.find("Paper\\n\\u001b[31m") != string::npos && output.find('\033') == string::npos, "Advertised values must not inject terminal control sequences.");
-    require(output.find("inferred software.family=\"Paper\" confidence=medium evidence=2") != string::npos, "Findings must display confidence and the original supporting evidence ID.");
+    require(output.contains("inferred software.family=\"Paper\" evidence=2") && output.contains("Server brand: Paper\\n\\u001b[31m") && !output.contains("confidence"), "Findings must show the actual escaped brand and retain the original evidence ID without a rating.");
     require(describe_fingerprint_report(analyze_fingerprint({})).find("disabled") != string::npos, "Disabled collection must remain distinct from an enabled empty report.");
     require(describe_fingerprint_report(analyze_fingerprint(FingerprintCollector{}.snapshot())).find("No retained evidence") != string::npos, "An empty report must explain how to obtain Status evidence.");
 }

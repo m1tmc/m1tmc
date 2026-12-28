@@ -215,8 +215,6 @@ vector<string> TuiWorkspace::help_reference(bool workflow_only) const {
                     community_messages().text("tui.help.1_all_findings_2_observed_traffic_3_server_claims"),
                     community_messages().text("tui.help.4_inferences_5_conflicts_category_and_text_filters_combine"),
                     community_messages().text("tui.help.observed_means_received_bytes_claims_are_server_self_reports"),
-                    community_messages().text("tui.help.inferences_are_candidates_low_is_a_weak_hint_medium"),
-                    community_messages().text("tui.help.neither_confidence_level_verifies_installation_or_gives_a_probability"),
                     community_messages().text("tui.help.enter_expands_groups_opens_supporting_evidence_then_the_original"),
                     community_messages().text("tui.help.m_technical_details_y_copy_exact_values_and_provenance"),
                     community_messages().text("tui.help.u_byte_inspector_b_previous_view_details_filter"),
@@ -224,9 +222,7 @@ vector<string> TuiWorkspace::help_reference(bool workflow_only) const {
                     community_messages().text("tui.help.e_all_evidence_a_all_sessions_space_live_pause"),
                     community_messages().text("tui.help.s_export_scope_o_open_saved_c_compare_l"),
                     community_messages().text("tui.help.export_compare_use_all_evidence_in_the_session_scope"),
-                    community_messages().text("tui.help.recorded_connections_include_closed_observations_live_packet_tools_stay"),
-                    community_messages().text("tui.help.confidence_measures_inference_a_channel_alone_does_not_prove"),
-                    community_messages().text("tui.help.not_observed_in_a_sample_does_not_prove_absence")
+                    community_messages().text("tui.help.recorded_connections_include_closed_observations_live_packet_tools_stay")
                 });
                 break;
             case Page::TestResults:

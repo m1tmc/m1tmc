@@ -183,13 +183,19 @@ void test_catalog_and_provenance() {
 
     require(!finding(report, "command.root", "vulcan:vulcan").confidence, "Advertised commands must remain separate from confidence-scored identity inference.");
 
-    const auto output = describe_fingerprint_report(report);
+    const auto output = describe_fingerprint_report(report, snapshot);
 
     require(
-        output.contains("vulcan.command") &&
+        output.contains("Matched command namespace: vulcan") &&
+        output.contains("Command: vulcan:vulcan") &&
+        output.contains("Matched command namespace: luckperms") &&
+        output.contains("Command: luckperms:lp") &&
         output.contains("Reference: https://vulcanac.net/wiki/usage/commands/") &&
-        output.contains("No plugin versions or vulnerabilities"),
-        "Console findings must show match references and avoid inferred versions or vulnerabilities."
+        !output.contains("m18.") &&
+        !output.contains("vulcan.command") &&
+        !output.contains("confidence") &&
+        !output.contains("unverified"),
+        "Console findings must link actual commands and namespaces to their references without rating or catalog text."
     );
 }
 

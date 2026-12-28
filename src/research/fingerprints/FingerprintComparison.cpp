@@ -2,6 +2,7 @@
 
 #include "research/FingerprintComparison.hpp"
 
+#include "research/FingerprintPresentation.hpp"
 #include "ui/localization/Localization.hpp"
 
 #include <nlohmann/json.hpp>
@@ -94,27 +95,23 @@ void describe_side(ostringstream& output, string_view name, const FingerprintArc
     for (const auto& finding : findings) {
         output << "  " << escaped_value(finding.value);
 
-        if (finding.confidence) {
-            output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
-        }
-
         output << " evidence=";
 
         for (size_t index = 0; index < finding.evidence_ids.size(); ++index) {
             output << (index ? "," : "") << finding.evidence_ids[index];
         }
 
-        output << '\n' << "  " << finding.reason << '\n';
-
-        for (const auto& match : finding.signature_matches) {
-            output << community_messages().text("cli.fingerprint.comparison.signature", {
-                {"signature", match.signature},
-                {"signal", match.signal},
-                {"value", escaped_value(match.value)},
-                {"source", match.source}
-            });
+        output << '\n';
+        for (const auto& line : describe_fingerprint_support(finding, archive.snapshot, true)) {
+            output << "  " << line << '\n';
         }
     }
+}
+
+void write_change(ostringstream& output, const FingerprintComparison& comparison, const FingerprintChange& change) {
+    output << fingerprint_change_name(change.change) << " | " << fingerprint_finding_kind_name(change.kind) << " | " << change.key << '\n';
+    describe_side(output, "cli.fingerprint.comparison.side_before", comparison.before, change.before);
+    describe_side(output, "cli.fingerprint.comparison.side_after", comparison.after, change.after);
 }
 
 }
@@ -186,9 +183,7 @@ expected<FingerprintComparison, string> compare_fingerprint_archives(const Finge
 
 string describe_fingerprint_change(const FingerprintComparison& comparison, const FingerprintChange& change) {
     ostringstream output;
-    output << fingerprint_change_name(change.change) << " | " << fingerprint_finding_kind_name(change.kind) << " | " << change.key << '\n';
-    describe_side(output, "cli.fingerprint.comparison.side_before", comparison.before, change.before);
-    describe_side(output, "cli.fingerprint.comparison.side_after", comparison.after, change.after);
+    write_change(output, comparison, change);
     output << community_messages().text("cli.fingerprint.comparison.evidence");
 
     return output.str();
@@ -236,6 +231,7 @@ string describe_fingerprint_comparison(const FingerprintComparison& comparison) 
         {"unchanged", std::to_string(unchanged)}
     }, comparison.changes.size());
     output << community_messages().text("cli.fingerprint.comparison.limits");
+    output << community_messages().text("cli.fingerprint.comparison.evidence");
 
     for (const auto& archive : {&comparison.before, &comparison.after}) {
         const auto& stats = archive->snapshot.stats;
@@ -256,7 +252,8 @@ string describe_fingerprint_comparison(const FingerprintComparison& comparison) 
     }
 
     for (const auto& change : comparison.changes) {
-        output << '\n' << describe_fingerprint_change(comparison, change);
+        output << '\n';
+        write_change(output, comparison, change);
     }
 
     return output.str();

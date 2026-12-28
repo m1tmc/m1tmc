@@ -344,7 +344,18 @@ void test_comparison_semantics() {
     const auto changed = compare_fingerprint_archives(before, archive("Purpur", 2));
 
     require(changed && find_change(*changed, FingerprintFindingKind::Inferred, "software.family")->change == FingerprintChangeKind::Changed, "Different software hints must be reported with before/after evidence.");
-    require(describe_fingerprint_comparison(*changed).contains("software may still be installed"), "Missing evidence must never be interpreted as a removed plugin.");
+    const auto description = describe_fingerprint_comparison(*changed);
+    require(
+        description.contains("applies only to this sample") &&
+        description.contains("Evidence IDs are local") &&
+        description.find("Evidence IDs are local") == description.rfind("Evidence IDs are local") &&
+        description.contains("Server brand: Paper") &&
+        description.contains("Server brand: Purpur") &&
+        !description.contains("confidence") &&
+        !description.contains("Signature catalog") &&
+        !description.contains("uninstalled"),
+        "Comparison must keep the actual observations on each side and distinguish missing evidence from removal."
+    );
 
     FingerprintCollector conflict_collector;
     brand(conflict_collector, 3, "Paper");

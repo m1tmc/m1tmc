@@ -7,6 +7,7 @@
 #include "protocol/ProtocolVersion.hpp"
 #include "research/CommandEvidence.hpp"
 #include "research/FingerprintContext.hpp"
+#include "research/FingerprintPresentation.hpp"
 #include "ui/localization/Localization.hpp"
 
 #include <nlohmann/json.hpp>
@@ -283,17 +284,12 @@ void describe_payload_hex(ostringstream& output, const vector<std::byte>& payloa
 
 }
 
-string describe_fingerprint_report(const FingerprintReport& report) {
+string describe_fingerprint_report(const FingerprintReport& report, const FingerprintSnapshot& snapshot) {
     if (!report.enabled) {
         return community_messages().text("cli.fingerprint.disabled");
     }
 
     ostringstream output;
-    output << community_messages().text("cli.fingerprint.intro");
-    if (!report.signature_catalog.empty()) {
-        output << community_messages().text("cli.fingerprint.catalog", {{"signature_catalog", report.signature_catalog}});
-    }
-
     output << community_messages().text("cli.fingerprint.findings", {{"evidence", std::to_string(report.analyzed_evidence)}}, report.findings.size());
     output << community_messages().text("cli.fingerprint.collector", {
         {"relevant_packets", std::to_string(report.stats.relevant_packets)},
@@ -324,36 +320,15 @@ string describe_fingerprint_report(const FingerprintReport& report) {
         output << "session=" << finding.session << ' ' << fingerprint_finding_kind_name(finding.kind) << ' ' << finding.key << '='
                << json(finding.value).dump();
 
-        if (finding.confidence) {
-            output << " confidence=" << fingerprint_confidence_name(*finding.confidence);
-        }
-
         output << " evidence=";
 
         for (size_t index = 0; index < finding.evidence_ids.size(); ++index) {
             output << (index ? "," : "") << finding.evidence_ids[index];
         }
 
-        output << '\n' << "  " << finding.reason << '\n';
-
-        for (const auto& match : finding.signature_matches) {
-            string evidence_ids;
-
-            for (size_t index = 0; index < match.evidence_ids.size(); ++index) {
-                if (index) {
-                    evidence_ids += ',';
-                }
-
-                evidence_ids += std::to_string(match.evidence_ids[index]);
-            }
-
-            output << community_messages().text("cli.fingerprint.signature_details", {
-                {"signature", match.signature},
-                {"signal", match.signal},
-                {"value", escaped_value(match.value)},
-                {"evidence", evidence_ids},
-                {"source", match.source}
-            });
+        output << '\n';
+        for (const auto& line : describe_fingerprint_support(finding, snapshot, true)) {
+            output << "  " << line << '\n';
         }
     }
 

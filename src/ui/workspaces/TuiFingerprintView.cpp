@@ -2,6 +2,7 @@
 
 #include "ui/workspaces/TuiFingerprint.hpp"
 
+#include "research/FingerprintPresentation.hpp"
 #include "ui/localization/Localization.hpp"
 
 #include "control/FingerprintInspection.hpp"
@@ -33,21 +34,6 @@ using std::uint64_t;
 using std::vector;
 
 namespace {
-
-string kind_description(FingerprintFindingKind kind) {
-    switch (kind) {
-        case FingerprintFindingKind::Observed:
-            return community_messages().text("tui.fingerprint.a_value_or_pattern_received_in_original_server_traffic");
-        case FingerprintFindingKind::Advertised:
-            return community_messages().text("tui.fingerprint.the_server_advertised_this_value_it_may_be_customized");
-        case FingerprintFindingKind::Inferred:
-            return community_messages().text("tui.fingerprint.a_candidate_explanation_of_retained_evidence_implementation_and_installation");
-        case FingerprintFindingKind::Conflict:
-            return community_messages().text("tui.fingerprint.different_values_appeared_in_one_source_session_inspect_the");
-    }
-
-    return {};
-}
 
 vector<string> lines(string_view text) {
     vector<string> result;
@@ -415,7 +401,6 @@ vector<string> TuiFingerprint::details() const {
         if (!filter.empty() || category != Category::All) {
             result.push_back(community_messages().text("tui.fingerprint.1_shows_all_categories_x_clears_the_text_filter"));
         }
-        result.push_back(community_messages().text("tui.fingerprint.missing_evidence_does_not_prove_that_software_is_absent"));
         if (technical_details) {
             result.push_back(category_description());
         }
@@ -427,8 +412,7 @@ vector<string> TuiFingerprint::details() const {
             community_messages().text("tui.fingerprint.values", {{"finding_key", group_label(finding->key)}, {"group_size", to_string(group->size())}}),
             community_messages().text("tui.fingerprint.classification", {{"finding_kind", kind_label(finding->kind)}}),
             community_messages().text("tui.fingerprint.recorded_connection_retained_source_connection_may_be_closed", {{"finding_session", to_string(finding->session)}}),
-            community_messages().text("tui.fingerprint.enter_expands_this_group_select_a_value_to_inspect"),
-            kind_description(finding->kind)
+            community_messages().text("tui.fingerprint.enter_expands_this_group_select_a_value_to_inspect")
         };
 
         for (const auto index : *group) {
@@ -436,8 +420,6 @@ vector<string> TuiFingerprint::details() const {
             result.push_back("  " + member.value);
 
             if (technical_details) {
-                result.push_back("    " + member.reason);
-
                 for (const auto id : member.evidence_ids) {
                     result.push_back(community_messages().text("tui.fingerprint.evidence", {{"id", to_string(id)}}));
                 }
@@ -452,37 +434,17 @@ vector<string> TuiFingerprint::details() const {
         community_messages().text("tui.fingerprint.classification", {{"finding_kind", kind_label(finding->kind)}})
     };
 
-    if (finding->confidence) {
-        result.push_back((*finding->confidence == FingerprintConfidence::Medium ? community_messages().text("tui.fingerprint.hint_strength_moderate_stronger_hint_still_unverified") : community_messages().text("tui.fingerprint.hint_strength_weak_still_unverified")));
-    }
-
     result.push_back(community_messages().text("tui.fingerprint.recorded_connection_supporting_evidence_rows", {{"finding_session", to_string(finding->session)}}, finding->evidence_ids.size()));
 
-    if (!technical_details) {
-        result.push_back(community_messages().text("tui.fingerprint.meaning", {{"finding_kind", kind_description(finding->kind)}}));
+    for (auto& line : describe_fingerprint_support(*finding, snapshot, technical_details)) {
+        result.push_back(std::move(line));
+    }
 
+    if (!technical_details) {
         return result;
     }
 
-    result.push_back(community_messages().text("tui.fingerprint.reason", {{"finding_reason", finding->reason}}));
-    result.push_back(community_messages().text("tui.fingerprint.meaning", {{"finding_kind", kind_description(finding->kind)}}));
-    result.push_back(community_messages().text("tui.fingerprint.session_retained_source_connection_may_be_closed", {{"finding_session", to_string(finding->session)}}));
-
-    if (finding->kind == FingerprintFindingKind::Inferred) {
-        result.emplace_back(community_messages().text("tui.fingerprint.confidence_is_a_rule_based_hint_strength_not_a"));
-    }
-
     result.push_back(community_messages().text("tui.fingerprint.key", {{"finding_key", finding->key}}));
-
-    if (!finding->signature_matches.empty()) {
-        result.push_back(community_messages().text("tui.fingerprint.signature_catalog", {{"findings_signature_catalog", findings.signature_catalog}}));
-    }
-
-    for (const auto& match : finding->signature_matches) {
-        result.push_back(community_messages().text("tui.fingerprint.signature", {{"match_signature", match.signature}}));
-        result.push_back(community_messages().text("tui.fingerprint.matched", {{"match_signal", match.signal}, {"match_value", escaped_value(match.value)}}));
-        result.push_back(community_messages().text("tui.fingerprint.reference", {{"match_source", match.source}}));
-    }
 
     string ids = community_messages().text("tui.fingerprint.evidence_ids");
 
@@ -628,10 +590,14 @@ string TuiFingerprint::copy_selection() const {
     for (const auto index : indices) {
         const auto& item = findings.findings[index];
         result += community_messages().text("tui.fingerprint.session", {{"item_kind", kind_label(item.kind)}, {"item_session", to_string(item.session)}, {"item_key", item.key}, {"item_value", escaped_value(item.value)}});
-        result += community_messages().text("tui.fingerprint.reason_evidence_ids", {{"item_reason", item.reason}});
+        for (const auto& line : describe_fingerprint_support(item, snapshot, true)) {
+            result += line + '\n';
+        }
+
+        result += community_messages().text("tui.fingerprint.evidence_ids");
 
         for (const auto id : item.evidence_ids) {
-            result += " " + to_string(id);
+            result += (result.back() == ' ' ? "" : ", ") + to_string(id);
         }
 
         result += '\n';

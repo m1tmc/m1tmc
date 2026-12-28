@@ -258,9 +258,9 @@ void test_summary_and_grouped_rows() {
         require(
             contains_line(page.secondary.lines, "Classification: Server-reported value") &&
             contains_line(page.secondary.lines, "Recorded connection: 2") &&
-            contains_line(page.secondary.lines, "spoofed") &&
+            contains_line(page.secondary.lines, "Server brand: \"Paper\"") &&
             !contains_line(page.secondary.lines, "Evidence IDs:"),
-            "Summary must retain uncertainty and provenance identity while disclosing packet-level diagnostics separately."
+            "The summary must show the server report and source without duplicating technical details."
         );
     }
 
@@ -326,17 +326,26 @@ void test_categories_and_readable_findings() {
 
     require(
         contains_line(page.primary.lines, "Paper") &&
-        contains_line(page.primary.lines, "Hint~") &&
+        contains_line(page.primary.lines, "Inferred") &&
         contains_line(page.primary.lines, "#1") &&
-        contains_line(page.secondary.lines, "Hint strength: Weak | Unverified") &&
-        contains_line(page.secondary.lines, "isn't a measured probability"),
-        "A weak Status inference must identify its field, source and uncertainty in plain language."
+        browser.selected_finding()->confidence == m1tmc::FingerprintConfidence::Low &&
+        contains_line(page.secondary.lines, "Server-reported version: Paper 1.21.8") &&
+        !contains_line(page.secondary.lines, "Hint strength") &&
+        !contains_line(page.secondary.lines, "probability"),
+        "A Status inference must show the actual version string instead of the internal rating."
     );
 
     browser.navigate(-2147483647);
     select_finding(browser, 2, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
-    require(contains_line(browser.render(40, 180).secondary.lines, "Hint strength: Moderate | Unverified"), "Medium confidence must remain an unverified hint rather than a fact or probability.");
+    page = browser.render(40, 180);
+    require(
+        browser.selected_finding()->confidence == m1tmc::FingerprintConfidence::Medium &&
+        contains_line(page.secondary.lines, "Server brand: Paper") &&
+        !contains_line(page.secondary.lines, "Moderate") &&
+        !contains_line(page.secondary.lines, "Unverified"),
+        "The medium-confidence inference must identify the server brand without a rating or disclaimer."
+    );
 
     browser.key('3');
     select_finding(browser, 2, FingerprintFindingKind::Advertised, "minecraft:brand", "Paper");
@@ -344,7 +353,7 @@ void test_categories_and_readable_findings() {
 
     require(
         contains_line(page.secondary.lines, "Classification: Server-reported value") &&
-        contains_line(page.secondary.lines, "customized, forwarded or spoofed") &&
+        !browser.selected_finding()->confidence &&
         !contains_line(page.secondary.lines, "Hint strength:"),
         "Brand claims must not acquire an inference score merely because they share an inferred value."
     );
@@ -357,7 +366,7 @@ void test_categories_and_readable_findings() {
 
     browser.key('4');
 
-    require(!browser.selected_finding() && contains_line(browser.render(40, 180).secondary.lines, "Missing data cannot rule out"), "A category with no filtered match must explain missing coverage instead of claiming software absence.");
+    require(!browser.selected_finding() && contains_line(browser.render(40, 180).secondary.lines, "No findings in this selection."), "An empty selection must describe the filter result without claiming software absence.");
 
     browser.key('x');
     browser.key('/');
@@ -448,7 +457,7 @@ void test_findings_and_closed_sessions() {
 
     select_finding(browser, 1, FingerprintFindingKind::Inferred, "software.family", "Paper");
 
-    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Hint strength: Weak"), "Status-only software inference must remain visibly low confidence.");
+    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Server-reported version: Paper 1.21.8"), "The Status inference must show the version supplied by the server.");
 
     browser.key('\r');
 
@@ -588,7 +597,8 @@ void test_filters_and_live_updates() {
     browser.key(' ');
     select_finding(browser, 2, FingerprintFindingKind::Conflict, "software.family", "multiple candidates");
 
-    require(contains_line(render_test_page(browser.render(40, 180), 180, 40), "Different software-family tokens"), "Resuming must expose contradictory family claims with their explanation.");
+    const auto resumed = render_test_page(browser.render(40, 180), 180, 40);
+    require(contains_line(resumed, "Server brand: Paper") && contains_line(resumed, "Server brand: Fabric"), "Resuming must show both conflicting server brands.");
 
     browser.key('/');
     type_keys(browser, string(129, 'q'));
@@ -1006,13 +1016,17 @@ void test_signature_evidence_navigation() {
     auto screen = render_test_page(browser.render(50, 200), 200, 50);
 
     require(
-        contains_line(screen, "Hint strength: Weak") &&
-        contains_line(screen, "Signature: vulcan.command") &&
-        contains_line(screen, "Matched: command.root=") &&
+        candidate->confidence == m1tmc::FingerprintConfidence::Low &&
+        contains_line(screen, "Command: vulcan") &&
+        !contains_line(screen, "Hint strength:") &&
+        !contains_line(screen, "Signature") &&
+        !contains_line(screen, "m18.") &&
+        browser.copy_selection().contains("Command: vulcan") &&
+        !browser.copy_selection().contains("confidence") &&
         contains_line(screen, "Reference: https://vulcanac.net/wiki/usage/commands/") &&
         browser.render(50, 200).primary.lines.size() == 1 &&
         candidate->evidence_ids.size() == 1,
-        "Signature details must expose confidence, exact input, primary reference and the matching original evidence count."
+        "Technical details and copied findings must keep the matched command and reference without internal identifiers."
     );
 
     browser.key('\r');

@@ -319,7 +319,7 @@ void WorldTracker::record(const PlayPacketEvent& event) {
     state.view.protocol_generation = event.protocol_generation.value_or(0);
 
     if (!layout) {
-        reset(state, "Terrain decoding is not implemented for protocol " + std::to_string(packet.context.protocol_version), true);
+        reset(state, "Terrain decoding is unavailable for protocol " + std::to_string(packet.context.protocol_version) + ".", true);
         publish(state);
 
         return;
